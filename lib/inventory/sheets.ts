@@ -1,9 +1,23 @@
 import 'server-only';
+import type { sheets_v4 } from 'googleapis';
 import { columnLetter, getSheetsClient, isGoogleServiceAccountConfigured } from '@/lib/googleAuth';
 import { describeSheetReadError, mergeTabReads, type TabReadFailure } from '@/lib/stocktake';
+import { sheetFailReason } from '@/lib/syncFailure';
 import { CATEGORIES, type Asset } from '@/lib/types';
 import { logAssetMovement } from './movements';
+import {
+  ROLE_LABELS,
+  assetRoleValues,
+  findForbiddenWrite,
+  findMoveConflict,
+  planCellWrites,
+  type CellWrite,
+  type RoleCols,
+  type RowCell,
+  type WritableRole,
+} from './sheetCellPlan';
 import { parseGubunAndSpec_ } from './specClassification';
+import { checkSpecLabel, planSpecEdit } from './specLabel';
 import { deriveIsNew, deriveMalicious, parseLocationStatus_ } from './status';
 import { failAllTabs, isQuotaFailure, type InventoryRead } from './tabRead';
 
@@ -63,6 +77,7 @@ type HeaderMap = {
   screenCol: number;
   gubunCol: number; // "구분" — 사양등급 분류 코드 원문 (예: "I7고사데")
   specCodeCol: number; // "사양(PC라벨)" — "I7/12/32/1024/2/3060" 형식, 세대 추출용
+  vgaCol: number; // "VGA" — 노트북·데스크탑 C칸(B에서 자동 계산되는 수식). 쓰지 않음, 굳은 줄 안내에만
   reserverCol: number; // "예약자"
   reserveDateCol: number; // "예약일"
   // "품목" — 노트북/데스크탑/모니터는 카테고리명 고정값이라 의미 없고, 기타주변기기 시트에서만
@@ -121,6 +136,7 @@ function buildHeaderMap(tab: string, header: string[]): HeaderMap {
     screenCol: findIncludes(header, '화면크기'),
     gubunCol: findExact(header, '구분'),
     specCodeCol: findIncludes(header, '사양'),
+    vgaCol: findExact(header, 'VGA'),
     reserverCol: findIncludes(header, '예약자'),
     reserveDateCol: findIncludes(header, '예약일'),
     itemCol: findExact(header, '품목'),
@@ -169,12 +185,23 @@ async function buildCache(category: string): Promise<SheetCache> {
   return { header: headerMap, rowByAssetId, builtAt: Date.now() };
 }
 
-async function getCache(category: string): Promise<SheetCache> {
+// 같은 탭 색인을 동시에 여러 번 만들지 않게(실재고 조사처럼 3건씩 같이 도는 곳 — 읽기 한도 아낌)
+const buildingByCategory = new Map<string, Promise<SheetCache>>();
+
+/** maxAgeMs = 이보다 오래된 색인이면 새로 만듦(기본 10분, 새 줄 만들기 직전은 1분 — 중복 줄 막기) */
+async function getCache(category: string, maxAgeMs = CACHE_TTL_MS): Promise<SheetCache> {
   const cached = cacheByCategory.get(category);
-  if (cached && Date.now() - cached.builtAt < CACHE_TTL_MS) return cached;
-  const fresh = await buildCache(category);
-  cacheByCategory.set(category, fresh);
-  return fresh;
+  if (cached && Date.now() - cached.builtAt < maxAgeMs) return cached;
+  const pending = buildingByCategory.get(category);
+  if (pending) return pending;
+  const building = buildCache(category)
+    .then((fresh) => {
+      cacheByCategory.set(category, fresh);
+      return fresh;
+    })
+    .finally(() => buildingByCategory.delete(category));
+  buildingByCategory.set(category, building);
+  return building;
 }
 
 function cell(row: unknown[], col: number): string {
@@ -340,14 +367,24 @@ export async function listAllAssets(): Promise<InventoryRead> {
   return logTabFailures(mergeTabReads<Asset>(CATEGORIES, settled));
 }
 
-// O열(0-based 14, 즉 A~O 15개 컬럼)까지만 앱이 씁니다. 그 뒤(담당자/OS/CPU/메인보드/메모리/
-// 그래픽카드/SSD/HDD/POWER/케이스/용도구분/예약자/예약일 등)는 사람이 직접 관리하는 영역이라
-// 앱 쓰기가 절대 건드리면 안 됩니다 — 특히 그 칸들에 수식이 들어있는 경우 values.update()로
-// 같은 값을 그대로 되돌려 써도 수식이 고정값으로 깨져버리므로, 아예 쓰기 "범위" 자체를
-// O열에서 잘라서 그 뒤 칸은 API 호출에 포함되지도 않게 합니다.
-const WRITABLE_COLUMN_LIMIT = 15; // A(0)~O(14), size로는 15
+// ── 앱이 IT재고 시트에 쓰는 칸 (2026-11-27 실측 — 설계 docs/tasks/2026-11-27-pc-spec-edit.md §0-1·§3-2) ──
+// 노트북·데스크탑 탭(28칸 A~AB): A 구분(수식) · B 사양(PC라벨)(값) · C VGA(수식) · D 화면크기(노트북 = 수식) / 구입처(데스크탑 = 값) ·
+//   E 발매일 / 구매단가 · F 비고 · G 품목(수식) · H 모델명 · I 제조사 · J 위치 · K 업체명(수식) · L 종료일(수식) · M 자산번호 · N 시리얼 ·
+//   O 오버홀날짜(수식 — '오버홀상세사양' 탭에서 O~Y 11칸을 펼침) · P~Y 담당자·OS·CPU·메인보드·메모리·그래픽카드·SSD·HDD·POWER·케이스
+//   (O 수식이 펼친 칸 — 값을 쓰면 O 가 펼치지 못해 오버홀 정보가 통째로 사라짐) · Z 용도구분 · AA 예약자 · AB 예약일.
+// 모니터 탭은 A 화면크기·B 사양도 수식.
+// 예전 주석은 "O열(A~O)까지는 앱이 써도 안전"이라 했지만 틀렸음 — A~O 안에 수식이 7칸(A·C·D·G·K·L·O) 있어서
+// 줄 통째 다시 쓰기(values.update A:O)가 수식을 값으로 굳혔음(약 70줄, 2026-11-27 실측).
+// 지금 규칙:
+//  - 이미 있는 줄 = writeCells 만 — 머리줄 이름(역할)으로 찾은 허용 칸(사양[노트북·데스크탑만]·비고·모델명·제조사·위치·시리얼·화면크기)
+//    중 바뀐 칸만, 수식 칸은 절대 안 씀, 쓰기 직전 그 줄을 다시 읽어 자산번호 확인, values.batchUpdate RAW 한 칸씩.
+//  - 새 줄(append) = buildRowArray 가 A~O 크기 배열(자동 계산 자리는 빈 글자 — 앱으로 만든 새 줄엔 수식이 없음, 설계 R8 범위 밖).
+//  - 예약자·예약일은 writeReservationCells 만(USER_ENTERED 그대로 — 예약일 날짜 변환에 기댐).
+const WRITABLE_COLUMN_LIMIT = 15; // 새 줄 배열 크기: A(0)~O(14) — P 뒤(오버홀 펼침·용도구분·예약)는 새 줄에도 안 씀
 
-function buildRowArray(header: HeaderMap, asset: Asset, base?: string[]): string[] {
+const PC_CATEGORIES = SPEC_CLASSIFIED_CATEGORIES; // 사양(PC라벨) B칸을 앱이 쓰는 품목 = 노트북·데스크탑
+
+function buildRowArray(header: HeaderMap, asset: Asset, specLabel: string): string[] {
   const knownCols = [
     header.assetIdCol,
     header.modelCol,
@@ -362,7 +399,6 @@ function buildRowArray(header: HeaderMap, asset: Asset, base?: string[]): string
     WRITABLE_COLUMN_LIMIT,
   );
   const row = new Array(size).fill('');
-  if (base) base.forEach((v, i) => { if (i < size) row[i] = v; });
 
   const set = (col: number, value: string) => {
     if (col >= 0 && col < size) row[col] = value;
@@ -374,6 +410,8 @@ function buildRowArray(header: HeaderMap, asset: Asset, base?: string[]): string
   set(header.serialCol, asset.serialNo);
   set(header.remarkCol, asset.history);
   set(header.screenCol, asset.screen === '-' ? '' : asset.screen);
+  // 사양(PC라벨) — 노트북·데스크탑이고 검사(checkSpecLabel)를 통과한 값일 때만(호출부가 그 밖엔 '' 를 넘김)
+  if (specLabel && PC_CATEGORIES.has(asset.category)) set(header.specCodeCol, specLabel);
   return row;
 }
 
@@ -390,23 +428,34 @@ function parseRowNumberFromRange(range?: string | null): number | null {
  * memo를 넘기면 그 문구를 그대로 씁니다(예: 입고완료 시 매입가/구입처를 자산 이력에 남기기 위해
  * app/receiving/actions.ts가 넘김) — 자산 이력(/asset-history)에서 "언제 어디서 얼마에
  * 매입했는지"를 한눈에 보려면 신규 등록 시점에 이 정보가 메모에 남아있어야 합니다.
+ *
+ * 2026-11-30(설계 pc-spec-edit G14·연동 규칙 D):
+ * - 노트북·데스크탑이면 asset.specLabel 을 B칸 '사양(PC라벨)'에도 씀 — checkSpecLabel 을 통과한 값만(아니면 throw), 다른 품목은 안 씀.
+ * - 쓰기 모드 RAW(적은 글자 그대로) — 예전 USER_ENTERED 는 숫자만인 시리얼을 숫자로 바꿔 앞 0 을 잃었음. 새 줄의 시리얼·모델명은 글자로 저장.
+ * - 중복 줄 막기: 색인이 1분보다 오래됐으면 그 탭 색인을 새로 만들어(읽기 2) 확인 — 사람이 방금 시트에 넣은 번호도 거르게.
+ *   1분 안에 사람이 넣은 같은 번호는 못 거름(남은 위험). 실재고 조사처럼 여러 건이면 1분에 탭당 한 번만 다시 만듦.
  */
 export async function createAssetInSheet(
   asset: Asset,
   movementContext?: { fromLocation: string | null; fromStatus: string | null; memo?: string },
 ): Promise<void> {
   const tab = requireTab(asset.category);
-  const cache = await getCache(asset.category);
+  const specLabel = PC_CATEGORIES.has(asset.category) ? (asset.specLabel ?? '') : '';
+  if (specLabel.trim()) {
+    const specError = checkSpecLabel(specLabel);
+    if (specError) throw new SheetWriteRefused('invalid', `사양(PC라벨) 칸: ${specError}`, { field: ROLE_LABELS.spec });
+  }
+  const cache = await getCache(asset.category, CREATE_INDEX_MAX_AGE_MS);
   if (cache.rowByAssetId.has(asset.assetId)) {
     throw new Error('이미 존재하는 자산번호예요.');
   }
 
-  const row = buildRowArray(cache.header, asset);
+  const row = buildRowArray(cache.header, asset, specLabel.trim() ? specLabel : '');
   const sheets = getSheetsClient();
   const appendRes = await sheets.spreadsheets.values.append({
     spreadsheetId: requireSheetId(),
     range: `${tab}!A:A`,
-    valueInputOption: 'USER_ENTERED',
+    valueInputOption: 'RAW',
     insertDataOption: 'INSERT_ROWS',
     requestBody: { values: [row] },
   });
@@ -426,37 +475,288 @@ export async function createAssetInSheet(
   });
 }
 
-async function getSheetGid(tab: string): Promise<number> {
-  const sheets = getSheetsClient();
-  const meta = await sheets.spreadsheets.get({
-    spreadsheetId: requireSheetId(),
-    fields: 'sheets.properties',
-  });
-  const found = meta.data.sheets?.find((s) => s.properties?.title === tab);
-  if (!found || found.properties?.sheetId == null) {
-    throw new Error(`"${tab}" 시트를 찾지 못했어요.`);
+// ───────── 이미 있는 줄 쓰기·지우기 — 쓰기 직전 다시 읽기 + 자산번호 확인 + 바뀐 칸만 ─────────
+
+const CREATE_INDEX_MAX_AGE_MS = 60 * 1000;
+
+export type SheetRefusalKind = 'conflict' | 'row_moved' | 'not_found' | 'formula' | 'invalid' | 'partial';
+
+/**
+ * 시트에 안 쓰고(또는 일부만 하고) 멈춘 이유 — 동시 수정 충돌·줄 위치 바뀜·못 찾음·수식 칸·형식 오류·품목 바꾸기 반쯤 됨.
+ * **값으로 돌려주지 않고 반드시 던짐**(연동 규칙 A1 — 출고 준비 재고 반영이 안 쓴 줄을 '반영됨'으로 적지 않게).
+ * 화면 액션(app/actions.ts)만 이것을 { ok:false, error, conflict } 로 바꿈.
+ * message 엔 자산번호·칸 이름만(비고·업체명 등 줄 값 없음 — stock_issues·서버 로그로 가도 안전).
+ * current(충돌 칸의 지금 시트 값)는 화면 응답에만 — 로그에 안 찍히게 열거되지 않는 속성(A8).
+ */
+export class SheetWriteRefused extends Error {
+  readonly kind: SheetRefusalKind;
+  readonly field: string;
+  declare readonly current: string | undefined;
+  constructor(kind: SheetRefusalKind, message: string, extra?: { field?: string; current?: string }) {
+    super(message);
+    this.name = 'SheetWriteRefused';
+    this.kind = kind;
+    this.field = extra?.field ?? '';
+    Object.defineProperty(this, 'current', { value: extra?.current, enumerable: false, writable: false });
   }
-  return found.properties.sheetId;
 }
 
-async function deleteRowAt(category: string, rowNumber: number): Promise<void> {
+export function isSheetWriteRefused(err: unknown): err is SheetWriteRefused {
+  return err instanceof SheetWriteRefused || (err instanceof Error && err.name === 'SheetWriteRefused' && 'kind' in err);
+}
+
+function conflictError(role: WritableRole, current: string): SheetWriteRefused {
+  return new SheetWriteRefused(
+    'conflict',
+    `그 사이 시트에서 ${ROLE_LABELS[role]} 칸이 바뀌어 아무것도 안 썼어요 — 지금 값을 다시 읽고(다시 열기) 해 주세요.`,
+    { field: ROLE_LABELS[role], current },
+  );
+}
+
+const FROZEN_ROW_WARNING =
+  '이 줄은 구분(등급)·VGA 자동 계산이 멈춰 있어요 — 시트의 구분·VGA 칸이 새 사양을 따라 안 바뀔 수 있어요.';
+
+/**
+ * 구글 API 오류 → HTTP 상태·문구만 남긴 오류. 구글 오류 객체엔 보낸 요청 본문(칸 값 — 비고 등)이 붙어 있어서
+ * 부른 쪽이 오류를 통째로 로그에 찍어도 줄 값이 안 새게(연동 규칙 A8). 상태는 status 로 남겨 sheetFailReason 이 그대로 읽음.
+ */
+function plainSheetError(err: unknown): Error {
+  if (isSheetWriteRefused(err)) return err;
+  const e = (typeof err === 'object' && err !== null ? err : {}) as { status?: unknown; code?: unknown; response?: { status?: unknown } | null };
+  let status: number | undefined;
+  for (const v of [e.response?.status, e.status, e.code]) {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{3}$/.test(v) ? Number(v) : NaN;
+    if (n >= 400 && n < 600) {
+      status = n;
+      break;
+    }
+  }
+  const out = new Error(err instanceof Error ? err.message : String(err));
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) out.name = err.name;
+  if (status !== undefined) Object.assign(out, { status });
+  return out;
+}
+
+/** 범위 글자용 탭 이름 — 작은따옴표로 감쌈(탭 이름에 띄어쓰기·기호가 있어도 안전) */
+function quoteTab(tab: string): string {
+  return `'${tab.replace(/'/g, "''")}'`;
+}
+
+type RowSnapshot = {
+  category: string;
+  tab: string;
+  rowNumber: number;
+  /** 같은 읽기에서 받은 머리줄로 만든 칸 위치(10분 색인의 머리줄이 낡았어도 맞는 칸에 씀) */
+  header: HeaderMap;
+  cells: RowCell[];
+  /** 줄 지우기용 탭 번호(gid) — 못 읽었으면 null */
+  sheetGid: number | null;
+};
+
+function gridCells(grid: sheets_v4.Schema$GridData | undefined): RowCell[] {
+  const values = grid?.rowData?.[0]?.values ?? [];
+  return values.map((v) => ({
+    text: String(v?.formattedValue ?? ''),
+    formula: Boolean(v?.userEnteredValue?.formulaValue),
+  }));
+}
+
+function snapText(snap: RowSnapshot, col: number): string {
+  return col >= 0 ? (snap.cells[col]?.text ?? '').trim() : '';
+}
+
+/**
+ * 머리줄 + 그 줄을 **읽기 한 번**(spreadsheets.get, includeGridData, fields 좁게)으로 — 보이는 값과 수식 여부를 같이.
+ * 예전 updateAssetInSheet 의 values.get 한 번을 이것으로 바꾼 것(읽기 횟수 같음, A3). 탭 번호(gid)도 같이 받아 지우기 때 따로 안 읽음.
+ */
+async function readRowSnapshot(category: string, rowNumber: number): Promise<RowSnapshot> {
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) throw new Error(`IT재고 시트 줄 번호가 이상해요(${rowNumber})`);
   const tab = requireTab(category);
-  const gid = await getSheetGid(tab);
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: requireSheetId(),
-    requestBody: {
-      requests: [
-        {
-          deleteDimension: {
-            range: { sheetId: gid, dimension: 'ROWS', startIndex: rowNumber - 1, endIndex: rowNumber },
-          },
-        },
-      ],
-    },
-  });
-  // 삭제하면 그 아래 행번호가 전부 밀리므로 해당 시트 캐시는 통째로 무효화합니다.
+  let res: { data: sheets_v4.Schema$Spreadsheet };
+  try {
+    res = await getSheetsClient().spreadsheets.get({
+      spreadsheetId: requireSheetId(),
+      ranges: [`${quoteTab(tab)}!1:1`, `${quoteTab(tab)}!${rowNumber}:${rowNumber}`],
+      includeGridData: true,
+      fields: 'sheets(properties(sheetId,title),data(startRow,rowData(values(formattedValue,userEnteredValue(formulaValue)))))',
+    });
+  } catch (err) {
+    throw plainSheetError(err);
+  }
+  const list = res.data.sheets ?? [];
+  const sheet = list.find((s) => s.properties?.title === tab) ?? (list.length === 1 ? list[0] : undefined);
+  if (!sheet) throw new Error(`"${tab}" 시트를 찾지 못했어요.`);
+  const grids = sheet.data ?? [];
+  // startRow 가 0 이면 응답에서 빠짐(기본값) → 없으면 0
+  const headerGrid = grids.find((g) => (g.startRow ?? 0) === 0);
+  const rowGrid = grids.find((g) => (g.startRow ?? 0) === rowNumber - 1);
+  // 머리줄 끝의 빈 칸은 뗌(values.get 이 돌려주던 머리줄과 같게 — columnCount 가 새 줄 배열 크기에 쓰임)
+  const headerTexts = gridCells(headerGrid).map((c) => c.text);
+  while (headerTexts.length > 0 && headerTexts[headerTexts.length - 1] === '') headerTexts.pop();
+  const header = buildHeaderMap(tab, headerTexts);
+  // 첫 탭의 sheetId 0 도 응답에서 빠질 수 있음 — 제목이 맞는 탭이면 없을 때 0
+  const sheetGid = sheet.properties?.title === tab ? (sheet.properties.sheetId ?? 0) : null;
+  return { category, tab, rowNumber, header, cells: gridCells(rowGrid), sheetGid };
+}
+
+/** 색인에서 줄 번호 — 같은 글자 먼저, 없으면 대소문자 무시 */
+function rowOf(cache: SheetCache, assetId: string): number | undefined {
+  const key = assetId.trim();
+  const exact = cache.rowByAssetId.get(key);
+  if (exact) return exact;
+  const upper = key.toUpperCase();
+  for (const [id, row] of cache.rowByAssetId) if (id.toUpperCase() === upper) return row;
+  return undefined;
+}
+
+/**
+ * 쓰기·지우기 직전 그 줄을 다시 읽고 자산번호 칸이 대상인지 확인(설계 §3-2-3).
+ * 다르면(그 사이 줄이 끼거나 빠짐) 그 품목 색인을 지우고 한 번 새로 만들어(읽기 2) 다시 읽음(읽기 1). 그래도 다르면 throw — 남의 줄에 안 씀.
+ */
+async function readVerifiedRow(category: string, assetId: string, rowNumber: number): Promise<RowSnapshot> {
+  const want = assetId.trim().toUpperCase();
+  const first = await readRowSnapshot(category, rowNumber);
+  if (snapText(first, first.header.assetIdCol).toUpperCase() === want) {
+    rememberHeader(category, first.header);
+    return first;
+  }
+  console.warn('[inventory] 기억한 줄의 자산번호가 다름 — 색인을 새로 만들어 한 번 더:', category, assetId.trim(), rowNumber);
   cacheByCategory.delete(category);
+  const fresh = await getCache(category);
+  const again = rowOf(fresh, assetId);
+  if (!again || again === rowNumber) {
+    throw new SheetWriteRefused(
+      'row_moved',
+      `IT재고 시트 ${category} 탭에서 ${assetId.trim()} 줄을 못 찾았어요(그 사이 줄 위치가 바뀐 것 같아요) — 잠시 뒤 다시 해 주세요.`,
+    );
+  }
+  const second = await readRowSnapshot(category, again);
+  if (snapText(second, second.header.assetIdCol).toUpperCase() !== want) {
+    console.error('[inventory] 색인을 새로 만들어도 줄의 자산번호가 다름 — 안 씀:', category, assetId.trim(), again);
+    throw new SheetWriteRefused(
+      'row_moved',
+      `IT재고 시트 줄 위치가 바뀌어 ${assetId.trim()} 줄을 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.`,
+    );
+  }
+  return second;
+}
+
+/** 방금 읽은 머리줄로 10분 색인의 머리줄을 갈아 둠(줄 번호 색인은 그대로 — 칸이 늘거나 줄어도 줄 번호는 안 바뀜) */
+function rememberHeader(category: string, header: HeaderMap): void {
+  const cached = cacheByCategory.get(category);
+  if (cached) cached.header = header;
+}
+
+/** 이 탭에서 앱이 쓸 수 있는 칸(역할 → 칸 위치, 못 찾으면 -1). 사양은 노트북·데스크탑만 */
+function writableCols(header: HeaderMap, category: string): RoleCols {
+  return {
+    spec: PC_CATEGORIES.has(category) ? header.specCodeCol : -1,
+    remark: header.remarkCol,
+    model: header.modelCol,
+    brand: header.brandCol,
+    location: header.locationCol,
+    serial: header.serialCol,
+    screen: header.screenCol,
+  };
+}
+
+/** 어떤 경로로도 앱이 쓰면 안 되는 칸 — 자산번호(새 줄만)·자동 계산 칸·오버홀 펼침 칸·용도구분·예약(전용 함수만) */
+function forbiddenCols(header: HeaderMap, category: string): number[] {
+  const cols = [
+    header.assetIdCol,
+    header.gubunCol,
+    header.vgaCol,
+    header.itemCol,
+    header.clientNameCol,
+    header.endDateCol,
+    header.overhaulDateCol,
+    header.managerCol,
+    header.osCol,
+    header.cpuCol,
+    header.motherboardCol,
+    header.memoryCol,
+    header.gpuCol,
+    header.ssdCol,
+    header.hddCol,
+    header.powerCol,
+    header.caseCol,
+    header.usageClassCol,
+    header.reserverCol,
+    header.reserveDateCol,
+  ];
+  if (PC_CATEGORIES.has(category) && header.overhaulDateCol >= 0) {
+    // 노트북·데스크탑: 오버홀날짜(O) 수식이 오른쪽 11칸(O~Y)을 펼침(실측) — 그 자리 전부
+    for (let c = header.overhaulDateCol; c <= header.overhaulDateCol + 10; c++) cols.push(c);
+  }
+  return cols.filter((c) => c >= 0);
+}
+
+/** 쓰기 직전 방어(A2) — 허용 칸 밖이거나 금지 칸이면 아무것도 안 쓰고 throw */
+function assertWritable(snap: RowSnapshot, writes: readonly CellWrite[]): void {
+  const cols = writableCols(snap.header, snap.category);
+  const bad = findForbiddenWrite(
+    writes,
+    Object.values(cols).filter((c): c is number => typeof c === 'number'),
+    forbiddenCols(snap.header, snap.category),
+  );
+  if (bad) {
+    console.error('[inventory] 앱이 쓰면 안 되는 칸을 쓰려 해서 멈춤:', snap.tab, columnLetter(bad.col), ROLE_LABELS[bad.role]);
+    throw new Error(`IT재고 시트 ${snap.tab} 탭의 ${columnLetter(bad.col)}칸은 앱이 쓰면 안 되는 칸이라 저장을 멈췄어요 — 시트 머리줄을 확인해 주세요.`);
+  }
+}
+
+/** 바뀐 칸만 한 요청으로 — 칸마다 한 칸 범위('탭'!J183), RAW(적은 글자 그대로). 칸이 없으면 부르지 않음 */
+async function writeCells(snap: RowSnapshot, writes: readonly CellWrite[]): Promise<void> {
+  if (writes.length === 0) return;
+  assertWritable(snap, writes);
+  try {
+    await getSheetsClient().spreadsheets.values.batchUpdate({
+      spreadsheetId: requireSheetId(),
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: writes.map((w) => ({
+          range: `${quoteTab(snap.tab)}!${columnLetter(w.col)}${snap.rowNumber}`,
+          values: [[w.value]],
+        })),
+      },
+    });
+  } catch (err) {
+    // 한 요청이지만 전부 됐는지·하나도 안 됐는지 보장은 없음(연동 규칙 C) — 다시 하면 이미 된 칸은 "같은 값"이라 건너뛰고 이어서 씀
+    throw plainSheetError(err);
+  }
+}
+
+/** 굳은 줄(구분·VGA 칸이 수식이 아님 — 예전 통째 쓰기 흔적 또는 앱으로 만든 새 줄) */
+function rowIsFrozen(snap: RowSnapshot): boolean {
+  const { gubunCol, vgaCol } = snap.header;
+  const frozen = (col: number) => col >= 0 && !(snap.cells[col]?.formula ?? false);
+  return frozen(gubunCol) || frozen(vgaCol);
+}
+
+/**
+ * 방금 확인한 줄을 지움(deleteDimension). 품목 바꾸기·🗑 지우기 둘 다 readVerifiedRow 바로 뒤에 부름(설계 §3-2-9, A6·A7).
+ * 탭 번호는 같은 읽기에서 받은 것(예전엔 탭 목록을 한 번 더 읽었음).
+ */
+async function deleteRowAt(snap: RowSnapshot): Promise<void> {
+  if (snap.sheetGid === null) throw new Error(`"${snap.tab}" 시트 번호를 못 읽어 줄을 지우지 않았어요.`);
+  try {
+    await getSheetsClient().spreadsheets.batchUpdate({
+      spreadsheetId: requireSheetId(),
+      requestBody: {
+        requests: [
+          {
+            deleteDimension: {
+              range: { sheetId: snap.sheetGid, dimension: 'ROWS', startIndex: snap.rowNumber - 1, endIndex: snap.rowNumber },
+            },
+          },
+        ],
+      },
+    });
+  } catch (err) {
+    throw plainSheetError(err);
+  }
+  // 삭제하면 그 아래 행번호가 전부 밀리므로 해당 시트 캐시는 통째로 무효화합니다.
+  cacheByCategory.delete(snap.category);
 }
 
 async function findAssetAnywhere(
@@ -495,85 +795,185 @@ export async function getAssetFromSheets(assetId: string): Promise<Asset | null>
   return mapRowToAsset(row, header, found.category);
 }
 
+export type SheetUpdateOutcome = {
+  /** 실제로 쓴 칸(역할) — 비었으면 쓰기 API 를 안 부름 */
+  written: WritableRole[];
+  /** 쓰기가 성공한 뒤 사람이 알면 좋은 것(화면 주황) — 실패·충돌은 여기가 아니라 throw */
+  warnings: string[];
+  /** 사양(PC라벨)을 바꿨으면 이력 메모용 — 부른 화면 액션이 남김(출고 준비 재고 반영 경로에선 사양이 안 바뀌어 안 생김) */
+  specChange?: { before: string; after: string; change: string; mode: 'slots' | 'text' };
+  /** 품목을 바꿔 다른 탭으로 옮김(새 줄 + 원래 줄 지움) */
+  moved?: true;
+};
+
 /**
  * 자산번호가 일치하는 행을 찾아 업데이트합니다. 대상 카테고리 시트에 없으면 나머지
  * 4개 시트도 찾아봅니다 (수정하면서 카테고리를 바꾼 경우). 카테고리가 바뀐 경우,
  * 새 시트에 먼저 추가하고 성공한 뒤에만 원래 시트에서 지웁니다 (중간에 실패해도
  * 자산이 통째로 사라지지 않도록).
+ *
+ * 2026-11-30 고침(설계 pc-spec-edit G4·§3-2, 연동 규칙 A~C): 예전엔 A~O 한 줄을 화면 값으로 통째 다시 써서(values.update USER_ENTERED)
+ * 그 안의 수식 7칸(구분·VGA·화면크기·품목·업체명·종료일·오버홀)을 값으로 굳혔음. 지금은
+ * - 같은 탭: 그 줄을 다시 읽어(머리줄과 같이 읽기 1번) 자산번호 확인 → 허용 칸 중 **바뀐 칸만**(sheetCellPlan.planCellWrites) →
+ *   **수식 칸은 안 씀**(화면크기만 빼고 경고, 그 밖은 거절) → values.batchUpdate RAW 한 칸씩. 쓸 칸이 없으면 쓰기 0번.
+ * - before(화면이 연 때 값·방금 읽은 Asset)를 넘기면 동시 수정 검사: 바꾸려는 칸의 지금 시트 값이 before 도 새 값도 아니면 아무것도 안 씀.
+ *   사양(PC라벨)은 before 가 있을 때만(바뀐 자리를 planSpecEdit 로 검사해 다시 만든 글자).
+ * - 충돌·줄 못 찾음·줄 위치 바뀜·수식 칸은 SheetWriteRefused 로 **던짐**(값으로 돌려주지 않음 — A1).
+ *   돌려주는 warnings 는 쓰기 성공 뒤의 것만(화면크기 수식이라 뺌·굳은 줄·이력 못 남김).
+ * - 자산번호 칸은 안 씀 — 자산번호를 바꾸는 수정은 거절.
  */
-export async function updateAssetInSheet(originalAssetId: string, asset: Asset): Promise<void> {
-  const found = await findAssetAnywhere(originalAssetId, asset.category);
+export async function updateAssetInSheet(originalAssetId: string, asset: Asset, before?: Asset): Promise<SheetUpdateOutcome> {
+  const idKey = originalAssetId.trim();
+  if (!idKey) throw new SheetWriteRefused('invalid', '자산번호가 비었어요.');
+  if (asset.assetId.trim().toUpperCase() !== idKey.toUpperCase()) {
+    throw new SheetWriteRefused('invalid', '자산번호는 수정에서 바꿀 수 없어요 — 새로 등록한 뒤 원래 줄을 지워 주세요.');
+  }
+  const found = await findAssetAnywhere(idKey, asset.category);
   if (!found) {
-    throw new Error(
+    throw new SheetWriteRefused(
+      'not_found',
       `자산번호 ${originalAssetId}를 ${CATEGORIES.join('/')} 어느 시트에서도 찾지 못했어요.`,
     );
   }
+  if (found.category === asset.category) return updateRowInPlace(found, idKey, asset, before);
+  return moveRowToCategory(found, idKey, asset, before);
+}
 
-  const foundTab = requireTab(found.category);
-  const { header: foundHeader } = await getCache(found.category);
-  const sheets = getSheetsClient();
-  const rowRes = await sheets.spreadsheets.values.get({
-    spreadsheetId: requireSheetId(),
-    range: `${foundTab}!${found.rowNumber}:${found.rowNumber}`,
+/** 같은 탭 안 수정 — 바뀐 칸만 */
+async function updateRowInPlace(
+  found: { category: string; rowNumber: number },
+  idKey: string,
+  asset: Asset,
+  before: Asset | undefined,
+): Promise<SheetUpdateOutcome> {
+  // 사양(PC라벨): 노트북·데스크탑이고 before 가 있고 사람이 바꿨을 때만 — 서버가 바뀐 자리로 다시 만들어 형식 검사
+  const pc = PC_CATEGORIES.has(found.category);
+  let specEdit: Extract<ReturnType<typeof planSpecEdit>, { ok: true }> | null = null;
+  const beforeSpec = before?.specLabel ?? '';
+  if (pc && before && (asset.specLabel ?? '').trim() !== beforeSpec.trim()) {
+    const plan = planSpecEdit(beforeSpec, asset.specLabel ?? '');
+    if (!plan.ok) throw new SheetWriteRefused('invalid', `사양(PC라벨) 칸: ${plan.error}`, { field: ROLE_LABELS.spec });
+    specEdit = plan;
+  }
+  const includeSpec = specEdit !== null;
+
+  // ── 읽기 → 계획 → 쓰기 사이에 다른 await 를 두지 않음(A4 — 틈을 짧게) ──
+  const snap = await readVerifiedRow(found.category, idKey, found.rowNumber);
+  const plan = planCellWrites({
+    cols: writableCols(snap.header, found.category),
+    current: snap.cells,
+    desired: assetRoleValues(asset, includeSpec, specEdit?.label),
+    before: before ? assetRoleValues(before, includeSpec) : undefined,
   });
-  const existingRow = (rowRes.data.values?.[0] ?? []).map((v) => String(v ?? ''));
-  const oldLocation = cell(existingRow, foundHeader.locationCol);
-  const oldRemark = cell(existingRow, foundHeader.remarkCol);
+  if (plan.kind === 'conflict') throw conflictError(plan.role, plan.current);
+  if (plan.kind === 'formula') {
+    throw new SheetWriteRefused('formula', `${ROLE_LABELS[plan.role]} 칸은 시트 자동 계산(수식)이라 앱에서 못 바꿔요 — 아무것도 안 바꿨어요.`, {
+      field: ROLE_LABELS[plan.role],
+    });
+  }
+  if (plan.kind === 'bad_column') {
+    throw new Error(`IT재고 시트 ${snap.tab} 탭 머리줄이 이상해요(${ROLE_LABELS[plan.role]} 칸이 다른 칸과 겹침) — 아무것도 안 바꿨어요.`);
+  }
+  await writeCells(snap, plan.writes);
+
+  // ── 여기부터는 쓰기 성공 뒤 ──
+  const warnings: string[] = [];
+  if (plan.formulaSkipped.includes('screen')) {
+    warnings.push('화면크기 칸은 시트 자동 계산이라 앱에서 안 바꿔요 — 그 칸만 빼고 저장했어요.');
+  }
+  const wroteSpec = plan.writes.some((w) => w.role === 'spec');
+  if (wroteSpec && specEdit?.touchesGrade && rowIsFrozen(snap)) warnings.push(FROZEN_ROW_WARNING);
+
+  // 위치가 실제로 바뀐 경우만 이동 이력으로 기록합니다 (모델명 등만 고친 편집은 기록 안 함).
+  if (plan.writes.some((w) => w.role === 'location')) {
+    const oldLocation = snapText(snap, snap.header.locationCol);
+    const oldRemark = snapText(snap, snap.header.remarkCol);
+    const oldStatus = parseLocationStatus_(oldLocation, found.category, oldRemark).status;
+    const newStatus = parseLocationStatus_(asset.location, asset.category, asset.history).status;
+    const logged = await logAssetMovement({
+      assetNumber: asset.assetId,
+      category: asset.category,
+      fromLocation: oldLocation || null,
+      toLocation: asset.location || null,
+      fromStatus: oldStatus,
+      toStatus: newStatus,
+      memo: '위치 수정',
+    });
+    if (!logged) warnings.push('시트는 바뀌었는데 자산 이력(위치 수정)에 못 남겼어요.');
+  }
+
+  return {
+    written: plan.writes.map((w) => w.role),
+    warnings,
+    specChange:
+      wroteSpec && specEdit
+        ? { before: snapText(snap, snap.header.specCodeCol), after: specEdit.label, change: specEdit.change, mode: specEdit.mode }
+        : undefined,
+  };
+}
+
+/**
+ * 품목 바꾸기 — 새 탭에 먼저 만들고(createAssetInSheet) 성공한 뒤에만 원래 줄을 지움(지우기 직전 자산번호 다시 확인 — A6).
+ * 원래 줄은 통째로 지워지므로 수식·오버홀 펼침·예약 칸도 같이 사라짐(예전과 같음).
+ * 사양(PC라벨)은 원래·새 탭이 둘 다 노트북·데스크탑일 때만 옮김(모니터 '삼성 24인치' 같은 글이 노트북 B칸으로 가지 않게).
+ */
+async function moveRowToCategory(
+  found: { category: string; rowNumber: number },
+  idKey: string,
+  asset: Asset,
+  before: Asset | undefined,
+): Promise<SheetUpdateOutcome> {
+  const carrySpec = PC_CATEGORIES.has(found.category) && PC_CATEGORIES.has(asset.category);
+  const snap = await readVerifiedRow(found.category, idKey, found.rowNumber);
+  if (before) {
+    const c = findMoveConflict({
+      cols: writableCols(snap.header, found.category),
+      current: snap.cells,
+      desired: assetRoleValues(asset, carrySpec),
+      before: assetRoleValues(before, carrySpec),
+    });
+    if (c) throw conflictError(c.role, c.current);
+  }
+  const oldLocation = snapText(snap, snap.header.locationCol);
+  const oldRemark = snapText(snap, snap.header.remarkCol);
   const oldStatus = parseLocationStatus_(oldLocation, found.category, oldRemark).status;
 
-  if (found.category === asset.category) {
-    const newRow = buildRowArray(foundHeader, asset, existingRow);
-
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: requireSheetId(),
-      range: `${foundTab}!A${found.rowNumber}:${columnLetter(newRow.length - 1)}${found.rowNumber}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: [newRow] },
-    });
-
-    // 위치가 실제로 바뀐 경우만 이동 이력으로 기록합니다 (모델명 등만 고친 편집은 기록 안 함).
-    if (oldLocation.trim() !== asset.location.trim()) {
-      const newStatus = parseLocationStatus_(asset.location, asset.category, asset.history).status;
-      await logAssetMovement({
-        assetNumber: asset.assetId,
-        category: asset.category,
-        fromLocation: oldLocation || null,
-        toLocation: asset.location || null,
-        fromStatus: oldStatus,
-        toStatus: newStatus,
-        memo: '위치 수정',
-      });
-    }
-  } else {
-    // 카테고리 변경: 새 시트에 먼저 추가 성공한 뒤에만 기존 행을 지웁니다.
-    await createAssetInSheet(asset, { fromLocation: oldLocation || null, fromStatus: oldStatus });
-    await deleteRowAt(found.category, found.rowNumber);
+  // 카테고리 변경: 새 시트에 먼저 추가 성공한 뒤에만 기존 행을 지웁니다.
+  await createAssetInSheet(
+    { ...asset, specLabel: carrySpec ? asset.specLabel : '' },
+    { fromLocation: oldLocation || null, fromStatus: oldStatus },
+  );
+  try {
+    const again = await readVerifiedRow(found.category, idKey, snap.rowNumber);
+    await deleteRowAt(again);
+  } catch (err) {
+    console.error('[inventory] 품목 바꾸기 — 새 탭엔 만들었는데 원래 줄을 못 지움:', idKey, found.category, '→', asset.category);
+    throw new SheetWriteRefused(
+      'partial',
+      `${asset.category} 탭에 새 줄은 만들었는데 원래 ${found.category} 탭 줄은 못 지웠어요(${sheetFailReason(err)}) — ` +
+        `자산번호 ${idKey}가 두 탭에 있어요. 시트에서 원래 ${found.category} 탭 줄을 확인해 지워 주세요.`,
+    );
   }
+  return { written: [], warnings: [], moved: true };
 }
 
 /**
  * 자산번호가 일치하는 행을 찾아 실제로 삭제합니다. category 는 어느 시트부터 찾을지
  * 힌트일 뿐이며, 없거나 틀려도 나머지 4개 시트를 마저 찾아봅니다.
+ * 지우기 전 그 줄을 다시 읽어 자산번호가 대상인지 확인(A7 — 그 읽기로 탭 번호도 받아 예전보다 읽기 1번 적음). 다르면 안 지움.
  */
 export async function deleteAssetFromSheet(assetId: string, category?: string): Promise<void> {
   const found = await findAssetAnywhere(assetId, category ?? CATEGORIES[0]);
   if (!found) {
-    throw new Error(`자산번호 ${assetId}를 ${CATEGORIES.join('/')} 어느 시트에서도 찾지 못했어요.`);
+    throw new SheetWriteRefused('not_found', `자산번호 ${assetId}를 ${CATEGORIES.join('/')} 어느 시트에서도 찾지 못했어요.`);
   }
 
-  const tab = requireTab(found.category);
-  const { header } = await getCache(found.category);
-  const sheets = getSheetsClient();
-  const rowRes = await sheets.spreadsheets.values.get({
-    spreadsheetId: requireSheetId(),
-    range: `${tab}!${found.rowNumber}:${found.rowNumber}`,
-  });
-  const existingRow = (rowRes.data.values?.[0] ?? []).map((v) => String(v ?? ''));
-  const oldLocation = cell(existingRow, header.locationCol);
-  const oldRemark = cell(existingRow, header.remarkCol);
+  const snap = await readVerifiedRow(found.category, assetId, found.rowNumber);
+  const oldLocation = snapText(snap, snap.header.locationCol);
+  const oldRemark = snapText(snap, snap.header.remarkCol);
   const oldStatus = parseLocationStatus_(oldLocation, found.category, oldRemark).status;
 
-  await deleteRowAt(found.category, found.rowNumber);
+  await deleteRowAt(snap);
 
   await logAssetMovement({
     assetNumber: assetId,
@@ -584,6 +984,132 @@ export async function deleteAssetFromSheet(assetId: string, category?: string): 
     toStatus: '삭제됨',
     memo: '앱에서 삭제됨',
   });
+}
+
+// ───────── 사양(PC라벨) 바꾸기 — 노트북·데스크탑 B칸 하나만(설계 pc-spec-edit G1·G8·§3-3) ─────────
+
+export type SheetAssetSpec = {
+  assetId: string;
+  category: '노트북' | '데스크탑';
+  /** B칸 보이는 글자 그대로(앞뒤 공백 포함) — 저장할 때 before 로 다시 넘김 */
+  label: string;
+  /** 구분(A) 글자 */
+  gubun: string;
+  /** 구분(A)·VGA(C)가 수식인지(false = 굳은 줄 — 사양을 바꿔도 등급이 안 따라옴) */
+  autoCalc: boolean;
+  /** 오버홀 때 잰 값(읽기만 — O 수식이 펼친 칸, 앱이 못 바꿈) */
+  overhaul: { cpu: string; ram: string; ssd: string; hdd: string; gpu: string };
+};
+
+function pcCategory(category: string): '노트북' | '데스크탑' | null {
+  return category === '노트북' || category === '데스크탑' ? category : null;
+}
+
+/**
+ * 노트북·데스크탑 탭에서만 자산번호 줄 찾기(힌트 품목 먼저). 같은 번호가 모니터 탭에도 있을 수 있어 다른 탭은 안 봄.
+ * 10분 색인에 없으면 1분보다 오래된 탭 색인만 한 번 새로 만들어 다시(사람이 방금 시트에 넣은 줄 — 1분에 탭당 한 번까지).
+ */
+async function findPcAsset(assetId: string, categoryHint?: string): Promise<{ category: '노트북' | '데스크탑'; rowNumber: number } | null> {
+  const hint = pcCategory(categoryHint ?? '');
+  const order: ('노트북' | '데스크탑')[] = hint === '데스크탑' ? ['데스크탑', '노트북'] : ['노트북', '데스크탑'];
+  for (const maxAge of [CACHE_TTL_MS, CREATE_INDEX_MAX_AGE_MS]) {
+    for (const category of order) {
+      const rowNumber = rowOf(await getCache(category, maxAge), assetId);
+      if (rowNumber) return { category, rowNumber };
+    }
+  }
+  return null;
+}
+
+/** 사양 창 열 때 — 지금 시트 값을 새로 읽음(캐시 안 씀). 읽기 1번(줄이 밀렸으면 +3) */
+export async function readAssetSpecFromSheet(assetId: string, categoryHint?: string): Promise<SheetAssetSpec> {
+  const id = assetId.trim();
+  const found = await findPcAsset(id, categoryHint);
+  if (!found) throw new SheetWriteRefused('not_found', `노트북·데스크탑 탭에서 자산번호 ${id}를 찾지 못했어요.`);
+  const snap = await readVerifiedRow(found.category, id, found.rowNumber);
+  const h = snap.header;
+  if (h.specCodeCol < 0) throw new Error(`"${snap.tab}" 시트에서 "사양" 머리줄을 찾지 못했어요.`);
+  if (snap.cells[h.specCodeCol]?.formula) {
+    throw new SheetWriteRefused('formula', '이 줄의 사양 칸은 시트 자동 계산(수식)이라 앱에서 못 바꿔요.', { field: ROLE_LABELS.spec });
+  }
+  return {
+    assetId: snapText(snap, h.assetIdCol),
+    category: found.category,
+    label: snap.cells[h.specCodeCol]?.text ?? '',
+    gubun: snapText(snap, h.gubunCol),
+    autoCalc: !rowIsFrozen(snap),
+    overhaul: {
+      cpu: snapText(snap, h.cpuCol),
+      ram: snapText(snap, h.memoryCol),
+      ssd: snapText(snap, h.ssdCol),
+      hdd: snapText(snap, h.hddCol),
+      gpu: snapText(snap, h.gpuCol),
+    },
+  };
+}
+
+export type SheetSpecSaveOutcome = {
+  /** 지금 시트에 있는 사양 글자(쓴 값, 또는 이미 같았으면 시트 값) */
+  label: string;
+  /** 쓰기 전 시트 글자 */
+  before: string;
+  /** "RAM 16→32" / "사양 글자 고침" */
+  change: string;
+  mode: 'slots' | 'text';
+  /** false = 시트가 이미 새 값이라 안 씀(다시 눌러도 안전) */
+  wrote: boolean;
+  /** 쓰기 성공 뒤 안내(굳은 줄) */
+  warnings: string[];
+};
+
+/**
+ * 사양 B칸 하나만 갈아 끼움. before = 화면이 연 때(getAssetSpec) 값, after = 화면이 만든 새 글자.
+ * - after 는 planSpecEdit 로 다시 만들어 같아야 함(칸 모드 — 바뀐 자리만 normalizeSlot, 나머지 조각 글자 그대로) / 글자 통째는 60자 이내.
+ * - 그 줄을 다시 읽어(읽기 1) 자산번호 확인 → B가 수식이면 거절 → 지금 값 = 새 값이면 안 쓰고 성공 → 지금 값 ≠ before 면 충돌(throw) → B 한 칸 RAW.
+ * - 굳은 줄(A·C 수식 아님)에서 CPU·세대·그래픽을 바꿨으면 warnings.
+ * - 실패·충돌은 SheetWriteRefused 로 던짐. 이력(it_asset_movements)·색인 무효화는 부른 액션(updateAssetSpec)이 함.
+ */
+export async function updateAssetSpecInSheet(input: {
+  assetId: string;
+  category: string;
+  before: string;
+  after: string;
+}): Promise<SheetSpecSaveOutcome> {
+  const id = input.assetId.trim();
+  const category = pcCategory(input.category);
+  if (!category) throw new SheetWriteRefused('invalid', '사양 바꾸기는 노트북·데스크탑만 돼요.');
+  const edit = planSpecEdit(input.before, input.after);
+  if (!edit.ok) throw new SheetWriteRefused('invalid', edit.error, { field: ROLE_LABELS.spec });
+  if (edit.same) throw new SheetWriteRefused('invalid', '바뀐 칸이 없어요.', { field: ROLE_LABELS.spec });
+
+  // 10분 색인에 없으면(사람이 방금 시트에 넣은 줄) 1분보다 오래된 색인일 때만 한 번 새로 만들어 봄
+  const rowNumber = rowOf(await getCache(category), id) ?? rowOf(await getCache(category, CREATE_INDEX_MAX_AGE_MS), id);
+  if (!rowNumber) throw new SheetWriteRefused('not_found', `${category} 탭에서 자산번호 ${id}를 찾지 못했어요.`);
+
+  // ── 읽기 → 계획 → 쓰기 사이에 다른 await 를 두지 않음(A4) ──
+  const snap = await readVerifiedRow(category, id, rowNumber);
+  const col = snap.header.specCodeCol;
+  if (col < 0) throw new Error(`"${snap.tab}" 시트에서 "사양" 머리줄을 찾지 못했어요.`);
+  const plan = planCellWrites({
+    cols: { spec: col },
+    current: snap.cells,
+    desired: { spec: edit.label },
+    before: { spec: input.before },
+  });
+  if (plan.kind === 'conflict') throw conflictError('spec', plan.current);
+  if (plan.kind !== 'write') {
+    throw new SheetWriteRefused('formula', '이 줄의 사양 칸은 시트 자동 계산(수식)이라 앱에서 못 바꿔요.', { field: ROLE_LABELS.spec });
+  }
+  const beforeText = snap.cells[col]?.text ?? '';
+  if (plan.writes.length === 0) {
+    // 시트가 이미 새 값(그 사이 같은 값으로 고쳤거나, 앞서 쓴 저장이 응답만 못 받음) — 쓰지 않고 성공
+    return { label: beforeText, before: beforeText, change: edit.change, mode: edit.mode, wrote: false, warnings: [] };
+  }
+  await writeCells(snap, plan.writes);
+
+  const warnings: string[] = [];
+  if (edit.touchesGrade && rowIsFrozen(snap)) warnings.push(FROZEN_ROW_WARNING);
+  return { label: edit.label, before: beforeText, change: edit.change, mode: edit.mode, wrote: true, warnings };
 }
 
 async function writeReservationCells(

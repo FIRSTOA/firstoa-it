@@ -295,7 +295,7 @@ export async function addUnexpectedAssetToSession(
   // 같은 선반이면 위치 이름을 안 바꿈 — "B1수리중" 장비를 B1 조사에서 찾았다고 "B1"로 고쳐 쓰면 꼬리말(상태)이 사라짐.
   const relocating = Boolean(relocateTo && relocateTo.trim() && !isSameShelf(relocateTo, found.location));
   if (relocating && relocateTo) {
-    const relocateResult = await updateAsset(found.assetId, { ...found, location: relocateTo.trim() });
+    const relocateResult = await updateAsset(found.assetId, { ...found, location: relocateTo.trim() }, found);
     if (!relocateResult.ok) {
       return { ok: false, error: `위치 강제변경에 실패했어요: ${relocateResult.error}` };
     }
@@ -438,7 +438,7 @@ export async function applyStocktakeReviewBatch(
       // 같은 선반("B1" 조사에서 찾은 "B1수리중" 장비 등)이면 위치 이름을 안 바꿈 — 확인만 기록(꼬리말 = 상태가 사라지지 않게).
       const relocating = Boolean(trimmedLocation) && !isSameShelf(trimmedLocation, found.location);
       if (relocating) {
-        const relocateResult = await updateAsset(found.assetId, { ...found, location: trimmedLocation });
+        const relocateResult = await updateAsset(found.assetId, { ...found, location: trimmedLocation }, found);
         if (!relocateResult.ok) {
           failures.push(`${item.assetId}: 위치 변경 실패 - ${relocateResult.error}`);
           return;
@@ -557,7 +557,7 @@ export async function relocateMissingAsset(
   const originalLocation = found.location || '-';
   const moved = trimmedLocation !== found.location.trim();
   if (moved) {
-    const relocateResult = await updateAsset(found.assetId, { ...found, location: trimmedLocation });
+    const relocateResult = await updateAsset(found.assetId, { ...found, location: trimmedLocation }, found);
     if (!relocateResult.ok) {
       return { ok: false, error: `위치 변경에 실패했어요: ${relocateResult.error}` };
     }

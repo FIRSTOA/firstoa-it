@@ -1,5 +1,5 @@
 import 'server-only';
-import { unstable_cache } from 'next/cache';
+import { revalidateTag, unstable_cache } from 'next/cache';
 import type { Asset } from '@/lib/types';
 import { listAllAssets } from './sheets';
 import { isQuotaFailure } from './tabRead';
@@ -53,9 +53,29 @@ async function buildIndex(): Promise<Record<string, AssetBrief[]>> {
   return out;
 }
 
-const cachedIndex = unstable_cache(buildIndex, ['it-asset-brief-index-v2'], { revalidate: 300 });
+/** 색인 캐시 이름표 — 앱이 IT재고의 사양·모델·시리얼을 바꾼 뒤 forgetAssetBriefs 가 이것으로 무효화(설계 pc-spec-edit G13) */
+export const ASSET_INDEX_TAG = 'it-asset-brief-index';
+
+const cachedIndex = unstable_cache(buildIndex, ['it-asset-brief-index-v2'], { revalidate: 300, tags: [ASSET_INDEX_TAG] });
 
 let memo: { at: number; index: Record<string, AssetBrief[]> } | null = null;
+
+/**
+ * 앱이 IT재고 시트의 사양(PC라벨)·모델명·제조사·시리얼을 바꾼 **뒤**(쓰기 성공 뒤) 부름 — 확인서 빈 칸 채우기·출고 준비 기기 조회가
+ * 옛 값을 안 보게. 같은 서버의 memo 를 비우고 서버끼리 같이 쓰는 캐시(unstable_cache)를 tag 로 무효화.
+ * 다른 서버 인스턴스의 memo 는 최대 5분 옛 값(설계 R5 — 받아들임).
+ * **서버 액션·라우트 안에서만** 부를 것(revalidateTag 는 화면 그리는 중엔 못 씀). 또 Next 15 는 서버 액션 안에서 revalidateTag 를 부르면
+ * 그 액션을 부른 화면(page)을 응답에 다시 그림 — page 에서 시트를 읽는 화면이면 그만큼 읽기가 늘어남.
+ * 무효화가 실패해도 시트 쓰기는 이미 성공이라 저장을 실패로 바꾸지 않고 서버 로그만 남김(최대 5분 옛 값).
+ */
+export function forgetAssetBriefs(): void {
+  memo = null;
+  try {
+    revalidateTag(ASSET_INDEX_TAG);
+  } catch (err) {
+    console.error('[asset-index] IT재고 색인 무효화 실패(최대 5분 옛 값):', err instanceof Error ? err.message : String(err));
+  }
+}
 
 /**
  * 같은 자산번호가 여러 탭(예: P1024 노트북·모니터)에 있으면 전부 돌려줍니다.

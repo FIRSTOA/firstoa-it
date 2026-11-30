@@ -2,14 +2,21 @@
 
 import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
+import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
+import { logAssetMovement } from '@/lib/inventory/movements';
 import {
   cancelReservationInSheet,
   createAssetInSheet,
   deleteAssetFromSheet,
   getAssetFromSheets,
+  isSheetWriteRefused,
+  readAssetSpecFromSheet,
   reserveAssetInSheet,
   updateAssetInSheet,
+  updateAssetSpecInSheet,
+  type SheetUpdateOutcome,
 } from '@/lib/inventory/sheets';
+import { splitSpecLabel } from '@/lib/inventory/specLabel';
 import { lookupRentalByAssetId, searchRentalAssetsByPrefix } from '@/lib/rentals/server';
 import type { RentalAssetHit } from '@/lib/rentals/spec';
 import { scheduleRepairCalendarEvent } from '@/lib/repairCalendar';
@@ -21,9 +28,16 @@ import {
   STAFF_NAMES_TABLE,
 } from '@/lib/supabase/server';
 import { seedData } from '@/lib/seed';
+import { sheetFailReason } from '@/lib/syncFailure';
 import { assetToRow, type Asset } from '@/lib/types';
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+/**
+ * warnings = 저장은 됐고 사람이 알면 좋은 것(화면 주황 — 저절로 안 닫힘), conflict = 그 사이 시트에서 그 칸이 바뀌어 아무것도 안 씀
+ * (field = 칸 이름, current = 그 칸의 지금 시트 값 — 화면에만 보여 줌). 둘 다 updateAsset 만 채움(설계 pc-spec-edit §3-3).
+ */
+export type ActionResult =
+  | { ok: true; warnings?: string[] }
+  | { ok: false; error: string; conflict?: { field: string; current: string } };
 export type BulkResult = { ok: true; count: number } | { ok: false; error: string };
 
 function validate(asset: Asset): string | null {
@@ -44,6 +58,27 @@ function toMessage(error: { code?: string; message: string }): string {
 function toSheetMessage(err: unknown): string {
   return err instanceof Error ? err.message : '구글시트 작업에 실패했어요.';
 }
+
+/**
+ * IT재고 시트 쓰기(수정·사양 바꾸기) 실패 → 화면 결과. 일부러 멈춘 것(충돌·줄 위치 바뀜·수식 칸 등)은 그 문구 그대로,
+ * 그 밖(한도·권한·연결)은 sheetFailReason 쉬운 말. 충돌이면 그 칸 이름·지금 값을 같이(화면에만 — 서버 로그엔 안 남김).
+ */
+function sheetWriteFailure(err: unknown): { ok: false; error: string; conflict?: { field: string; current: string } } {
+  if (isSheetWriteRefused(err)) {
+    if (err.kind === 'conflict') return { ok: false, error: err.message, conflict: { field: err.field, current: err.current ?? '' } };
+    return { ok: false, error: err.message };
+  }
+  return { ok: false, error: `IT재고 시트에 못 썼어요(${sheetFailReason(err)})` };
+}
+
+/** 사양 변경 이력 메모(설계 G9) — "사양 변경 RAM 16→32 (U5/225/16/512/X/내장 → U5/225/32/512/X/내장) · IT 재고 리스트" */
+function specChangeMemo(change: { before: string; after: string; change: string; mode: 'slots' | 'text' }, tail: string): string {
+  const arrow = `(${change.before.trim() || '빈칸'} → ${change.after.trim()})`;
+  return change.mode === 'slots' ? `사양 변경 ${change.change} ${arrow} · ${tail}` : `사양 변경 ${arrow} · ${tail}`;
+}
+
+/** 확인서·출고 준비의 자산번호 색인(assetIndex)에 든 칸 — 이것을 바꿨을 때만 색인을 무효화(G13) */
+const BRIEF_ROLES = new Set(['spec', 'model', 'brand', 'serial']);
 
 export async function createAsset(asset: Asset, movementMemo?: string): Promise<ActionResult> {
   const invalid = validate(asset);
@@ -67,18 +102,43 @@ export async function createAsset(asset: Asset, movementMemo?: string): Promise<
   return { ok: true };
 }
 
-export async function updateAsset(originalAssetId: string, asset: Asset): Promise<ActionResult> {
+/**
+ * before = 화면이 그 자산을 연 때의 값(수정 창) 또는 방금 읽은 값(입고·실재고·수리요청) — 시트 모드에서 동시 수정 검사와
+ * "바꾸려는 칸"을 가리는 데 씀(바꾸지 않은 칸은 시트 값이 어떻든 안 씀). 안 넘기면 예전처럼 지금 시트 값과 다른 칸을 씀(검사 없음).
+ * 시트 모드는 바뀐 칸만·수식 칸은 안 씀(lib/inventory/sheets.ts updateAssetInSheet). 사양(PC라벨)도 before 가 있으면 같이 씀.
+ */
+export async function updateAsset(originalAssetId: string, asset: Asset, before?: Asset): Promise<ActionResult> {
   const invalid = validate(asset);
   if (invalid) return { ok: false, error: invalid };
 
   if (DATA_SOURCE === 'sheets') {
+    let out: SheetUpdateOutcome;
     try {
-      await updateAssetInSheet(originalAssetId, asset);
+      out = await updateAssetInSheet(originalAssetId, asset, before);
     } catch (err) {
-      return { ok: false, error: toSheetMessage(err) };
+      if (isSheetWriteRefused(err) && err.kind === 'partial') {
+        // 품목 바꾸기가 반쯤 됨(새 탭엔 줄이 생김) — 목록·색인은 지금 시트대로 다시
+        forgetAssetBriefs();
+        revalidatePath('/');
+      }
+      return sheetWriteFailure(err);
     }
+    const warnings = [...out.warnings];
+    if (out.specChange) {
+      const logged = await logAssetMovement({
+        assetNumber: asset.assetId,
+        category: asset.category,
+        fromLocation: null,
+        toLocation: null,
+        fromStatus: null,
+        toStatus: null,
+        memo: specChangeMemo(out.specChange, 'IT 재고 리스트'),
+      });
+      if (!logged) warnings.push('시트는 바뀌었는데 자산 이력(사양 변경)에 못 남겼어요.');
+    }
+    if (out.moved || out.written.some((role) => BRIEF_ROLES.has(role))) forgetAssetBriefs();
     revalidatePath('/');
-    return { ok: true };
+    return warnings.length > 0 ? { ok: true, warnings } : { ok: true };
   }
 
   const supabase = createAdminClient();
@@ -175,7 +235,7 @@ export async function requestRepair(asset: Asset, repairVendor: string): Promise
   const vendor = repairVendor.trim();
   const newLocation = vendor ? `수리발주(${vendor})` : '수리발주';
 
-  const updateResult = await updateAsset(asset.assetId, { ...asset, location: newLocation });
+  const updateResult = await updateAsset(asset.assetId, { ...asset, location: newLocation }, asset);
   if (!updateResult.ok) return updateResult;
 
   const supabase = createAdminClient();
@@ -220,7 +280,110 @@ export async function requestRepair(asset: Asset, repairVendor: string): Promise
   });
 
   revalidatePath('/receiving');
-  return { ok: true };
+  return updateResult.warnings ? { ok: true, warnings: updateResult.warnings } : { ok: true };
+}
+
+// ───────── 사양(PC라벨) 바꾸기 — 노트북·데스크탑 IT재고 시트 B칸(설계 docs/tasks/2026-11-27-pc-spec-edit.md §3-3) ─────────
+
+export type AssetSpecRead =
+  | {
+      ok: true;
+      assetId: string;
+      category: '노트북' | '데스크탑';
+      /** 시트 B칸 글자 그대로 — 저장할 때 before 로 다시 넘김 */
+      label: string;
+      /** 6조각이면 조각 배열(빈 라벨은 빈 6칸), 아니면 null(글자 통째 고치기) — lib/inventory/specLabel.ts splitSpecLabel */
+      slots: string[] | null;
+      /** 구분(A) 글자 */
+      gubun: string;
+      /** 구분·VGA 칸이 수식인지(false = 굳은 줄 — 등급이 안 따라옴) */
+      autoCalc: boolean;
+      /** 오버홀 때 잰 값(참고 · 앱에서 못 바꿈) */
+      overhaul: { cpu: string; ram: string; ssd: string; hdd: string; gpu: string };
+    }
+  | { ok: false; error: string };
+
+export type AssetSpecSave =
+  | { ok: true; label: string; change: string; warnings: string[] }
+  | { ok: false; error: string; conflict?: { current: string } };
+
+/** 사양 창을 열 때 — 지금 시트 값을 새로 읽음(읽기 1번). categoryHint 는 노트북·데스크탑 중 먼저 볼 탭 */
+export async function getAssetSpec(assetId: string, categoryHint?: string): Promise<AssetSpecRead> {
+  if (DATA_SOURCE !== 'sheets') return { ok: false, error: '사양 바꾸기는 구글시트 모드에서만 돼요.' };
+  const id = typeof assetId === 'string' ? assetId.trim() : '';
+  if (!id || id.length > 40) return { ok: false, error: '자산번호가 올바르지 않아요.' };
+  const hint = typeof categoryHint === 'string' ? categoryHint : undefined;
+  try {
+    const spec = await readAssetSpecFromSheet(id, hint);
+    return { ok: true, ...spec, slots: splitSpecLabel(spec.label) };
+  } catch (err) {
+    if (isSheetWriteRefused(err)) return { ok: false, error: err.message };
+    console.error('[actions] getAssetSpec 시트 읽기 실패:', id, sheetFailReason(err));
+    return { ok: false, error: `IT재고 시트를 못 읽었어요(${sheetFailReason(err)})` };
+  }
+}
+
+/** 이력 메모 끝 출처 글(예 '확인서 #12') — 보이지 않는 글자 빼고 40자까지 */
+function cleanSourceNote(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+}
+
+/**
+ * 사양 B칸 하나만 바꿈 — IT 재고 리스트(수정 창·자산 상세 ✎ 사양 바꾸기)와 확인서 줄(⇄ IT재고 사양도 바꾸기)이 같이 씀.
+ * before = getAssetSpec 의 label 그대로, after = 화면이 만든 새 글자(칸마다 normalizeSlot 결과를 넣어 만든 것).
+ * 시트 쓰기 실패·충돌 = ok:false(아무것도 안 바뀜). 이력 못 남김·굳은 줄 = ok:true + warnings(화면 주황).
+ * source 'inventory' 면 IT 재고 리스트를 다시 그림(revalidatePath('/')). 쓰기 뒤 색인 무효화(forgetAssetBriefs — revalidateTag 라
+ * 부른 화면도 응답에 다시 그려짐).
+ */
+export async function updateAssetSpec(input: {
+  assetId: string;
+  category: string;
+  before: string;
+  after: string;
+  source: 'inventory' | 'confirm';
+  sourceNote?: string;
+}): Promise<AssetSpecSave> {
+  if (DATA_SOURCE !== 'sheets') return { ok: false, error: '사양 바꾸기는 구글시트 모드에서만 돼요.' };
+  if (!input || typeof input !== 'object') return { ok: false, error: '저장할 내용이 없어요.' };
+  const assetId = typeof input.assetId === 'string' ? input.assetId.trim() : '';
+  const category = typeof input.category === 'string' ? input.category.trim() : '';
+  const before = typeof input.before === 'string' ? input.before : '';
+  const after = typeof input.after === 'string' ? input.after : '';
+  if (!assetId || assetId.length > 40) return { ok: false, error: '자산번호가 올바르지 않아요.' };
+  if (category !== '노트북' && category !== '데스크탑') return { ok: false, error: '사양 바꾸기는 노트북·데스크탑만 돼요.' };
+  if (before.length > 200 || after.length > 200) return { ok: false, error: '사양 글자가 너무 길어요.' };
+  if (input.source !== 'inventory' && input.source !== 'confirm') return { ok: false, error: '어디서 바꿨는지 알 수 없어요.' };
+  const note = cleanSourceNote(input.sourceNote);
+
+  let out: Awaited<ReturnType<typeof updateAssetSpecInSheet>>;
+  try {
+    out = await updateAssetSpecInSheet({ assetId, category, before, after });
+  } catch (err) {
+    if (isSheetWriteRefused(err)) {
+      if (err.kind === 'conflict') return { ok: false, error: err.message, conflict: { current: err.current ?? '' } };
+      return { ok: false, error: err.message };
+    }
+    console.error('[actions] updateAssetSpec 시트 쓰기 실패:', assetId, sheetFailReason(err));
+    return { ok: false, error: `IT재고 시트에 못 썼어요(${sheetFailReason(err)}) — 아무것도 안 바뀌었어요.` };
+  }
+
+  const warnings = [...out.warnings];
+  if (out.wrote) {
+    const tail = note || (input.source === 'inventory' ? 'IT 재고 리스트' : '확인서');
+    const logged = await logAssetMovement({
+      assetNumber: assetId,
+      category,
+      fromLocation: null,
+      toLocation: null,
+      fromStatus: null,
+      toStatus: null,
+      memo: specChangeMemo({ before: out.before, after: out.label, change: out.change, mode: out.mode }, tail),
+    });
+    if (!logged) warnings.push('시트는 바뀌었는데 자산 이력에 못 남겼어요.');
+    forgetAssetBriefs();
+    if (input.source === 'inventory') revalidatePath('/');
+  }
+  return { ok: true, label: out.label, change: out.change, warnings };
 }
 
 /**

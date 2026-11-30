@@ -602,7 +602,7 @@ async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutco
     // 이미 반영된 자산(예전 발송이 중간에 끊긴 경우)은 이력을 두 번 쓰지 않음
     const already = asset.location.trim() === '임대중' && asset.history.includes(tag);
     const history = already ? asset.history : [asset.history.trim(), tag].filter(Boolean).join(' / ');
-    if (!already) await updateAssetInSheet(id, { ...asset, location: '임대중', history });
+    if (!already) await updateAssetInSheet(id, { ...asset, location: '임대중', history }, asset);
     if (!already)
       await logAssetMovement({
         assetNumber: id,

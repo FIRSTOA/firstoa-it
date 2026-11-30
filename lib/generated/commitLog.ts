@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "174a25246e",
+    "date": "2026-11-27",
+    "time": "19:09",
+    "subject": "확인서 출력 · 핸드폰에서도 인쇄 — 사용자 결정(\"핸드폰에는 인쇄 버튼이 없네\" → 핸드폰에서도 인쇄, 아이폰은 실기기 확인 후 필요하면 되돌림) · 상세 🖨 확인서 출력·출력 창 [인쇄]·보기 모드 칩·2면 설정의 sc-pc-only 뺌, \"출력은 PC에서\" 줄 지움 — 인쇄 흐름(차이 확인·키 고르기·지운 확인서 체크·출력 기록)·iframe sandbox 그대로 · 설명서·releases·CLAUDE.md(아이폰 되돌릴 때 같은 출처 우회 금지)",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "7a70fc28f0",
     "date": "2026-11-27",
     "time": "18:24",
