@@ -51,7 +51,8 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 
 /** 목록 칸 폭(PC). 합계가 표 최소 폭(1564px — globals.css .sc-table). 표는 창 폭에 맞춰 비율대로 늘어남, 좁은 창에선 가로로 밀림 */
 // 순번·접수 · 납품/교체일·지역 · 처리여부 · 처리자 · 구분 · 상호 · 연락처 · 품목·사양 · 자산번호·시리얼 · 메모(소모품/특이사항·비고)
-const COL_WIDTHS = [120, 112, 104, 128, 70, 280, 170, 210, 170, 200];
+// 구분 84(유지보수가 안 꺾임)·처리여부 112(1280 에서 '준비완료' 안 잘림) — 메모를 줄여 합계 그대로
+const COL_WIDTHS = [120, 112, 112, 128, 84, 280, 170, 210, 170, 178];
 /** 따로 보는 종류 — 자산번호·시리얼 칸(9번째) 없음(합계 1394px — globals.css .sc-table.sc-table-other) */
 const OTHER_COL_WIDTHS = COL_WIDTHS.filter((_, i) => i !== 8);
 
