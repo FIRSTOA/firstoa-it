@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "9bdaec3ee7",
+    "date": "2026-11-30",
+    "time": "13:45",
+    "subject": "노트북·데스크탑 사양(RAM·SSD 등) 바꾸기 화면 — IT 재고 수정 창·자산 상세·확인서 단추 — 사용자 요청(\"P2274 RAM 을 바꾸면 웹에서 저장하고 구글시트 사양표도 바뀌게\") 설계 docs/tasks/2026-11-27-pc-spec-edit.md 1·2단계(서버 쪽 0223f5d) · 새 SpecSlotsEditor(CPU·세대·RAM·SSD·HDD·그래픽 여섯 칸, 6조각 아니면 글자 한 칸, 바뀐 칸만 normalizeSlot·planSpecEdit 로 검사, 전→후 미리보기)·SpecChangeDialog(열 때 getAssetSpec 로 시트 새로 읽기 → updateAssetSpec, initialPatch '(제안)', 결과·주황 경고·충돌 다시 열기, createPortal(document.body) — 상세 .modal 의 transform 안에 fixed 가 갇히던 것) · AssetModal: 노트북·데스크탑은 시트에 안 써지던 CPU종류·사양분류·RAM·저장용량 네 칸 대신 여섯 칸 · InventoryPage: updateAsset 에 before(열 때 값) — 동시 수정 검사·사양 쓰기, warnings 주황·conflict 빨강 토스트(저절로 안 닫힘) · AssetDetailModal: ✎ 사양 바꾸기, 상세 CPU·메모리·SSD·HDD 칸 \"(오버홀 기록)\" · 확인서 SlotTableRows DeviceRow: 이 화면에서 IT재고를 읽은 뒤 출고 RAM·SSD·HDD·그래픽이 다르면 줄 아래 \"IT재고는 16 — IT재고도 바꾸기\"·⋯ 안 단추(누를 때만, 확인서 ④·출력 코드 변경 0), 핸드폰 카드에선 윗 카드에 붙임 · spec-* CSS · 설명서 inventory·confirm-form · releases·CLAUDE.md",
+    "crew": [
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "0223f5d79b",
     "date": "2026-11-30",
     "time": "13:31",
