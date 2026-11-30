@@ -15,6 +15,8 @@ import {
   specPatchFromLine,
 } from '@/lib/salesConfirms/specLine';
 import { specFromStockLabel } from '@/lib/salesConfirms/stockSpec';
+import { splitSpecLabel, stockLabelPatchFromSpec, type SpecPatch } from '@/lib/inventory/specLabel';
+import SpecChangeDialog from '@/components/inventory/SpecChangeDialog';
 import {
   salesConfirmHref,
   type DiffField,
@@ -270,6 +272,9 @@ export function DeviceRow({
   const [status, setStatus] = useState<Status>('idle');
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState<{ text: string; warn: boolean } | null>(null);
+  /** 이 화면에서 IT재고를 읽었을 때 본 사양 라벨(IT재고 사양도 바꾸기용 — 화면 열 때는 읽지 않아 비어 있음) */
+  const [stockSeen, setStockSeen] = useState<{ asset: string; label: string } | null>(null);
+  const [specDialog, setSpecDialog] = useState(false);
   const [serialOptions, setSerialOptions] = useState<string[]>([]);
   const [looked, setLooked] = useState<{ asset: string; dupes: AssetUse[]; error: string } | null>(null);
   const assetKey = draft.asset.trim().toUpperCase();
@@ -418,7 +423,9 @@ export function DeviceRow({
           over.spec = res.specHint.slice(0, SPEC_TEXT_MAX);
         }
         setHint({ text: res.specHint ? `IT재고: ${res.specHint}` : 'IT재고에서 찾았어요.', warn: false });
+        setStockSeen(res.specHint ? { asset: asset.toUpperCase(), label: res.specHint } : null);
       } else {
+        setStockSeen(null);
         if (res.dupes) setLooked({ asset: asset.toUpperCase(), dupes: res.dupes, error: res.dupesError ?? '' });
         setHint({ text: res.error || 'IT재고에서 못 찾았어요. 직접 적어 주세요.', warn: true });
       }
@@ -484,6 +491,30 @@ export function DeviceRow({
   const moreTone: '' | 'has' | 'warn' = slot.unackedDiffs.length > 0 ? 'warn' : (u?.note ?? '').trim() || checkCount > 0 ? 'has' : '';
   const specPlaceholder = specMode === 'keys' ? specLinePlaceholder(item.spec, keys) || '사양' : '사양';
   const listId = serialOptions.length ? `${id}-sn` : undefined;
+
+  // IT재고 사양도 바꾸기 — 장비 줄·칸별 출고 값이 있고, 이 화면에서 읽은 IT재고 라벨(6조각)과 다른 자리가 있을 때만
+  const savedAsset = (unit?.assetId ?? '').trim().toUpperCase();
+  const stockForRow = kind === 'device' && specMode === 'keys' && stockSeen && savedAsset && stockSeen.asset === savedAsset ? stockSeen : null;
+  const stockSlots = stockForRow ? splitSpecLabel(stockForRow.label) : null;
+  let stockPatch: SpecPatch = {};
+  let stockDiffText = '';
+  if (stockForRow && stockSlots && !(unit?.extra?.specText ?? '').trim()) {
+    const fromStock = specFromStockLabel(stockForRow.label);
+    const proposed = stockLabelPatchFromSpec(unit?.specOverride ?? {});
+    const idx = { RAM: 2, SSD: 3, HDD: 4, 그래픽: 5 } as const;
+    const parts: string[] = [];
+    for (const k of ['RAM', 'SSD', 'HDD', '그래픽'] as const) {
+      const want = proposed[k];
+      const have = fromStock[k];
+      if (!want || !have) continue;
+      if (sameSpecValue(`spec:${k}` as DiffField, String(unit?.specOverride?.[k] ?? ''), have)) continue;
+      stockPatch = { ...stockPatch, [k]: want };
+      parts.push(`${k} ${stockSlots[idx[k]]}`);
+    }
+    stockDiffText = parts.join(' · ');
+  }
+  const stockDiffers = Object.keys(stockPatch).length > 0;
+  const canOpenSpecDialog = kind === 'device' && !disabled && !!savedAsset;
 
   return (
     <>
@@ -590,11 +621,49 @@ export function DeviceRow({
           onX={onX}
         />
       </tr>
+      {stockDiffers && !disabled && (
+        <tr className="sc-ot-stockhint">
+          <td colSpan={colCount}>
+            <div className="spec-stock-hint">
+              IT재고는 {stockDiffText} —{' '}
+              <button type="button" onClick={() => setSpecDialog(true)}>
+                IT재고도 바꾸기
+              </button>
+            </div>
+          </td>
+        </tr>
+      )}
+      {/* 창은 document.body 로 그려짐(createPortal) — 표 안에 줄(tr)을 만들지 않게 tr 밖에 둠(핸드폰 카드에 빈 카드가 생기지 않게) */}
+      {specDialog && canOpenSpecDialog && (
+        <SpecChangeDialog
+          assetId={savedAsset}
+          initialPatch={stockDiffers ? stockPatch : stockLabelPatchFromSpec(unit?.specOverride ?? {})}
+          source="confirm"
+          sourceNote={`확인서 ${line.itemIndex + 1}번 품목 ${slot.unitNo}번 줄`}
+          onSaved={(label) => {
+            setStockSeen({ asset: savedAsset, label });
+            setHint({ text: `IT재고: ${label}`, warn: false });
+          }}
+          onClose={() => setSpecDialog(false)}
+        />
+      )}
       {open && (
         <tr id={moreId} className="sc-ot-more">
           <td colSpan={colCount}>
             <div className="sc-ot-more-in">
               <RecheckBox slot={slot} modelLabel="모델명" disabled={disabled} onRecheck={onRecheck} />
+              {canOpenSpecDialog && (
+                <div>
+                  <button
+                    type="button"
+                    className="sc-link"
+                    onClick={() => setSpecDialog(true)}
+                    title="IT재고 시트의 사양(PC라벨)을 바꾸는 창을 열어요. 확인서 값은 그대로, 창에서 저장할 때만 IT재고가 바뀌어요."
+                  >
+                    ⇄ IT재고 사양도 바꾸기
+                  </button>
+                </div>
+              )}
               {hasModel && draft.asset.trim() && !disabled && (
                 <div>
                   <button

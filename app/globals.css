@@ -2095,8 +2095,92 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 펼친 줄(⋯)은 바로 위 카드에 붙여서 */
   table.sc-ot.m-cards tr.sc-ot-open{margin-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;}
   table.sc-ot.m-cards tr.sc-ot-more{border-top:1px dashed var(--ink-200); border-top-left-radius:0; border-top-right-radius:0; background:var(--slate-50);}
+  /* "IT재고는 16 — IT재고도 바꾸기" 줄도 윗 카드에 붙임(펼침 줄과 같은 처리) */
+  table.sc-ot.m-cards tr:has(+ tr.sc-ot-stockhint){margin-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;}
+  table.sc-ot.m-cards tr.sc-ot-stockhint{border-top:1px dashed var(--ink-200); border-top-left-radius:0; border-top-right-radius:0; padding-top:6px; padding-bottom:8px;}
+  table.sc-ot.m-cards tr.sc-ot-stockhint:has(+ tr.sc-ot-more){margin-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;}
+  .sc-ot tr.sc-ot-stockhint > td{padding:4px 0 0;}
   .sc-ot tr.sc-ot-more > td{background:transparent; padding:0;}
   .sc-ot-recheck .btn{min-height:44px;}
   .sc-ot-note{font-size:12.5px;}
   .sc-ot-more-in .sc-link, button.sc-blk-maker-note{min-height:44px; padding:0 4px; display:inline-flex; align-items:center;}
+}
+
+/* ============================================================
+   사양(RAM·SSD 등) 바꾸기 — spec-* (자산 수정 창·자산 상세 사양 창·확인서 표 줄)
+   ============================================================ */
+.spec-editor{display:flex; flex-direction:column; gap:8px; grid-column:1/-1;}
+.spec-slots{display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px;}
+.spec-slot{display:flex; flex-direction:column; gap:4px; min-width:0; position:relative;}
+.spec-slot > label, .spec-slot > .spec-slot-name{font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.spec-slot input, .spec-slot select{
+  width:100%; min-width:0; box-sizing:border-box; border:1px solid var(--ink-200); border-radius:9px; padding:8px 9px;
+  font-size:13px; font-family:inherit; background:#fff; outline:none; transition:.15s border-color, .15s box-shadow;
+  font-variant-numeric:tabular-nums;
+}
+.spec-slot input:focus, .spec-slot select:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.spec-slot input:disabled{background:var(--ink-100); color:var(--ink-500);}
+.spec-slot.changed input, .spec-slot.changed select{background:var(--amber-50); border-color:var(--amber-600);}
+.spec-slot.changed > label, .spec-slot.changed > .spec-slot-name{color:var(--amber-600);}
+/* HDD 칸 옆 X(없음) 단추 — 입력칸 오른쪽 안에 작게 */
+.spec-slot-x{
+  position:absolute; right:5px; bottom:5px; border:1px solid var(--ink-200); background:var(--ink-100); color:var(--ink-700);
+  border-radius:6px; padding:2px 7px; font:inherit; font-size:11.5px; font-weight:800; cursor:pointer; line-height:1.4;
+}
+.spec-slot-x:hover{background:var(--ink-200);}
+.spec-slot-x.on{background:var(--indigo-600); border-color:var(--indigo-600); color:#fff;}
+.spec-slot.has-x input{padding-right:40px;}
+.spec-preview{
+  margin:0; font-size:12.5px; color:var(--ink-500); line-height:1.5; word-break:break-all;
+  font-family:'Cascadia Mono','Consolas',monospace; font-variant-numeric:tabular-nums;
+}
+.spec-preview b{color:var(--ink-900, #0f172a); font-weight:800; text-decoration:underline; text-underline-offset:2px;}
+/* 6조각이 아닌 라벨 — 글자 한 칸 + 안내 */
+.spec-text{display:flex; flex-direction:column; gap:5px;}
+.spec-text input{
+  width:100%; box-sizing:border-box; border:1px solid var(--ink-200); border-radius:9px; padding:9px 10px;
+  font-size:13px; font-family:inherit; background:#fff; outline:none;
+}
+.spec-text input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.spec-text .spec-text-note{font-size:12px; color:var(--ink-500);}
+/* 오버홀 때 잰 값 — 접힘, 흐린 글씨 */
+.spec-overhaul{font-size:12px; color:var(--ink-500); border-top:1px dashed var(--ink-200); padding-top:8px;}
+.spec-overhaul summary{cursor:pointer; font-weight:700; padding:4px 0; list-style-position:inside;}
+.spec-overhaul dl{margin:6px 0 0; display:grid; grid-template-columns:auto 1fr; gap:3px 10px;}
+.spec-overhaul dt{font-weight:700;}
+.spec-overhaul dd{margin:0; word-break:break-all;}
+/* 사양 창(기존 .modal 안 내용) */
+.modal.spec-dialog{width:560px; max-width:94%;}
+/* 사양 창은 document.body 로 빼서 그림(createPortal) — 자산 상세 창(.modal-overlay 50) 위에 */
+.modal-overlay.spec-dialog-overlay{z-index:60;}
+.spec-dialog .spec-dialog-msg{font-size:12.5px; margin:10px 0 0; padding:8px 11px; border-radius:9px; background:var(--ink-100); color:var(--ink-700);}
+.spec-dialog .spec-dialog-msg.ok{background:var(--green-50); color:var(--green-600);}
+.spec-dialog .spec-dialog-msg.warn{background:var(--amber-50); color:var(--amber-600);}
+.spec-dialog .spec-dialog-msg.bad{background:var(--red-50); color:var(--red-600);}
+/* 자산 상세 맨 위 라벨 옆 작은 단추 */
+.spec-edit-link{
+  display:inline-flex; align-items:center; gap:3px; margin-left:8px; border:1px solid var(--ink-200); background:#fff; color:var(--indigo-600);
+  border-radius:999px; padding:2px 10px; font:inherit; font-size:12px; font-weight:700; cursor:pointer; vertical-align:middle;
+}
+.spec-edit-link:hover{background:var(--indigo-50, var(--ink-100));}
+/* 확인서 표 줄 아래 흐린 한 줄 */
+.spec-stock-hint{display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:12px; color:var(--ink-500); margin-top:4px;}
+.spec-stock-hint button{border:0; background:none; padding:0; font:inherit; font-size:12px; font-weight:800; color:var(--indigo-600); text-decoration:underline; cursor:pointer;}
+
+@media (max-width:900px){
+  .spec-slots{grid-template-columns:repeat(3, minmax(0,1fr));}
+}
+@media (max-width:640px){
+  .spec-slots{gap:10px 8px;}
+  .spec-slot input, .spec-slot select, .spec-text input{font-size:16px; min-height:44px; padding:9px 10px;}
+  .spec-slot > label, .spec-slot > .spec-slot-name{font-size:12px;}
+  .spec-slot-x{right:6px; bottom:7px; min-height:30px; padding:2px 10px; font-size:13px;}
+  .spec-slot.has-x input{padding-right:52px;}
+  .spec-preview{font-size:13px;}
+  .spec-overhaul summary{min-height:44px; display:flex; align-items:center;}
+  .spec-edit-link{min-height:36px; padding:4px 12px; font-size:13px;}
+  .spec-stock-hint{font-size:12.5px;}
+  .spec-stock-hint button{min-height:44px; padding:0 4px; font-size:13px;}
+  .spec-dialog .modal-footer .btn{min-height:44px; flex:1 1 auto; justify-content:center;}
+  .modal.spec-dialog{width:100%; max-width:100%;}
 }

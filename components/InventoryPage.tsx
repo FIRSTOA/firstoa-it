@@ -61,16 +61,29 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
   const [detailAsset, setDetailAsset] = useState<Asset | null>(null);
   const [printAssets, setPrintAssets] = useState<Asset[] | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
-  const [toast, setToast] = useState({ msg: '', show: false });
+  const [toast, setToast] = useState<{ msg: string; show: boolean; tone: 'default' | 'warn' | 'error' }>({
+    msg: '',
+    show: false,
+    tone: 'default',
+  });
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  function showToast(msg: string) {
+  // warn(주황)·error(빨강)는 저절로 안 닫힘 — × 로 닫음(사용자가 꼭 알아야 하는 시트 경고·충돌)
+  function showToast(msg: string, tone: 'default' | 'warn' | 'error' = 'default') {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ msg, show: true });
-    toastTimer.current = setTimeout(() => setToast((t) => ({ ...t, show: false })), 1800);
+    setToast({ msg, show: true, tone });
+    if (tone === 'default') {
+      toastTimer.current = setTimeout(() => setToast((t) => ({ ...t, show: false })), 1800);
+    }
+  }
+
+  function failureMessage(result: { error: string; conflict?: { field: string; current: string } }): string {
+    return result.conflict
+      ? `그 사이 시트에서 바뀌었어요(지금: ${result.conflict.current || '(비어 있음)'}) — 저장 안 했어요. 다시 열어 주세요.`
+      : result.error;
   }
 
   useEffect(() => () => {
@@ -118,14 +131,24 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
   function handleSave(asset: Asset) {
     const target = editing;
     startTransition(async () => {
-      const result = target ? await updateAsset(target.assetId, asset) : await createAsset(asset);
+      // before = 수정 창을 열 때의 값(target) — 그 사이 시트에서 바뀌었으면 서버가 안 쓰고 conflict 를 돌려줌
+      const result = target ? await updateAsset(target.assetId, asset, target) : await createAsset(asset);
       if (!result.ok) {
-        showToast(result.error);
+        if (result.conflict) {
+          setModalOpen(false);
+          setEditing(null);
+        }
+        showToast(failureMessage(result), result.conflict ? 'error' : 'default');
         return;
       }
       setModalOpen(false);
       setEditing(null);
-      showToast(target ? '수정했어요.' : '등록했어요.');
+      const done = target ? '수정했어요.' : '등록했어요.';
+      if (result.warnings && result.warnings.length > 0) {
+        showToast(`${done} 다만: ${result.warnings.join(' / ')}`, 'warn');
+      } else {
+        showToast(done);
+      }
     });
   }
 
@@ -164,9 +187,16 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     if (!confirm(`"${item.assetId}"를 수리입고예정으로 등록하고 재고 상태를 수리중으로 바꿀까요?`)) return;
     startTransition(async () => {
       const result = await requestRepair(item, vendor);
-      showToast(
-        result.ok ? '수리 요청으로 등록했어요 — 입고 대장(수리입고예정)에서 확인할 수 있어요.' : result.error,
-      );
+      if (!result.ok) {
+        showToast(failureMessage(result), result.conflict ? 'error' : 'default');
+        return;
+      }
+      const done = '수리 요청으로 등록했어요 — 입고 대장(수리입고예정)에서 확인할 수 있어요.';
+      if (result.warnings && result.warnings.length > 0) {
+        showToast(`${done} 다만: ${result.warnings.join(' / ')}`, 'warn');
+      } else {
+        showToast(done);
+      }
     });
   }
 
@@ -430,7 +460,23 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         onSave={handleSave}
       />
 
-      <div className={`toast${toast.show ? ' show' : ''}`}>{toast.msg}</div>
+      <div
+        className={`toast${toast.show ? ' show' : ''}${toast.tone === 'warn' ? ' toast-warn' : ''}${toast.tone === 'error' ? ' toast-error' : ''}`}
+        style={toast.tone === 'error' ? { background: 'var(--red-600)' } : undefined}
+        role={toast.tone === 'default' ? undefined : 'alert'}
+      >
+        <span>{toast.msg}</span>
+        {toast.tone !== 'default' && (
+          <button
+            type="button"
+            className="toast-close"
+            onClick={() => setToast((t) => ({ ...t, show: false }))}
+            aria-label="닫기"
+          >
+            ×
+          </button>
+        )}
+      </div>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { computeRecoveryRate, computeRentalTerm, type BillingLine, type RentalHi
 import { formatWon, parseKoreanWon } from '@/lib/currency';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import type { Asset } from '@/lib/types';
+import SpecChangeDialog from './inventory/SpecChangeDialog';
 
 type Props = {
   open: boolean;
@@ -53,6 +54,8 @@ export default function AssetDetailModal({
   onCancelReservation,
   onPrint,
 }: Props) {
+  const [specOpen, setSpecOpen] = useState(false);
+  const [savedSpec, setSavedSpec] = useState<{ id: string; from: string; label: string } | null>(null);
   const [movements, setMovements] = useState<AssetNoteEntry[]>([]);
   const [noteText, setNoteText] = useState('');
   const [addingNote, setAddingNote] = useState(false);
@@ -192,6 +195,9 @@ export default function AssetDetailModal({
 
   if (!item) return null;
 
+  // 사양을 바꾼 직후엔 서버가 목록을 다시 그려 주기 전까지 새 글자를 바로 보여 줌(목록 값이 바뀌면 그쪽을 씀)
+  const shownSpecLabel =
+    savedSpec && savedSpec.id === assetId && savedSpec.from === item.specLabel ? savedSpec.label : item.specLabel;
   const historyEntries = parseHistoryEntries(item.history);
   const [ssd, hdd] = item.storage.split(' / ');
 
@@ -207,7 +213,17 @@ export default function AssetDetailModal({
           <div>
             <h2 style={{ fontSize: '22px' }}>{item.assetId || '-'}</h2>
             <div className="sub" style={{ marginBottom: '2px' }}>
-              {item.specLabel || '-'}
+              {shownSpecLabel || '-'}
+              {(item.category === '노트북' || item.category === '데스크탑') && (
+                <button
+                  type="button"
+                  className="spec-edit-link"
+                  disabled={pending}
+                  onClick={() => setSpecOpen(true)}
+                >
+                  ✎ 사양 바꾸기
+                </button>
+              )}
             </div>
             <div className="sub">
               {item.model} · {item.category}
@@ -244,12 +260,12 @@ export default function AssetDetailModal({
           <Field label="오버홀날짜" value={item.overhaulDate} />
           <Field label="담당자" value={item.manager} />
           <Field label="OS" value={item.os} />
-          <Field label="CPU" value={item.cpu} />
+          <Field label="CPU (오버홀 기록)" value={item.cpu} />
           <Field label="메인보드" value={item.motherboard} />
-          <Field label="메모리" value={item.ram} />
+          <Field label="메모리 (오버홀 기록)" value={item.ram} />
           <Field label="그래픽카드" value={item.gpu} />
-          <Field label="SSD" value={ssd || ''} />
-          <Field label="HDD" value={hdd || ''} />
+          <Field label="SSD (오버홀 기록)" value={ssd || ''} />
+          <Field label="HDD (오버홀 기록)" value={hdd || ''} />
           <Field label="POWER" value={item.power} />
           <Field label="케이스" value={item.caseName} />
           <Field label="용도구분" value={item.usageClass} />
@@ -514,6 +530,18 @@ export default function AssetDetailModal({
             닫기
           </button>
         </div>
+        {specOpen && (
+          <SpecChangeDialog
+            assetId={assetId}
+            categoryHint={category}
+            source="inventory"
+            onSaved={async (label) => {
+              setSavedSpec({ id: assetId, from: item.specLabel, label });
+              setMovements(await listAssetMovements(assetId));
+            }}
+            onClose={() => setSpecOpen(false)}
+          />
+        )}
       </div>
     </div>
   );

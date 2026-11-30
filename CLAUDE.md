@@ -327,6 +327,10 @@
 - **시트 칸 구조**(노트북·데스크탑 28칸): B '사양(PC라벨)' = 사람이 적는 값 `CPU/세대/RAM/SSD/HDD/그래픽`(예 `U5/225/16/512/X/내장`, RAM·SSD 숫자 GB, HDD 숫자 TB, 없음 X — `specLabel.ts`),
   O '오버홀날짜' 수식이 다른 파일(IMPORTRANGE)에서 **O~Y 11칸을 펼침** → P~Y(OS·CPU·메모리·SSD 긴 글)는 앱이 절대 안 씀(쓰면 펼침이 깨짐).
 - 확인 방법(11-30 실측): 수식 살아 있는 줄 위치 칸에 같은 값 RAW → 줄 전체 FORMULA·보이는 값 변화 0. 굳은 줄 세기 = 스크래치 probe 방식(읽기 전용 scope).
+- **사양 바꾸기 화면**(1·2단계): IT 재고 수정 창(`AssetModal` — 노트북·데스크탑은 `SpecSlotsEditor` 여섯 칸, 저장 `updateAsset(원래, 새, 열 때 값)` — **before 를 꼭 넘길 것**, 없으면 사양을 안 씀·동시 수정 검사 없음),
+  자산 상세 `✎ 사양 바꾸기` → `SpecChangeDialog`(열 때 `getAssetSpec` 로 시트 새로 읽기 → `updateAssetSpec`), 확인서 표 줄(`SlotTableRows` DeviceRow — 이 화면에서 IT재고를 읽은 뒤
+  출고 RAM·SSD·HDD·그래픽이 IT재고와 다를 때만 "IT재고도 바꾸기", 누를 때만). `SpecChangeDialog` 는 `createPortal(document.body)` — `.modal` 의 열림 transform 안에서 fixed 가 갇히므로 빼지 말 것.
+  사양 글자 규칙은 `specLabel.ts` 한 곳(화면은 조각마다 normalizeSlot 결과로 after 를 만들어야 서버가 안 거절). 종이 사양표 인쇄는 4단계(사용자에게 지금 사양표 모양을 받는 중).
 
 ## 홈 화면 앱 (PWA) — 2026-11-18
 

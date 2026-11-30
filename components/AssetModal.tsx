@@ -6,6 +6,7 @@ import { upsertAssetPurchaseInfo } from '@/app/billing/actions';
 import type { DataSource } from '@/lib/dataSource';
 import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { BRANDS, CATEGORIES, SPECS, STATUSES, type Asset } from '@/lib/types';
+import SpecSlotsEditor, { type SpecEditorResult } from './inventory/SpecSlotsEditor';
 
 const BLANK: Asset = {
   assetId: '',
@@ -59,12 +60,22 @@ type Props = {
 export default function AssetModal({ open, editing, pending, dataSource, onClose, onSave }: Props) {
   const [form, setForm] = useState<Asset>(BLANK);
   const [rentalLookup, setRentalLookup] = useState<RentalLookupState>({ status: 'idle' });
+  const [specEdit, setSpecEdit] = useState<SpecEditorResult | null>(null);
+  const [specError, setSpecError] = useState('');
+
+  // 사양 칸 편집기: 구글시트 모드의 노트북·데스크탑만(수정은 원래 품목이 그 둘일 때만 — 모니터 글을 노트북 사양 칸으로 옮기지 않게)
+  const sheetsMode = dataSource === 'sheets';
+  const isPcCategory = (c: string) => c === '노트북' || c === '데스크탑';
+  const specEditable =
+    sheetsMode && isPcCategory(form.category) && (editing ? isPcCategory(editing.category) : true);
 
   // 모달을 열 때마다 수정 대상(또는 빈 값)으로 폼을 다시 채웁니다.
   useEffect(() => {
     if (open) {
       setForm(editing ?? BLANK);
       setRentalLookup({ status: 'idle' });
+      setSpecEdit(null);
+      setSpecError('');
     }
   }, [open, editing]);
 
@@ -103,6 +114,13 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
 
   function handleSave() {
     const assetId = form.assetId.trim();
+    // 사양 칸 편집기(노트북·데스크탑) — 오류가 있으면 저장 안 함
+    if (specEditable && specEdit?.error) {
+      setSpecError(specEdit.error);
+      return;
+    }
+    setSpecError('');
+    const specLabel = specEditable && specEdit ? specEdit.label : form.specLabel;
     // 구매단가/구입처는 구글시트(buildRowArray)가 아니라 별도 Supabase 오버레이에
     // 저장됩니다 — 공유 스프레드시트에 금액을 쓰는 걸 피하고, 그 컬럼 자체가 없는
     // 품목(예: 노트북)도 동일하게 다루기 위함입니다. 본 저장(onSave)을 막지 않는
@@ -114,6 +132,7 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
     }
     onSave({
       ...form,
+      specLabel,
       assetId,
       model: form.model.trim(),
       ram: form.ram.trim(),
@@ -193,36 +212,52 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
               placeholder="예: EliteBook 840 G7"
             />
           </div>
-          <div className="form-field">
-            <label>CPU종류</label>
-            <input
-              value={form.cpu}
-              onChange={(e) => set('cpu', e.target.value)}
-              placeholder="예: i7-1165G7"
-            />
-          </div>
-          <div className="form-field">
-            <label>사양분류</label>
-            <select value={form.spec} onChange={(e) => set('spec', e.target.value)}>
-              {SPECS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-field">
-            <label>RAM(GB)</label>
-            <input value={form.ram} onChange={(e) => set('ram', e.target.value)} placeholder="예: 16" />
-          </div>
-          <div className="form-field">
-            <label>저장용량(GB)</label>
-            <input
-              value={form.storage}
-              onChange={(e) => set('storage', e.target.value)}
-              placeholder="예: 256"
-            />
-          </div>
+          {sheetsMode ? (
+            specEditable && (
+              <div className="form-field full">
+                <label>사양(PC라벨) — CPU / 세대 / RAM / SSD / HDD / 그래픽</label>
+                <SpecSlotsEditor
+                  key={`${editing?.assetId ?? 'new'}-${open ? 'open' : 'closed'}`}
+                  before={editing?.specLabel ?? ''}
+                  disabled={pending}
+                  onChange={setSpecEdit}
+                />
+              </div>
+            )
+          ) : (
+            <>
+              <div className="form-field">
+                <label>CPU종류</label>
+                <input
+                  value={form.cpu}
+                  onChange={(e) => set('cpu', e.target.value)}
+                  placeholder="예: i7-1165G7"
+                />
+              </div>
+              <div className="form-field">
+                <label>사양분류</label>
+                <select value={form.spec} onChange={(e) => set('spec', e.target.value)}>
+                  {SPECS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label>RAM(GB)</label>
+                <input value={form.ram} onChange={(e) => set('ram', e.target.value)} placeholder="예: 16" />
+              </div>
+              <div className="form-field">
+                <label>저장용량(GB)</label>
+                <input
+                  value={form.storage}
+                  onChange={(e) => set('storage', e.target.value)}
+                  placeholder="예: 256"
+                />
+              </div>
+            </>
+          )}
           <div className="form-field">
             <label>화면크기</label>
             <input
@@ -315,6 +350,11 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
             </label>
           </div>
         </div>
+        {specError && (
+          <div style={{ fontSize: '12px', color: 'var(--red-600)', marginTop: '8px' }} role="alert">
+            {specError}
+          </div>
+        )}
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={pending}>
             취소

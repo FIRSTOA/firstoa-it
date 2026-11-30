@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "0223f5d79b",
+    "date": "2026-11-30",
+    "time": "13:31",
+    "subject": "IT재고 시트 쓰기 고침 · 바뀐 칸만·수식 칸 안 건드림·쓰기 직전 자산번호 확인 + 사양(PC라벨) 바꾸기 서버 함수 — 사용자 요청(\"RAM·SSD 교체를 웹에서 고치면 구글시트도\") 설계 docs/tasks/2026-11-27-pc-spec-edit.md 0단계 + 1단계 서버 쪽(사용자 답: 사양표 = 시트 '사양(PC라벨)' + 종이 사양표는 4단계, 확인서 단추 예, 굳은 줄 되살리기 예, 라이브 같은 값 확인 허락) · 조사에서 찾은 버그: updateAssetInSheet 가 A~O 한 줄을 보이는 값으로 통째 USER_ENTERED update → 수식 칸(구분·VGA·화면크기·품목·업체명·종료일·오버홀)이 값으로 굳음(실측 약 70줄) · 고침: spreadsheets.get 한 번으로 그 줄 다시 읽어 자산번호 확인(다르면 색인 새로 1번, 그래도 다르면 throw), 머리줄 역할 기준 허용 칸 중 before≠새 값인 칸만, 수식 칸·금지 칸(자산번호·구분·VGA·품목·업체명·종료일·오버홀 펼침 11칸·P~Y·용도구분·예약) 안 씀(assertWritable), values.batchUpdate 한 칸씩 RAW, 충돌·못 찾음·줄 밀림은 SheetWriteRefused throw(출고 재고 반영이 안 쓴 줄을 stock_applied 로 남기지 않게), 지우기·품목 바꾸기도 지우기 직전 자산번호 확인, append RAW + 사양 B칸(노트북·데스크탑, 검증된 값만) · 새 순수 specLabel.ts(6조각 라벨 읽기·바꾼 자리만 갈아 끼우기·형식 검사)·sheetCellPlan.ts(쓸 칸 계산) · getAssetSpec/updateAssetSpec 액션(동시 수정 막기, 이력 '사양 변경 RAM 16→32', 색인 tag 무효화) · 호출부 before 한 줄씩(입고·실재고 3곳·출고 재고 반영 — reportActions diff 1줄, J·F 두 칸만) · integration-rules 구현 전·후 통과, 시험 101개, 라이브: 수식 살아 있는 줄 위치 칸 같은 값 RAW → 줄 전체 FORMULA·보이는 값 변화 0 · CLAUDE.md 새 절·releases",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "174a25246e",
     "date": "2026-11-27",
     "time": "19:09",
