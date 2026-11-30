@@ -49,11 +49,14 @@ interface Props {
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-/** 목록 칸 폭(PC). 합계가 표 최소 폭 — 넓은 표라 가로로 밀어 봄(globals.css .sc-scroll) */
-// 순번 · 납품/교체일 · 지역 · 접수일시 · 처리여부 · 접수자 · 처리자 · 구분 · 상호 · 연락처 · 품목 · 사양 · 자산번호 · 시리얼 · 소모품/특이사항 · 비고
-const COL_WIDTHS = [88, 92, 76, 92, 104, 72, 128, 64, 160, 116, 132, 150, 150, 120, 190, 130];
-/** 따로 보는 종류 — 자산번호(12번째)·시리얼(13번째) 칸 없음(합계 1594px — globals.css .sc-table.sc-table-other) */
-const OTHER_COL_WIDTHS = COL_WIDTHS.filter((_, i) => i !== 12 && i !== 13);
+/** 목록 칸 폭(PC). 합계가 표 최소 폭(1564px — globals.css .sc-table). 표는 창 폭에 맞춰 비율대로 늘어남, 좁은 창에선 가로로 밀림 */
+// 순번·접수 · 납품/교체일·지역 · 처리여부 · 처리자 · 구분 · 상호 · 연락처 · 품목·사양 · 자산번호·시리얼 · 메모(소모품/특이사항·비고)
+const COL_WIDTHS = [120, 112, 104, 128, 70, 280, 170, 210, 170, 200];
+/** 따로 보는 종류 — 자산번호·시리얼 칸(9번째) 없음(합계 1394px — globals.css .sc-table.sc-table-other) */
+const OTHER_COL_WIDTHS = COL_WIDTHS.filter((_, i) => i !== 8);
+
+/** 값 없음 표시 — 흐린 "-" (핸드폰 카드에선 MobileTableCards 가 글자 "-" 만 보고 칸을 뺌) */
+const Dash = () => <span className="sc-dash">-</span>;
 
 /** 줄의 "출고 일정" 표시 — 이어짐 초록 / 후보·일정 없음·끊김 주황. 그 밖(꺼 둠·직송·모름)은 표시 없음 */
 function prepChip(st: PrepLinkState | undefined) {
@@ -91,30 +94,24 @@ export default function SalesConfirmTable({ rows, people, today, other = false, 
         </colgroup>
         <thead>
           <tr>
-            <th data-m="hide">순번</th>
+            <th data-m="hide">순번 · 접수</th>
             {other ? (
               <th data-m="inline" data-label="날짜">
-                날짜
+                날짜 · 지역
               </th>
             ) : (
               <th data-m="inline" data-label="납품일">
-                납품/교체일
+                납품/교체일 · 지역
               </th>
             )}
-            <th data-m="inline" data-label="지역">지역</th>
-            <th data-m="hide">접수일시</th>
             <th data-m="badge">처리여부</th>
-            <th data-m="hide">접수자</th>
             <th data-m="full">처리자</th>
             <th data-m="inline" data-label="구분">구분</th>
             <th data-m="title">상호</th>
             <th data-m="full">연락처</th>
-            <th data-m="inline" data-label="품목">품목</th>
-            <th data-m="sub" data-label="사양">사양</th>
-            {!other && <th data-m="full">자산번호</th>}
-            {!other && <th data-m="hide">시리얼</th>}
-            <th data-m="sub" data-label="소모품/특이사항">소모품/특이사항</th>
-            <th data-m="hide">비고</th>
+            <th data-m="inline" data-label="품목">품목 · 사양</th>
+            {!other && <th data-m="full" data-label="자산번호">자산번호 · 시리얼</th>}
+            <th data-m="sub" data-label="소모품/특이사항">메모</th>
             {showSheet && <th data-m="hide">시트</th>}
           </tr>
         </thead>
@@ -183,29 +180,31 @@ function Row({
   // 따로 보는 종류는 진행·출력·다시 확인 표시 없음
   const recheck = other ? 0 : (row.recheckCount ?? 0);
   const printed = !other && row.printedVer != null;
+  // 순번 아래 작은 글씨 — 접수일시 · 접수자(핸드폰에선 순번 칸째 숨음)
+  const receivedMeta = [row.receivedAt ? fmtDateTime(row.receivedAt) : '', (row.savedBy ?? '').trim()].filter((s) => s && s !== '-').join(' · ');
   const cls = ['sc-row', isNew ? 'sc-new' : '', deleted ? 'sc-deleted' : '', row.status === '취소' ? 'sc-cancel' : '', busy ? 'sc-busy' : '']
     .filter(Boolean)
     .join(' ');
 
   return (
     <tr className={cls} onClick={() => onOpen(row)}>
-      <td className="sc-mono">{row.docNo || '-'}</td>
+      <td>
+        <div className="sc-mono sc-docno">{row.docNo || '-'}</div>
+        {receivedMeta && <div className="sc-subline sc-recv">{receivedMeta}</div>}
+      </td>
       <td>
         <span className={`sc-due${due ? ` sc-due-${due}` : ''}`}>{fmtDate(row.deliveryDate)}</span>
         {due === 'today' && <span className="sc-pill sc-pill-red">오늘</span>}
         {due === 'tomorrow' && <span className="sc-pill sc-pill-amber">내일</span>}
-      </td>
-      <td>
-        {row.region ? (
-          <span className="sc-region-tag">
-            {row.region}
-            {row.regionGuessed && <span className="sc-region-guess-mark">(추정)</span>}
-          </span>
-        ) : (
-          '-'
+        {row.region && (
+          <div className="sc-dr-region">
+            <span className="sc-region-tag">
+              {row.region}
+              {row.regionGuessed && <span className="sc-region-guess-mark">(추정)</span>}
+            </span>
+          </div>
         )}
       </td>
-      <td className="sc-small">{fmtDateTime(row.receivedAt)}</td>
       <td onClick={stop}>
         <select
           className={`sc-status ${statusClass(row.status)}`}
@@ -224,12 +223,11 @@ function Row({
           ))}
         </select>
       </td>
-      <td className="sc-small">{row.savedBy || '-'}</td>
       <td onClick={stop}>
         <ProcessorPicker row={row} people={people} busy={busy} onChange={(list) => onProcessors(row, list)} />
       </td>
       <td>
-        {row.type || '-'}
+        {row.type || <Dash />}
         {row.term === '현장/단기' && <span className="sc-pill sc-pill-gray">단기</span>}
       </td>
       <td>
@@ -275,26 +273,36 @@ function Row({
       </td>
       <td onClick={stop} className="sc-small">
         {(() => {
-          if (!row.phone) return '-';
-          // 연락처 칸엔 "IT담당 홍길동 010-1234-5678" 처럼 이름이 같이 올 수 있음 → 첫 전화번호 꼴만 링크로(없으면 글자만)
+          if (!row.phone) return <Dash />;
+          // 연락처 칸엔 "IT담당 홍길동 010-0000-0000" 처럼 이름이 같이 올 수 있음 → 이름은 위 줄, 첫 전화번호 꼴만 끊기지 않게 링크로(없으면 글자만)
           const m = row.phone.match(/\+?\d[\d\s-]{6,}\d/);
           const tel = m ? m[0].replace(/[^\d+]/g, '') : '';
-          return tel.length >= 8 ? (
-            <a className="sc-tel" href={`tel:${tel}`}>
-              {row.phone}
-            </a>
-          ) : (
-            row.phone
+          if (!m || tel.length < 8) return row.phone;
+          const idx = m.index ?? 0;
+          const before = row.phone.slice(0, idx).trim();
+          const after = row.phone.slice(idx + m[0].length).trim();
+          return (
+            <>
+              {before && <div className="sc-tel-name">{before}</div>}
+              <a className="sc-tel" href={`tel:${tel}`}>
+                {m[0].trim()}
+              </a>
+              {after && <div className="sc-tel-name">{after}</div>}
+            </>
           );
         })()}
       </td>
-      <td>{row.itemSummary || '-'}</td>
       <td>
-        {row.specSummary || '-'}
-        {!other && row.specEdited && row.specSummary && (
-          <span className="sc-pill sc-pill-indigo" title="IT가 고친 사양이 있어요">
-            ✎ IT 수정
-          </span>
+        {row.itemSummary ? <div className="sc-item">{row.itemSummary}</div> : <Dash />}
+        {row.specSummary && (
+          <div className="sc-subline" title={row.specSummary}>
+            {row.specSummary}
+            {!other && row.specEdited && (
+              <span className="sc-pill sc-pill-indigo" title="IT가 고친 사양이 있어요">
+                ✎ IT 수정
+              </span>
+            )}
+          </div>
         )}
       </td>
       {!other && (
@@ -304,12 +312,28 @@ function Row({
               {row.unitsFilled}/{row.unitsTotal}
             </span>
           )}
-          {assetText ? <span className="sc-ids"> {assetText}</span> : row.unitsTotal > 0 ? null : '-'}
+          {assetText ? <span className="sc-ids"> {assetText}</span> : row.unitsTotal > 0 ? null : <Dash />}
+          {serialText && (
+            <div className="sc-subline sc-serial" title={serialText}>
+              {serialText}
+            </div>
+          )}
         </td>
       )}
-      {!other && <td className="sc-small">{serialText || '-'}</td>}
-      <td>{extra ? <div className="sc-clamp2" title={extra}>{extra}</div> : '-'}</td>
-      <td>{row.note ? <div className="sc-clamp2" title={row.note}>{row.note}</div> : '-'}</td>
+      <td className={extra || !row.note ? undefined : 'sc-memo-note-only'}>
+        {extra && (
+          <div className="sc-clamp2" title={extra}>
+            {extra}
+          </div>
+        )}
+        {row.note && (
+          <div className="sc-clamp2 sc-memo-note" title={row.note}>
+            {extra && <span className="sc-memo-tag">비고</span>}
+            {row.note}
+          </div>
+        )}
+        {!extra && !row.note && <Dash />}
+      </td>
       {showSheet && <td className="sc-small">{sheetCell(row, sheet)}</td>}
     </tr>
   );

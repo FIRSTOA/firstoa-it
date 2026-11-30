@@ -302,9 +302,14 @@ export function buildPrepMessage(input: {
   return lines.join('\n');
 }
 
-/** 제목으로 일정 종류(납품/교체/철수) 추정. */
+/**
+ * 제목으로 일정 종류(납품/교체/철수) 추정.
+ * '회수'(철수·교체 글자 없이)는 철수 — 예전엔 납품으로 봐서 회수 일정의 완료 보고가 가져온 기기를 IT재고 '임대중'으로 바꿀 수 있었음(2026-11-30).
+ * 교체 제목에 '회수'가 같이 있으면 교체 그대로(새 기기는 임대중이 맞음). 순서를 바꾸면 재고 반영 대상이 바뀌니 주의.
+ */
 export function eventKindOf(title: string): string {
   if (title.includes('철수')) return '철수';
   if (title.includes('교체')) return '교체';
+  if (title.includes('회수')) return '철수';
   return '납품';
 }

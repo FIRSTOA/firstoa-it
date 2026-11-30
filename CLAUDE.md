@@ -119,6 +119,7 @@
 - **카톡**: 메신저 Supabase `outbox`에 `{ room: '! IT 출고', text }` INSERT → 카톡봇 polling. 키는 Vercel Env `MESSENGER_SUPABASE_ANON_KEY`(publishable).
 - **공개 앨범**: `/album?id=<report id>` (로그인 없음).
 - **재고**: 납품·교체 보고 발송 시 자산번호의 IT재고 위치 → `임대중`, 비고에 `yy.mm.dd 업체명` 추가, `stock_applied`로 재발송 중복 방지. 철수는 제외.
+  종류는 `eventKindOf`(철수 → 교체 → 회수=철수 → 그 밖 납품, 2026-11-30 '회수' 추가 — 전엔 회수 일정이 납품이라 가져온 기기를 임대중으로 바꿀 수 있었음). 순서를 바꾸면 재고 대상이 바뀜.
   - 반영은 응답 뒤(`after()`, 16대에 1분 넘어서) — 결과를 한 대씩 보고 행에 기록: 됨 → `stock_applied`, 못 함 → `stock_issues`(자산번호 → not_found/error·이유, SQL `shipment_prep_schema.sql` 맨 끝 블록).
     칸이 없으면(SQL 전) "기기 − stock_applied"로만 셈 — 없음 판정은 `isMissingStockIssuesColumn`(42703/PGRST204·문구에 stock_issues)만, 권한 오류는 오류로.
     완료 보고 창이 발송 뒤 3초마다 `getPrepStock`으로 "📦 IT재고 반영" 상자를 갱신(90초), 결과 없는 기기는 5분 지나면 "끊김"(`prepStockView`). 목록 버튼·홈 카드에 "재고 반영 안 됨 n대".
