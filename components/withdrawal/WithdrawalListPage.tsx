@@ -1,0 +1,273 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import { listWithdrawalReports } from '@/app/withdrawal/actions';
+import MobileFilterRows from '@/components/MobileFilterRows';
+import { WITHDRAWAL_KAKAO_ENABLED, WITHDRAWAL_STOCK_ENABLED } from '@/lib/withdrawal/config';
+import { reportDateLabel } from '@/lib/withdrawal/message';
+import type { WithdrawalFail, WithdrawalListItem } from '@/lib/withdrawal/types';
+import { listDrafts, removeDraft, type StoredDraft } from './draftStorage';
+import { TestModeBand } from './ui/SendPreview';
+import { KAKAO_BADGE, kstStamp } from './wdFormat';
+
+type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test';
+
+const needsKakao = (i: WithdrawalListItem) => i.kakao === 'failed' || i.kakao === 'uncertain' || i.kakao === 'pending';
+/** ③ 재고 — 넣기로 한 대수보다 넣은 대수가 적음(시험 보고 빼고) */
+const needsStock = (i: WithdrawalListItem) => !i.isTest && i.stockWantCount > i.stockAppliedCount;
+
+function devicesText(i: WithdrawalListItem): string {
+  const cats = Object.entries(i.categoryCounts)
+    .map(([c, n]) => `${c} ${n}`)
+    .join(' · ');
+  const ids = i.assetIds.slice(0, 2).join(', ') + (i.assetIds.length > 2 ? ` 외 ${i.assetIds.length - 2}` : '');
+  return [cats || `${i.unitCount}대`, ids].filter(Boolean).join(' — ');
+}
+
+/**
+ * 반출 보고 목록(/withdrawal) — 표(m-cards: 핸드폰에선 카드) + 칩(MobileFilterRows) + 이 기기에서 쓰던 보고(브라우저 기억).
+ * 읽기만. 숫자는 서버가 준 목록(최근 500건)에서 셈.
+ */
+export default function WithdrawalListPage({ initial }: { initial: { ok: true; items: WithdrawalListItem[] } | WithdrawalFail }) {
+  const router = useRouter();
+  const [items, setItems] = useState<WithdrawalListItem[]>(initial.ok ? initial.items : []);
+  const [loadError, setLoadError] = useState<WithdrawalFail | null>(initial.ok ? null : initial);
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [q, setQ] = useState('');
+  const [drafts, setDrafts] = useState<StoredDraft[]>([]);
+  const [draftMsg, setDraftMsg] = useState('');
+
+  useEffect(() => {
+    // 이미 저장된 보고는 쓰던 목록에서 뺌
+    const saved = new Set(items.map((i) => i.id));
+    const list = listDrafts();
+    for (const d of list) if (saved.has(d.id)) removeDraft(d.id);
+    setDrafts(list.filter((d) => !saved.has(d.id)));
+  }, [items]);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      const res = await listWithdrawalReports();
+      if (res.ok) {
+        setItems(res.items);
+        setLoadError(null);
+      } else setLoadError(res);
+    } catch {
+      setLoadError({ ok: false, error: '연결이 끊겨 목록을 못 읽었어요 — 잠시 뒤 다시 눌러 주세요.' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function discardDraft(d: StoredDraft) {
+    if (!confirm(`쓰던 보고(${d.head.company || '업체 미입력'})를 버릴까요?\n올려 둔 사진도 지워요.`)) return;
+    setDraftMsg('');
+    try {
+      const res = await fetch(`/api/withdrawal/photo?id=${encodeURIComponent(d.id)}`, { cache: 'no-store' });
+      const body = (await res.json().catch(() => null)) as { ok: boolean; photos?: { path: string }[]; saved?: boolean; error?: string } | null;
+      if (body?.ok && !body.saved && body.photos?.length) {
+        const del = await fetch('/api/withdrawal/photo', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: d.id, paths: body.photos.map((p) => p.path) }),
+        });
+        const delBody = (await del.json().catch(() => null)) as { ok: boolean; error?: string } | null;
+        if (!delBody?.ok) setDraftMsg(`쓰던 내용은 버렸는데 사진은 못 지웠어요(${delBody?.error ?? `HTTP ${del.status}`}) — 저장소에 남아요.`);
+      } else if (body && !body.ok) {
+        setDraftMsg(`쓰던 내용은 버렸는데 사진은 못 지웠어요(${body.error ?? '이유 모름'}) — 저장소에 남아요.`);
+      }
+    } catch {
+      setDraftMsg('쓰던 내용은 버렸는데 연결이 끊겨 사진은 못 지웠어요 — 저장소에 남아요.');
+    }
+    removeDraft(d.id);
+    setDrafts((prev) => prev.filter((x) => x.id !== d.id));
+  }
+
+  const counts = useMemo(
+    () => ({
+      all: items.length,
+      kakao: items.filter(needsKakao).length,
+      stock: items.filter(needsStock).length,
+      notInList: items.filter((i) => i.notInListCount > 0).length,
+      test: items.filter((i) => i.isTest).length,
+    }),
+    [items],
+  );
+
+  const visible = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return items.filter((i) => {
+      if (filter === 'kakao' && !needsKakao(i)) return false;
+      if (filter === 'stock' && !needsStock(i)) return false;
+      if (filter === 'notInList' && i.notInListCount === 0) return false;
+      if (filter === 'test' && !i.isTest) return false;
+      if (!term) return true;
+      return [i.company, i.companyFull, i.requester, i.author, i.reason, i.region, ...i.assetIds].some((v) => v.toLowerCase().includes(term));
+    });
+  }, [items, filter, q]);
+
+  const chips: { key: Filter; label: string; n: number }[] = [
+    { key: 'all', label: '전체', n: counts.all },
+    { key: 'kakao', label: '카톡 실패·확인', n: counts.kakao },
+    ...(WITHDRAWAL_STOCK_ENABLED ? [{ key: 'stock' as const, label: '재고 안 넣음', n: counts.stock }] : []),
+    { key: 'notInList', label: '임대리스트 없음', n: counts.notInList },
+    { key: 'test', label: '시험', n: counts.test },
+  ];
+
+  return (
+    <div className="app wd-page wd-list">
+      <div className="topbar">
+        <div className="meta wd-list-meta">
+          최근 {items.length}건{items.length >= 500 ? '(500건까지)' : ''} · 현장에서 회수한 IT 기기 보고
+        </div>
+        <div className="actions">
+          <button type="button" className="btn btn-ghost" onClick={refresh} disabled={loading}>
+            {loading ? '읽는 중…' : '🔄 새로 고침'}
+          </button>
+          <Link href="/withdrawal/new" prefetch={false} className="btn btn-primary" style={{ textDecoration: 'none' }}>
+            ＋ 새 반출 보고
+          </Link>
+        </div>
+      </div>
+
+      {!WITHDRAWAL_KAKAO_ENABLED && <TestModeBand compact />}
+
+      {loadError && (
+        <div className="wd-error" role="alert">
+          {loadError.error}
+        </div>
+      )}
+
+      {drafts.length > 0 && (
+        <section className="panel wd-drafts">
+          <h3 className="wd-sec-title">이 기기에서 쓰던 보고 {drafts.length}건</h3>
+          <ul>
+            {drafts.map((d) => {
+              const n = d.units.filter((u) => u.assetId.trim() || u.serial.trim()).length;
+              return (
+                <li key={d.id}>
+                  <span className="wd-draft-name">
+                    <b>{d.head.company || '(업체 미입력)'}</b>
+                    <small>
+                      {kstStamp(new Date(d.savedAt).toISOString())} 저장 · 기기 {n}대 · 사진 {d.photoCount}장
+                    </small>
+                  </span>
+                  <span className="wd-draft-btns">
+                    <Link href={`/withdrawal/new?id=${encodeURIComponent(d.id)}`} className="btn btn-primary wd-btn">
+                      이어 쓰기
+                    </Link>
+                    <button type="button" className="btn btn-ghost wd-btn" onClick={() => void discardDraft(d)}>
+                      버리기
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {draftMsg && <div className="wd-error">{draftMsg}</div>}
+        </section>
+      )}
+
+      <div className="panel">
+        <div className="search-row">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="업체 / 자산번호 / 요청자 / 작성자 검색" />
+        </div>
+        <MobileFilterRows>
+          <div className="filter-row" style={{ borderTop: 'none' }}>
+            <div className="filter-label">보기</div>
+            <div className="chip-group">
+              {chips.map((c) => (
+                <button key={c.key} type="button" className={`chip${filter === c.key ? ' active' : ''}`} onClick={() => setFilter(c.key)}>
+                  {c.key === 'all' ? c.label : `${c.label} ${c.n}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        </MobileFilterRows>
+      </div>
+
+      <div className="panel wd-table-panel">
+        <table className="m-cards wd-table">
+          <thead>
+            <tr>
+              <th style={{ width: 104 }} data-m="sub">
+                회수일
+              </th>
+              <th data-m="title">업체</th>
+              <th data-m="inline">
+                기기
+              </th>
+              <th style={{ width: 84 }}>요청자</th>
+              <th style={{ width: 84 }}>작성자</th>
+              <th style={{ width: 130 }} data-m="hide">
+                회수사유
+              </th>
+              <th style={{ width: 96 }} data-m="badge">
+                카톡
+              </th>
+              {WITHDRAWAL_STOCK_ENABLED && <th style={{ width: 120 }}>재고</th>}
+              <th style={{ width: 92 }} data-label="임대리스트 없음">
+                임대리스트 없음
+              </th>
+              <th style={{ width: 72 }} data-m="actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((i) => {
+              const b = KAKAO_BADGE[i.kakao];
+              return (
+                <tr key={i.id} className="wd-row" onClick={() => router.push(`/withdrawal/${i.id}`)}>
+                  <td>
+                    {reportDateLabel(i.reportDate)}
+                    <span className="wd-row-sub"> · 사진 {i.photoCount}장</span>
+                  </td>
+                  <td>
+                    <Link href={`/withdrawal/${i.id}`} className="wd-row-title" onClick={(e) => e.stopPropagation()}>
+                      {i.company || i.companyFull || '(업체 미입력)'}
+                    </Link>
+                    {i.region && <span className="wd-row-region">{i.region}</span>}
+                  </td>
+                  <td>
+                    {devicesText(i)}
+                    {i.brokenCount > 0 && <span className="wd-badge tone-bad wd-row-tag">고장 {i.brokenCount}</span>}
+                  </td>
+                  <td>{i.requester || '-'}</td>
+                  <td>{i.author || '-'}</td>
+                  <td className="wd-row-reason">{i.reason || '-'}</td>
+                  <td>
+                    <span className={`wd-badge tone-${b.tone}`} title={i.kakaoError || undefined}>
+                      {b.label}
+                    </span>
+                  </td>
+                  {WITHDRAWAL_STOCK_ENABLED && (
+                    <td>
+                      {i.isTest || i.stockWantCount === 0
+                        ? '-'
+                        : `넣음 ${i.stockAppliedCount}/${i.stockWantCount}${i.stockIssueCount ? ` · 안 넣음 ${i.stockIssueCount}` : ''}`}
+                    </td>
+                  )}
+                  <td>{i.notInListCount > 0 ? `${i.notInListCount}대` : '-'}</td>
+                  <td>
+                    <Link href={`/withdrawal/${i.id}`} className="btn btn-ghost wd-btn" onClick={(e) => e.stopPropagation()}>
+                      열기
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {visible.length === 0 && !loadError && (
+          <div className="empty-state">
+            <div>📥</div>
+            <div>{items.length ? '조건에 맞는 보고가 없어요.' : '아직 반출 보고가 없어요. ＋ 새 반출 보고로 시작하세요.'}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -74,17 +74,23 @@ export default async function HomePage() {
             <div className="home-date">{head.title}</div>
             <div className="home-date-sub">{head.sub}</div>
           </div>
-          <div className="home-todo">
-            {failed > 0 && <span className="home-chip state-waiting">일부 숫자를 못 읽었어요({failed}곳)</span>}
-            {todo.length === 0 ? (
-              failed === 0 && <span className="home-chip state-done">✓ 지금 급한 일 없음</span>
-            ) : (
-              todo.map((c) => (
-                <Link key={c.key} href={c.href} className={`home-chip state-${c.tone === 'bad' ? 'bad' : 'waiting'}`}>
-                  {c.icon} {c.alert}
-                </Link>
-              ))
-            )}
+          <div className="wd-home-side">
+            {/* 현장 핸드폰은 홈 화면 앱으로 켜면 /home 부터 — 반출 보고를 바로 쓰게(설계 W29) */}
+            <Link href="/withdrawal/new" prefetch={false} className="btn btn-primary wd-home-btn">
+              📥 반출 보고 쓰기
+            </Link>
+            <div className="home-todo">
+              {failed > 0 && <span className="home-chip state-waiting">일부 숫자를 못 읽었어요({failed}곳)</span>}
+              {todo.length === 0 ? (
+                failed === 0 && <span className="home-chip state-done">✓ 지금 급한 일 없음</span>
+              ) : (
+                todo.map((c) => (
+                  <Link key={c.key} href={c.href} className={`home-chip state-${c.tone === 'bad' ? 'bad' : 'waiting'}`}>
+                    {c.icon} {c.alert}
+                  </Link>
+                ))
+              )}
+            </div>
           </div>
         </header>
 

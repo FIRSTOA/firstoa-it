@@ -102,3 +102,45 @@ export async function fetchWorksAssetsByItems<T>(
   }
   throw new Error('firstoa-works assets 조회가 100페이지를 넘었어요.');
 }
+
+/**
+ * assets 몇 줄만 조건으로 읽기 — 반출 보고(lib/withdrawal/rentalLookup.ts) 전용. 읽기만(쓰기 없음).
+ * 조건(하나만):
+ *   - assetCodeIlike: asset_code ILIKE 값(와일드카드 없이 주면 "대소문자 무시 같음")
+ *   - serialIlike   : device_sn ILIKE 패턴('%' 와일드카드 — lib/withdrawal/serialKey.ts serialLikePatterns)
+ *   - ids           : id 목록(최대 1000개, 정수만)
+ * 값은 여기서 encodeURIComponent. order=id.desc · limit(기본 50, 최대 1000) — 넘치면 앞 limit 줄만(부르는 쪽이 받은 줄 수로 판단).
+ * 항상 새로 읽음(cache: 'no-store') + 시간 제한(기본 8초). 실패하면 throw — 일부만 돌려주지 않음.
+ */
+export type WorksAssetsFilter =
+  | { assetCodeIlike: string }
+  | { serialIlike: string }
+  | { ids: readonly number[] };
+
+export async function fetchWorksAssetsWhere<T>(
+  filter: WorksAssetsFilter,
+  selectCols: string,
+  opts: { limit?: number; timeoutMs?: number } = {},
+): Promise<T[]> {
+  const { url } = requireConfig();
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  const limit = Math.max(1, Math.min(PAGE_SIZE, Math.floor(opts.limit ?? 50)));
+  let cond: string;
+  if ('ids' in filter) {
+    const ids = [...new Set(filter.ids)].filter((n) => Number.isSafeInteger(n));
+    if (!ids.length) return [];
+    if (ids.length > PAGE_SIZE) throw new Error('firstoa-works assets id 조건이 너무 많아요.');
+    cond = `id=${encodeURIComponent(`in.(${ids.join(',')})`)}`;
+  } else if ('assetCodeIlike' in filter) {
+    cond = `asset_code=${encodeURIComponent(`ilike.${filter.assetCodeIlike}`)}`;
+  } else {
+    cond = `device_sn=${encodeURIComponent(`ilike.${filter.serialIlike}`)}`;
+  }
+  const res = await fetch(`${url}/rest/v1/assets?select=${selectCols}&${cond}&order=id.desc&limit=${limit}`, {
+    headers: headers(),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`firstoa-works assets 조회 실패: ${res.status}`);
+  return (await res.json()) as T[];
+}

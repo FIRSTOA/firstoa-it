@@ -8,6 +8,7 @@ import { INVENTORY_DOCS } from './docs/inventory';
 import { RENTAL_CONTRACT_DOCS } from './docs/rentalContract';
 import { SHIPPING_DOCS } from './docs/shipping';
 import { STOCK_DOCS } from './docs/stock';
+import { WITHDRAWAL_DOCS } from './docs/withdrawal';
 import type { ManualDoc, ManualGroupKey } from './types';
 
 export const MANUAL_GROUPS: { key: ManualGroupKey; label: string }[] = [
@@ -27,6 +28,7 @@ const ORDER = [
   'dispatch',
   'confirm-form',
   'shipment-prep',
+  'withdrawal',
   'sales',
   'asset-history',
   'stocktake',
@@ -38,7 +40,7 @@ const ORDER = [
   'contracts-pcm',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...STOCK_DOCS, ...RENTAL_CONTRACT_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...STOCK_DOCS, ...RENTAL_CONTRACT_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();

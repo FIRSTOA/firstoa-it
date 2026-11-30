@@ -87,6 +87,23 @@
 - **옮긴 뒤 지우기**: 좌석 여러 개 `deleteSwSeats`(열람 중, 최대 500, 200개씩, 비밀 칸 cascade), "이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract.
 - 표 SQL `supabase/contracts_schema.sql`(6개 표, RLS·revoke — 예전 판(sealed 암호문)을 실행한 DB 는 다시 실행하면 value_text 로 바뀜). 화면 `components/contracts/*`, 액션 `app/contracts/{actions,secretActions,importActions}.ts`.
 
+## 반출(회수) 기기 보고 (/withdrawal) — 2026-11-30, ①단계(시험 모드)
+
+설계 `docs/tasks/2026-11-30-it-withdrawal-report.md`(맨 위 사용자 답 Q1~Q12 → W1~W31 → 데이터실 보충 → §8 연동 기준이 우선). 복합기 백오피스 반출 보고를 IT 에 맞춰 옮김(그쪽 표·코드는 안 씀·안 건드림).
+사용자 결정: 기기 = 데스크탑·노트북·모니터만, 한 번 회수 = 보고 하나(기기 여러 대·카톡 1번), **임대리스트(works) 매칭 필수**(예외는 "임대리스트에 없는 기기" 체크),
+카톡방 **`'! IT 반출'`**(느낌표 뒤 띄어쓰기 있음), IT재고 정상 `오버홀대기`·고장 `수리대기`(③), 철수 일정도 반출 보고 하나로(⑤), 고장 시트 기록 없음.
+- **시험 모드**: `lib/withdrawal/config.ts` `WITHDRAWAL_KAKAO_ENABLED`·`WITHDRAWAL_STOCK_ENABLED` = false → 서버가 `is_test=true` 로 저장, outbox·시트 안 부름. **켜는 커밋은 사용자 승인 뒤**(카톡 = 화면 확인 + 봇 초대 + 시험 글 1번 허락 뒤).
+  DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
+- **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
+  → 확실한 거절(408 뺀 4xx·키 없음)만 내가 차지한 값일 때 되돌림, 시간 초과·끊김·5xx 는 안 되돌리고 "발송 여부 확인"(uncertain) → 사람이 카톡방 보고 [확인함](`confirmWithdrawalKakao`, outbox 안 부름).
+  차지 성공 뒤 sent_at 다시 안 씀. 다시 보내기는 저장된 message 그대로. `enqueueOutbox` import 는 store.ts 한 곳. 출고 준비 카톡 코드(reportActions 의 비공개 enqueueOutbox·'! IT 출고')는 안 바뀜.
+- **사진**: 공개 버킷 `prep-photos` 의 `withdrawal/<보고 id>/`(경로는 서버가 정함, JPEG 2MB·40장), 보낼 때 서버가 폴더를 다시 읽음. 초안만 사진 지우기, 보고 지우기는 sent_at 빈 것(시험·안 보냄)만 — **보낸 보고 사진은 못 지움**(카톡 링크).
+  공개 앨범은 기존 `/album?id=` 가 출고 준비 보고에 없으면 반출 보고에서 찾음.
+- **임대리스트 찾기** `POST /api/withdrawal/lookup`: works 실시간 → 실패면 `it_rental_list` 사본(주황 띠) → 둘 다 실패면 error(**none 으로 보지 않음**, 보내기 막음). 응답에 키맨 이름·전화 없음. 보낼 때 서버가 기록 id 로 다시 확인(needRecheck).
+- 표 `supabase/withdrawal_schema.sql`(it_withdrawal_reports·it_ocr_usage). 표 없음 판정은 42P01/PGRST205 만 → 화면 "SQL 먼저" 띠.
+- **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만).
+- 화면 `components/withdrawal/*`, CSS `.wd-*`(PC 는 핸드폰 블록 앞, 핸드폰은 블록 끝), 홈 맨 위 `📥 반출 보고 쓰기`, 설명서 `withdrawal`. 남은 단계: ② OCR·요청자(인사DB 키 필요) ③ IT재고 회수 입고 ④ 고치기 ⑤ 출고 준비 철수 줄 연결.
+
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
 설계 `docs/tasks/2026-11-19-billing-allocation.md`(§8 팀장 결정이 우선). 사용자 결정: 지정표 새로 만듦, works 번호 우선, 옛 줄 단위 입력 옮기기 없음, 일괄 확정은 체크한 것만.
@@ -368,7 +385,7 @@
 
 ## 핸드폰 화면 (≤640px) — 2026-11-18
 
-PC 화면은 그대로 두고 `app/globals.css` 맨 끝 "핸드폰 화면" 블록에서만 덮어씀(위 막대 탭 두 개, 숫자 카드 4칸, 팝업은 아래 시트,
+PC 화면은 그대로 두고 `app/globals.css` 의 "핸드폰 화면(≤640px)" 블록(파일 중간 — 주석 `핸드폰 화면(≤640px)` 으로 찾기, PC 규칙은 그 블록 **앞**에)에서만 덮어씀(위 막대 탭 두 개, 숫자 카드 4칸, 팝업은 아래 시트,
 입력칸 16px — 아이폰이 16px 미만 입력칸을 누르면 화면을 확대해 버림).
 - **목록 표 → 카드**: `<table className="m-cards">` + 머리줄 `<th data-m="…">`만 적으면 됨. `components/MobileTableCards.tsx`
   (Shell에 들어 있음)가 머리줄 이름·역할을 칸마다 `data-ml`/`data-mr`로 옮기고, 값이 없거나 "-"인 칸은 `data-m-empty`로 숨김.

@@ -3,6 +3,36 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "3982dcc18e",
+    "date": "2026-11-30",
+    "time": "20:04",
+    "subject": "반출(회수) 기기 보고 · 설계안 + 표 SQL(①단계 전 1회 실행) — 사용자 요청(복합기 백오피스 반출 보고를 IT에도, 5장 질문 답 Q1~Q12 확정)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review"
+    ]
+  },
+  {
+    "hash": "073029c7f6",
+    "date": "2026-11-30",
+    "time": "19:54",
+    "subject": "확인서 목록 칸 폭 손봄 — 구분 84(유지보수 안 꺾임)·처리여부 112(1280 에서 '준비완료' 안 잘림), 메모 178 로 합계 1564 그대로",
+    "crew": []
+  },
+  {
+    "hash": "6f8e6afe4a",
+    "date": "2026-11-30",
+    "time": "19:44",
+    "subject": "확인서 목록 PC 가독성(16칸 → 10칸) + 출고 준비 '회수' 제목을 철수로 — 사용자 요청(\"PC에서 UI좀 수정해 가독성있게\", 캡처) · 기획실 조사에서 찾은 재고 버그",
+    "crew": [
+      "ui-designer",
+      "qa-checker",
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "f3f09def2c",
     "date": "2026-11-30",
     "time": "18:37",

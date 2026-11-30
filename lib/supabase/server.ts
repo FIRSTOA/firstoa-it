@@ -69,3 +69,7 @@ export const SALES_CONFIRM_VERSIONS_TABLE = 'it_sales_confirm_versions';
 export const SALES_CONFIRM_WORK_TABLE = 'it_sales_confirm_work';
 export const SALES_CONFIRM_UNITS_TABLE = 'it_sales_confirm_units';
 export const SALES_IMPORT_STATE_TABLE = 'it_sales_import_state';
+/** 반출(회수) 보고(supabase/withdrawal_schema.sql, 설계 docs/tasks/2026-11-30-it-withdrawal-report.md) — lib/withdrawal/store.ts·album.ts 만 씀 */
+export const WITHDRAWAL_REPORTS_TABLE = 'it_withdrawal_reports';
+/** OCR 하루 한도(②단계 — lib/ocr.ts 한 곳만 씀). id 는 DB 가 매김(보내면 428C9) */
+export const OCR_USAGE_TABLE = 'it_ocr_usage';
