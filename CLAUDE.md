@@ -329,6 +329,13 @@
     조사 기록 위치엔 선반 열쇠, 장비마다 원래 위치 이름은 results[].location. 같은 선반이면 시트 위치를 안 고쳐 씀(사람이 다른 이름을 고를 때만).
     시트 읽기 **실패**(429 등)를 "IT재고에 없음"으로 보지 말 것(`lookupInventory` found/missing/error) — 신규등록·새 줄 만들기 직전에 5탭에서 다시 찾음(중복 줄 방지).
     조사 표는 1000줄 넘음(하루 ~14건) → `readAllStocktakePages` 로 끝까지(실재고체크완료 배지·현황판 2차 검증·목록).
+  - **자산번호 찾기는 묶어서 1회**(2026-12-01 신고 "새 조사 시작 → 위치 칸 비고 시트 못 읽음"): `getAssetFromSheets` 는 서버가 새로 떴거나 색인 10분이 지나면
+    번호 하나에 최대 11회 읽음 → 실재고 조사는 `findAssetsInSheets`(listAllAssets batchGet 1회)만. 사진 스캔 = 인식 끝난 뒤 `lookupScannedAssets` 한 번,
+    [재고 반영하기] = 시작할 때 한 번 읽은 값으로 판단(새 줄 직전 확인 포함 — 같은 요청 몇 초 전 5탭 전체 + 쓰기 색인도 갈아 둠), 탭 하나라도 못 읽으면 error(신규등록 금지).
+    조사 시작·사진 찾기·반영은 429면 8초 뒤 1번만 다시. 위치 목록은 시트를 못 읽으면 최근 60일 조사 기록 선반으로 대신(names 빈 목록, 주황 안내),
+    화면이 한도면 30초·끊김이면 3초 뒤 1번 저절로. 서버 액션 throw 는 `actionFailureMessage`(옛 화면 = `unstable_isUnrecognizedActionError` → 새로 고침 — Next 올릴 때 확인).
+    같은 패턴이 남은 곳(안 고침): 출고 준비 재고 반영(기기마다 getAssetFromSheets — IT재고 쓰기 경로라 integration-rules 와 같이), 입고 붙여넣기 lookupKnownAsset 반복.
+  - 실재고 조사 목록: "오늘 남은 선반" 칩 = 누르면 위치 채운 시작 창(바로 만들지 않음 — 담당자 확인), 날짜 칩은 최근 7일 + `▾ 지난 날짜` 달별 접기(`.st-dates*`).
   - IT 재고 표는 앞 120줄 먼저 그리고 나머지는 이어서(`InventoryTable`).
 - 메뉴 누르면 `Shell`이 맨 위 진행 막대 + 누른 메뉴 빙글 표시.
 

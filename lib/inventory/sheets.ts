@@ -776,6 +776,8 @@ async function findAssetAnywhere(
  * 자산번호로 IT재고 5개 탭 전체를 뒤져서 이미 등록된 자산인지 확인합니다. 입고 대장에서
  * "귀환자산"(렌탈 등으로 나갔다가 돌아오는 이미 있는 자산번호)을 자동으로 알아보는 데 씁니다
  * (app/actions.ts의 lookupKnownAsset, app/receiving/actions.ts의 completeReceiving).
+ * 읽기 횟수: 탭 색인이 살아 있으면 1회, 서버가 새로 떴거나 10분 지났으면 최대 11회 — 여러 번호를 연달아 찾을 땐
+ * findAssetsInSheets(늘 1회)를 쓸 것.
  */
 export async function getAssetFromSheets(assetId: string): Promise<Asset | null> {
   const trimmed = assetId.trim();
@@ -793,6 +795,41 @@ export async function getAssetFromSheets(assetId: string): Promise<Asset | null>
   });
   const row = (rowRes.data.values?.[0] ?? []).map((v) => String(v ?? ''));
   return mapRowToAsset(row, header, found.category);
+}
+
+/**
+ * 자산번호 여러 개를 IT재고 5탭에서 한 번에 찾음 — listAllAssets(batchGet, 구글 읽기 **1회**)로 읽어서.
+ * 실재고 조사(사진 스캔·재고 반영·위치 수정 — app/stocktake/actions.ts)가 씀. 예전엔 번호마다 getAssetFromSheets 라,
+ * 서버 인스턴스가 새로 떴거나 탭 색인이 10분 지났으면 탭마다 머리줄+자산번호 열 2회씩(최대 10회) + 그 줄 1회 = 번호 하나에 최대 11회 →
+ * 선반 하나 스캔·반영에 읽기 한도(서비스계정 분당 60회, 앱 전체가 같이 씀)를 거의 다 쓰고 바로 뒤 위치 목록 읽기가 429 로 막혔음.
+ *
+ * 답은 getAssetFromSheets 와 같게: 같은 번호가 여러 탭에 있으면 CATEGORIES 순서로 앞 탭, 한 탭에 여러 줄이면 마지막 줄(색인 규칙),
+ * 글자 그대로(앞뒤 공백만 뗌) 비교. found 에는 **확실한 답만** — 못 읽은 탭이 찾은 탭보다 앞이면(거기에 같은 번호가 있었을 수 있음) 뺌.
+ * 못 찾았는데 failed 가 있으면 "없음"이 아니라 "모름"(부른 쪽이 판단 — 신규등록·새 줄 만들기 금지).
+ * 읽은 김에 쓰기용 행 번호 색인도 갈아 둠(listAllAssets) → 바로 뒤 updateAssetInSheet·createAssetInSheet 가 색인을 다시 안 읽음.
+ * 결과를 요청 밖에 보관하지 않음(사람이 시트에서 고친 게 바로 보여야 함 — 사용자 결정).
+ */
+export async function findAssetsInSheets(
+  assetIds: readonly string[],
+): Promise<{ found: Map<string, Asset>; failed: TabReadFailure[] }> {
+  const wanted = new Set(assetIds.map((id) => id.trim()).filter(Boolean));
+  const found = new Map<string, Asset>();
+  if (wanted.size === 0) return { found, failed: [] };
+
+  const { assets, failed } = await listAllAssets();
+  const order = (category: string) => (CATEGORIES as readonly string[]).indexOf(category);
+  for (const a of assets) {
+    if (!wanted.has(a.assetId)) continue;
+    const prev = found.get(a.assetId);
+    // 앞 탭이 이김, 같은 탭이면 뒤 줄(시트 줄 순서로 옴)이 이김
+    if (!prev || order(a.category) <= order(prev.category)) found.set(a.assetId, a);
+  }
+  if (failed.length > 0) {
+    // 탭 이름을 모르는 실패(-1)면 어느 답도 확실하지 않음 → 전부 뺌(지금은 실패의 tab 이 늘 CATEGORIES 이름이라 안 생김)
+    const firstFailed = Math.min(...failed.map((f) => order(f.tab)));
+    for (const [id, a] of found) if (order(a.category) > firstFailed) found.delete(id);
+  }
+  return { found, failed };
 }
 
 export type SheetUpdateOutcome = {

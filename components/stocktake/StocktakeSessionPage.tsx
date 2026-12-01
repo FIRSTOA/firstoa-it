@@ -6,7 +6,7 @@ import {
   applyStocktakeReviewBatch,
   bulkUpdateStocktakeItems,
   completeStocktake,
-  lookupUnexpectedAsset,
+  lookupScannedAssets,
   startStocktake,
   updateStocktakeItem,
   type ReviewApplyInput,
@@ -17,7 +17,7 @@ import { scanLabelImage } from '@/lib/ocrClient';
 import { isLikelyAssetId, isSameShelf, remainingShelves, stocktakeSummary, type StocktakeSession } from '@/lib/stocktake';
 import { CATEGORIES } from '@/lib/types';
 import { LocationsNotice } from './LocationsNotice';
-import { useStocktakeLocations } from './useStocktakeLocations';
+import { actionFailureMessage, useStocktakeLocations } from './useStocktakeLocations';
 
 const STARTED_BY_KEY = 'firstoa_stocktake_started_by';
 
@@ -75,7 +75,8 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
   // 다음 위치 후보(IT재고 시트 5탭)는 [조사 종료] 뒤 안내를 띄울 때만 읽음 — page 에서 읽으면 [확인] 한 번마다
   // 다시 읽혀 구글 읽기 한도를 다 써 버렸음(useStocktakeLocations 설명).
   const locs = useStocktakeLocations(justCompleted);
-  const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
+  // lookingUp = 사진 글자 인식은 끝났고 IT재고에서 한 번에 찾는 중
+  const [scanProgress, setScanProgress] = useState<{ done: number; total: number; lookingUp?: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmingComplete, setConfirmingComplete] = useState(false);
@@ -119,13 +120,19 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
    * - 이미 이 세션 목록에 있는 자산번호 → "정상"
    * - 전산상 다른 위치에 있는 자산번호 → "위치변경 필요"
    * - 전산 어디에도 없는 자산번호 → "신규등록 필요"
+   * IT재고 찾기는 사진을 다 인식한 뒤 모르는 번호를 모아 **한 번에**(lookupScannedAssets — 시트 읽기 1회).
+   * 예전엔 사진마다 서버에 물어 번호 하나에 시트를 최대 11번 읽었고, 그 바람에 선반 하나 끝내면 구글 읽기 한도가 차서
+   * [조사 종료] → [＋ 새 조사 시작]의 위치 목록이 비었음(2026-12-01 신고).
    */
   async function handleScanFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
 
     setScanProgress({ done: 0, total: files.length });
-    const next: ReviewItem[] = [];
+    // null = IT재고에서 찾아본 뒤 채울 자리(사진 순서 그대로 보이게)
+    const next: (ReviewItem | null)[] = [];
+    const toLookup: { at: number; assetId: string; ocrModel: string }[] = [];
+    const seen = new Set<string>();
 
     for (let i = 0; i < files.length; i++) {
       try {
@@ -149,38 +156,13 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
                 ? '자산번호 형식이 아니에요(위치 라벨 등을 잘못 읽었을 수 있어요). 다시 찍어주세요.'
                 : '사진에서 자산번호를 못 읽었어요.',
           });
-        } else if (session.results.some((r) => r.assetId === assetId) || next.some((r) => r.assetId === assetId)) {
+        } else if (session.results.some((r) => r.assetId === assetId) || seen.has(assetId)) {
+          seen.add(assetId);
           next.push({ key: assetId, assetId, status: '정상', category: '', model: '' });
         } else {
-          const lookup = await lookupUnexpectedAsset(assetId);
-          if (lookup.ok) {
-            next.push({
-              key: assetId,
-              assetId,
-              status: '위치변경',
-              currentLocation: lookup.info.location,
-              category: lookup.info.category,
-              model: lookup.info.model,
-              brand: lookup.info.brand,
-            });
-          } else if (lookup.readFailed) {
-            next.push({
-              key: assetId,
-              assetId,
-              status: '조회실패',
-              category: defaultCategory,
-              model: '',
-              errorNote: `${lookup.error} 사진을 다시 올리면 다시 찾아봐요.`,
-            });
-          } else {
-            next.push({
-              key: assetId,
-              assetId,
-              status: '신규등록',
-              category: defaultCategory,
-              model: result.ok ? result.fields.model : '',
-            });
-          }
+          seen.add(assetId);
+          toLookup.push({ at: next.length, assetId, ocrModel: result.ok ? result.fields.model : '' });
+          next.push(null);
         }
       } catch (err) {
         next.push({
@@ -195,7 +177,46 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
       setScanProgress({ done: i + 1, total: files.length });
     }
 
-    setReviewItems((prev) => [...prev, ...next]);
+    if (toLookup.length > 0) {
+      setScanProgress({ done: files.length, total: files.length, lookingUp: true });
+      let res: Awaited<ReturnType<typeof lookupScannedAssets>>;
+      try {
+        res = await lookupScannedAssets(toLookup.map((t) => t.assetId));
+      } catch (err) {
+        console.error('[stocktake] 자산번호 한 번에 찾기 요청 실패:', err);
+        res = { ok: false, error: actionFailureMessage(err, 'IT재고에서 찾지 못했어요') };
+      }
+      const byId = res.ok ? new Map(res.results.map((r) => [r.assetId, r])) : null;
+      const failNote = res.ok ? '' : res.error;
+      for (const t of toLookup) {
+        const found = byId?.get(t.assetId.trim());
+        if (found?.kind === 'found') {
+          next[t.at] = {
+            key: t.assetId,
+            assetId: t.assetId,
+            status: '위치변경',
+            currentLocation: found.info.location,
+            category: found.info.category,
+            model: found.info.model,
+            brand: found.info.brand,
+          };
+        } else if (found?.kind === 'missing') {
+          next[t.at] = { key: t.assetId, assetId: t.assetId, status: '신규등록', category: defaultCategory, model: t.ocrModel };
+        } else {
+          // 시트를 못 읽음(또는 답을 못 받음) — 있는지 없는지 몰라서 "신규등록"으로 보면 안 됨
+          next[t.at] = {
+            key: t.assetId,
+            assetId: t.assetId,
+            status: '조회실패',
+            category: defaultCategory,
+            model: '',
+            errorNote: `${found?.kind === 'error' ? found.error : failNote || 'IT재고에서 답을 못 받았어요.'} 사진을 다시 올리면 다시 찾아봐요.`,
+          };
+        }
+      }
+    }
+
+    setReviewItems((prev) => [...prev, ...next.filter((item): item is ReviewItem => item !== null)]);
     setScanProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
@@ -220,7 +241,19 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
       )
       .map((item) => ({ assetId: item.assetId, status: item.status, category: item.category, model: item.model }));
 
-    const result = await applyStocktakeReviewBatch(session.id, applyItems, session.location);
+    let result: Awaited<ReturnType<typeof applyStocktakeReviewBatch>>;
+    try {
+      result = await applyStocktakeReviewBatch(session.id, applyItems, session.location);
+    } catch (err) {
+      // 답을 못 받음(연결 끊김·옛 화면) — 서버에선 반영됐을 수도 있어서 같은 목록을 또 누르게 두지 않음(목록외발견 줄이 두 번 생김)
+      console.error('[stocktake] 재고 반영 요청 실패:', err);
+      setApplying(false);
+      setReviewItems([]);
+      showToast(
+        `${actionFailureMessage(err, '반영 결과를 못 받았어요')} 새로 고친 뒤 아래 조사 목록을 보고, 빠진 것만 사진을 다시 올려 주세요.`,
+      );
+      return;
+    }
 
     setApplying(false);
     setReviewItems([]);
@@ -283,7 +316,13 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
     }
     setStartingNext(true);
     startTransition(async () => {
-      const result = await startStocktake(nextLocation, nextStartedBy);
+      let result: Awaited<ReturnType<typeof startStocktake>>;
+      try {
+        result = await startStocktake(nextLocation, nextStartedBy);
+      } catch (err) {
+        console.error('[stocktake] 다음 조사 시작 요청 실패:', err);
+        result = { ok: false, error: actionFailureMessage(err, '조사를 시작하지 못했어요') };
+      }
       setStartingNext(false);
       if (!result.ok || !result.id) {
         showToast(result.ok ? '세션을 만들지 못했어요.' : result.error);
@@ -338,7 +377,11 @@ export default function StocktakeSessionPage({ session, staffNames, completedTod
             disabled={!!scanProgress || pending}
             onClick={() => fileInputRef.current?.click()}
           >
-            {scanProgress ? `인식 중… (${scanProgress.done}/${scanProgress.total})` : '📷 사진 올려서 스캔'}
+            {scanProgress
+              ? scanProgress.lookingUp
+                ? 'IT재고에서 찾는 중…'
+                : `인식 중… (${scanProgress.done}/${scanProgress.total})`
+              : '📷 사진 올려서 스캔'}
           </button>
           <span style={{ fontSize: '11.5px', color: 'var(--ink-400)' }}>
             {done

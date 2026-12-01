@@ -13,10 +13,18 @@ import {
 import { addStaffNameIfNew } from '@/app/actions';
 import { deleteStocktakeSession, relocateMissingAsset, startStocktake } from '@/app/stocktake/actions';
 import { LocationsNotice } from './LocationsNotice';
-import { useStocktakeLocations } from './useStocktakeLocations';
+import { actionFailureMessage, useStocktakeLocations } from './useStocktakeLocations';
 
 const STARTED_BY_KEY = 'firstoa_stocktake_started_by';
 const CUSTOM_OPTION = '__custom__';
+/** 날짜 칩은 최근 며칠만 펼쳐 두고 나머지는 "지난 날짜" 아래 달별로 접음(조사가 매일이라 칩이 끝없이 늘어남 — 2026-12-01 사용자 요청) */
+const RECENT_DATE_TABS = 7;
+
+/** 'YYYY-MM' → "11월"(올해) / "2025년 11월"(다른 해) */
+function monthLabel(monthKey: string, thisYear: string): string {
+  const [y, m] = monthKey.split('-');
+  return y === thisYear ? `${Number(m)}월` : `${y}년 ${Number(m)}월`;
+}
 
 export default function StocktakeListPage({
   sessions,
@@ -50,6 +58,21 @@ export default function StocktakeListPage({
     const keys = Array.from(new Set(sessions.map((s) => toKstDateKey(s.startedAt))));
     return keys.sort((a, b) => b.localeCompare(a));
   }, [sessions]);
+  const [showOlderDates, setShowOlderDates] = useState(false);
+  const recentDateTabs = useMemo(() => dateTabs.slice(0, RECENT_DATE_TABS), [dateTabs]);
+  const olderDateTabs = useMemo(() => dateTabs.slice(RECENT_DATE_TABS), [dateTabs]);
+  // 접어 둔 날짜를 골랐으면(펼쳤다가 고르고 접음) 그 칩은 접혀 있어도 보이게 — 지금 무엇을 보고 있는지 안 사라지게
+  const pickedOlderDate = dateFilter && olderDateTabs.includes(dateFilter) ? dateFilter : null;
+  const olderByMonth = useMemo(() => {
+    const groups: [string, string[]][] = [];
+    for (const key of olderDateTabs) {
+      const month = key.slice(0, 7);
+      const last = groups[groups.length - 1];
+      if (last && last[0] === month) last[1].push(key);
+      else groups.push([month, [key]]);
+    }
+    return groups;
+  }, [olderDateTabs]);
 
   // 오늘 이미 "완료"된 선반은 새 조사 시작 드롭다운에서 빼서, 끝난 곳을 또 찾아 헤매지
   // 않게 합니다(같은 위치를 또 조사하고 싶으면 목록에서 그 세션을 열어 계속 쓰면 됨).
@@ -80,7 +103,12 @@ export default function StocktakeListPage({
     [visibleSessions],
   );
 
-  function openModal() {
+  /** shelf = "오늘 남은 선반"에서 누른 선반 — 위치가 채워진 채로 열려 [조사 시작]만 누르면 됨 */
+  function openModal(shelf?: string) {
+    if (shelf) {
+      setLocation(shelf);
+      setError('');
+    }
     if (!rememberedOnOpen.current) {
       rememberedOnOpen.current = true;
       try {
@@ -105,7 +133,14 @@ export default function StocktakeListPage({
     }
     setError('');
     startTransition(async () => {
-      const result = await startStocktake(location, startedBy);
+      let result: Awaited<ReturnType<typeof startStocktake>>;
+      try {
+        result = await startStocktake(location, startedBy);
+      } catch (err) {
+        // 답을 못 받음(연결 끊김·배포 뒤 옛 화면) — 오류 화면 대신 창 안에 안내
+        console.error('[stocktake] 조사 시작 요청 실패:', err);
+        result = { ok: false, error: actionFailureMessage(err, '조사를 시작하지 못했어요') };
+      }
       if (!result.ok) {
         setError(result.error);
         return;
@@ -127,7 +162,13 @@ export default function StocktakeListPage({
   function handleDelete(id: string, location: string) {
     if (!confirm(`"${location}" 조사 기록을 삭제할까요?`)) return;
     startTransition(async () => {
-      await deleteStocktakeSession(id);
+      try {
+        const result = await deleteStocktakeSession(id);
+        if (!result.ok) showToast(result.error);
+      } catch (err) {
+        console.error('[stocktake] 조사 기록 삭제 요청 실패:', err);
+        showToast(actionFailureMessage(err, '삭제하지 못했어요'));
+      }
     });
   }
 
@@ -138,27 +179,49 @@ export default function StocktakeListPage({
           총 {sessions.length}건
         </div>
         <div className="actions">
-          <button type="button" className="btn btn-primary" onClick={openModal}>
+          <button type="button" className="btn btn-primary" onClick={() => openModal()}>
             ＋ 새 조사 시작
           </button>
         </div>
       </div>
 
       {dateTabs.length > 1 && (
-        <div className="chip-group" style={{ marginBottom: '12px' }}>
-          <button type="button" className={`chip${!dateFilter ? ' active' : ''}`} onClick={() => setDateFilter(null)}>
-            전체
-          </button>
-          {dateTabs.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`chip${dateFilter === key ? ' active' : ''}`}
-              onClick={() => setDateFilter(dateFilter === key ? null : key)}
-            >
-              {formatDateTabLabel(key)}
+        <div className="st-dates">
+          <div className="chip-group">
+            <button type="button" className={`chip${!dateFilter ? ' active' : ''}`} onClick={() => setDateFilter(null)}>
+              전체
             </button>
-          ))}
+            {recentDateTabs.map((key) => (
+              <DateChip key={key} dateKey={key} active={dateFilter === key} onPick={setDateFilter} />
+            ))}
+            {!showOlderDates && pickedOlderDate && (
+              <DateChip dateKey={pickedOlderDate} active onPick={setDateFilter} />
+            )}
+            {olderDateTabs.length > 0 && (
+              <button
+                type="button"
+                className="chip st-dates-toggle"
+                aria-expanded={showOlderDates}
+                onClick={() => setShowOlderDates((v) => !v)}
+              >
+                {showOlderDates ? '▴ 지난 날짜 접기' : `▾ 지난 날짜 ${olderDateTabs.length}일`}
+              </button>
+            )}
+          </div>
+          {showOlderDates && olderByMonth.length > 0 && (
+            <div className="st-dates-older">
+              {olderByMonth.map(([month, keys]) => (
+                <div key={month} className="st-dates-month">
+                  <span className="st-dates-month-label">{monthLabel(month, todayKey.slice(0, 4))}</span>
+                  <div className="chip-group">
+                    {keys.map((key) => (
+                      <DateChip key={key} dateKey={key} active={dateFilter === key} onPick={setDateFilter} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -170,13 +233,19 @@ export default function StocktakeListPage({
             📍 오늘 남은 선반 위치 {availableLocations.length}곳
           </div>
           <div className="sub" style={{ marginBottom: '8px' }}>
-            여기까지 끝났으니, 나머지는 다른 분이나 내일 이어서 하시면 돼요.
+            선반을 누르면 그 위치로 새 조사를 바로 시작할 수 있어요.
           </div>
           <div className="chip-group">
             {availableLocations.map((loc) => (
-              <span key={loc} className="chip">
+              <button
+                key={loc}
+                type="button"
+                className="chip st-shelf-chip"
+                title={`${loc} 조사 시작`}
+                onClick={() => openModal(loc)}
+              >
                 {loc}
-              </span>
+              </button>
             ))}
           </div>
         </div>
@@ -333,7 +402,7 @@ export default function StocktakeListPage({
               취소
             </button>
             <button type="button" className="btn btn-primary" onClick={handleStart} disabled={pending}>
-              {pending ? '시작 중…' : '조사 시작'}
+              {pending ? '시작 중…' : location ? `${location} 조사 시작` : '조사 시작'}
             </button>
           </div>
         </div>
@@ -346,6 +415,23 @@ export default function StocktakeListPage({
         </button>
       </div>
     </div>
+  );
+}
+
+/** 날짜 칩 하나 — 다시 누르면 고른 날짜 풀림(전체) */
+function DateChip({
+  dateKey,
+  active,
+  onPick,
+}: {
+  dateKey: string;
+  active: boolean;
+  onPick: (key: string | null) => void;
+}) {
+  return (
+    <button type="button" className={`chip${active ? ' active' : ''}`} onClick={() => onPick(active ? null : dateKey)}>
+      {formatDateTabLabel(dateKey)}
+    </button>
   );
 }
 
@@ -383,7 +469,13 @@ function MissingAssetRow({
       return;
     }
     setSaving(true);
-    const result = await relocateMissingAsset(item.sessionId, item.assetId, newLocation);
+    let result: Awaited<ReturnType<typeof relocateMissingAsset>>;
+    try {
+      result = await relocateMissingAsset(item.sessionId, item.assetId, newLocation);
+    } catch (err) {
+      console.error('[stocktake] 위치 수정 요청 실패:', err);
+      result = { ok: false, error: actionFailureMessage(err, '위치를 고치지 못했어요(시트에 반영됐을 수도 있으니 새로 고친 뒤 확인해 주세요)') };
+    }
     setSaving(false);
     if (!result.ok) {
       onToast(result.error);

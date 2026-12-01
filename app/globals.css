@@ -1156,6 +1156,17 @@ tbody tr:hover{background:var(--indigo-50);}
   .wd-dl{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
 
+/* 실재고 조사 목록 — 날짜 칩 접기(최근 7일 + "지난 날짜" 달별) · 남은 선반 칩(누르면 새 조사 창) */
+.st-dates{margin-bottom:12px;}
+.st-dates-toggle{border-style:dashed; color:var(--indigo-600);}
+.st-dates-toggle:hover{background:var(--indigo-50);}
+.st-dates-older{margin-top:8px; padding:8px 10px; border:1px solid var(--ink-200); border-radius:10px; background:#f8fafc; display:flex; flex-direction:column; gap:8px;}
+.st-dates-month{display:flex; align-items:flex-start; gap:10px;}
+.st-dates-month-label{flex:0 0 auto; min-width:52px; padding-top:6px; font-size:12px; font-weight:700; color:var(--ink-500); white-space:nowrap;}
+.st-dates-month > .chip-group{flex:1 1 auto; min-width:0;}
+.st-shelf-chip{color:var(--indigo-700); border-color:var(--indigo-100);}
+.st-shelf-chip:hover{background:var(--indigo-50); border-color:var(--indigo-600);}
+
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
@@ -1428,6 +1439,10 @@ tbody tr:hover{background:var(--indigo-50);}
   .wd-check{padding:9px 0; font-size:14px;}
   .wd-check input{width:22px; height:22px;}
   .wd-chips .chip{min-height:42px; padding:8px 12px; font-size:13.5px;}
+  /* 실재고 조사 — 남은 선반 칩은 현장에서 손가락으로 누름 */
+  .st-shelf-chip{min-height:40px; padding:8px 14px; font-size:14px;}
+  .st-dates-month{gap:8px;}
+  .st-dates-month-label{min-width:40px;}
   .wd-cand-foot .wd-btn, .wd-fill .wd-btn{flex:1 1 100%;}
   .wd-match-head .wd-link, .wd-cands > .wd-link{min-height:40px; display:inline-flex; align-items:center;}
   .wd-problems .wd-link{min-height:32px;}
