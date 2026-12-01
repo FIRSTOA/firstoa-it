@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { acknowledgeSalesConfirmChange } from '@/app/confirm-form/salesActions';
+import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import {
   ackSnapshot,
   ackUnitDiffs,
@@ -21,6 +22,7 @@ import { getConfirmLicenseState, pushUnitsToLedger, saveLineLicenseKey, saveUnit
 import { ITEM_KIND_RULES, checkGroupFor } from '@/lib/salesConfirms/itemKind';
 import { addLineAllowed, unackedDiffsFor, unitHasContent } from '@/lib/salesConfirms/slots';
 import { lineMakerState } from '@/lib/salesConfirms/specLine';
+import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import {
   CHECK_GROUP_PER_CONFIRM,
   SALES_CONFIRM_STATUSES,
@@ -70,6 +72,9 @@ import { isBlank } from './unknownValueHelpers';
 export type SalesConfirmDetailInitial =
   | { ok: true; data: SalesConfirmDetailData }
   | { ok: false; notFound?: true; error: string };
+
+/** 영업 웹앱에서 이 확인서 한 건 받기 간격(보이고 사람이 쓰는 동안만) */
+const SALES_SYNC_MS = 60_000;
 
 /**
  * 영업 확인서 상세(/confirm-form/[id]) — page.tsx 가 openSalesConfirm 결과를 initial 로 건넴.
@@ -860,21 +865,14 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
   const syncRef = useRef(syncFromSales);
   syncRef.current = syncFromSales;
 
+  // 열 때 한 번 + 1분마다(탭이 보이고 15분 안에 사람이 손댔을 때만 — 켜 둔 창이 밤새 영업 웹앱을 부르지 않게, 2026-12-01).
+  // 탭 복귀·다시 손댐은 useAttentivePolling 이 lastSyncAt 으로 한 주기 지났을 때만 바로 한 번
   useEffect(() => {
-    const SYNC_MS = 60_000;
     void syncRef.current();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void syncRef.current();
-    }, SYNC_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt.current >= SYNC_MS) void syncRef.current();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
   }, []);
+  const { paused: autoPaused } = useAttentivePolling(() => void syncRef.current(), SALES_SYNC_MS, {
+    lastRunAt: () => lastSyncAt.current,
+  });
 
   async function showSalesUpdate() {
     const fresh = await serial(() => reload());
@@ -1086,6 +1084,7 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
           <span>영업 웹앱에서 이 확인서를 못 찾았어요(종류가 바뀌었을 수 있어요). 아래는 마지막으로 받은 내용이에요.</span>
         </div>
       )}
+      <AutoRefreshPausedNote paused={autoPaused} />
       {syncProblem && !salesMissing && (
         <div className="ct-band muted sc-sync-line" role="status">
           <span>영업 웹앱에서 새 내용을 받지 못하고 있어요({syncProblem.replace(/[.。]\s*$/, '')}). 1분마다 다시 해 볼게요.</span>

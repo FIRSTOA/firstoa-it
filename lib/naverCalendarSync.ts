@@ -50,6 +50,41 @@ export async function syncNaverCalendars(
     console.error('[naverCalendarSync] 연결된 캘린더 조회 실패:', calError);
     return { ok: false, error: calError.message };
   }
+  const calList = (calendars ?? []) as { id: string; name: string; ctag: string }[];
+
+  // 캘린더마다 네이버 버전 표시(ctag)를 먼저 읽고, 처리할 캘린더가 하나도 없으면(전체 대조 아님 + 모두 ctag 같음/읽기 실패)
+  // 상태 표(it_naver_sync_state — 1000줄 넘음)를 읽지 않고 끝냅니다. 예전엔 바뀐 게 없어도 매번 상태 표 전체를 먼저 읽어서,
+  // 출고 준비 화면이 1분마다 부를 때마다 수십만 바이트씩 Supabase 전송량을 썼음(2026-12-01).
+  // - 건너뛰는 판단은 아래 반복문의 건너뛰기와 같은 조건(!forceFull && newCtag && newCtag === cal.ctag) — 결과(results)도 예전과 같은 모양.
+  // - 건너뛸 때는 ctag 를 저장하지 않음(예전과 같음). 처리할 때 저장하는 ctag 는 여전히 REPORT 보다 먼저 읽은 값이라,
+  //   그 사이 네이버가 바뀌었으면 다음 번에 ctag 가 달라 다시 읽힘(누락 없음 — 일찍 읽은 값을 저장해도 "한 번 더 확인"만 늘 뿐).
+  // - 같은 UID 겹침 정리(아래)는 일정을 처리하는 판에서만 필요해서, 처리할 게 없는 판에서는 다음 처리 판으로 미뤄짐.
+  const ctagOf = new Map<string, { ok: true; ctag: string } | { ok: false; err: unknown }>();
+  for (const cal of calList) {
+    try {
+      ctagOf.set(cal.id, { ok: true, ctag: await fetchCtag(cal.id) });
+    } catch (err) {
+      ctagOf.set(cal.id, { ok: false, err });
+    }
+  }
+  const ctagUnchanged = (savedCtag: string, newCtag: string) => !forceFull && !!newCtag && newCtag === savedCtag;
+  const needWork = calList.some((cal) => {
+    const got = ctagOf.get(cal.id);
+    return got?.ok === true && !ctagUnchanged(cal.ctag, got.ctag);
+  });
+  if (!needWork) {
+    const quiet: Record<string, unknown> = {};
+    for (const cal of calList) {
+      const got = ctagOf.get(cal.id);
+      if (got && !got.ok) {
+        console.error('[naverCalendarSync] 캘린더 동기화 실패:', cal.id, got.err);
+        quiet[cal.id] = { error: got.err instanceof Error ? got.err.message : String(got.err) };
+      } else {
+        quiet[cal.id] = { skipped: true, reason: 'ctag unchanged' };
+      }
+    }
+    return { ok: true, results: quiet };
+  }
 
   const probe = await supabase.from(CALENDAR_TABLE).select('naver_important').limit(1);
   const hasImportantCol = !probe.error;
@@ -81,7 +116,7 @@ export async function syncNaverCalendars(
       if (claimed.get(r.uid) === r.href) claimed.delete(r.uid);
     }
     await supabase.from(NAVER_CALENDARS_TABLE).update({ ctag: '' }).neq('id', '');
-    for (const c of (calendars ?? []) as { ctag: string }[]) c.ctag = '';
+    for (const c of calList) c.ctag = '';
   }
   const hrefHash = (h: string) => {
     let x = 5381;
@@ -103,12 +138,16 @@ export async function syncNaverCalendars(
   const endYmd = todayPlus(120);
   const results: Record<string, unknown> = {};
 
-  for (const cal of (calendars ?? []) as { id: string; name: string; ctag: string }[]) {
+  for (const cal of calList) {
     try {
-      const newCtag = await fetchCtag(cal.id);
+      // 맨 위에서 읽어 둔 값(읽다 실패했으면 여기서 던져 아래 catch 가 예전처럼 그 캘린더만 오류로 남김)
+      const got = ctagOf.get(cal.id);
+      if (!got) throw new Error('ctag 를 읽지 않은 캘린더');
+      if (!got.ok) throw got.err;
+      const newCtag = got.ctag;
       // ctag가 "완료 체크만 토글" 같은 속성 전용 변경에는 안 바뀔 수도 있어서(서버 구현에
       // 따라 다름), forceFull(하루 1번 cron)일 땐 ctag가 같아도 항상 전체 REPORT까지 돕니다.
-      if (!forceFull && newCtag && newCtag === cal.ctag) {
+      if (ctagUnchanged(cal.ctag, newCtag)) {
         results[cal.id] = { skipped: true, reason: 'ctag unchanged' };
         continue;
       }

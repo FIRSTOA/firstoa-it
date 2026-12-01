@@ -10,9 +10,11 @@ import {
   type TitleTagResult,
 } from '@/app/shipment-prep/actions';
 import { linkConfirmPrepEvent, listEventConfirmBadges } from '@/app/confirm-form/prepLinkActions';
+import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import { useSalesToast } from '@/components/salesConfirms/salesUi';
 import { SALES_CONFIRM_ACTOR_KEY, type PrepConfirmBadge as PrepConfirmBadgeData, type PrepConfirmBadgeItem } from '@/lib/salesConfirms/types';
 import { applyPrepStage, isPrepDone, isPrepInProgress, isPrepOverhaul, shortDateLabel, type PrepStage } from '@/lib/shipmentPrep';
+import { useAttentivePolling } from '@/lib/useAttentivePolling';
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
@@ -26,6 +28,8 @@ import PrepReportModal from './PrepReportModal';
 /** 확인서 배지(4-1): 한 번에 읽는 일정 수(서버 MAX_EVENT_BADGES 와 같음) · 다시 읽는 간격(목록 60초 고리와 따로 — §9-11) */
 const BADGE_MAX_EVENTS = 300;
 const BADGE_REFRESH_MS = 5 * 60_000;
+/** 네이버 동기화 + 목록 다시 읽기 간격 */
+const SYNC_INTERVAL_MS = 60_000;
 type BadgeLoad = 'idle' | 'loading' | 'ok' | 'error' | 'missing';
 
 /** 연결한 사람 이름 = 확인서 화면에서 브라우저에 기억해 둔 이름(없으면 빈 이름 — 이 화면엔 이름 칸이 없고, 이름 창은 고르기 팝업 아래에 깔림) */
@@ -92,6 +96,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   const [badgeError, setBadgeError] = useState('');
   const badgeSeq = useRef(0);
   const badgeIdsRef = useRef<string[]>([]);
+  const lastBadgeAtRef = useRef(0);
   const { show: showToast, node: toastNode } = useSalesToast();
   // ?event=<id>(확인서 상세에서 넘어옴) — 그 일정으로 스크롤·강조
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -116,26 +121,27 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
     setLoading(false);
   }, []);
 
-  // 진입 시 1회 + 60초마다 네이버 동기화 후 재조회
-  useEffect(() => {
-    let alive = true;
-    const run = async () => {
-      setSyncing(true);
-      await postJson('/api/shipment-prep/sync').catch(() => null);
-      if (alive) {
-        setSyncing(false);
-        await reload();
-        setFirstSyncDone(true);
-      }
-    };
-    void reload();
-    void run();
-    const t = window.setInterval(() => void run(), 60_000);
-    return () => {
-      alive = false;
-      window.clearInterval(t);
-    };
+  // 네이버 동기화 후 재조회 — 진입 시 1회 + 60초마다(탭이 보이고 15분 안에 사람이 손댔을 때만 — useAttentivePolling).
+  // 예전엔 보이는지도 안 보고 돌아서, 켜 둔 PC 가 밤·주말에도 1분마다 동기화·목록 읽기를 했음(2026-12-01 Supabase 전송량).
+  const aliveRef = useRef(true);
+  const syncAndReload = useCallback(async () => {
+    setSyncing(true);
+    await postJson('/api/shipment-prep/sync').catch(() => null);
+    if (aliveRef.current) {
+      setSyncing(false);
+      await reload();
+      setFirstSyncDone(true);
+    }
   }, [reload]);
+  useEffect(() => {
+    aliveRef.current = true;
+    void reload();
+    void syncAndReload();
+    return () => {
+      aliveRef.current = false;
+    };
+  }, [reload, syncAndReload]);
+  const { paused: autoPaused } = useAttentivePolling(() => void syncAndReload(), SYNC_INTERVAL_MS);
 
   const activePeople = useMemo(() => people.filter((p) => p.isActive).map((p) => p.name), [people]);
   const target = prepDate ? nextBusinessDayOf(prepDate) : null;
@@ -158,6 +164,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   );
 
   const loadBadges = useCallback(async (ids: string[]) => {
+    lastBadgeAtRef.current = Date.now();
     const seq = ++badgeSeq.current;
     if (!ids.length) {
       setBadgeLoad((s) => (s === 'missing' ? s : 'ok'));
@@ -198,10 +205,8 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
     void loadBadges(ids);
   }, [badgeKey, loading, loadBadges]);
 
-  useEffect(() => {
-    const t = window.setInterval(() => void loadBadges(badgeIdsRef.current), BADGE_REFRESH_MS);
-    return () => window.clearInterval(t);
-  }, [loadBadges]);
+  // 5분마다 — 목록 고리와 같은 규칙(보이고 사람이 쓰는 동안만). 일정 묶음이 바뀌어 방금 읽었으면 다시 깨어날 때 또 안 읽음
+  useAttentivePolling(() => void loadBadges(badgeIdsRef.current), BADGE_REFRESH_MS, { lastRunAt: () => lastBadgeAtRef.current });
 
   /** 배지 고르기 팝업의 [연결] — 결과를 팝업에 돌려줌(실패면 팝업이 빨간 띠로 보여 줌), 성공·충돌이면 배지를 다시 읽음 */
   const linkFromBadge = useCallback(
@@ -402,6 +407,8 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
           )}
         </div>
       )}
+
+      <AutoRefreshPausedNote paused={autoPaused} />
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
         {[

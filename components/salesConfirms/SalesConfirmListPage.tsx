@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import {
   compareSalesConfirmsWithSheet,
@@ -29,11 +30,12 @@ import {
   type SheetOnlyRow,
 } from '@/lib/salesConfirms/types';
 import { nextBusinessDay } from '@/lib/businessDay';
+import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import { addDays, digitsOnly, fmtDate, kstToday, weekRange } from './format';
 import ImportStatusBar from './ImportStatusBar';
 import SalesConfirmTable, { type SheetColumnState } from './SalesConfirmTable';
 
-/** 자동 가져오기 간격(화면이 보일 때만) — 설계 E2(2026-11-27): 3분 → 1분. 겹침 막기 60초는 서버(importer)가 그대로 */
+/** 자동 가져오기 간격(화면이 보이고 사람이 쓰는 동안만 — useAttentivePolling) — 설계 E2(2026-11-27): 3분 → 1분. 겹침 막기 60초는 서버(importer)가 그대로 */
 const INTERVAL_MS = 60 * 1000;
 const COMPARE_KEY = 'firstoa-it.sales-confirm-sheet-compare';
 
@@ -432,22 +434,20 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
 
     void loadBadges();
     void runImport({ trigger: 'page' });
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void runImport({ trigger: 'interval' });
-    }, INTERVAL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastRunRef.current > INTERVAL_MS) void runImport({ trigger: 'interval' });
-    };
-    document.addEventListener('visibilitychange', onVisible);
+    // 1분마다 가져오기·탭 복귀는 아래 useAttentivePolling(보이고 15분 안에 손댔을 때만)
     const tick = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => {
-      window.clearInterval(timer);
       window.clearInterval(tick);
-      document.removeEventListener('visibilitychange', onVisible);
     };
     // 열 때 한 번만
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 자동 가져오기(1분) — 탭이 보이고 15분 안에 사람이 손댔을 때만. 멈춘 뒤 다시 손대거나 탭이 보이면 바로 한 번.
+  // 예전엔 보이기만 하면 돌아서, 켜 둔 PC 가 밤새 1분마다 영업 웹앱을 불렀음(2026-12-01 Supabase 전송량). 🔄·열 때 가져오기도 lastRunRef 로 같이 셈
+  const { paused: autoPaused } = useAttentivePolling(() => void runImport({ trigger: 'interval' }), INTERVAL_MS, {
+    lastRunAt: () => lastRunRef.current,
+  });
 
   function toggleCompare() {
     const next = !compare;
@@ -687,6 +687,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
         onRefresh={() => void runImport({ force: true, trigger: 'manual' })}
         onPickDate={(since) => void runImport({ force: true, since, trigger: 'pick-date' })}
       />
+      <AutoRefreshPausedNote paused={autoPaused} />
 
       {loadError ? (
         <div className="panel sc-error" role="alert">
