@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "d62ece2a2f",
+    "date": "2026-12-01",
+    "time": "14:11",
+    "subject": "켜 둔 화면 자동 새로 고침 · 15분 손대지 않으면 멈춤 + 네이버 동기화 상태표 필요할 때만 읽기 — 사용자 전달(영업부 카톡: Supabase 조직 전송량 218/250GB, 3~4일 안에 한도)",
+    "crew": [
+      "debugger",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "701185611d",
     "date": "2026-12-01",
     "time": "11:34",

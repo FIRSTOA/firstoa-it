@@ -103,6 +103,14 @@
 - 표 `supabase/withdrawal_schema.sql`(it_withdrawal_reports·it_ocr_usage). 표 없음 판정은 42P01/PGRST205 만 → 화면 "SQL 먼저" 띠.
 - **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만).
 - 화면 `components/withdrawal/*`, CSS `.wd-*`(PC 는 핸드폰 블록 앞, 핸드폰은 블록 끝), 홈 맨 위 `📥 반출 보고 쓰기`, 설명서 `withdrawal`. 남은 단계: ② OCR·요청자(인사DB 키 필요) ③ IT재고 회수 입고 ④ 고치기 ⑤ 출고 준비 철수 줄 연결.
+- **영업 철수·교체 확인서 먼저**(2026-12-01, 설계 `docs/tasks/2026-12-01-withdrawal-pull-confirm.md` — 사용자 "응 진행해" = Q1~Q4 추천안 → P1~P28 우선):
+  원인 = works 임대리스트는 **순번마다 지금 기기**만 적음 → 교체로 회수한 옛 기기 번호로 찾으면 예전 다른 업체의 끝난 임대만 나옴. 그래서 찾는 순서 = ① 우리 DB `it_sales_confirms`(type 철수 = 기기 줄 `payload.items`(asset·sn·leaseNo) → 없으면 `doc.units`, 교체 = `replace_info.before` → `doc.before`) → ② works.
+  - 읽기 `lib/withdrawal/confirmSource.ts`(server-only, **it_sales_* 쓰기 0**, select 는 `RETURN_CONFIRM_*_SELECT` 필요한 칸만 — 연락처·임대료·주소 안 읽음/안 보냄, doc 은 필요한 확인서만 2차), 순수 `confirmLines.ts`(줄·lineKey 지문)·`confirmMatch.ts`(자동 맞춤·남은 줄 검사 — 화면·서버 공용), API `POST /api/withdrawal/confirms`(day·find·ids).
+    find 는 서버가 json 경로 `or` 로 1차 거름 → 실패하면 90일 창 전부 읽음(로그 `거르기 fallback`).
+  - 근거 규칙(W7 을 넓힘): 기기마다 확인서 줄 / 임대리스트 기록 / 어디에도 없음 중 하나. 확인서 줄 기기는 서버가 **순번(works classification_number)**으로 기록을 붙임(`readRentalRecordsBySeq`·`pickSeqRecord` — 같은 품목 → 번호 맞는 것 → sortCandidates), 못 찾아도 `confirm_only` 로 저장(막지 않음). 교체 전 기기는 번호 비교 안 함.
+  - 안 들어온 IT 줄은 이유 필수(`missing_units`), 이미 보낸(시험 아님) 보고에 들어온 줄은 잠금(`confirm_ids` overlaps — cs 아님). 영업 ③ 처리여부는 자동으로 안 바꿈. 수기 칸 = units[].condition·accessories·note + 보고 note.
+  - SQL `withdrawal_schema.sql` 맨 끝 **블록 C**(confirm_ids·confirms·missing_units·note). 전 판정 = 42703/PGRST204 + 칸 이름 낱말 경계(`isMissingConfirmColumns`) → 옛 칸으로 다시 읽고 "SQL 블록 C 먼저" 띠, 확인서 없는 보고는 그대로 됨.
+  - 화면은 폴링 없음(find 0.45초 멈춘 뒤·같은 값 안 다시·AbortController). draft v2(v1 읽기 유지). 카톡 글은 확인서·안 들어옴·특이사항 줄만 더함 — **확인서 없는 보고는 예전 글과 글자까지 같음**, 보내는 길 변경 0.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

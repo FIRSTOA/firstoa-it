@@ -2,6 +2,8 @@
 
 import { WITHDRAWAL_CATEGORIES, WITHDRAWAL_FIELD_MAX } from '@/lib/withdrawal/config';
 import type { RentalCandidate, WithdrawalCategory } from '@/lib/withdrawal/types';
+import type { ReactNode } from 'react';
+import ManualFields, { type ManualValue } from './ManualFields';
 import RentalMatchBox, { type LookupView } from './RentalMatchBox';
 
 export type UnitFields = {
@@ -16,6 +18,12 @@ export type UnitFields = {
 /**
  * 기기 한 대 — 품목 칩 · 자산번호 · S/N · 모델명 · ☐ 고장 + 아래 임대리스트 찾기 결과(RentalMatchBox).
  * 값·찾기 상태는 부모(WithdrawalForm)가 가짐. problems = 보내기 전에 고칠 것(빨간 글).
+ *
+ * 확인서 먼저(2026-12-01) 선택 props — 안 주면 예전 모양 그대로:
+ * - manual      : 주면 ☐ 고장 칸 대신 수기 칸(상태·부속품·메모, ManualFields)이 나옴. { value, onChange(patch) }
+ * - aboveSlot   : 칸들 위에 끼울 것(예: <ConfirmMatchBox/> "이 기기가 든 확인서")
+ * - staleNotice : 임대리스트 찾기 결과 아래 P22 노란 안내(staleRentalNotice 결과)
+ * - confirmNote : 확인서 밖 기기 꼬리표 글(예: "확인서에 없는 기기") — 헤드 오른쪽에 작게
  */
 export default function UnitCard({
   index,
@@ -33,7 +41,15 @@ export default function UnitCard({
   onUnchoose,
   onRetry,
   onShowNoMatch,
+  manual,
+  aboveSlot,
+  staleNotice,
+  confirmNote,
 }: {
+  manual?: { value: ManualValue; onChange: (patch: Partial<ManualValue>) => void };
+  aboveSlot?: ReactNode;
+  staleNotice?: string | null;
+  confirmNote?: string;
   index: number;
   unit: UnitFields;
   lookup: LookupView;
@@ -55,6 +71,7 @@ export default function UnitCard({
     <div className={`wd-unit${problems.length ? ' has-problem' : ''}`} id={`wd-unit-${index}`}>
       <div className="wd-unit-head">
         <b className="wd-unit-no">{n}번 기기</b>
+        {confirmNote && <span className="wd-badge tone-muted">{confirmNote}</span>}
         <div className="wd-cat-chips" role="radiogroup" aria-label={`${n}번 기기 품목`}>
           {WITHDRAWAL_CATEGORIES.map((c) => (
             <button
@@ -76,6 +93,8 @@ export default function UnitCard({
           </button>
         )}
       </div>
+
+      {aboveSlot}
 
       <div className="wd-unit-fields">
         <label className="wd-field">
@@ -117,11 +136,19 @@ export default function UnitCard({
             onChange={(e) => onChange({ model: e.target.value })}
           />
         </label>
-        <label className={`wd-check wd-broken${unit.broken ? ' on' : ''}`}>
-          <input type="checkbox" checked={unit.broken} disabled={disabled} onChange={(e) => onChange({ broken: e.target.checked })} />
-          <span>고장난 기기예요</span>
-        </label>
+        {!manual && (
+          <label className={`wd-check wd-broken${unit.broken ? ' on' : ''}`}>
+            <input type="checkbox" checked={unit.broken} disabled={disabled} onChange={(e) => onChange({ broken: e.target.checked })} />
+            <span>고장난 기기예요</span>
+          </label>
+        )}
       </div>
+
+      {manual && (
+        <div className="wd-field-block">
+          <ManualFields category={unit.category} value={manual.value} disabled={disabled} onChange={manual.onChange} />
+        </div>
+      )}
 
       <RentalMatchBox
         lookup={lookup}
@@ -135,6 +162,7 @@ export default function UnitCard({
         onRetry={onRetry}
         onNotInList={(v) => onChange({ notInList: v })}
         onShowNoMatch={onShowNoMatch}
+        staleNotice={staleNotice}
       />
 
       {problems.length > 0 && (

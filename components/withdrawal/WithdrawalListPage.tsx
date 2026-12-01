@@ -10,9 +10,12 @@ import { reportDateLabel } from '@/lib/withdrawal/message';
 import type { WithdrawalFail, WithdrawalListItem } from '@/lib/withdrawal/types';
 import { listDrafts, removeDraft, type StoredDraft } from './draftStorage';
 import { TestModeBand } from './ui/SendPreview';
-import { KAKAO_BADGE, kstStamp } from './wdFormat';
+import { KAKAO_BADGE, confirmSummaryText, kstStamp } from './wdFormat';
 
-type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test';
+type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'missingUnits';
+
+/** (2026-12-01) 확인서 요약 — 확인서 없는 보고·블록 C 전은 null */
+const confirmOf = (i: WithdrawalListItem) => (i.confirmSummary && i.confirmSummary.docNos.length ? i.confirmSummary : null);
 
 const needsKakao = (i: WithdrawalListItem) => i.kakao === 'failed' || i.kakao === 'uncertain' || i.kakao === 'pending';
 /** ③ 재고 — 넣기로 한 대수보다 넣은 대수가 적음(시험 보고 빼고) */
@@ -94,6 +97,9 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
       stock: items.filter(needsStock).length,
       notInList: items.filter((i) => i.notInListCount > 0).length,
       test: items.filter((i) => i.isTest).length,
+      confirm: items.filter((i) => confirmOf(i)).length,
+      noConfirm: items.filter((i) => !confirmOf(i)).length,
+      missingUnits: items.filter((i) => (confirmOf(i)?.missingCount ?? 0) > 0).length,
     }),
     [items],
   );
@@ -105,8 +111,13 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
       if (filter === 'stock' && !needsStock(i)) return false;
       if (filter === 'notInList' && i.notInListCount === 0) return false;
       if (filter === 'test' && !i.isTest) return false;
+      if (filter === 'confirm' && !confirmOf(i)) return false;
+      if (filter === 'noConfirm' && confirmOf(i)) return false;
+      if (filter === 'missingUnits' && !((confirmOf(i)?.missingCount ?? 0) > 0)) return false;
       if (!term) return true;
-      return [i.company, i.companyFull, i.requester, i.author, i.reason, i.region, ...i.assetIds].some((v) => v.toLowerCase().includes(term));
+      return [i.company, i.companyFull, i.requester, i.author, i.reason, i.region, ...i.assetIds, ...(confirmOf(i)?.docNos ?? [])].some((v) =>
+        v.toLowerCase().includes(term),
+      );
     });
   }, [items, filter, q]);
 
@@ -114,6 +125,9 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
     { key: 'all', label: '전체', n: counts.all },
     { key: 'kakao', label: '카톡 실패·확인', n: counts.kakao },
     ...(WITHDRAWAL_STOCK_ENABLED ? [{ key: 'stock' as const, label: '재고 안 넣음', n: counts.stock }] : []),
+    { key: 'confirm', label: '확인서 있음', n: counts.confirm },
+    { key: 'noConfirm', label: '확인서 없음', n: counts.noConfirm },
+    { key: 'missingUnits', label: '안 들어온 기기 있음', n: counts.missingUnits },
     { key: 'notInList', label: '임대리스트 없음', n: counts.notInList },
     { key: 'test', label: '시험', n: counts.test },
   ];
@@ -201,6 +215,9 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
               <th data-m="inline">
                 기기
               </th>
+              <th style={{ width: 150 }} data-label="확인서">
+                확인서
+              </th>
               <th style={{ width: 84 }}>요청자</th>
               <th style={{ width: 84 }}>작성자</th>
               <th style={{ width: 130 }} data-m="hide">
@@ -234,6 +251,18 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
                   <td>
                     {devicesText(i)}
                     {i.brokenCount > 0 && <span className="wd-badge tone-bad wd-row-tag">고장 {i.brokenCount}</span>}
+                  </td>
+                  <td>
+                    {(() => {
+                      const cs = confirmOf(i);
+                      if (!cs) return '-';
+                      return (
+                        <>
+                          <span title={cs.docNos.join(', ')}>{confirmSummaryText(cs)}</span>
+                          {cs.missingCount > 0 && <span className="wd-badge tone-warn wd-row-tag">안 들어옴 {cs.missingCount}</span>}
+                        </>
+                      );
+                    })()}
                   </td>
                   <td>{i.requester || '-'}</td>
                   <td>{i.author || '-'}</td>

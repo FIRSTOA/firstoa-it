@@ -1,8 +1,8 @@
 /**
  * 반출(회수) 기기 보고 — 스위치·상한·이름. 값 import 없음(브라우저도 읽음 — 비밀 없음).
- * 설계 docs/tasks/2026-11-30-it-withdrawal-report.md W9·W11·W12·W13·§3-4.
+ * 설계 docs/tasks/2026-11-30-it-withdrawal-report.md W9·W11·W12·W13·§3-4, + 2026-12-01 확인서(맨 아래 절).
  */
-import type { WithdrawalCategory } from './types';
+import type { MissingReason, ReturnConfirmType, WithdrawalCategory, WithdrawalCondition } from './types';
 
 /**
  * 카톡방 이름 — 사용자 답 Q6(2026-11-30): 느낌표 뒤 띄어쓰기 **있음**(일반 공백 두 칸, 출고 방 '! IT 출고' 와 같은 모양).
@@ -55,3 +55,49 @@ export const WITHDRAWAL_FIELD_MAX = {
 
 /** 사유 칩(화면 — 글은 자유) */
 export const WITHDRAWAL_REASON_CHIPS = ['계약 종료', '교체', '추심', '고장', '기타'] as const;
+
+// ── 2026-12-01 영업 철수·교체 확인서 먼저(docs/tasks/2026-12-01-withdrawal-pull-confirm.md P2·P7·P9·P14·P16·P20) ──
+// WITHDRAWAL_FIELD_MAX 에 칸을 더하지 말 것(app/withdrawal/actions.ts FIELD_LABEL 이 그 키 전부를 요구) — 새 길이는 아래 따로.
+
+/** 반출 보고가 보는 확인서 종류(P2) — ① type 값 그대로 */
+export const WITHDRAWAL_CONFIRM_TYPES: readonly ReturnConfirmType[] = ['철수', '교체'];
+
+/** 보고 하나에 고를 수 있는 확인서(P9 — 기본 1, `＋ 확인서 더`) */
+export const WITHDRAWAL_CONFIRM_MAX = 5;
+
+/** 확인서 id 꼴 — 영업 export id(16자 영문 소문자·숫자, lib/salesConfirms/source.ts SALES_ID_PATTERN 과 같은 규칙 — 바꾸면 같이) */
+export const WITHDRAWAL_CONFIRM_ID_PATTERN = /^[a-z0-9]{6,32}$/;
+
+/** 확인서 찾기·고르기 기간(P7) — 철수일·교체일이 오늘 −60일 ~ +30일 */
+export const WITHDRAWAL_CONFIRM_PAST_DAYS = 60;
+export const WITHDRAWAL_CONFIRM_FUTURE_DAYS = 30;
+/** 날짜를 고르면 그 날 ±1일(기본 = 오늘 → 어제·오늘·내일) */
+export const WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS = 1;
+/** 고르기·찾기 응답 확인서 최대(그보다 많으면 앞에서 자름 — 날짜 가까운 것 먼저) */
+export const WITHDRAWAL_CONFIRM_LIST_MAX = 100;
+
+/** 찾기 입력 길이(§6-1 — 번호 30자·글 40자, S/N 은 기기 칸과 같은 60자) */
+export const WITHDRAWAL_CONFIRM_FIND_MAX = { assetId: 30, serial: 60, seq: 30, text: 40 } as const;
+
+/** 기기 상태(P14) — '정상'이 아니면 broken: true */
+export const WITHDRAWAL_CONDITIONS: readonly WithdrawalCondition[] = ['정상', '고장', '파손'];
+
+/** 부속품 체크(P14 · 사용자 답 Q2) — 품목별. 서버는 이 목록 안의 이름만 받음 */
+export const WITHDRAWAL_ACCESSORIES: Readonly<Record<WithdrawalCategory, readonly string[]>> = {
+  노트북: ['어댑터', '가방', '마우스'],
+  데스크탑: ['전원선', '키보드', '마우스'],
+  모니터: ['전원선', '신호선'],
+};
+
+/** 안 들어온 이유 칩(P16 · 사용자 답 Q4) — '기타'는 글 필수 */
+export const WITHDRAWAL_MISSING_REASONS: readonly MissingReason[] = ['고객 보관', '분실', '다음에 회수', '확인서 잘못', '기타'];
+/** `남은 것 전부: 다음에 회수` 한 번에 */
+export const WITHDRAWAL_MISSING_BULK_REASON: MissingReason = '다음에 회수';
+
+/** 길이 상한(P14) — 기기 메모 100 · 보고 특이사항 300 · 안 들어온 이유 글 100 */
+export const WITHDRAWAL_UNIT_NOTE_MAX = 100;
+export const WITHDRAWAL_NOTE_MAX = 300;
+export const WITHDRAWAL_MISSING_TEXT_MAX = 100;
+
+/** 영업 확인서 가져오기(⑤ 'main' 마지막 성공)가 이보다 오래되면 주황 띠 + `🔄 영업 확인서 다시 받기`(P20) */
+export const SALES_IMPORT_STALE_MS = 30 * 60_000;

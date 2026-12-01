@@ -7,39 +7,79 @@ import { submitWithdrawalReport } from '@/app/withdrawal/actions';
 import PasteDropZone from '@/components/PasteDropZone';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { resizeImageFile } from '@/lib/imageResize';
+import type { SalesImportRouteResult } from '@/lib/salesConfirms/types';
 import {
+  WITHDRAWAL_CONFIRM_MAX,
   WITHDRAWAL_FIELD_MAX,
   WITHDRAWAL_KAKAO_ENABLED,
   WITHDRAWAL_KAKAO_ROOM,
   WITHDRAWAL_MAX_UNITS,
+  WITHDRAWAL_MISSING_BULK_REASON,
+  WITHDRAWAL_MISSING_TEXT_MAX,
+  WITHDRAWAL_NOTE_MAX,
   WITHDRAWAL_PHOTO_MAX_BYTES,
   WITHDRAWAL_PHOTO_MAX_COUNT,
   WITHDRAWAL_PHOTO_MAX_DIM,
   WITHDRAWAL_PHOTO_QUALITY,
   WITHDRAWAL_REASON_CHIPS,
+  WITHDRAWAL_UNIT_NOTE_MAX,
 } from '@/lib/withdrawal/config';
-import { checkUnitAgainstRecord, duplicateUnitProblems } from '@/lib/withdrawal/matchRules';
+import {
+  autoMatchLine,
+  checkUnitLines,
+  cleanAccessories,
+  confirmLineStatuses,
+  confirmProgress,
+  lineLabel,
+  lineRefKey,
+  messageConfirmParts,
+  remainingLineProblems,
+  resolveLineRef,
+  resolveMissing,
+} from '@/lib/withdrawal/confirmMatch';
+import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
+import { sameSerialKey } from '@/lib/withdrawal/serialKey';
 import type {
+  ConfirmEarlierLine,
+  ConfirmLine,
+  ConfirmLineRef,
+  ConfirmLineView,
+  ConfirmLookupRequest,
+  ConfirmLookupResult,
+  MissingReason,
+  MissingUnit,
   RentalCandidate,
   RentalLookupResult,
+  ReturnConfirm,
+  ReturnConfirmView,
+  WithdrawalCondition,
   WithdrawalDraft,
   WithdrawalPhoto,
   WithdrawalReport,
   WithdrawalSubmitFail,
 } from '@/lib/withdrawal/types';
-import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredHead } from './draftStorage';
+import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredFlow, type StoredHead } from './draftStorage';
 import WithdrawalDetail, { type WithdrawalNotice } from './WithdrawalDetail';
+import ConfirmChecklist, { type ChecklistActual, type ChecklistRow } from './ui/ConfirmChecklist';
+import ConfirmMatchBox from './ui/ConfirmMatchBox';
+import ConfirmPicker from './ui/ConfirmPicker';
+import { ymdShort } from './ui/cfFormat';
 import PhotoStrip from './ui/PhotoStrip';
-import type { LookupView } from './ui/RentalMatchBox';
+import { staleRentalNotice, type LookupView } from './ui/RentalMatchBox';
 import SendPreview, { TestModeBand } from './ui/SendPreview';
 import UnitCard, { type UnitFields } from './ui/UnitCard';
+import { lineModel, lookupRequestKey, pickerFindRequest, reasonFromLabel, unitFindRequest } from './wdFormat';
 
-/** 입력 멈추고 이만큼 뒤에 임대리스트 찾기(설계 W5) */
+/** 입력 멈추고 이만큼 뒤에 찾기(임대리스트·확인서 — 설계 W5, 전송량) */
 const LOOKUP_DELAY_MS = 450;
 const PHOTO_PARALLEL = 3;
 const MSG_MISSING_TABLE =
   '반출 보고 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 을 먼저 실행해 주세요. 실행하기 전엔 사진도 올릴 수 없어요.';
+const MSG_BLOCK_C =
+  '표(SQL 블록 C)를 아직 실행하지 않아 영업 확인서로는 보낼 수 없어요. 지금은 ‘확인서 없이 쓰기’만 돼요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 블록 C 를 먼저 실행해 주세요.';
+
+type CfLookupView = { status: 'idle' } | { status: 'loading' } | { status: 'done'; result: ConfirmLookupResult };
 
 type Unit = UnitFields & {
   /** 화면 안에서만 쓰는 열쇠(서버 기기 열쇠와 다름) */
@@ -51,10 +91,25 @@ type Unit = UnitFields & {
   showNoMatch: boolean;
   /** 보내기 때 서버가 돌려준 이 기기 문제(badUnits·needRecheck) — 칸을 고치면 지움 */
   serverMsg: string;
+  // ── 2026-12-01 확인서 먼저 ──
+  /** 이 기기가 들어온 확인서 줄(확인서 밖 기기는 null) — lineKey 는 늘 지금 확인서의 열쇠 */
+  confirmLine: ConfirmLineRef | null;
+  /** 확인서 값과 다른데 ☑ 확인(P11) — 번호를 바꾸면 풀림 */
+  lineAck: boolean;
+  condition: WithdrawalCondition;
+  accessories: string[];
+  note: string;
+  /** 확인서 밖 기기의 영업 확인서 찾기(ConfirmMatchBox) */
+  cf: CfLookupView;
+  /** cf 결과가 어떤 요청으로 나온 것인지(같은 값이면 다시 안 부름) */
+  cfQ: string;
+  /** 칸 위 안내 한 줄(확인서에서 옮겨 옴 등) */
+  info: string;
 };
 
-type SectionKey = 'photos' | 'units' | 'people' | 'preview';
-type Problem = { sec: SectionKey; text: string; unit?: number };
+type SectionKey = 'photos' | 'confirm' | 'units' | 'people' | 'preview';
+type Problem = { sec: SectionKey; text: string; target?: string };
+type Flash = { tone: 'info' | 'warn'; text: string };
 
 let uidSeq = 0;
 const newUid = () => `u${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
@@ -71,7 +126,17 @@ const blankUnit = (category: UnitFields['category'] = ''): Unit => ({
   lookupQ: '',
   showNoMatch: false,
   serverMsg: '',
+  confirmLine: null,
+  lineAck: false,
+  condition: '정상',
+  accessories: [],
+  note: '',
+  cf: { status: 'idle' },
+  cfQ: '',
+  info: '',
 });
+const isBlankUnit = (u: Unit) =>
+  !u.confirmLine && !u.assetId.trim() && !u.serial.trim() && !u.model.trim() && !u.chosen && !u.notInList && !u.note.trim() && !u.accessories.length;
 const queryOf = (assetId: string, serial: string) => `${assetId.trim().toUpperCase()}|${serial.trim()}`;
 const blankHead = (): StoredHead => ({
   reportDate: kstToday(),
@@ -83,10 +148,11 @@ const blankHead = (): StoredHead => ({
   reasonChip: '',
   reasonText: '',
   author: '',
+  note: '',
 });
 
 /** 사유 = 칩 + 글(서버엔 한 칸) */
-const composeReason = (h: StoredHead) => [h.reasonChip, h.reasonText.trim()].filter(Boolean).join(' — ');
+const composeReason = (h: Pick<StoredHead, 'reasonChip' | 'reasonText'>) => [h.reasonChip, h.reasonText.trim()].filter(Boolean).join(' — ');
 
 const CHOSEN_PROBLEM: Record<NonNullable<ReturnType<typeof checkUnitAgainstRecord>>, string> = {
   asset_differs: '적은 자산번호가 고른 기록과 달라요 — 번호를 고치거나 다시 골라 주세요.',
@@ -101,24 +167,112 @@ function chosenProblemOf(u: Unit): string | null {
 }
 
 const approxBytes = (base64: string) => Math.floor((base64.length * 3) / 4);
+const stripUnitNo = (m: string) => m.replace(/^\d+번 기기:\s*/, '');
+const rowDomId = (confirmId: string, lineKey: string) => `wd-cf-row-${confirmId}-${lineKey}`;
+
+/** 이 보고의 기기가 차지한 확인서 줄 — lineRefKey(지금 열쇠) → 기기 순서 */
+function takenMap(list: readonly Unit[], confirms: readonly ReturnConfirm[]): Map<string, number> {
+  const out = new Map<string, number>();
+  list.forEach((u, i) => {
+    const hit = resolveLineRef(confirms, u.confirmLine);
+    if (!hit) return;
+    const k = lineRefKey({ confirmId: hit.confirm.id, lineKey: hit.line.lineKey });
+    if (!out.has(k)) out.set(k, i);
+  });
+  return out;
+}
 
 /**
- * 새 반출 보고(/withdrawal/new?id=) — 사진 → 기기 → 업체·사람 → 확인 → 보내기 → 결과(상세 화면 그대로).
+ * 기기를 확인서 줄로(P10) — 비었거나 예전 줄에서 미리 채운 값 그대로인 칸만 새 줄 값으로, 사람이 친 값은 그대로.
+ * 임대리스트 고른 기록·없음 체크는 뗌(확인서 줄 기기는 서버가 순번으로 붙임 — P12·P13).
+ */
+function retarget(u: Unit, old: ConfirmLine | null, confirmId: string, line: ConfirmLine): Unit {
+  const lineAsset = normalizeAssetId(line.assetId).slice(0, WITHDRAWAL_FIELD_MAX.assetId);
+  const lineSerial = line.serial.slice(0, WITHDRAWAL_FIELD_MAX.serial);
+  const assetId = !u.assetId.trim() || (old && sameAssetId(u.assetId, old.assetId)) ? lineAsset : u.assetId;
+  const serial = !u.serial.trim() || (old && sameSerialKey(u.serial, old.serial)) ? lineSerial : u.serial;
+  const model = !u.model.trim() || (old && u.model === lineModel(old)) ? lineModel(line) || u.model : u.model;
+  const category = line.category || u.category;
+  return {
+    ...u,
+    category,
+    model,
+    assetId,
+    serial,
+    confirmLine: { confirmId, lineKey: line.lineKey },
+    lineAck: false,
+    accessories: cleanAccessories(category, u.accessories),
+    chosen: null,
+    notInList: false,
+    showNoMatch: false,
+    lookup: { status: 'idle' },
+    lookupQ: '',
+    cf: { status: 'idle' },
+    cfQ: '',
+    serverMsg: '',
+  };
+}
+
+/** 확인서 줄 → 새 기기(확인서 값으로 미리 채움 — P14) */
+function unitFromLine(confirmId: string, line: ConfirmLine): Unit {
+  return retarget(blankUnit(line.category), null, confirmId, line);
+}
+
+/** POST /api/withdrawal/confirms — 응답을 못 읽으면 error(none 아님 — P20). 끊김·취소는 throw */
+async function postConfirmLookup(req: ConfirmLookupRequest, signal?: AbortSignal): Promise<ConfirmLookupResult> {
+  const res = await fetch('/api/withdrawal/confirms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+    signal,
+    cache: 'no-store',
+  });
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (body && typeof body === 'object' && 'state' in body) return body as ConfirmLookupResult;
+  return { state: 'error', error: `확인서 찾기 응답을 못 읽었어요(HTTP ${res.status}) — 다시 찾아 주세요.` };
+}
+
+/** 같은 (확인서·줄·보고) 은 한 번만 */
+function mergeEarlier(a: readonly ConfirmEarlierLine[], b: readonly ConfirmEarlierLine[]): ConfirmEarlierLine[] {
+  const seen = new Set(a.map((e) => `${e.confirmId}/${e.lineKey}/${e.reportId}`));
+  const out = [...a];
+  for (const e of b) {
+    const k = `${e.confirmId}/${e.lineKey}/${e.reportId}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(e);
+    }
+  }
+  return out;
+}
+
+/**
+ * 새 반출 보고(/withdrawal/new?id=) — 어떤 회수인가요?(영업 철수·교체 확인서 고르기 / 확인서 없이 쓰기) → 사진 → 기기 → 업체·사람 → 확인 → 보내기 → 결과(상세 화면 그대로).
  * - id 는 서버가 정해 주소에 둠 → 새로 고쳐도 올린 사진은 저장소에서 다시 읽고, 칸은 이 기기 브라우저 기억에서 되살림.
- * - 임대리스트 찾기 = 일반 API(입력 멈추고 0.45초 뒤, 앞 요청 취소). error 는 none 이 아님 → 다시 찾기·보내기 막음.
- * - 보내기 = submitWithdrawalReport 하나(시험 여부·카톡 글·매칭 다시 확인은 서버가 정함).
+ * - 확인서(설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md §8): 고르면 IT 줄이 체크표(ConfirmChecklist), 번호를 치면 맞는 줄로(autoMatchLine),
+ *   확인서 밖 기기는 예전 기기 카드(임대리스트 찾기). 확인서 찾기·임대리스트 찾기 = 입력 멈추고 0.45초 뒤 한 번(같은 값이면 다시 안 부름, 앞 요청 취소).
+ *   주기적으로 다시 읽기 없음(전송량) — 영업 가져오기는 고르기 단계 열 때 1번 + `🔄` 누를 때만.
+ * - 보내기 = submitWithdrawalReport 하나(시험 여부·카톡 글·매칭·확인서 다시 확인은 서버가 정함). 남은 줄·다름 확인 검사는 서버와 같은 함수.
  */
 export default function WithdrawalForm({
   id,
   people,
   notice,
   missingTable: missingTableAtStart = false,
+  initialConfirmId,
 }: {
   id: string;
   people: string[];
   notice?: string;
   /** 페이지가 보고 표를 읽어 보니 표가 없음(SQL 전) */
   missingTable?: boolean;
+  /** `?confirm=<id>` — 그 확인서를 불러와 바로 체크표(상세의 `같은 확인서로 나머지 보고 쓰기`) */
+  initialConfirmId?: string;
 }) {
   const router = useRouter();
   const [head, setHead] = useState<StoredHead>(blankHead);
@@ -138,20 +292,74 @@ export default function WithdrawalForm({
   const [submitError, setSubmitError] = useState('');
   const [result, setResult] = useState<{ report: WithdrawalReport; notice: WithdrawalNotice } | null>(null);
 
+  // ── 확인서(2026-12-01) ──
+  const [flow, setFlow] = useState<StoredFlow>('pick');
+  const [confirms, setConfirms] = useState<ReturnConfirm[]>([]);
+  const [earlier, setEarlier] = useState<ConfirmEarlierLine[]>([]);
+  const [earlierError, setEarlierError] = useState(false);
+  const [missing, setMissing] = useState<MissingUnit[]>([]);
+  /** 확인서마다 서버가 준 문제(지움·없음·못 읽음) — block = 그 확인서를 빼거나 다시 불러야 보낼 수 있음(못 읽음은 안 막음 — 다시 보내기) */
+  const [confirmMsgs, setConfirmMsgs] = useState<Record<string, { text: string; block: boolean }>>({});
+  /** 줄마다 서버가 준 "이유 없음"(missingLines) — lineRefKey → 글 */
+  const [lineMsgs, setLineMsgs] = useState<Record<string, string>>({});
+  /** 남은 줄 빨간 글을 줄마다 보여 줄지(다음 ↓·보내기 실패 뒤) */
+  const [revealLines, setRevealLines] = useState(false);
+  /** 블록 C 전(confirmColumnsMissing) — 확인서 불러오기 끔 */
+  const [confirmBlocked, setConfirmBlocked] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState('');
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickDate, setPickDate] = useState(() => kstToday());
+  const [pickRegion, setPickRegion] = useState('');
+  const [pickQuery, setPickQuery] = useState('');
+  const [pickResult, setPickResult] = useState<ConfirmLookupResult | null>(null);
+  const [pickLoading, setPickLoading] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importNote, setImportNote] = useState<Flash | null>(null);
+  const [initLoading, setInitLoading] = useState(false);
+  const [initError, setInitError] = useState('');
+
   const camRef = useRef<HTMLInputElement>(null);
   const albumRef = useRef<HTMLInputElement>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const aborts = useRef(new Map<string, AbortController>());
+  const cfAborts = useRef(new Map<string, AbortController>());
+  const pickAbort = useRef<AbortController | null>(null);
+  const pickKey = useRef('');
+  const dayCache = useRef(new Map<string, ConfirmLookupResult>());
+  const importingRef = useRef(false);
+  const importedOnce = useRef(false);
+  const sentOrder = useRef<string[]>([]);
   const alive = useRef(true);
+
+  // 타이머·늦게 온 응답이 지금 값을 읽게(렌더마다 갱신)
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const confirmsRef = useRef(confirms);
+  confirmsRef.current = confirms;
+  const earlierRef = useRef(earlier);
+  earlierRef.current = earlier;
+  const missingRef = useRef(missing);
+  missingRef.current = missing;
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
+  const blockedRef = useRef(confirmBlocked);
+  blockedRef.current = confirmBlocked;
+  const pickStateRef = useRef({ date: pickDate, query: pickQuery, result: pickResult });
+  pickStateRef.current = { date: pickDate, query: pickQuery, result: pickResult };
 
   useEffect(() => {
     alive.current = true;
     const t = timers.current;
     const a = aborts.current;
+    const c = cfAborts.current;
     return () => {
       alive.current = false;
       t.forEach((x) => clearTimeout(x));
       a.forEach((x) => x.abort());
+      c.forEach((x) => x.abort());
+      pickAbort.current?.abort();
     };
   }, []);
 
@@ -194,21 +402,122 @@ export default function WithdrawalForm({
     setUnits((prev) => prev.map((u) => (u.uid === uid && u.lookupQ === q ? { ...u, lookup: { status: 'done', result } } : u)));
   }, []);
 
-  const scheduleLookup = useCallback(
-    (uid: string, assetId: string, serial: string) => {
-      const old = timers.current.get(uid);
-      if (old) clearTimeout(old);
-      aborts.current.get(uid)?.abort();
-      timers.current.set(
-        uid,
-        setTimeout(() => {
-          timers.current.delete(uid);
-          void runLookup(uid, assetId, serial);
-        }, LOOKUP_DELAY_MS),
-      );
-    },
-    [runLookup],
-  );
+  // ── 확인서 밖 기기의 영업 확인서 찾기(ConfirmMatchBox — §8-1 끝) ───────────────
+  const runConfirmFind = useCallback(async (uid: string, assetId: string, serial: string, force = false) => {
+    cfAborts.current.get(uid)?.abort();
+    const req = blockedRef.current ? null : unitFindRequest(assetId, serial);
+    if (!req) {
+      setUnits((prev) => prev.map((u) => (u.uid === uid && (u.cf.status !== 'idle' || u.cfQ) ? { ...u, cf: { status: 'idle' }, cfQ: '' } : u)));
+      return;
+    }
+    const key = lookupRequestKey(req);
+    const cur = unitsRef.current.find((u) => u.uid === uid);
+    // 같은 값이면 다시 안 부름(전송량)
+    if (!force && cur && cur.cfQ === key && cur.cf.status === 'done' && cur.cf.result.state !== 'error') return;
+    const ctrl = new AbortController();
+    cfAborts.current.set(uid, ctrl);
+    setUnits((prev) => prev.map((u) => (u.uid === uid ? { ...u, cf: { status: 'loading' }, cfQ: key } : u)));
+    let result: ConfirmLookupResult;
+    try {
+      result = await postConfirmLookup(req, ctrl.signal);
+    } catch {
+      if (ctrl.signal.aborted) return;
+      result = { state: 'error', error: '연결이 끊겨 확인서를 못 찾았어요.' };
+    }
+    if (cfAborts.current.get(uid) === ctrl) cfAborts.current.delete(uid);
+    if (!alive.current) return;
+    if ((result.state === 'found' || result.state === 'none') && result.confirmColumnsMissing) setConfirmBlocked(true);
+    setUnits((prev) => prev.map((u) => (u.uid === uid && u.cfQ === key ? { ...u, cf: { status: 'done', result } } : u)));
+  }, []);
+
+  // ── 기기를 확인서 줄로 옮기기·떼기 ───────────────────────────
+  function cancelUnitWork(uid: string) {
+    const t = timers.current.get(uid);
+    if (t) clearTimeout(t);
+    timers.current.delete(uid);
+    aborts.current.get(uid)?.abort();
+    aborts.current.delete(uid);
+    cfAborts.current.get(uid)?.abort();
+    cfAborts.current.delete(uid);
+  }
+
+  /** 기기를 그 확인서 줄로(지금 확인서 목록 기준). 그 줄의 '안 들어옴' 이유는 지움 */
+  function moveUnitToLine(uid: string, ref: ConfirmLineRef, text: string) {
+    const list = confirmsRef.current;
+    const target = resolveLineRef(list, ref);
+    if (!target) return;
+    cancelUnitWork(uid);
+    setUnits((prev) =>
+      prev.map((x) => (x.uid === uid ? { ...retarget(x, resolveLineRef(list, x.confirmLine)?.line ?? null, target.confirm.id, target.line), info: '' } : x)),
+    );
+    const k = lineRefKey({ confirmId: target.confirm.id, lineKey: target.line.lineKey });
+    setMissing((prev) => prev.filter((m) => lineRefKey({ confirmId: m.confirmId, lineKey: resolveLineRef(list, m)?.line.lineKey ?? m.lineKey }) !== k));
+    setLineMsgs((prev) => {
+      if (!(k in prev)) return prev;
+      const next = { ...prev };
+      delete next[k];
+      return next;
+    });
+    setFlash({ tone: 'info', text });
+  }
+
+  /** 입력이 멈춘 뒤: 확인서 줄 기기 = 다른 줄에 맞으면 그 줄로 / 확인서 밖 기기 = 불러온 확인서 줄에 맞으면 그 줄로, 아니면 임대리스트·확인서 찾기 */
+  function settle(uid: string) {
+    timers.current.delete(uid);
+    const list = unitsRef.current;
+    const selfIndex = list.findIndex((x) => x.uid === uid);
+    const u = list[selfIndex];
+    if (!u) return;
+    const cs = confirmsRef.current;
+    const hasNumber = !!(u.assetId.trim() || u.serial.trim());
+    if (cs.length && hasNumber) {
+      const m = autoMatchLine({ assetId: u.assetId, serial: u.serial }, cs, { taken: takenMap(list, cs), selfIndex, earlier: earlierRef.current });
+      const cur = resolveLineRef(cs, u.confirmLine);
+      const label = (ref: ConfirmLineRef) => {
+        const hit = resolveLineRef(cs, ref);
+        return hit ? `${hit.confirm.docNo || '확인서'} ${lineLabel(hit.line)}` : '확인서 줄';
+      };
+      if (m.state === 'one') {
+        if (cur && cur.confirm.id === m.ref.confirmId && cur.line.lineKey === m.ref.lineKey) return;
+        moveUnitToLine(uid, m.ref, `✅ 번호가 맞는 줄(${label(m.ref)})로 체크했어요.`);
+        return;
+      }
+      if (u.confirmLine) {
+        const typed = u.assetId.trim() || u.serial.trim();
+        if (m.state === 'taken') setFlash({ tone: 'warn', text: `${typed} 은(는) 이미 다른 줄(${label(m.ref)})에 체크한 기기와 번호가 같아요 — 같은 기기를 두 번 넣었는지 확인해 주세요.` });
+        else if (m.state === 'locked') setFlash({ tone: 'warn', text: `${typed} 은(는) ${ymdShort(m.earlier.reportDate)} 보고에 이미 들어온 기기(${label(m.ref)})예요.` });
+        else if (m.state === 'many' && !(cur && m.refs.some((r) => r.confirmId === cur.confirm.id && r.lineKey === cur.line.lineKey))) {
+          setFlash({ tone: 'warn', text: `${typed} 이(가) 확인서 여러 줄에 있어요 — 맞는 줄인지 확인해 주세요.` });
+        }
+        return;
+      }
+      if (m.state === 'locked') {
+        setUnits((prev) => prev.map((x) => (x.uid === uid ? { ...x, info: `⚠ 이 번호는 ${ymdShort(m.earlier.reportDate)} 보고에 이미 들어온 기기(${label(m.ref)})예요.` } : x)));
+      }
+    }
+    if (u.confirmLine) return;
+    void runLookup(uid, u.assetId, u.serial);
+    void runConfirmFind(uid, u.assetId, u.serial);
+  }
+
+  function scheduleSettle(uid: string) {
+    const old = timers.current.get(uid);
+    if (old) clearTimeout(old);
+    aborts.current.get(uid)?.abort();
+    cfAborts.current.get(uid)?.abort();
+    timers.current.set(
+      uid,
+      setTimeout(() => settle(uid), LOOKUP_DELAY_MS),
+    );
+  }
+
+  /** 확인서 줄 기기를 확인서 밖 기기로(그 확인서를 뺐거나 줄을 못 찾음) — 입력이 멈춘 뒤처럼 다시 찾음 */
+  function detachUnits(uids: string[], msg: string) {
+    if (!uids.length) return;
+    const set = new Set(uids);
+    setUnits((prev) => prev.map((u) => (set.has(u.uid) ? { ...u, confirmLine: null, lineAck: false, serverMsg: msg } : u)));
+    for (const uid of uids) scheduleSettle(uid);
+  }
 
   // ── 처음: 브라우저 기억 되살리기 + 사진 목록 ──────────────────
   const loadPhotos = useCallback(async () => {
@@ -242,60 +551,6 @@ export default function WithdrawalForm({
       if (alive.current) setPhotosLoading(false);
     }
   }, [id, router]);
-
-  useEffect(() => {
-    setOrigin(window.location.origin);
-    const d = loadDraft(id);
-    if (d) {
-      setHead({ ...blankHead(), ...d.head, reportDate: isValidYmd(d.head.reportDate) ? d.head.reportDate : kstToday() });
-      const restoredUnits = d.units.length
-        ? d.units.slice(0, WITHDRAWAL_MAX_UNITS).map((s) => ({ ...blankUnit(), ...s, chosen: s.chosen ?? null }))
-        : [blankUnit()];
-      setUnits(restoredUnits);
-      // 고른 기록은 그대로, 후보 목록은 다시 찾음
-      for (const u of restoredUnits) if (u.assetId.trim() || u.serial.trim()) void runLookup(u.uid, u.assetId, u.serial);
-      setRestoredNote('이 기기에서 쓰던 내용을 되살렸어요.');
-    } else {
-      const remembered = loadAuthor();
-      if (remembered) setHead((h) => ({ ...h, author: remembered }));
-    }
-    setRestored(true);
-    void loadPhotos();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
-
-  // 칸이 바뀌면 브라우저에 기억(보내면 지움)
-  useEffect(() => {
-    if (!restored || result) return;
-    const t = setTimeout(() => {
-      saveAuthor(head.author);
-      const hasContent =
-        photos.length > 0 ||
-        [head.company, head.companyFull, head.region, head.leaseNo, head.requester, head.reasonChip, head.reasonText].some((v) => v.trim()) ||
-        units.some((u) => u.assetId.trim() || u.serial.trim() || u.model.trim() || u.category || u.chosen || u.notInList || u.broken);
-      if (!hasContent) {
-        removeDraft(id); // 빈 새 보고는 "쓰던 보고"로 남기지 않음
-        return;
-      }
-      saveDraft({
-        v: 1,
-        id,
-        savedAt: Date.now(),
-        photoCount: photos.length,
-        head,
-        units: units.map((u) => ({
-          category: u.category,
-          model: u.model,
-          assetId: u.assetId,
-          serial: u.serial,
-          broken: u.broken,
-          notInList: u.notInList,
-          chosen: u.chosen,
-        })),
-      });
-    }, 400);
-    return () => clearTimeout(t);
-  }, [restored, result, id, head, units, photos.length]);
 
   // ── 사진 ───────────────────────────────────────────────────
   async function onFiles(files: File[]) {
@@ -372,19 +627,574 @@ export default function WithdrawalForm({
     }
   }
 
-  // ── 기기 ───────────────────────────────────────────────────
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    const d = loadDraft(id);
+    if (d) {
+      setHead({ ...blankHead(), ...d.head, reportDate: isValidYmd(d.head.reportDate) ? d.head.reportDate : kstToday() });
+      const restoredUnits: Unit[] = d.units.slice(0, WITHDRAWAL_MAX_UNITS).map((s) => ({ ...blankUnit(), ...s, chosen: s.chosen ?? null }));
+      const flowNow: StoredFlow = d.flow === 'confirm' && d.confirms.length ? 'confirm' : d.flow === 'pick' ? 'pick' : 'none';
+      const keepUnits = flowNow === 'none' && !restoredUnits.some((u) => !u.confirmLine) ? [...restoredUnits, blankUnit()] : restoredUnits;
+      const finalUnits = flowNow === 'pick' && !keepUnits.length ? [blankUnit()] : keepUnits;
+      setUnits(finalUnits);
+      setFlow(flowNow);
+      setConfirms(flowNow === 'confirm' ? d.confirms : []);
+      setMissing(flowNow === 'confirm' ? d.missing : []);
+      // 고른 기록은 그대로, 후보 목록은 다시 찾음(확인서 밖 기기만 — 확인서 찾기는 칸을 고칠 때만: 전송량)
+      for (const u of finalUnits) if (!u.confirmLine && (u.assetId.trim() || u.serial.trim())) void runLookup(u.uid, u.assetId, u.serial);
+      if (flowNow === 'confirm') void reloadConfirms({ confirms: d.confirms, units: finalUnits, missing: d.missing });
+      else if (flowNow === 'pick' && initialConfirmId) void loadInitialConfirm(initialConfirmId);
+      setRestoredNote('이 기기에서 쓰던 내용을 되살렸어요.');
+    } else {
+      const remembered = loadAuthor();
+      if (remembered) setHead((h) => ({ ...h, author: remembered }));
+      if (initialConfirmId) void loadInitialConfirm(initialConfirmId);
+    }
+    setRestored(true);
+    void loadPhotos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // 칸이 바뀌면 브라우저에 기억(보내면 지움)
+  useEffect(() => {
+    if (!restored || result) return;
+    const t = setTimeout(() => {
+      saveAuthor(head.author);
+      const hasContent =
+        photos.length > 0 ||
+        confirms.length > 0 ||
+        [head.company, head.companyFull, head.region, head.leaseNo, head.requester, head.reasonChip, head.reasonText, head.note].some((v) => v.trim()) ||
+        units.some((u) => u.assetId.trim() || u.serial.trim() || u.model.trim() || u.category || u.chosen || u.notInList || u.broken || u.note.trim());
+      if (!hasContent) {
+        removeDraft(id); // 빈 새 보고는 "쓰던 보고"로 남기지 않음
+        return;
+      }
+      saveDraft({
+        v: 2,
+        id,
+        savedAt: Date.now(),
+        photoCount: photos.length,
+        head,
+        flow,
+        confirms,
+        missing,
+        units: units.map((u) => ({
+          category: u.category,
+          model: u.model,
+          assetId: u.assetId,
+          serial: u.serial,
+          broken: u.broken,
+          notInList: u.notInList,
+          chosen: u.chosen,
+          confirmLine: u.confirmLine,
+          lineAck: u.lineAck,
+          condition: u.condition,
+          accessories: u.accessories,
+          note: u.note,
+        })),
+      });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [restored, result, id, head, units, photos.length, flow, confirms, missing]);
+
+  // ── 확인서 고르기(P8·P20·P21) ─────────────────────────────────
+  // `?confirm=` 로 바로 불러오는 동안은 목록을 안 읽음(불러오면 고르기 단계를 안 거침 — 전송량)
+  const pickerVisible = restored && !result && !initLoading && (flow === 'pick' || pickerOpen);
+
+  const runPick = useCallback(async (req: ConfirmLookupRequest, force = false) => {
+    const key = lookupRequestKey(req);
+    if (!force && key === pickKey.current) {
+      // 같은 값이면 다시 안 부름(진행 중이면 그 응답을 기다림)
+      if (!pickAbort.current) setPickLoading(false);
+      return;
+    }
+    if (!force && req.mode === 'day') {
+      const hit = dayCache.current.get(req.date);
+      if (hit) {
+        pickAbort.current?.abort();
+        pickAbort.current = null;
+        pickKey.current = key;
+        setPickLoading(false);
+        setPickResult(hit);
+        return;
+      }
+    }
+    pickAbort.current?.abort();
+    const ctrl = new AbortController();
+    pickAbort.current = ctrl;
+    pickKey.current = key;
+    setPickLoading(true);
+    let res: ConfirmLookupResult;
+    try {
+      res = await postConfirmLookup(req, ctrl.signal);
+    } catch {
+      if (ctrl.signal.aborted) return;
+      res = { state: 'error', error: '연결이 끊겨 확인서를 못 찾았어요 — 다시 찾아 주세요.' };
+    }
+    if (pickAbort.current !== ctrl || !alive.current) return;
+    pickAbort.current = null;
+    if (res.state === 'error') pickKey.current = ''; // 다시 찾기가 되게
+    else if (req.mode === 'day') dayCache.current.set(req.date, res);
+    if ((res.state === 'found' || res.state === 'none') && res.confirmColumnsMissing) setConfirmBlocked(true);
+    setPickLoading(false);
+    setPickResult(res);
+  }, []);
+
+  /** 지금 고르기 화면이 보여 줄 요청(검색 글이 있으면 find, 없으면 그 날) */
+  const currentPickRequest = useCallback((): ConfirmLookupRequest | null => {
+    const s = pickStateRef.current;
+    const q = s.query.trim();
+    return q ? pickerFindRequest(q) : { mode: 'day', date: s.date };
+  }, []);
+
+  useEffect(() => {
+    if (!pickerVisible) return;
+    const q = pickQuery.trim();
+    if (!q) {
+      void runPick({ mode: 'day', date: pickDate });
+      return;
+    }
+    setPickLoading(true);
+    const t = setTimeout(() => {
+      const req = pickerFindRequest(q);
+      if (!req) {
+        pickAbort.current?.abort();
+        pickAbort.current = null;
+        pickKey.current = '';
+        setPickLoading(false);
+        setPickResult({ state: 'input', message: '두 글자 이상 적어 주세요(업체·순번·자산번호·S/N).' });
+        return;
+      }
+      void runPick(req);
+    }, LOOKUP_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [pickerVisible, pickQuery, pickDate, runPick]);
+
+  const pickerVisibleRef = useRef(pickerVisible);
+  pickerVisibleRef.current = pickerVisible;
+
+  /** 영업 확인서 다시 받기 — 기존 POST /api/sales-confirms/import(trigger 'page', 겹침 막기는 가져오기가 함). manual = `🔄` 누름 */
+  const runImport = useCallback(
+    async (manual: boolean) => {
+      if (importingRef.current) return;
+      importingRef.current = true;
+      setImporting(true);
+      if (manual) setImportNote(null);
+      try {
+        const res = await fetch('/api/sales-confirms/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trigger: 'page' }),
+        });
+        let json: SalesImportRouteResult | null = null;
+        try {
+          json = (await res.json()) as SalesImportRouteResult;
+        } catch {
+          json = null;
+        }
+        if (!alive.current) return;
+        if (!json || typeof json.ok !== 'boolean') {
+          if (manual) setImportNote({ tone: 'warn', text: `영업 확인서를 다시 받지 못했어요(응답 ${res.status}) — 잠시 뒤 다시 눌러 주세요.` });
+          return;
+        }
+        const okNow = json.ok && !json.errorCode && !json.skippedRecent;
+        if (manual) {
+          if (json.skippedRecent) setImportNote({ tone: 'info', text: '방금 받았어요 — 1분쯤 뒤에 다시 눌러 주세요.' });
+          else if (!okNow) setImportNote({ tone: 'warn', text: json.error || '영업 확인서를 다시 받지 못했어요 — 잠시 뒤 다시 눌러 주세요.' });
+          else setImportNote({ tone: 'info', text: json.changed > 0 ? `영업 확인서를 새로 받았어요(${json.changed}건 새로·바뀜).` : '영업 확인서를 새로 받았어요. 바뀐 건 없어요.' });
+        }
+        // 새로 받은 게 있거나, 주황 띠(오래됨)를 띄워 둔 채 방금 성공했으면 지금 목록만 한 번 다시
+        const r = pickStateRef.current.result;
+        const staleShown = !!r && r.state !== 'input' && !!r.fresh?.stale;
+        if (json.changed > 0 || (okNow && (manual || staleShown))) {
+          dayCache.current.clear();
+          const req = currentPickRequest();
+          if (req && pickerVisibleRef.current) void runPick(req, true);
+          else pickKey.current = '';
+        }
+      } catch {
+        if (manual && alive.current) setImportNote({ tone: 'warn', text: '연결이 끊겨 영업 확인서를 다시 받지 못했어요 — 잠시 뒤 다시 눌러 주세요.' });
+      } finally {
+        importingRef.current = false;
+        if (alive.current) setImporting(false);
+      }
+    },
+    [currentPickRequest, runPick],
+  );
+
+  // 고르기 단계를 열 때 영업 가져오기 1번(P21 — 화면 한 번에 한 번)
+  useEffect(() => {
+    if (!pickerVisible || importedOnce.current) return;
+    importedOnce.current = true;
+    void runImport(false);
+  }, [pickerVisible, runImport]);
+
+  /** 머리 칸 채우기(P15) — 사람이 이미 적은 칸은 안 덮음 */
+  function fillHeadFrom(c: ReturnConfirm) {
+    setHead((h) => {
+      const next = { ...h };
+      const put = (k: 'company' | 'companyFull' | 'region' | 'leaseNo' | 'requester', v: string) => {
+        const val = v.replace(/\s+/g, ' ').trim();
+        if (!h[k].trim() && val) next[k] = val.slice(0, WITHDRAWAL_FIELD_MAX[k]);
+      };
+      put('company', c.company);
+      put('companyFull', c.company);
+      put('region', c.region);
+      put('leaseNo', c.leaseNo);
+      put('requester', c.requester);
+      if (!h.reasonChip && !h.reasonText.trim() && c.reasonLabel) {
+        const r = reasonFromLabel(c.reasonLabel);
+        next.reasonChip = r.chip;
+        next.reasonText = r.text.slice(0, Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (r.chip ? r.chip.length + 3 : 0)));
+      }
+      return next;
+    });
+  }
+
+  /**
+   * 확인서 하나 붙이기 — 체크표로, 머리 칸 채움, 확인서 밖 기기 중 번호가 맞는 기기는 그 줄로(§8-1 끝 "불러오면 그 기기가 ✅로 옮겨 감").
+   * 지금 값은 ref 로 읽음(늦게 온 응답에서 불러도 맞게).
+   */
+  function addConfirm(c: ReturnConfirm, found: { earlier: ConfirmEarlierLine[]; earlierError?: string }, focusUid?: string) {
+    if (blockedRef.current) return;
+    const cur = confirmsRef.current;
+    if (cur.some((x) => x.id === c.id)) return;
+    if (cur.length >= WITHDRAWAL_CONFIRM_MAX) {
+      setFlash({ tone: 'warn', text: `확인서는 한 보고에 ${WITHDRAWAL_CONFIRM_MAX}장까지예요.` });
+      return;
+    }
+    const nextConfirms = [...cur, c];
+    const nextEarlier = mergeEarlier(earlierRef.current, found.earlier.filter((e) => e.confirmId === c.id));
+    if (found.earlierError) setEarlierError(true);
+    // 확인서로 가면 빈 기기 카드는 뺌(확인서 밖 기기는 선택)
+    let list = flowRef.current === 'confirm' ? [...unitsRef.current] : unitsRef.current.filter((u) => !isBlankUnit(u));
+    const moved: string[] = [];
+    list.forEach((u, i) => {
+      if (u.confirmLine || !(u.assetId.trim() || u.serial.trim())) return;
+      const m = autoMatchLine({ assetId: u.assetId, serial: u.serial }, [c], { taken: takenMap(list, nextConfirms), selfIndex: i, earlier: nextEarlier });
+      if (m.state !== 'one') return;
+      const t = resolveLineRef(nextConfirms, m.ref);
+      if (!t) return;
+      cancelUnitWork(u.uid);
+      list = list.map((x, j) => (j === i ? { ...retarget(x, null, c.id, t.line), info: '' } : x));
+      moved.push(lineLabel(t.line));
+    });
+    setConfirms(nextConfirms);
+    setEarlier(nextEarlier);
+    setUnits(list);
+    setFlow('confirm');
+    setPickerOpen(false);
+    setPickQuery('');
+    fillHeadFrom(c);
+    const focusMoved = focusUid ? !list.some((u) => u.uid === focusUid && !u.confirmLine) : true;
+    if (moved.length) setFlash({ tone: 'info', text: `✅ 확인서 ${c.docNo || ''}를 불러왔어요 — 적어 둔 기기 ${moved.length}대를 맞는 줄로 체크했어요(${moved.join(', ')}).` });
+    else if (focusUid && !focusMoved)
+      setFlash({ tone: 'warn', text: `확인서 ${c.docNo || ''}를 불러왔어요 — 이 기기의 줄을 하나로 못 정했어요. 맞는 줄의 ‘이 줄로 들어옴’을 누르고 이 기기 카드는 빼 주세요.` });
+    else setFlash(null);
+    setTimeout(() => document.getElementById(`wd-cf-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
+
+  function onPick(c: ReturnConfirmView) {
+    const r = pickResult;
+    addConfirm(c, r && r.state === 'found' ? { earlier: r.earlier, earlierError: r.earlierError } : { earlier: [] });
+  }
+
+  /** `?confirm=<id>` — 그 확인서를 불러와 바로 체크표 */
+  async function loadInitialConfirm(cid: string) {
+    setInitLoading(true);
+    setInitError('');
+    let res: ConfirmLookupResult;
+    try {
+      res = await postConfirmLookup({ mode: 'ids', ids: [cid] });
+    } catch {
+      res = { state: 'error', error: '연결이 끊겨 확인서를 못 불러왔어요.' };
+    }
+    if (!alive.current) return;
+    setInitLoading(false);
+    if (res.state === 'error') {
+      setInitError(`확인서를 못 불러왔어요 — ${res.error} 아래 목록에서 골라 주세요.`);
+      return;
+    }
+    if (res.state === 'input') {
+      setInitError(res.message);
+      return;
+    }
+    if (res.confirmColumnsMissing) {
+      setConfirmBlocked(true);
+      return;
+    }
+    const c = res.state === 'found' ? res.confirms.find((x) => x.id === cid) : undefined;
+    if (!c) {
+      setInitError('그 확인서를 찾지 못했어요(영업에서 종류가 바뀌었거나 IT 기기 줄이 없어요) — 아래 목록에서 골라 주세요.');
+      return;
+    }
+    if (c.salesDeleted) {
+      setInitError(`${c.docNo || '그 확인서'}는 영업에서 지운 확인서예요 — 아래 목록에서 다른 확인서를 고르거나 확인서 없이 써 주세요.`);
+      return;
+    }
+    if (flowRef.current !== 'pick' || confirmsRef.current.length) return; // 그 사이 사람이 먼저 고름
+    addConfirm(c, res.state === 'found' ? { earlier: res.earlier, earlierError: res.earlierError } : { earlier: [] });
+  }
+
+  /**
+   * 불러온 확인서를 서버에서 다시 읽기(되살리기·보내기 실패 confirm_changed/changed 뒤) — mode 'ids' 1번.
+   * 기기·안 들어옴 이유를 지금 줄 열쇠로 다시 맞춤(지문으로 못 찾으면 번호로 자동 맞춤, 그래도 안 되면 확인서 밖 기기로).
+   */
+  async function reloadConfirms(base?: { confirms: ReturnConfirm[]; units: Unit[]; missing: MissingUnit[] }) {
+    const oldConfirms = base?.confirms ?? confirmsRef.current;
+    const ids = oldConfirms.map((c) => c.id);
+    if (!ids.length) return;
+    setReloading(true);
+    setReloadError('');
+    let res: ConfirmLookupResult;
+    try {
+      res = await postConfirmLookup({ mode: 'ids', ids });
+    } catch {
+      res = { state: 'error', error: '연결이 끊겼어요.' };
+    }
+    if (!alive.current) return;
+    setReloading(false);
+    if (res.state === 'error' || res.state === 'input') {
+      setReloadError(
+        `확인서를 다시 못 읽었어요(${res.state === 'error' ? res.error : res.message}) — 지금 보이는 건 이 기기에 기억해 둔 내용이에요. 보낼 때 서버가 다시 확인해요.`,
+      );
+      return;
+    }
+    if (res.confirmColumnsMissing) setConfirmBlocked(true);
+    const fresh = res.state === 'found' ? res.confirms : [];
+    const byId = new Map(fresh.map((c) => [c.id, c] as const));
+    const nextConfirms = oldConfirms.map((c) => byId.get(c.id) ?? c);
+    const msgs: Record<string, { text: string; block: boolean }> = {};
+    for (const c of oldConfirms) {
+      if (!byId.has(c.id)) msgs[c.id] = { text: '이 확인서를 다시 못 찾았어요(영업에서 종류가 바뀌었거나 IT 기기 줄이 없어짐) — 이 확인서를 빼 주세요.', block: true };
+    }
+    for (const c of fresh) if (c.salesDeleted) msgs[c.id] = { text: '영업에서 지운 확인서예요 — 이 확인서를 빼고 보내 주세요.', block: true };
+    const nextEarlier = res.state === 'found' ? res.earlier : [];
+    setEarlierError(res.state === 'found' && !!res.earlierError);
+
+    // 기기 줄 다시 맞추기
+    const list = [...(base?.units ?? unitsRef.current)];
+    const taken = new Map<string, number>();
+    const lost: number[] = [];
+    list.forEach((u, i) => {
+      if (!u.confirmLine) return;
+      const hit = resolveLineRef(nextConfirms, u.confirmLine);
+      if (hit) {
+        const ref = { confirmId: hit.confirm.id, lineKey: hit.line.lineKey };
+        const k = lineRefKey(ref);
+        if (!taken.has(k)) {
+          taken.set(k, i);
+          list[i] = { ...u, confirmLine: ref };
+          return;
+        }
+      }
+      lost.push(i);
+    });
+    const detached: string[] = [];
+    let rematched = 0;
+    for (const i of lost) {
+      const u = list[i];
+      const m = autoMatchLine({ assetId: u.assetId, serial: u.serial }, nextConfirms, { taken, selfIndex: i, earlier: nextEarlier });
+      const t = m.state === 'one' ? resolveLineRef(nextConfirms, m.ref) : null;
+      if (t) {
+        list[i] = { ...retarget(u, resolveLineRef(oldConfirms, u.confirmLine)?.line ?? null, t.confirm.id, t.line), info: '' };
+        taken.set(lineRefKey({ confirmId: t.confirm.id, lineKey: t.line.lineKey }), i);
+        rematched++;
+      } else {
+        list[i] = {
+          ...u,
+          confirmLine: null,
+          lineAck: false,
+          serverMsg: '확인서가 바뀌어 이 기기의 줄을 못 찾았어요 — 확인서 밖 기기로 옮겼어요. 맞는 줄이 있으면 이 카드를 빼고 그 줄의 ‘이 줄로 들어옴’을 눌러 주세요.',
+        };
+        detached.push(u.uid);
+      }
+    }
+    const { resolved, gone } = resolveMissing(base?.missing ?? missingRef.current, nextConfirms);
+    setConfirms(nextConfirms);
+    setEarlier(nextEarlier);
+    setUnits(list);
+    setMissing(resolved);
+    setConfirmMsgs(msgs);
+    for (const uid of detached) scheduleSettle(uid);
+    const notes = [
+      rematched ? `확인서가 바뀌어 기기 ${rematched}대를 번호로 다시 맞췄어요 — 확인해 주세요.` : '',
+      detached.length ? `기기 ${detached.length}대는 맞는 줄을 못 찾아 확인서 밖 기기로 옮겼어요.` : '',
+      gone.length ? `안 들어온 이유 ${gone.length}개는 확인서가 바뀌어 다시 골라야 해요.` : '',
+    ].filter(Boolean);
+    if (notes.length) setFlash({ tone: 'warn', text: notes.join(' ') });
+  }
+
+  /** 확인서 빼기 — 그 줄로 들어온 기기는 확인서 밖 기기로 */
+  function removeConfirm(cid: string, ask = true) {
+    const c = confirms.find((x) => x.id === cid);
+    if (!c) return;
+    const on = units.filter((u) => u.confirmLine?.confirmId === cid);
+    if (ask && !confirm(`${c.docNo || '이'} 확인서를 뺄까요?${on.length ? `\n이 확인서 줄로 들어온 기기 ${on.length}대는 ‘확인서에 없는 기기’로 옮겨요.` : ''}`)) return;
+    const rest = confirms.filter((x) => x.id !== cid);
+    setConfirms(rest);
+    setMissing((prev) => prev.filter((m) => m.confirmId !== cid));
+    setEarlier((prev) => prev.filter((e) => e.confirmId !== cid));
+    setConfirmMsgs((prev) => {
+      const next = { ...prev };
+      delete next[cid];
+      return next;
+    });
+    setLineMsgs((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${cid}/`))));
+    detachUnits(
+      on.map((u) => u.uid),
+      '',
+    );
+    if (!rest.length) {
+      setFlow('none');
+      if (on.length === 0 && !units.some((u) => !u.confirmLine)) setUnits((prev) => [...prev, blankUnit()]);
+    }
+  }
+
+  /** 확인서 전부 빼고 확인서 없이 쓰기(블록 C 전 등) — 체크한 기기는 확인서 밖 기기로 */
+  function removeAllConfirms() {
+    if (!confirms.length) return;
+    const on = units.filter((u) => u.confirmLine);
+    if (!confirm(`확인서 ${confirms.length}장을 빼고 확인서 없이 쓸까요?${on.length ? `\n체크한 기기 ${on.length}대는 ‘확인서에 없는 기기’로 옮겨요(임대리스트에서 찾아 이어 주세요).` : ''}`)) return;
+    setConfirms([]);
+    setMissing([]);
+    setEarlier([]);
+    setConfirmMsgs({});
+    setLineMsgs({});
+    setFlash(null);
+    setPickerOpen(false);
+    setFlow('none');
+    detachUnits(
+      on.map((u) => u.uid),
+      '',
+    );
+    if (!on.length && !units.some((u) => !u.confirmLine)) setUnits((prev) => [...prev, blankUnit()]);
+  }
+
+  // ── 체크표 칸(ConfirmChecklist 콜백) ─────────────────────────
+  const statusesByConfirm = useMemo(
+    () => new Map(confirms.map((c) => [c.id, confirmLineStatuses(c, units, missing, earlier)] as const)),
+    [confirms, units, missing, earlier],
+  );
+  const viewOf = (cid: string, lineKey: string): ConfirmLineView | undefined => statusesByConfirm.get(cid)?.find((v) => v.line.lineKey === lineKey);
+
+  function clearLineMsg(cid: string, lineKey: string) {
+    const k = lineRefKey({ confirmId: cid, lineKey });
+    setLineMsgs((prev) => {
+      if (!(k in prev)) return prev;
+      const next = { ...prev };
+      delete next[k];
+      return next;
+    });
+  }
+
+  function dropMissing(cid: string, lineKey: string) {
+    setMissing((prev) => prev.filter((m) => !(m.confirmId === cid && (m.lineKey === lineKey || resolveLineRef(confirms, m)?.line.lineKey === lineKey))));
+  }
+
+  function onActualChange(cid: string, lineKey: string, patch: Partial<ChecklistActual>) {
+    const v = viewOf(cid, lineKey);
+    if (!v || v.status.state === 'locked' || v.status.state === 'not_target') return;
+    const numbers = patch.assetId !== undefined || patch.serial !== undefined;
+    clearLineMsg(cid, lineKey);
+    if (v.status.state === 'in') {
+      const u = units[v.status.unitIndex];
+      if (!u) return;
+      const p: Partial<Unit> = { serverMsg: '', info: '' };
+      if (patch.assetId !== undefined) p.assetId = patch.assetId;
+      if (patch.serial !== undefined) p.serial = patch.serial;
+      if (numbers) p.lineAck = false; // 번호가 바뀌면 다름 확인을 다시
+      if (patch.lineAck !== undefined) p.lineAck = patch.lineAck;
+      if (patch.condition !== undefined) {
+        p.condition = patch.condition;
+        p.broken = patch.condition !== '정상';
+      }
+      if (patch.accessories !== undefined) p.accessories = cleanAccessories(u.category, patch.accessories);
+      if (patch.note !== undefined) p.note = patch.note.slice(0, WITHDRAWAL_UNIT_NOTE_MAX);
+      setUnits((prev) => prev.map((x) => (x.uid === u.uid ? { ...x, ...p } : x)));
+      if (numbers) scheduleSettle(u.uid);
+      return;
+    }
+    // 안 정한 줄에 번호를 치기 시작 = 들어옴(확인서 값으로 미리 채운 뒤 친 칸만 바꿈)
+    if (!numbers) return;
+    if (units.length >= WITHDRAWAL_MAX_UNITS) {
+      setFlash({ tone: 'warn', text: `기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요 — 나머지는 같은 확인서로 다음 보고에 써 주세요.` });
+      return;
+    }
+    const nu: Unit = { ...unitFromLine(cid, v.line) };
+    if (patch.assetId !== undefined) nu.assetId = patch.assetId;
+    if (patch.serial !== undefined) nu.serial = patch.serial;
+    setUnits((prev) => [...prev, nu]);
+    dropMissing(cid, lineKey);
+    scheduleSettle(nu.uid);
+  }
+
+  function onMarkIn(cid: string, lineKey: string) {
+    const v = viewOf(cid, lineKey);
+    if (!v || v.status.state === 'in' || v.status.state === 'locked' || v.status.state === 'not_target') return;
+    if (units.length >= WITHDRAWAL_MAX_UNITS) {
+      setFlash({ tone: 'warn', text: `기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요 — 나머지는 같은 확인서로 다음 보고에 써 주세요.` });
+      return;
+    }
+    clearLineMsg(cid, lineKey);
+    setUnits((prev) => [...prev, unitFromLine(cid, v.line)]);
+    dropMissing(cid, lineKey);
+  }
+
+  function onUndoIn(cid: string, lineKey: string) {
+    const v = viewOf(cid, lineKey);
+    if (!v || v.status.state !== 'in') return;
+    const u = units[v.status.unitIndex];
+    if (!u) return;
+    if ((u.note.trim() || u.accessories.length || u.condition !== '정상') && !confirm('이 줄을 "안 들어옴"으로 돌릴까요? 적은 상태·부속품·메모가 지워져요.')) return;
+    cancelUnitWork(u.uid);
+    setUnits((prev) => prev.filter((x) => x.uid !== u.uid));
+  }
+
+  function onMissingChange(cid: string, lineKey: string, reason: MissingReason | null, text: string) {
+    clearLineMsg(cid, lineKey);
+    setMissing((prev) => {
+      const rest = prev.filter((m) => !(m.confirmId === cid && (m.lineKey === lineKey || resolveLineRef(confirms, m)?.line.lineKey === lineKey)));
+      return reason ? [...rest, { confirmId: cid, lineKey, reason, text: text.slice(0, WITHDRAWAL_MISSING_TEXT_MAX) }] : rest;
+    });
+  }
+
+  function onBulkMissing(cid: string) {
+    const open = (statusesByConfirm.get(cid) ?? []).filter((v) => v.status.state === 'open');
+    if (!open.length) return;
+    setMissing((prev) => [
+      ...prev,
+      ...open.map((v): MissingUnit => ({ confirmId: cid, lineKey: v.line.lineKey, reason: WITHDRAWAL_MISSING_BULK_REASON, text: '' })),
+    ]);
+    setLineMsgs((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !open.some((v) => k === lineRefKey({ confirmId: cid, lineKey: v.line.lineKey })))));
+  }
+
+  // 안전망: 확인서 줄을 가리키는데 체크표에 안 보이는 기기(같은 줄 두 번·없어진 줄)는 확인서 밖 기기로
+  useEffect(() => {
+    if (!restored || reloading) return;
+    const shown = new Set<number>();
+    for (const views of statusesByConfirm.values()) for (const v of views) if (v.status.state === 'in') shown.add(v.status.unitIndex);
+    const orphans = units.filter((u, i) => u.confirmLine && !shown.has(i)).map((u) => u.uid);
+    if (orphans.length) detachUnits(orphans, '확인서 줄을 못 찾아 확인서 밖 기기로 옮겼어요 — 맞는 줄이 있으면 이 카드를 빼고 그 줄의 ‘이 줄로 들어옴’을 눌러 주세요.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, reloading, statusesByConfirm, units]);
+
+  // ── 확인서 밖 기기(기기 카드) ─────────────────────────────────
   function patchUnit(uid: string, patch: Partial<UnitFields>) {
     const cur = units.find((u) => u.uid === uid);
     if (!cur) return;
-    const next = { ...cur, ...patch };
     const idChanged = patch.assetId !== undefined || patch.serial !== undefined;
+    const extra: Partial<Unit> = {};
+    if (patch.category !== undefined) extra.accessories = cleanAccessories(patch.category, cur.accessories);
     setUnits((prev) =>
       prev.map((u) =>
         u.uid === uid
           ? {
               ...u,
               ...patch,
+              ...extra,
               serverMsg: '',
+              info: idChanged ? '' : u.info,
               // 번호를 바꾸면 "맞는 기록이 없어요" 펼침은 접음
               showNoMatch: idChanged ? false : u.showNoMatch,
             }
@@ -392,7 +1202,23 @@ export default function WithdrawalForm({
       ),
     );
     // 같은 값으로 되돌아와도 다시 찾음 — 앞 글자로 잡아 둔 찾기(타이머)가 늦게 돌아 엉뚱한 결과를 남기지 않게
-    if (idChanged) scheduleLookup(uid, next.assetId, next.serial);
+    if (idChanged) scheduleSettle(uid);
+  }
+
+  function patchManual(uid: string, patch: Partial<{ condition: WithdrawalCondition; accessories: string[]; note: string }>) {
+    setUnits((prev) =>
+      prev.map((u) => {
+        if (u.uid !== uid) return u;
+        const next = { ...u, serverMsg: '' };
+        if (patch.condition !== undefined) {
+          next.condition = patch.condition;
+          next.broken = patch.condition !== '정상';
+        }
+        if (patch.accessories !== undefined) next.accessories = cleanAccessories(u.category, patch.accessories);
+        if (patch.note !== undefined) next.note = patch.note.slice(0, WITHDRAWAL_UNIT_NOTE_MAX);
+        return next;
+      }),
+    );
   }
 
   function chooseRecord(uid: string, c: RentalCandidate) {
@@ -416,6 +1242,7 @@ export default function WithdrawalForm({
     const fill = fills.length === 0 || confirm(`이 기록의 값으로 칸을 채울까요?\n${fills.join('\n')}\n\n[취소]를 누르면 칸은 그대로 두고 기록만 이어요.`);
     const apply: Partial<Unit> = fill ? patch : {};
     if (!u.category && c.category) apply.category = c.category;
+    if (apply.category) apply.accessories = cleanAccessories(apply.category, u.accessories);
     if (!u.model.trim()) {
       const m = [c.maker, c.model].filter(Boolean).join(' ').trim();
       if (m) apply.model = m.slice(0, WITHDRAWAL_FIELD_MAX.model);
@@ -424,7 +1251,7 @@ export default function WithdrawalForm({
     setUnits((prev) =>
       prev.map((x) => (x.uid === uid ? { ...x, ...apply, chosen: c, notInList: false, showNoMatch: false, serverMsg: '' } : x)),
     );
-    if (queryOf(next.assetId, next.serial) !== u.lookupQ) scheduleLookup(uid, next.assetId, next.serial);
+    if (queryOf(next.assetId, next.serial) !== u.lookupQ) scheduleSettle(uid);
   }
 
   function unchoose(uid: string) {
@@ -436,27 +1263,46 @@ export default function WithdrawalForm({
     if (u) void runLookup(uid, u.assetId, u.serial);
   }
 
+  function retryConfirmFind(uid: string) {
+    const u = units.find((x) => x.uid === uid);
+    if (u) void runConfirmFind(uid, u.assetId, u.serial, true);
+  }
+
   function addUnit() {
     if (units.length >= WITHDRAWAL_MAX_UNITS) return;
-    const last = units[units.length - 1];
+    const manualNow = units.filter((u) => !u.confirmLine);
+    const last = manualNow[manualNow.length - 1];
     setUnits((prev) => [...prev, blankUnit(last?.category ?? '')]);
-    setTimeout(() => document.getElementById(`wd-unit-${units.length}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+    setTimeout(() => document.getElementById(`wd-unit-${manualNow.length}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
   }
 
   function removeUnit(uid: string) {
     const u = units.find((x) => x.uid === uid);
     if (!u) return;
-    const has = u.assetId.trim() || u.serial.trim() || u.model.trim() || u.chosen;
+    const has = u.assetId.trim() || u.serial.trim() || u.model.trim() || u.chosen || u.note.trim();
     if (has && !confirm('이 기기를 빼까요? 적은 내용이 지워져요.')) return;
-    const t = timers.current.get(uid);
-    if (t) clearTimeout(t);
-    aborts.current.get(uid)?.abort();
-    setUnits((prev) => (prev.length > 1 ? prev.filter((x) => x.uid !== uid) : prev));
+    cancelUnitWork(uid);
+    // 확인서 없이 쓰기에선 기기 카드가 늘 한 장은 있게(예전 흐름 그대로)
+    setUnits((prev) => (flow === 'confirm' || prev.filter((x) => !x.confirmLine).length > 1 ? prev.filter((x) => x.uid !== uid) : prev));
+  }
+
+  function loadConfirmForUnit(uid: string, c: ReturnConfirmView) {
+    const u = units.find((x) => x.uid === uid);
+    const r = u && u.cf.status === 'done' && u.cf.result.state === 'found' ? u.cf.result : null;
+    addConfirm(c, r ? { earlier: r.earlier, earlierError: r.earlierError } : { earlier: [] }, uid);
+  }
+
+  function skipConfirm() {
+    setFlow('none');
+    setPickerOpen(false);
+    setPickQuery('');
+    setUnits((prev) => (prev.some((u) => !u.confirmLine) ? prev : [...prev, blankUnit()]));
   }
 
   // ── 업체·사람 ─────────────────────────────────────────────
   const setH = (patch: Partial<StoredHead>) => setHead((h) => ({ ...h, ...patch }));
-  const firstRecord = units.find((u) => u.chosen)?.chosen ?? null;
+  const manualUnits = useMemo(() => units.filter((u) => !u.confirmLine), [units]);
+  const firstRecord = manualUnits.find((u) => u.chosen)?.chosen ?? null;
   const fillFromRecord = firstRecord
     ? {
         company: head.company.trim() ? head.company : firstRecord.vendor.slice(0, WITHDRAWAL_FIELD_MAX.company),
@@ -467,6 +1313,7 @@ export default function WithdrawalForm({
     : null;
   const fillDiffers =
     !!fillFromRecord &&
+    flow !== 'confirm' &&
     (fillFromRecord.company !== head.company ||
       fillFromRecord.companyFull !== head.companyFull ||
       fillFromRecord.region !== head.region ||
@@ -474,16 +1321,63 @@ export default function WithdrawalForm({
   const peopleChoices = useMemo(() => [...new Set(people.filter(Boolean))], [people]);
   const reason = composeReason(head);
   const reasonTextMax = Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (head.reasonChip ? head.reasonChip.length + 3 : 0));
+  const companyMismatch = new Set(confirms.map((c) => c.company.replace(/\s+/g, '')).filter(Boolean)).size > 1;
 
-  // ── 보내기 전에 고칠 것 ──────────────────────────────────────
+  // ── 보낼 순서: 확인서(고른 순서)·줄 순서대로 들어온 기기 → 확인서 밖 기기 ─────────────
+  const ordered = useMemo(() => {
+    const out: Unit[] = [];
+    const used = new Set<string>();
+    for (const c of confirms) {
+      for (const v of statusesByConfirm.get(c.id) ?? []) {
+        if (v.status.state !== 'in') continue;
+        const u = units[v.status.unitIndex];
+        if (u && !used.has(u.uid)) {
+          out.push(u);
+          used.add(u.uid);
+        }
+      }
+    }
+    for (const u of units) if (!used.has(u.uid)) out.push(u);
+    return out;
+  }, [confirms, statusesByConfirm, units]);
+
+  const unitLabel = useCallback(
+    (u: Unit): string => {
+      if (u.confirmLine) {
+        const hit = resolveLineRef(confirms, u.confirmLine);
+        return hit ? `${hit.confirm.docNo || '확인서'} ${lineLabel(hit.line)}` : '확인서 기기';
+      }
+      const k = manualUnits.indexOf(u);
+      return flow === 'confirm' ? `확인서 밖 ${k + 1}번 기기` : `${k + 1}번 기기`;
+    },
+    [confirms, manualUnits, flow],
+  );
+  const unitTarget = useCallback(
+    (u: Unit): string => {
+      if (u.confirmLine) {
+        const hit = resolveLineRef(confirms, u.confirmLine);
+        return hit ? rowDomId(hit.confirm.id, hit.line.lineKey) : 'wd-sec-confirm';
+      }
+      return `wd-unit-${manualUnits.indexOf(u)}`;
+    },
+    [confirms, manualUnits],
+  );
+
+  // ── 보내기 전에 고칠 것(서버와 같은 함수 — checkUnitLines·remainingLineProblems·duplicateUnitProblems) ──
+  const lineCheck = useMemo(() => checkUnitLines(ordered, confirms), [ordered, confirms]);
   const unitProblems = useMemo(() => {
-    const byIndex: string[][] = units.map(() => []);
-    units.forEach((u, i) => {
-      const p = byIndex[i];
+    const byUid = new Map<string, string[]>(units.map((u) => [u.uid, [] as string[]]));
+    ordered.forEach((u, i) => {
+      const p = byUid.get(u.uid)!;
       if (u.serverMsg) p.push(u.serverMsg);
       if (!u.category) p.push('품목(데스크탑·노트북·모니터)을 골라 주세요.');
       if (!u.assetId.trim() && !u.serial.trim()) {
-        p.push('자산번호나 S/N 을 적어 주세요.');
+        p.push(u.confirmLine ? '실제 자산번호나 S/N 을 적어 주세요(라벨을 보고).' : '자산번호나 S/N 을 적어 주세요.');
+        return;
+      }
+      if (u.confirmLine) {
+        if (lineCheck.gone.some((g) => g.index === i)) p.push('확인서 줄을 못 찾았어요 — 확인서를 다시 불러와 주세요.');
+        for (const b of lineCheck.bad) if (b.index === i) p.push(stripUnitNo(b.message));
         return;
       }
       const cp = chosenProblemOf(u);
@@ -495,93 +1389,192 @@ export default function WithdrawalForm({
       }
     });
     const dups = duplicateUnitProblems(
-      units.map((u) => ({ assetId: u.assetId, serial: u.serial, rentalRow: u.chosen ? u.chosen.rentalRow : null })),
+      ordered.map((u) => ({ assetId: u.assetId, serial: u.serial, rentalRow: !u.confirmLine && u.chosen ? u.chosen.rentalRow : null })),
     );
-    for (const d of dups) byIndex[d.index]?.push(`${d.message}.`);
-    return byIndex;
-  }, [units]);
+    for (const d of dups) {
+      const u = ordered[d.index];
+      const msg = d.message.replace(/^(\d+)번 기기와/, (_m, n: string) => `${ordered[Number(n) - 1] ? unitLabel(ordered[Number(n) - 1]) : `${n}번 기기`}과(와)`);
+      if (u) byUid.get(u.uid)?.push(`${msg}.`);
+    }
+    return byUid;
+    // timers.current 는 렌더마다 읽음(찾는 중 표시)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [units, ordered, lineCheck, unitLabel]);
+
+  const lineProblems = useMemo(
+    () => (flow === 'confirm' ? remainingLineProblems(confirms, units, missing, earlier) : []),
+    [flow, confirms, units, missing, earlier],
+  );
+  const lineProblemByKey = useMemo(() => new Map(lineProblems.map((p) => [lineRefKey(p), p.message] as const)), [lineProblems]);
 
   const problems: Problem[] = [];
   if (missingTable) problems.push({ sec: 'photos', text: '반출 보고 표(SQL)를 먼저 실행해야 해요.' });
   if (photosLoading) problems.push({ sec: 'photos', text: '사진 목록을 읽는 중이에요.' });
   else if (uploading) problems.push({ sec: 'photos', text: `사진을 올리는 중이에요(${uploading.done}/${uploading.total}).` });
   else if (!photos.length) problems.push({ sec: 'photos', text: '사진을 1장 이상 올려 주세요.' });
-  unitProblems.forEach((list, i) => list.forEach((text) => problems.push({ sec: 'units', unit: i, text: `${i + 1}번 기기: ${text}` })));
+  if (flow === 'confirm') {
+    if (confirmBlocked && confirms.length) problems.push({ sec: 'confirm', text: "표(SQL 블록 C)를 먼저 실행해야 확인서로 보낼 수 있어요 — '확인서 빼고 쓰기'로 지금 보낼 수 있어요." });
+    if (reloading) problems.push({ sec: 'confirm', text: '확인서를 다시 불러오는 중이에요.' });
+    for (const c of confirms) {
+      const m = confirmMsgs[c.id];
+      if (m?.block) problems.push({ sec: 'confirm', text: `${c.docNo || '확인서'}: ${m.text}`, target: `wd-cf-${c.id}` });
+    }
+    if (!units.length) problems.push({ sec: 'confirm', text: "들어온 기기가 없어요 — 체크표에서 들어온 줄을 체크하거나 '＋ 확인서에 없는 기기'를 넣어 주세요." });
+  }
+  if (units.length > WITHDRAWAL_MAX_UNITS)
+    problems.push({ sec: 'units', text: `기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요 — 나눠서 보내 주세요(같은 확인서로 다음 보고).` });
+  ordered.forEach((u) => {
+    const list = unitProblems.get(u.uid) ?? [];
+    const label = unitLabel(u);
+    list.forEach((text) => problems.push({ sec: u.confirmLine ? 'confirm' : 'units', target: unitTarget(u), text: `${label}: ${text}` }));
+  });
+  if (flow === 'confirm') {
+    for (const c of confirms) {
+      const mine = lineProblems.filter((p) => p.confirmId === c.id);
+      const open = mine.filter((p) => viewOf(c.id, p.lineKey)?.status.state === 'open');
+      if (open.length) {
+        problems.push({
+          sec: 'confirm',
+          target: rowDomId(c.id, open[0].lineKey),
+          text: `${c.docNo || '확인서'}: 안 들어온 기기 ${open.length}개 — 이유를 골라 주세요('남은 것 전부: 다음에 회수' 한 번에 가능).`,
+        });
+      }
+      for (const p of mine) if (!open.includes(p)) problems.push({ sec: 'confirm', target: rowDomId(c.id, p.lineKey), text: p.message });
+    }
+  }
   if (head.reportDate && (!isValidYmd(head.reportDate) || head.reportDate > kstToday()))
     problems.push({ sec: 'people', text: '회수일은 오늘이나 그 전 날짜여야 해요.' });
   if (reason.length > WITHDRAWAL_FIELD_MAX.reason)
     problems.push({ sec: 'people', text: `회수사유가 너무 길어요(칩 포함 ${WITHDRAWAL_FIELD_MAX.reason}자까지).` });
+  if (head.note.trim().length > WITHDRAWAL_NOTE_MAX) problems.push({ sec: 'people', text: `특이사항은 ${WITHDRAWAL_NOTE_MAX}자까지예요.` });
 
-  const message = useMemo(
-    () =>
-      buildWithdrawalMessage({
-        date: isValidYmd(head.reportDate) ? head.reportDate : kstToday(),
-        company: head.company,
-        requester: head.requester,
-        reason,
-        author: head.author,
-        units: units.map((u) => ({
-          category: u.category,
-          model: u.model.trim(),
-          serial: u.serial.trim(),
-          assetId: u.assetId.trim().toUpperCase(),
-          broken: u.broken,
-          notInList: !u.chosen && u.notInList,
-        })),
-        photoCount: photos.length,
-        albumUrl: `${origin || ''}/album?id=${id}`,
-      }),
-    [head, reason, units, photos.length, origin, id],
-  );
-  const notInListCount = units.filter((u) => !u.chosen && u.notInList).length;
+  /** 화면의 "안 들어옴" = 체크표 상태가 missing 인 줄만(들어온 줄·잠긴 줄의 옛 이유는 안 보냄), 열쇠는 지금 것 */
+  const draftMissing = useMemo((): MissingUnit[] => {
+    if (flow !== 'confirm') return [];
+    const out: MissingUnit[] = [];
+    for (const c of confirms) {
+      for (const v of statusesByConfirm.get(c.id) ?? []) {
+        if (v.status.state === 'missing') out.push({ confirmId: c.id, lineKey: v.line.lineKey, reason: v.status.reason, text: v.status.text.trim() });
+      }
+    }
+    return out;
+  }, [flow, confirms, statusesByConfirm]);
 
-  function scrollToSection(sec: SectionKey, unit?: number) {
-    const el = document.getElementById(unit !== undefined ? `wd-unit-${unit}` : `wd-sec-${sec}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const message = useMemo(() => {
+    const withConfirm = flow === 'confirm' && confirms.length > 0;
+    const parts = withConfirm ? messageConfirmParts(confirms, units, missing, earlier) : null;
+    return buildWithdrawalMessage({
+      date: isValidYmd(head.reportDate) ? head.reportDate : kstToday(),
+      company: head.company,
+      requester: head.requester,
+      reason,
+      author: head.author,
+      units: ordered.map((u) => ({
+        category: u.category,
+        model: u.model.trim(),
+        serial: u.serial.trim(),
+        assetId: u.assetId.trim().toUpperCase(),
+        broken: u.condition !== '정상',
+        notInList: !u.confirmLine && !u.chosen && u.notInList,
+        condition: u.condition,
+        onConfirm: !!u.confirmLine,
+      })),
+      photoCount: photos.length,
+      albumUrl: `${origin || ''}/album?id=${id}`,
+      ...(parts ? { confirms: parts.confirms, missing: parts.missing } : {}),
+      note: head.note,
+    });
+  }, [flow, confirms, units, missing, earlier, head, reason, ordered, photos.length, origin, id]);
+  const notInListCount = manualUnits.filter((u) => !u.chosen && u.notInList).length;
+  const confirmUnitCount = units.length - manualUnits.length;
+
+  function scrollToSection(sec: SectionKey, target?: string) {
+    if (sec === 'confirm' || target?.startsWith('wd-cf-row-')) setRevealLines(true);
+    const el = document.getElementById(target ?? `wd-sec-${sec}`) ?? document.getElementById(`wd-sec-${sec}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: target ? 'center' : 'start' });
   }
 
   // ── 보내기 ────────────────────────────────────────────────
   function applyFail(res: WithdrawalSubmitFail) {
     if (res.missingTable) setMissingTable(true);
-    const msgs = new Map<number, string>();
-    for (const b of res.badUnits ?? []) msgs.set(b.index, b.message.replace(/^\d+번 기기:\s*/, ''));
-    const recheck = new Set<number>();
+    if (res.confirmColumnsMissing) setConfirmBlocked(true);
+    const order = sentOrder.current;
+    const msgs = new Map<string, string>();
+    for (const b of res.badUnits ?? []) {
+      const uid = order[b.index];
+      if (uid) msgs.set(uid, stripUnitNo(b.message));
+    }
+    const recheck = new Set<string>();
+    let confirmChanged = false;
     for (const r of res.needRecheck ?? []) {
-      msgs.set(r.index, r.message.replace(/^\d+번 기기:\s*/, ''));
-      recheck.add(r.index);
+      const uid = order[r.index];
+      if (!uid) continue;
+      msgs.set(uid, stripUnitNo(r.message));
+      if (r.reason === 'confirm_changed') confirmChanged = true;
+      else recheck.add(uid);
     }
     if (msgs.size) {
-      setUnits((prev) =>
-        prev.map((u, i) => (msgs.has(i) ? { ...u, serverMsg: msgs.get(i)!, chosen: recheck.has(i) ? null : u.chosen } : u)),
-      );
+      setUnits((prev) => prev.map((u) => (msgs.has(u.uid) ? { ...u, serverMsg: msgs.get(u.uid)!, chosen: recheck.has(u.uid) ? null : u.chosen } : u)));
       // 다시 고를 기기는 후보를 새로 찾음
-      units.forEach((u, i) => {
-        if (recheck.has(i)) void runLookup(u.uid, u.assetId, u.serial);
-      });
-      const first = Math.min(...msgs.keys());
-      setTimeout(() => scrollToSection('units', first), 50);
+      for (const u of units) if (recheck.has(u.uid)) void runLookup(u.uid, u.assetId, u.serial);
     }
+    let reload = confirmChanged;
+    if (res.confirmProblems?.length) {
+      setConfirmMsgs((prev) => {
+        const next = { ...prev };
+        for (const p of res.confirmProblems!) next[p.confirmId] = { text: p.message, block: p.reason !== 'unreadable' };
+        return next;
+      });
+      if (res.confirmProblems.some((p) => p.reason === 'changed')) reload = true;
+    }
+    if (res.missingLines?.length) {
+      setLineMsgs((prev) => {
+        const next = { ...prev };
+        for (const p of res.missingLines!) next[lineRefKey(p)] = p.message;
+        return next;
+      });
+    }
+    if (res.missingLines?.length || res.confirmProblems?.length || msgs.size) setRevealLines(true);
+    if (reload) void reloadConfirms();
     setSubmitError(res.error);
+    // 첫 문제 자리로
+    setTimeout(() => {
+      const firstUid = order.find((uid) => msgs.has(uid));
+      const u = firstUid ? unitsRef.current.find((x) => x.uid === firstUid) : undefined;
+      const p = res.missingLines?.[0];
+      const c = res.confirmProblems?.[0];
+      const target = u ? unitTarget(u) : p ? rowDomId(p.confirmId, p.lineKey) : c ? `wd-cf-${c.confirmId}` : null;
+      if (target) document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
   }
 
   async function send() {
     if (problems.length || submitting) return;
+    const withConfirm = flow === 'confirm' && confirms.length > 0;
     const empty = [
       !head.company.trim() && '업체명',
       !head.requester.trim() && '요청자',
       !reason && '회수사유',
       !head.author.trim() && '작성자',
     ].filter(Boolean) as string[];
+    const confirmLines = withConfirm
+      ? confirms.map((c) => {
+          const p = confirmProgress(c.id, statusesByConfirm.get(c.id) ?? []);
+          return `확인서 ${c.docNo || ''} ${c.type} — IT ${p.total}대 중 ${p.inNow}대 들어옴${p.inEarlier ? ` · 이전 보고 ${p.inEarlier}대` : ''}${p.missing ? ` · 안 들어옴 ${p.missing}대` : ''}`;
+        })
+      : [];
     const ask = [
       WITHDRAWAL_KAKAO_ENABLED
         ? `카톡방 "${WITHDRAWAL_KAKAO_ROOM}" 으로 반출 보고를 보낼까요?`
         : '시험 모드예요 — 카톡·IT재고에는 아무것도 안 쓰고 보고만 저장할까요?',
-      `기기 ${units.length}대 · 사진 ${photos.length}장${notInListCount ? ` · 임대리스트 없음 ${notInListCount}대` : ''}`,
+      ...confirmLines,
+      `기기 ${units.length}대 · 사진 ${photos.length}장${withConfirm && manualUnits.length ? ` · 확인서 밖 ${manualUnits.length}대` : ''}${notInListCount ? ` · 임대리스트 없음 ${notInListCount}대` : ''}`,
       empty.length ? `\n비어 있는 칸: ${empty.join(', ')} — 글에 "(미입력)"으로 가요.` : '',
       '\n보낸 뒤에는 사진을 지울 수 없어요.',
     ].join('\n');
     if (!confirm(ask)) return;
 
+    sentOrder.current = ordered.map((u) => u.uid);
     const draft: WithdrawalDraft = {
       reportDate: head.reportDate || undefined,
       company: head.company,
@@ -591,16 +1584,23 @@ export default function WithdrawalForm({
       requester: head.requester,
       reason,
       author: head.author,
-      units: units.map((u) => ({
+      units: ordered.map((u) => ({
         category: u.category as Exclude<UnitFields['category'], ''>,
         model: u.model,
         assetId: u.assetId,
         serial: u.serial,
-        broken: u.broken,
-        rentalRow: u.chosen ? u.chosen.rentalRow : null,
-        notInList: !u.chosen && u.notInList,
+        broken: u.condition !== '정상',
+        rentalRow: !u.confirmLine && u.chosen ? u.chosen.rentalRow : null,
+        notInList: !u.confirmLine && !u.chosen && u.notInList,
+        confirmLine: u.confirmLine,
+        lineAck: u.confirmLine ? u.lineAck : false,
+        condition: u.condition,
+        accessories: cleanAccessories(u.category, u.accessories),
+        note: u.note.trim(),
       })),
       photoPaths: photos.map((p) => p.path),
+      ...(withConfirm ? { confirmIds: confirms.map((c) => c.id), missing: draftMissing } : {}),
+      note: head.note.trim(),
     };
 
     setSubmitting(true);
@@ -613,7 +1613,7 @@ export default function WithdrawalForm({
         saveAuthor(head.author);
         setResult({
           report: res.report,
-          notice: { kakaoMessage: res.kakaoMessage, warning: res.warning, alreadySaved: res.alreadySaved },
+          notice: { kakaoMessage: res.kakaoMessage, warning: res.warning, alreadySaved: res.alreadySaved, confirmWarnings: res.confirmWarnings },
         });
         // 새로 고치거나 뒤로 가도 이 보고의 상세가 열리게(Next 라우터와 같이 움직임)
         window.history.replaceState(null, '', `/withdrawal/${id}`);
@@ -636,10 +1636,12 @@ export default function WithdrawalForm({
 
   const busy = submitting;
   const firstProblem = problems[0];
-  const readyUnits = units.filter((u, i) => unitProblems[i].length === 0).length;
+  const readyUnits = units.filter((u) => (unitProblems.get(u.uid) ?? []).length === 0).length;
+  const today = kstToday();
+  const found = pickResult?.state === 'found' ? pickResult : null;
 
-  return (
-    <div className="app wd-page wd-form">
+  const topBands = (
+    <>
       <div className="wd-topbar">
         <Link href="/withdrawal" className="btn btn-ghost wd-btn">
           ← 목록
@@ -666,6 +1668,165 @@ export default function WithdrawalForm({
           </button>
         </div>
       )}
+    </>
+  );
+
+  const picker = (skipLabel: string, onSkip: () => void) => (
+    <>
+      {/* 고르기 결과에 블록 C 전 표시가 있으면 ConfirmPicker 가 같은 띠를 그림 */}
+      {confirmBlocked && !found?.confirmColumnsMissing && (
+        <div className="wd-match-warn" role="status">
+          ⚠ {MSG_BLOCK_C}
+        </div>
+      )}
+      <ConfirmPicker
+        today={today}
+        date={pickDate}
+        onDateChange={(d) => {
+          setPickQuery('');
+          setPickRegion('');
+          setPickDate(d);
+        }}
+        region={pickRegion}
+        onRegionChange={setPickRegion}
+        query={pickQuery}
+        onQueryChange={setPickQuery}
+        loading={pickLoading}
+        result={pickResult}
+        selectedIds={confirms.map((c) => c.id)}
+        pickDisabled={busy || confirmBlocked}
+        refreshing={importing}
+        onPick={onPick}
+        onSkip={onSkip}
+        onRetry={() => {
+          const req = currentPickRequest();
+          if (req) void runPick(req, true);
+        }}
+        onRefreshImport={() => void runImport(true)}
+        skipLabel={skipLabel}
+      />
+      {found?.omitted ? (
+        <div className="wd-match-note">확인서가 많아 {found.omitted}장은 안 보여요 — 검색칸에 업체·순번으로 좁혀 찾아 주세요.</div>
+      ) : null}
+      {!(pickResult && pickResult.state !== 'input' && pickResult.fresh?.stale) && (
+        <div className="wd-match-sub">
+          방금 영업에서 만든 확인서가 안 보이면{' '}
+          <button type="button" className="wd-link" onClick={() => void runImport(true)} disabled={importing}>
+            {importing ? '받는 중…' : '🔄 영업 확인서 다시 받기'}
+          </button>
+        </div>
+      )}
+      {importNote && (
+        <div className={importNote.tone === 'warn' ? 'wd-match-warn' : 'wd-match-note'} role="status">
+          {importNote.text}
+        </div>
+      )}
+    </>
+  );
+
+  // ── 첫 단계: 어떤 회수인가요?(P8 · Q1) ─────────────────────────
+  if (flow === 'pick') {
+    return (
+      <div className="app wd-page wd-form">
+        {topBands}
+        <section className="panel wd-sec" id="wd-sec-confirm">
+          <h3 className="wd-sec-title">📋 어떤 회수인가요?</h3>
+          <div className="wd-match-sub" style={{ marginBottom: 10 }}>
+            영업 <b>철수·교체 확인서</b>를 고르면 그 확인서의 기기 목록이 체크표로 나와요. 확인서가 없는 회수(서비스팀 교체·택배 반납 등)는 맨 아래{' '}
+            <b>확인서 없이 쓰기</b>.
+          </div>
+          {!restored ? (
+            <div className="wd-match-note">불러오는 중…</div>
+          ) : (
+            <>
+              {initLoading && <div className="wd-match-note">📋 확인서를 불러오는 중…</div>}
+              {initError && (
+                <div className="wd-match-warn" role="alert">
+                  ⚠ {initError}
+                  {initialConfirmId && (
+                    <>
+                      {' '}
+                      <button type="button" className="wd-link" onClick={() => void loadInitialConfirm(initialConfirmId)} disabled={initLoading}>
+                        다시 불러오기
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              {!initLoading && picker('확인서 없이 쓰기', skipConfirm)}
+            </>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  const unitCards = manualUnits.map((u, i) => (
+    <UnitCard
+      key={u.uid}
+      index={i}
+      unit={u}
+      lookup={u.lookup}
+      chosen={u.chosen}
+      chosenProblem={chosenProblemOf(u)}
+      showNoMatch={u.showNoMatch}
+      problems={unitProblems.get(u.uid) ?? []}
+      canRemove={flow === 'confirm' || manualUnits.length > 1}
+      disabled={busy}
+      onChange={(patch) => patchUnit(u.uid, patch)}
+      onRemove={() => removeUnit(u.uid)}
+      onChoose={(c) => chooseRecord(u.uid, c)}
+      onUnchoose={() => unchoose(u.uid)}
+      onRetry={() => retryLookup(u.uid)}
+      onShowNoMatch={() => setUnits((prev) => prev.map((x) => (x.uid === u.uid ? { ...x, showNoMatch: true } : x)))}
+      manual={{ value: { condition: u.condition, accessories: u.accessories, note: u.note }, onChange: (p) => patchManual(u.uid, p) }}
+      staleNotice={u.lookup.status === 'done' ? staleRentalNotice(u.lookup.result, today) : null}
+      confirmNote={flow === 'confirm' ? '확인서에 없는 기기' : undefined}
+      aboveSlot={
+        <>
+          {u.info && <div className="wd-match-note">{u.info}</div>}
+          <ConfirmMatchBox
+            result={u.cf.status === 'done' ? u.cf.result : null}
+            loading={u.cf.status === 'loading'}
+            selectedIds={confirms.map((c) => c.id)}
+            disabled={busy || confirmBlocked || confirms.length >= WITHDRAWAL_CONFIRM_MAX}
+            onLoad={(c) => loadConfirmForUnit(u.uid, c)}
+            onRetry={() => retryConfirmFind(u.uid)}
+          />
+        </>
+      }
+    />
+  ));
+
+  const checklistRows = (c: ReturnConfirm): ChecklistRow[] =>
+    (statusesByConfirm.get(c.id) ?? []).map((view) => {
+      const k = lineRefKey({ confirmId: c.id, lineKey: view.line.lineKey });
+      const st = view.status;
+      if (st.state === 'in') {
+        const u = units[st.unitIndex];
+        const probs = u ? unitProblems.get(u.uid) ?? [] : [];
+        const shown = revealLines ? probs : probs.filter((p) => p === u?.serverMsg || /같아요|같은 확인서 줄/.test(p));
+        return {
+          view,
+          actual: u
+            ? { assetId: u.assetId, serial: u.serial, lineAck: u.lineAck, condition: u.condition, accessories: u.accessories, note: u.note }
+            : undefined,
+          problem: shown.length ? shown.join(' · ') : undefined,
+        };
+      }
+      const etcEmpty = st.state === 'missing' && st.reason === '기타' && !st.text.trim();
+      const problem = lineMsgs[k] ?? (revealLines || etcEmpty ? lineProblemByKey.get(k) : undefined);
+      return {
+        view,
+        missingReason: st.state === 'missing' ? st.reason : null,
+        missingText: st.state === 'missing' ? st.text : '',
+        problem,
+      };
+    });
+
+  return (
+    <div className="app wd-page wd-form">
+      {topBands}
 
       <div className="wd-form-grid">
         {/* ① 사진 */}
@@ -729,54 +1890,162 @@ export default function WithdrawalForm({
         </section>
 
         <div className="wd-form-main">
-          {/* ② 기기 */}
-          <section className="panel wd-sec" id="wd-sec-units">
-            <h3 className="wd-sec-title">
-              <span className="wd-step">2</span> 기기 {units.length}대
-              <span className="wd-sec-sub">
-                준비됨 {readyUnits}/{units.length}
-              </span>
-            </h3>
-            <div className="wd-match-sub">
-              자산번호나 S/N 을 적으면 임대리스트에서 찾아요. 맞는 기록의 <b>이 기록이 맞아요</b> 를 눌러야 이어져요.
-            </div>
-            <div className="wd-units">
-              {units.map((u, i) => (
-                <UnitCard
-                  key={u.uid}
-                  index={i}
-                  unit={u}
-                  lookup={u.lookup}
-                  chosen={u.chosen}
-                  chosenProblem={chosenProblemOf(u)}
-                  showNoMatch={u.showNoMatch}
-                  problems={unitProblems[i]}
-                  canRemove={units.length > 1}
-                  disabled={busy}
-                  onChange={(patch) => patchUnit(u.uid, patch)}
-                  onRemove={() => removeUnit(u.uid)}
-                  onChoose={(c) => chooseRecord(u.uid, c)}
-                  onUnchoose={() => unchoose(u.uid)}
-                  onRetry={() => retryLookup(u.uid)}
-                  onShowNoMatch={() => setUnits((prev) => prev.map((x) => (x.uid === u.uid ? { ...x, showNoMatch: true } : x)))}
-                />
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost wd-btn wd-add-unit"
-              onClick={addUnit}
-              disabled={busy || units.length >= WITHDRAWAL_MAX_UNITS}
-            >
-              ＋ 기기 더 {units.length >= WITHDRAWAL_MAX_UNITS ? `(최대 ${WITHDRAWAL_MAX_UNITS}대)` : ''}
-            </button>
-          </section>
+          {flow === 'confirm' ? (
+            <>
+              {/* ② 확인서 기기(체크표) */}
+              <section className="panel wd-sec" id="wd-sec-confirm">
+                <h3 className="wd-sec-title">
+                  <span className="wd-step">2</span> 확인서 기기
+                  <span className="wd-sec-sub">
+                    들어옴 {confirmUnitCount}대{manualUnits.length ? ` · 확인서 밖 ${manualUnits.length}대` : ''}
+                  </span>
+                </h3>
+                <div className="wd-match-sub" style={{ marginBottom: 8 }}>
+                  가져온 기기의 자산번호·S/N 을 치면 맞는 줄이 <b>✅ 들어옴</b>으로 바뀌어요. 번호가 안 적힌 줄은 <b>이 줄로 들어옴</b>, 안 가져온 줄은 이유를
+                  골라 주세요.
+                </div>
+                {confirmBlocked && (
+                  <div className="wd-match-warn" role="alert" style={{ marginBottom: 8 }}>
+                    ⚠ {MSG_BLOCK_C}{' '}
+                    <button type="button" className="wd-link" onClick={removeAllConfirms} disabled={busy}>
+                      확인서 빼고 쓰기
+                    </button>
+                  </div>
+                )}
+                {flash && (
+                  <div className={flash.tone === 'warn' ? 'pr-warn' : 'wd-info'} role="status">
+                    {flash.text}
+                    <button type="button" className="pr-warn-x" onClick={() => setFlash(null)} aria-label="알림 닫기">
+                      ×
+                    </button>
+                  </div>
+                )}
+                {reloading && <div className="wd-match-note">📋 확인서를 다시 불러오는 중…</div>}
+                {reloadError && (
+                  <div className="wd-match-warn" role="status" style={{ marginBottom: 8 }}>
+                    ⚠ {reloadError}{' '}
+                    <button type="button" className="wd-link" onClick={() => void reloadConfirms()} disabled={reloading}>
+                      다시 불러오기
+                    </button>
+                  </div>
+                )}
+                {earlierError && (
+                  <div className="wd-match-warn" style={{ marginBottom: 8 }}>
+                    ⚠ 이 확인서로 이미 보낸 보고를 못 읽었어요 — 이미 들어온 줄이 🔒 로 안 보일 수 있어요. 보낼 때 서버가 다시 확인해요.
+                  </div>
+                )}
+                {companyMismatch && (
+                  <div className="wd-match-warn" style={{ marginBottom: 8 }}>
+                    ⚠ 고른 확인서들의 업체가 달라요 — 같은 회수가 맞는지 확인해 주세요.
+                  </div>
+                )}
+                <div className="wd-units">
+                  {confirms.map((c) => (
+                    <div key={c.id} id={`wd-cf-${c.id}`}>
+                      {confirmMsgs[c.id] && (
+                        <div className={confirmMsgs[c.id].block ? 'wd-error' : 'wd-match-warn'} role="alert">
+                          {confirmMsgs[c.id].text}
+                        </div>
+                      )}
+                      <ConfirmChecklist
+                        confirm={c}
+                        rows={checklistRows(c)}
+                        progress={confirmProgress(c.id, statusesByConfirm.get(c.id) ?? [])}
+                        disabled={busy}
+                        onActualChange={(lineKey, patch) => onActualChange(c.id, lineKey, patch)}
+                        onMarkIn={(lineKey) => onMarkIn(c.id, lineKey)}
+                        onUndoIn={(lineKey) => onUndoIn(c.id, lineKey)}
+                        onMissingChange={(lineKey, r, text) => onMissingChange(c.id, lineKey, r, text)}
+                        onBulkMissing={() => onBulkMissing(c.id)}
+                        onRemoveConfirm={() => removeConfirm(c.id)}
+                      />
+                    </div>
+                  ))}
+                </div>
+                {pickerOpen ? (
+                  <div className="wd-field-block">{picker('닫기', () => setPickerOpen(false))}</div>
+                ) : (
+                  confirms.length < WITHDRAWAL_CONFIRM_MAX &&
+                  !confirmBlocked && (
+                    <button type="button" className="btn btn-ghost wd-btn wd-add-unit" onClick={() => setPickerOpen(true)} disabled={busy}>
+                      ＋ 확인서 더 (같은 회수에 확인서가 여러 장일 때)
+                    </button>
+                  )
+                )}
+              </section>
+
+              {/* 확인서에 없는 기기(P17) */}
+              <section className="panel wd-sec" id="wd-sec-units">
+                <h3 className="wd-sec-title">
+                  확인서에 없는 기기 {manualUnits.length ? `${manualUnits.length}대` : ''}
+                  {manualUnits.length > 0 && (
+                    <span className="wd-sec-sub">
+                      준비됨 {manualUnits.filter((u) => (unitProblems.get(u.uid) ?? []).length === 0).length}/{manualUnits.length}
+                    </span>
+                  )}
+                </h3>
+                <div className="wd-match-sub">
+                  확인서에 없는데 가져온 기기만 넣어 주세요 — 자산번호·S/N 을 적으면 임대리스트에서 찾아요. 맞는 기록의 <b>이 기록이 맞아요</b> 를 눌러야 이어져요.
+                </div>
+                {manualUnits.length > 0 && <div className="wd-units">{unitCards}</div>}
+                <button
+                  type="button"
+                  className="btn btn-ghost wd-btn wd-add-unit"
+                  onClick={addUnit}
+                  disabled={busy || units.length >= WITHDRAWAL_MAX_UNITS}
+                >
+                  ＋ 확인서에 없는 기기 {units.length >= WITHDRAWAL_MAX_UNITS ? `(최대 ${WITHDRAWAL_MAX_UNITS}대)` : ''}
+                </button>
+              </section>
+            </>
+          ) : (
+            /* ② 기기(확인서 없이 쓰기 — 예전 흐름) */
+            <section className="panel wd-sec" id="wd-sec-units">
+              <h3 className="wd-sec-title">
+                <span className="wd-step">2</span> 기기 {units.length}대
+                <span className="wd-sec-sub">
+                  준비됨 {readyUnits}/{units.length}
+                </span>
+              </h3>
+              <div className="wd-match-sub">
+                자산번호나 S/N 을 적으면 임대리스트에서 찾아요. 맞는 기록의 <b>이 기록이 맞아요</b> 를 눌러야 이어져요.{' '}
+                {!pickerOpen && !confirmBlocked && (
+                  <button type="button" className="wd-link" onClick={() => setPickerOpen(true)} disabled={busy}>
+                    📋 영업 확인서에서 고르기
+                  </button>
+                )}
+              </div>
+              {pickerOpen && <div className="wd-field-block">{picker('닫기', () => setPickerOpen(false))}</div>}
+              {flash && (
+                <div className={flash.tone === 'warn' ? 'pr-warn' : 'wd-info'} role="status">
+                  {flash.text}
+                  <button type="button" className="pr-warn-x" onClick={() => setFlash(null)} aria-label="알림 닫기">
+                    ×
+                  </button>
+                </div>
+              )}
+              <div className="wd-units">{unitCards}</div>
+              <button
+                type="button"
+                className="btn btn-ghost wd-btn wd-add-unit"
+                onClick={addUnit}
+                disabled={busy || units.length >= WITHDRAWAL_MAX_UNITS}
+              >
+                ＋ 기기 더 {units.length >= WITHDRAWAL_MAX_UNITS ? `(최대 ${WITHDRAWAL_MAX_UNITS}대)` : ''}
+              </button>
+            </section>
+          )}
 
           {/* ③ 업체·사람 */}
           <section className="panel wd-sec" id="wd-sec-people">
             <h3 className="wd-sec-title">
               <span className="wd-step">3</span> 업체·사람
             </h3>
+            {flow === 'confirm' && confirms.length > 0 && (
+              <div className="wd-match-sub" style={{ marginBottom: 8 }}>
+                비어 있던 칸은 확인서 값으로 채웠어요. 고쳐도 돼요.
+              </div>
+            )}
             {fillFromRecord && fillDiffers && (
               <div className="wd-fill">
                 <span>
@@ -900,6 +2169,20 @@ export default function WithdrawalForm({
                 onChange={(e) => setH({ author: e.target.value })}
               />
             </div>
+
+            <label className="wd-field wd-field-block">
+              <span>
+                특이사항(보고 전체 — 있을 때만) {head.note.length > 0 && <small className="wd-cf-count-note">{head.note.length}/{WITHDRAWAL_NOTE_MAX}</small>}
+              </span>
+              <textarea
+                value={head.note}
+                maxLength={WITHDRAWAL_NOTE_MAX}
+                rows={2}
+                placeholder="예: 고객 요청으로 모니터 1대는 다음 주에 회수"
+                disabled={busy}
+                onChange={(e) => setH({ note: e.target.value })}
+              />
+            </label>
           </section>
 
           {/* ④ 확인 */}
@@ -911,7 +2194,10 @@ export default function WithdrawalForm({
               message={message}
               testMode={!WITHDRAWAL_KAKAO_ENABLED}
               notes={[
-                ...(notInListCount ? [`임대리스트에 없는 기기 ${notInListCount}대는 글에 '(임대리스트 없음)'이 붙어요.`] : []),
+                ...(flow === 'confirm' && manualUnits.length
+                  ? [`확인서에 없는 기기 ${manualUnits.length}대는 글에 '(확인서 없음)'(어디에도 없으면 '(어디에도 없음)')이 붙어요.`]
+                  : []),
+                ...(flow !== 'confirm' && notInListCount ? [`임대리스트에 없는 기기 ${notInListCount}대는 글에 '(임대리스트 없음)'이 붙어요.`] : []),
                 '사진 모아보기 주소는 보낼 때 서버가 붙여요.',
               ]}
             />
@@ -924,10 +2210,10 @@ export default function WithdrawalForm({
                       {/* 긴 글이 점 옆에서 자연스럽게 줄바꿈되게 단추 대신 글 안 링크 */}
                       <a
                         className="wd-link"
-                        href={p.unit !== undefined ? `#wd-unit-${p.unit}` : `#wd-sec-${p.sec}`}
+                        href={`#${p.target ?? `wd-sec-${p.sec}`}`}
                         onClick={(e) => {
                           e.preventDefault();
-                          scrollToSection(p.sec, p.unit);
+                          scrollToSection(p.sec, p.target);
                         }}
                       >
                         {p.text}
@@ -943,7 +2229,7 @@ export default function WithdrawalForm({
       </div>
 
       {submitError && (
-        <div className="wd-error wd-submit-error" role="alert">
+        <div className="wd-error wd-submit-error" role="alert" style={{ whiteSpace: 'pre-line' }}>
           {submitError}
         </div>
       )}
@@ -957,7 +2243,7 @@ export default function WithdrawalForm({
               : `사진 ${photos.length}장 · 기기 ${units.length}대 — 보낼 준비가 됐어요.`}
         </div>
         {firstProblem && !submitting && (
-          <button type="button" className="btn btn-ghost wd-btn" onClick={() => scrollToSection(firstProblem.sec, firstProblem.unit)}>
+          <button type="button" className="btn btn-ghost wd-btn" onClick={() => scrollToSection(firstProblem.sec, firstProblem.target)}>
             다음 ↓
           </button>
         )}

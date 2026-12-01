@@ -3,6 +3,7 @@ import SetupGuide from '@/components/SetupGuide';
 import Shell from '@/components/Shell';
 import WithdrawalForm from '@/components/withdrawal/WithdrawalForm';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
+import { isConfirmId } from '@/lib/withdrawal/confirmMatch';
 import { parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
 import { createWithdrawalId, isMissingTableError, readWithdrawalReport } from '@/lib/withdrawal/store';
 import { listPrepPeople } from '@/app/shipment-prep/actions';
@@ -16,6 +17,8 @@ const MENU = '반출 보고';
 /**
  * 새 반출 보고 — 주소에 id 가 없으면 서버가 정해 `?id=` 로 보냄(사진 폴더·공개 앨범 키, 설계 §5-1·W13).
  * 이미 저장된 id 면 상세로. 구글시트는 읽지 않음.
+ * `?confirm=<확인서 id>`(상세의 `같은 확인서로 나머지 보고 쓰기`) — 꼴이 맞을 때만(isConfirmId) 화면에 넘겨 그 확인서를 바로 불러옴.
+ * id 를 새로 정해 보낼 때도 confirm 은 그대로 붙여 둠.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   if (!isSupabaseConfigured()) {
@@ -26,8 +29,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     );
   }
   const sp = await searchParams;
+  const confirmId = typeof sp.confirm === 'string' && isConfirmId(sp.confirm) ? sp.confirm : undefined;
   const id = parseWithdrawalId(typeof sp.id === 'string' ? sp.id : '');
-  if (!id) redirect(`/withdrawal/new?id=${createWithdrawalId()}`);
+  if (!id) redirect(`/withdrawal/new?id=${createWithdrawalId()}${confirmId ? `&confirm=${encodeURIComponent(confirmId)}` : ''}`);
 
   // 이미 저장된 보고면 상세로. 표가 없으면(SQL 전) 화면이 "SQL 먼저" 안내 + 보내기·사진 막음
   let saved = false;
@@ -50,13 +54,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   }
 
   return (
-    <Shell activeMenu={MENU} title="📥 새 반출 보고" note="사진 → 기기(자산번호·S/N) → 업체·사람 → 보낼 글 확인 → 보내기">
+    <Shell
+      activeMenu={MENU}
+      title="📥 새 반출 보고"
+      note="어떤 회수인가요?(영업 철수·교체 확인서 고르기 / 확인서 없이) → 사진 → 기기 → 업체·사람 → 보낼 글 확인 → 보내기"
+    >
       {/* key: 주소의 ?id 만 바뀌면 Next 가 화면을 새로 만들지 않음 → 다른 보고의 칸·결과가 남지 않게 */}
       <WithdrawalForm
         key={id}
         id={id}
         people={people}
         missingTable={missingTable}
+        initialConfirmId={confirmId}
         notice={
           readError
             ? `이 보고가 이미 저장됐는지 확인하지 못했어요(${readError}) — 써도 되지만, 보낼 때 이미 저장된 보고면 그 보고를 보여 줘요.`

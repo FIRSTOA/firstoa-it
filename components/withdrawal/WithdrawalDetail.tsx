@@ -2,19 +2,48 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { confirmWithdrawalKakao, deleteWithdrawalReport, getWithdrawalReport, retryWithdrawalKakao } from '@/app/withdrawal/actions';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { WITHDRAWAL_KAKAO_ROOM } from '@/lib/withdrawal/config';
+import { confirmLineStatuses, confirmProgress, lineLabel, resolveLineRef, unitCondition } from '@/lib/withdrawal/confirmMatch';
 import { reportDateLabel } from '@/lib/withdrawal/message';
-import type { WithdrawalReport } from '@/lib/withdrawal/types';
+import type {
+  ConfirmEarlierLine,
+  ConfirmLineView,
+  ConfirmLookupResult,
+  ReturnConfirm,
+  WithdrawalReport,
+  WithdrawalUnit,
+} from '@/lib/withdrawal/types';
+import ConfirmSummaryBox, { type SummaryRow } from './ui/ConfirmSummaryBox';
 import KakaoBox from './ui/KakaoBox';
 import PhotoStrip from './ui/PhotoStrip';
 import { RentalRecordLines } from './ui/RentalMatchBox';
 import { copyText, kstStamp } from './wdFormat';
 
 /** 보내기 직후 결과(서버가 준 안내 그대로) — 새 보고 화면이 보내기 성공 뒤 이 화면을 그대로 씀 */
-export type WithdrawalNotice = { kakaoMessage?: string; warning?: string; alreadySaved?: boolean };
+export type WithdrawalNotice = {
+  kakaoMessage?: string;
+  warning?: string;
+  alreadySaved?: boolean;
+  /** (2026-12-01 P19) 저장은 됐지만 알릴 것 — 이미 다른 보고에 들어온 줄을 또 보냄 등 */
+  confirmWarnings?: string[];
+};
+
+/** 확인서 줄 상태를 다시 읽은 결과(상세 — 🔒 다른 보고·나머지 보고 쓰기) */
+type EarlierView =
+  | { status: 'idle' | 'loading' | 'error' }
+  | { status: 'done'; earlier: ConfirmEarlierLine[]; fresh: Map<string, ReturnConfirm>; gone: Set<string> };
+
+const CONDITION_TONE: Record<string, string> = { 고장: 'tone-warn', 파손: 'tone-bad' };
+
+/** 이 보고에 들어온 기기의 확인서 줄 한 줄 글 — 'R-… 노트북 A0001 · 순번 10001' */
+function confirmLineText(confirms: readonly ReturnConfirm[], u: WithdrawalUnit): string | null {
+  const hit = resolveLineRef(confirms, u.confirmLine);
+  if (!hit) return null;
+  return [`${hit.confirm.docNo || '확인서'} ${lineLabel(hit.line)}`, hit.line.seq && `순번 ${hit.line.seq}`].filter(Boolean).join(' · ');
+}
 
 /**
  * 반출 보고 상세(/withdrawal/<id>) — 내용·사진·카톡 상태. 카톡 다시 보내기·확인함·지우기는 서버 액션(서버가 다시 확인).
@@ -36,7 +65,92 @@ export default function WithdrawalDetail({
   const [error, setError] = useState('');
   const [kakaoNote, setKakaoNote] = useState(notice?.kakaoMessage ?? '');
   const [zoom, setZoom] = useState<number | null>(null);
+  const [earlierView, setEarlierView] = useState<EarlierView>({ status: 'idle' });
   const room = `"${WITHDRAWAL_KAKAO_ROOM}"`;
+
+  // ── 확인서 상자(설계 §8-2) — 저장된 사본 + 이 보고의 기기·안 들어옴 ──
+  const savedConfirms = useMemo(() => report.confirms ?? [], [report.confirms]);
+  const savedMissing = useMemo(() => report.missingUnits ?? [], [report.missingUnits]);
+  /** 이 보고만 보면 들어옴도 안 들어옴도 아닌 줄(= 보낼 때 이미 다른 보고에 들어와 잠겼던 줄) 또는 안 들어온 줄이 있는지 */
+  const needsEarlier = useMemo(
+    () =>
+      savedConfirms.some((c) =>
+        confirmLineStatuses(c, report.units, savedMissing, []).some((v) => v.status.state === 'open' || v.status.state === 'missing'),
+      ),
+    [savedConfirms, report.units, savedMissing],
+  );
+
+  // 다른 보고에 들어온 줄(🔒)·남은 줄은 확인서를 한 번 다시 읽어야 앎 — 필요할 때만 1번(주기적으로 다시 안 읽음)
+  useEffect(() => {
+    if (!needsEarlier || report.confirmColumnsMissing) return;
+    const ids = savedConfirms.map((c) => c.id);
+    if (!ids.length) return;
+    let gone = false;
+    setEarlierView({ status: 'loading' });
+    void (async () => {
+      let res: ConfirmLookupResult | null = null;
+      try {
+        const r = await fetch('/api/withdrawal/confirms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'ids', ids }),
+          cache: 'no-store',
+        });
+        const body: unknown = await r.json().catch(() => null);
+        res = body && typeof body === 'object' && 'state' in body ? (body as ConfirmLookupResult) : null;
+      } catch {
+        res = null;
+      }
+      if (gone) return;
+      if (!res || res.state === 'error' || res.state === 'input') {
+        setEarlierView({ status: 'error' });
+        return;
+      }
+      const fresh = new Map((res.state === 'found' ? res.confirms : []).map((c) => [c.id, c as ReturnConfirm] as const));
+      const missingIds = new Set(res.missingIds ?? []);
+      for (const id of ids) if (!fresh.has(id)) missingIds.add(id);
+      setEarlierView({
+        status: 'done',
+        // 이 보고 자신의 줄은 빼고(그건 units·missing_units 로 봄)
+        earlier: res.state === 'found' ? res.earlier.filter((e) => e.reportId !== report.id) : [],
+        fresh,
+        gone: missingIds,
+      });
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [needsEarlier, savedConfirms, report.id, report.confirmColumnsMissing]);
+
+  const confirmBoxes = useMemo(() => {
+    const earlier = earlierView.status === 'done' ? earlierView.earlier : [];
+    return savedConfirms.map((c) => {
+      let views: ConfirmLineView[] = confirmLineStatuses(c, report.units, savedMissing, earlier);
+      if (earlierView.status !== 'done') {
+        // 다시 못 읽었을 때: 이 보고에서 들어옴·안 들어옴이 아닌 줄은 보낼 때 이미 다른 보고에 들어와 잠겼던 줄(P16) → 🔒 로
+        views = views.map((v): ConfirmLineView =>
+          v.status.state === 'open'
+            ? { ...v, status: { state: 'locked', earlier: { confirmId: c.id, lineKey: v.line.lineKey, reportId: '', reportDate: '다른', isTest: false } } }
+            : v,
+        );
+      }
+      const rows: SummaryRow[] = views.map((view) => {
+        const u = view.status.state === 'in' ? report.units[view.status.unitIndex] : undefined;
+        return { view, actualAssetId: u?.assetId, actualSerial: u?.serial };
+      });
+      // 같은 확인서로 나머지 보고 쓰기: 지금 확인서에서 이 보고에도, 다른 보낸 보고(시험 아님)에도 안 들어온 줄이 있을 때
+      let remainHref: string | undefined;
+      const now = earlierView.status === 'done' ? earlierView.fresh.get(c.id) : undefined;
+      const deleted = earlierView.status === 'done' && (earlierView.gone.has(c.id) || !!now?.salesDeleted);
+      if (!deleted) {
+        const base = now ?? c;
+        const remain = confirmLineStatuses(base, report.units, [], earlier).filter((v) => v.status.state === 'open' || v.status.state === 'missing');
+        const hasMissing = views.some((v) => v.status.state === 'missing');
+        if (earlierView.status === 'done' ? remain.length > 0 : hasMissing) remainHref = `/withdrawal/new?confirm=${encodeURIComponent(c.id)}`;
+      }
+      return { confirm: c, rows, progress: confirmProgress(c.id, views), remainHref };
+    });
+  }, [savedConfirms, report.units, savedMissing, earlierView]);
 
   async function run<T>(fn: () => Promise<T>): Promise<T | null> {
     setBusy(true);
@@ -114,6 +228,8 @@ export default function WithdrawalDetail({
   const r = report;
   const notInList = r.units.filter((u) => u.match.state === 'not_in_list').length;
   const canDelete = r.sentAt === null;
+  const withConfirm = savedConfirms.length > 0;
+  const outsideCount = withConfirm ? r.units.filter((u) => !resolveLineRef(savedConfirms, u.confirmLine)).length : 0;
 
   return (
     <div className="app wd-page wd-detail">
@@ -152,6 +268,19 @@ export default function WithdrawalDetail({
         </div>
       )}
       {notice?.warning && <div className="pr-warn">⚠️ {notice.warning}</div>}
+      {notice?.confirmWarnings && notice.confirmWarnings.length > 0 && (
+        <div className="pr-warn" role="status">
+          {notice.confirmWarnings.map((w) => (
+            <div key={w}>⚠️ {w}</div>
+          ))}
+        </div>
+      )}
+      {r.confirmColumnsMissing && (
+        <div className="wd-match-warn" role="status" style={{ marginBottom: 10 }}>
+          ⚠ 표(SQL 블록 C)를 아직 실행하지 않아 확인서·안 들어온 기기·특이사항 칸을 못 읽었어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 블록 C 를
+          먼저 실행해 주세요.
+        </div>
+      )}
       {info && <div className="wd-info">{info}</div>}
       {error && (
         <div className="wd-error" role="alert">
@@ -191,43 +320,107 @@ export default function WithdrawalDetail({
           <div>
             <dt>기기</dt>
             <dd>
-              {r.units.length}대{notInList ? ` (임대리스트 없음 ${notInList})` : ''}
+              {r.units.length}대{outsideCount ? ` (확인서 밖 ${outsideCount})` : ''}
+              {notInList ? ` (${withConfirm ? '어디에도 없음' : '임대리스트 없음'} ${notInList})` : ''}
             </dd>
           </div>
           <div>
             <dt>저장</dt>
             <dd>{kstStamp(r.createdAt) || '-'}</dd>
           </div>
+          {r.note && (
+            <div className="wide">
+              <dt>특이사항</dt>
+              <dd style={{ whiteSpace: 'pre-wrap' }}>{r.note}</dd>
+            </div>
+          )}
         </dl>
       </section>
 
       <KakaoBox report={r} busy={busy} onCopy={onCopy} onRetry={onRetry} onConfirm={onConfirm} />
 
-      <section className="panel wd-sec">
-        <h3 className="wd-sec-title">기기 {r.units.length}대</h3>
-        <ol className="wd-units-view">
-          {r.units.map((u, i) => (
-            <li key={u.key} className="wd-unit-view">
-              <div className="wd-unit-view-top">
-                <span className="wd-unit-no">{i + 1})</span>
-                <span className="wd-badge tone-cat">{u.category}</span>
-                <b>{u.assetId || '자산번호 없음'}</b>
-                <span className="wd-unit-view-sn">S/N {u.serial || '없음'}</span>
-                {u.broken && <span className="wd-badge tone-bad">고장</span>}
-              </div>
-              {u.model && <div className="wd-unit-view-model">{u.model}</div>}
-              {u.match.state === 'matched' ? (
-                <div className="wd-unit-view-match">
-                  <div className="wd-match-sub">
-                    임대리스트 기록{u.match.source === 'rental_copy' ? '(사본 기준)' : ''} — {kstStamp(u.match.checkedAt)} 확인
-                  </div>
-                  <RentalRecordLines rec={u.match} />
-                </div>
-              ) : (
-                <div className="wd-unit-view-none">임대리스트에 없는 기기(체크해서 보냄)</div>
-              )}
-            </li>
+      {withConfirm && (
+        <section className="panel wd-sec">
+          <h3 className="wd-sec-title">영업 확인서 {savedConfirms.length}장</h3>
+          {earlierView.status === 'loading' && <div className="wd-match-note">확인서의 다른 보고 기록을 읽는 중…</div>}
+          {earlierView.status === 'error' && (
+            <div className="wd-match-warn" style={{ marginBottom: 8 }}>
+              ⚠ 확인서를 다시 못 읽어서, 이 보고에 없는 줄은 &lsquo;🔒 다른 보고&rsquo;로만 보여요(날짜 없이).
+            </div>
+          )}
+          {confirmBoxes.map((b) => (
+            <ConfirmSummaryBox key={b.confirm.id} confirm={b.confirm} rows={b.rows} progress={b.progress} remainHref={b.remainHref} />
           ))}
+        </section>
+      )}
+
+      <section className="panel wd-sec">
+        <h3 className="wd-sec-title">
+          기기 {r.units.length}대{withConfirm && outsideCount ? ` · 확인서 밖 ${outsideCount}대` : ''}
+        </h3>
+        <ol className="wd-units-view">
+          {r.units.map((u, i) => {
+            const cond = unitCondition(u);
+            const lineText = withConfirm ? confirmLineText(savedConfirms, u) : null;
+            const lineHit = withConfirm ? resolveLineRef(savedConfirms, u.confirmLine) : null;
+            return (
+              <li key={u.key} className="wd-unit-view">
+                <div className="wd-unit-view-top">
+                  <span className="wd-unit-no">{i + 1})</span>
+                  <span className="wd-badge tone-cat">{u.category}</span>
+                  <b>{u.assetId || '자산번호 없음'}</b>
+                  <span className="wd-unit-view-sn">S/N {u.serial || '없음'}</span>
+                  {cond !== '정상' && <span className={`wd-badge ${CONDITION_TONE[cond] ?? 'tone-bad'}`}>{cond}</span>}
+                  {withConfirm && !lineText && <span className="wd-badge tone-muted">확인서 밖</span>}
+                </div>
+                {u.model && <div className="wd-unit-view-model">{u.model}</div>}
+                {(u.accessories?.length || u.note) && (
+                  <div className="wd-unit-view-model">
+                    {u.accessories?.length ? `같이 온 것: ${u.accessories.join('·')}` : ''}
+                    {u.accessories?.length && u.note ? ' · ' : ''}
+                    {u.note ? `메모: ${u.note}` : ''}
+                  </div>
+                )}
+                {lineText && (
+                  <div className="wd-unit-view-model">
+                    📋 확인서 줄: {lineText}
+                    {u.lineAck && lineHit && (
+                      <span className="wd-cf-note-warn">
+                        {' '}
+                        · 확인서 값과 다름(확인함 — 확인서 {[lineHit.line.assetId, lineHit.line.serial].filter(Boolean).join(' / ') || '번호 없음'})
+                      </span>
+                    )}
+                  </div>
+                )}
+                {u.match.state === 'matched' ? (
+                  <div className="wd-unit-view-match">
+                    <div className="wd-match-sub">
+                      {u.match.via === 'confirm_seq' ? '확인서 순번으로 이은 임대리스트 기록' : '임대리스트 기록'}
+                      {u.match.source === 'rental_copy' ? '(사본 기준)' : ''} — {kstStamp(u.match.checkedAt)} 확인
+                    </div>
+                    {u.match.differs && u.match.differs.length > 0 && (
+                      <div className="wd-match-warn" style={{ margin: '4px 0' }}>
+                        ⚠ 임대리스트 기록과 {u.match.differs.map((f) => (f === 'assetId' ? '자산번호' : 'S/N')).join('·')}가 달라요(막지 않음 — 확인서 기준으로 보냄).
+                      </div>
+                    )}
+                    <RentalRecordLines rec={u.match} />
+                  </div>
+                ) : u.match.state === 'confirm_only' ? (
+                  <div className="wd-unit-view-match">
+                    <div className="wd-match-sub">
+                      <b>임대리스트 기록 없이(확인서 기준)</b> —{' '}
+                      {u.match.reason === 'error' ? '보낼 때 임대리스트를 못 읽었어요' : '확인서 순번으로 임대리스트 기록을 못 찾았어요'}
+                      {u.match.checkedAt ? ` (${kstStamp(u.match.checkedAt)})` : ''}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="wd-unit-view-none">
+                    {withConfirm ? '확인서·임대리스트 어디에도 없는 기기(체크해서 보냄)' : '임대리스트에 없는 기기(체크해서 보냄)'}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ol>
       </section>
 

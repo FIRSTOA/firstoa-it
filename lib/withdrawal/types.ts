@@ -2,9 +2,11 @@
  * 반출(회수) 기기 보고 — 모양(타입)만. import 없음(브라우저·서버·Node 시험 어디서나).
  * 설계 docs/tasks/2026-11-30-it-withdrawal-report.md (맨 위 "사용자 답" → W1~W31 → "데이터실 보충"이 우선),
  * 표 supabase/withdrawal_schema.sql(칸 이름·검사는 그 파일이 기준).
+ * + 2026-12-01 "영업 철수·교체 확인서 먼저" docs/tasks/2026-12-01-withdrawal-pull-confirm.md(P1~P28, §5-2·§5-3) — 이 파일 맨 아래 절.
  *
  * - 보고 하나 = 한 업체 한 번 회수(기기 1~50대). 보내기 = INSERT 한 줄(반쯤 저장 없음, W8).
  * - 임대리스트 기록에는 키맨 이름·전화를 담지 않음(W30) — RentalRecord 칸이 전부.
+ * - 영업 확인서 모양(ReturnConfirm·ConfirmLine)에는 연락처·임대료·주소 칸이 **없음**(P4) — 서버 응답·저장 사본도 이 칸이 전부.
  */
 
 /** 기기 품목(IT재고 탭 이름 그대로 — W3, 사용자 답 Q1) */
@@ -72,12 +74,32 @@ export type RentalLookupResult =
   | { state: 'input'; message: string }
   | { state: 'error'; error: string };
 
-/** 기기에 붙은 임대리스트 기록 사본(보낼 때 서버가 다시 읽은 값) */
+/**
+ * 기기에 붙은 임대리스트 기록 사본(보낼 때 서버가 다시 읽은 값)
+ * - matched     : 기록과 이음. via = 'direct'(사람이 `이 기록이 맞아요` — 빠지면 direct, 옛 보고) /
+ *                 'confirm_seq'(확인서 줄 기기 — 서버가 순번으로 붙임, P13). differs = 순번으로 붙인 기록과 실제 번호가 다름(철수 줄만, 막지 않음 — 주황)
+ * - not_in_list : ☐ "임대리스트(·확인서) 어디에도 없는 기기" 체크
+ * - confirm_only: 확인서 줄로 이었는데 순번으로 임대리스트 기록을 못 찾음(none)·못 읽음(error) — 막지 않음, 상세 "임대리스트 기록 없이(확인서 기준)"(P13)
+ */
 export type WithdrawalUnitMatch =
-  | ({ state: 'matched'; source: RentalSource; checkedAt: string } & RentalRecord)
-  | { state: 'not_in_list'; checkedAt: string };
+  | ({
+      state: 'matched';
+      source: RentalSource;
+      checkedAt: string;
+      via?: 'direct' | 'confirm_seq';
+      differs?: ConfirmDiffField[];
+    } & RentalRecord)
+  | { state: 'not_in_list'; checkedAt: string }
+  | { state: 'confirm_only'; reason: 'none' | 'error'; checkedAt: string };
 
-/** 저장된 기기 한 대(표 units 칸의 한 항목) */
+/** 기기 상태(P14) — 고장·파손 = broken: true(③ 재고는 수리대기 — ③ 때 다시 확인) */
+export type WithdrawalCondition = '정상' | '고장' | '파손';
+
+/**
+ * 저장된 기기 한 대(표 units 칸의 한 항목).
+ * 확인서 칸(confirmLine 이하 5칸, 2026-12-01 P18)은 **옛 보고(블록 C 전·확인서 없음)엔 없음** → 읽을 때 기본값:
+ * condition = unitCondition(u)(confirmMatch.ts — 없으면 broken 이면 '고장' 아니면 '정상'), accessories = [], note = ''.
+ */
 export type WithdrawalUnit = {
   /** 서버가 만들고 안 바뀜(재고 결과·고친 기록이 이것으로 가리킴) */
   key: string;
@@ -86,25 +108,49 @@ export type WithdrawalUnit = {
   /** 대문자 */
   assetId: string;
   serial: string;
+  /** = condition 이 '정상'이 아님(옛 보고·③ 재고·목록 숫자가 이 칸을 읽음 — 지우지 않음) */
   broken: boolean;
   match: WithdrawalUnitMatch;
   /** ③ IT재고 회수 입고 대상인지(①에선 저장만 — IT재고 코드 없음) */
   stock: { want: boolean };
+  /** 이 기기가 들어온 확인서 줄(확인서 밖 기기·옛 보고는 없음) */
+  confirmLine?: ConfirmLineRef;
+  /** 실제 자산번호·S/N 이 그 줄 값과 다른데 사람이 ☑ 확인함(P11) */
+  lineAck?: boolean;
+  condition?: WithdrawalCondition;
+  /** 부속품(품목별 목록 WITHDRAWAL_ACCESSORIES 안의 이름만 — 서버가 거름) */
+  accessories?: string[];
+  /** 기기 메모(WITHDRAWAL_UNIT_NOTE_MAX 자까지) */
+  note?: string;
 };
 
 /** 화면 → 서버: 기기 한 대 */
 export type WithdrawalUnitDraft = {
   category: WithdrawalCategory;
   model: string;
+  /** 실제 자산번호(확인서 값이 있으면 화면이 미리 채움 — 고칠 수 있음) */
   assetId: string;
+  /** 실제 S/N */
   serial: string;
+  /** 옛 화면용 — condition 이 있으면 서버는 condition 만 봄(broken = condition ≠ '정상') */
   broken: boolean;
-  /** `이 기록이 맞아요` 로 고른 기록(RentalCandidate.rentalRow). 고르지 않았으면 null */
+  /**
+   * `이 기록이 맞아요` 로 고른 기록(RentalCandidate.rentalRow). 고르지 않았으면 null.
+   * confirmLine 이 있으면 안 봄(서버가 순번으로 붙임 — P12·P13).
+   */
   rentalRow: number | null;
-  /** ☐ 임대리스트에 없는 기기예요 — rentalRow 가 null 일 때만 봄(둘 다 있으면 rentalRow 우선) */
+  /** ☐ 임대리스트(·확인서) 어디에도 없는 기기 — confirmLine·rentalRow 가 둘 다 없을 때만 봄 */
   notInList: boolean;
   /** ③ 재고에 넣기(빼면 true) */
   stockWant?: boolean;
+  // ── 2026-12-01 확인서 칸(§5-3) — 옛 화면은 안 보냄(서버 기본값: 줄 없음·확인 안 함·broken 으로 상태·부속품 없음·메모 '') ──
+  /** 이 기기가 들어온 확인서 줄(draft.confirmIds 안의 확인서여야 함) */
+  confirmLine?: ConfirmLineRef | null;
+  /** 줄 값과 다른데 ☑ 확인 — 다른데 없으면 서버가 badUnits(P11) */
+  lineAck?: boolean;
+  condition?: WithdrawalCondition;
+  accessories?: string[];
+  note?: string;
 };
 
 /** 화면 → 서버: 보내기 내용. 시험 여부는 서버가 정함(화면 값은 받지 않음 — W11) */
@@ -124,6 +170,13 @@ export type WithdrawalDraft = {
    * 넣으면 서버가 저장소 목록에 있는 경로인지 확인 — 하나라도 없으면 거절(사진 목록이 바뀜).
    */
   photoPaths?: string[];
+  // ── 2026-12-01 확인서 칸(§5-3) — 옛 화면은 안 보냄(= 확인서 없는 보고). 확인서 사본·글은 서버가 만듦(화면 값 안 믿음) ──
+  /** 고른 확인서 id(최대 WITHDRAWAL_CONFIRM_MAX, WITHDRAWAL_CONFIRM_ID_PATTERN 꼴) */
+  confirmIds?: string[];
+  /** 고른 확인서의 IT 줄 중 이 보고에 안 들어온 줄 — 줄마다 이유(P16). 이미 보낸 보고에 들어온 줄은 안 적어도 됨 */
+  missing?: MissingUnit[];
+  /** 보고 전체 특이사항(WITHDRAWAL_NOTE_MAX 자까지) */
+  note?: string;
 };
 
 /**
@@ -181,6 +234,17 @@ export type WithdrawalReport = {
   createdAt: string;
   /** DB 가 준 문자열 그대로(④ 동시 수정 비교용 — Date 로 바꾸지 말 것) */
   updatedAt: string;
+  // ── 2026-12-01 블록 C 칸(P18) — 옛 보고·블록 C 전엔 없음(읽을 때 [] · '') ──
+  /** 고른 확인서 id */
+  confirmIds?: string[];
+  /** 보낼 때 서버가 다시 읽은 확인서 **사본**(머리 + IT 줄만 — confirmSnapshot, 연락처·임대료·주소 없음) */
+  confirms?: ReturnConfirm[];
+  /** 안 들어온 줄 + 이유 */
+  missingUnits?: MissingUnit[];
+  /** 특이사항 */
+  note?: string;
+  /** 표에 블록 C 칸이 아직 없어 옛 칸으로 읽음 → 화면 "SQL 블록 C 먼저" 띠 + 확인서 불러오기 끔(§5-1) */
+  confirmColumnsMissing?: true;
 };
 
 /** 목록 한 줄(상세보다 가벼움 — 카톡 글·사진 주소 없음) */
@@ -211,6 +275,23 @@ export type WithdrawalListItem = {
   stockIssueCount: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * 2026-12-01 목록 칸 `확인서`(번호 · n/m)·칩 [확인서 있음][확인서 없음][안 들어온 기기 있음] — 확인서 없는 보고·블록 C 전은 null/없음.
+   * 숫자는 저장된 사본(confirms)·units·missing_units 로만 셈(영업 표 안 읽음).
+   */
+  confirmSummary?: WithdrawalConfirmSummary | null;
+};
+
+/** 목록 한 줄의 확인서 요약 — "R-… 외 1장 · 3대 중 2대" */
+export type WithdrawalConfirmSummary = {
+  /** 확인서 번호(docNo, 고른 순서) */
+  docNos: string[];
+  /** 고른 확인서의 IT 줄 합 */
+  total: number;
+  /** 이 보고에 들어온 줄 수 */
+  inCount: number;
+  /** 안 들어옴(이유 적은 줄) 수 */
+  missingCount: number;
 };
 
 /** 서버가 다시 확인했더니 화면이 고른 기록과 맞지 않음 → 저장 안 함, 화면이 그 기기를 다시 고르게 */
@@ -232,12 +313,47 @@ export type WithdrawalFail = {
   missingTable?: true;
   /** 그 id 의 보고가 없음 */
   notFound?: true;
+  /** (2026-12-01) 블록 C 칸이 아직 없어 확인서를 고른 보고를 저장 못 함 → 화면 "SQL 블록 C 먼저"(확인서 없이 쓰기는 됨) */
+  confirmColumnsMissing?: true;
+};
+
+/**
+ * (2026-12-01 P19) 기기가 가리키던 확인서 줄을 서버가 다시 읽은 확인서에서 지문으로도 못 찾음 → 저장 안 함.
+ * 화면은 그 확인서를 다시 불러(mode 'ids') 이 기기만 다시 맞춤. needRecheck 에 WithdrawalRecheck 와 섞여 옴(index·message 는 같은 뜻).
+ */
+export type WithdrawalConfirmRecheck = {
+  /** draft.units 의 순서(0부터) */
+  index: number;
+  reason: 'confirm_changed';
+  message: string;
+  /** 화면이 보낸 줄(옛 lineKey) */
+  confirmLine: ConfirmLineRef;
+};
+
+/**
+ * (2026-12-01 P19) 확인서 단위로 못 보냄 — 저장 안 함.
+ * - gone      : 그 id 의 확인서가 없음(또는 철수·교체가 아니거나 IT 줄 0) → "그 확인서를 빼 주세요"
+ * - deleted   : 영업에서 지움 → 빼고 보내기(확인서 없이) 안내
+ * - changed   : 확인서가 바뀌어 화면이 보낸 줄(안 들어옴 이유 등)을 지문으로 못 찾음 → 다시 불러오기
+ * - unreadable: 확인서를 못 읽음(우리 DB) → "잠시 뒤"(none 아님 — P20)
+ */
+export type WithdrawalConfirmProblem = {
+  confirmId: string;
+  reason: 'gone' | 'deleted' | 'changed' | 'unreadable';
+  /** changed 일 때 못 찾은 줄(화면이 보낸 lineKey) */
+  lineKeys?: string[];
+  message: string;
 };
 
 /** submitWithdrawalReport 실패 — 입력 잘못(badUnits)·다시 매칭 필요(needRecheck)는 저장 안 함 */
 export type WithdrawalSubmitFail = WithdrawalFail & {
+  /** 입력 잘못 — (2026-12-01) 확인서와 다른데 ☑ 확인 없음(P11)·같은 줄에 두 기기·반출 대상 아닌 줄도 여기 */
   badUnits?: { index: number; message: string }[];
-  needRecheck?: WithdrawalRecheck[];
+  needRecheck?: (WithdrawalRecheck | WithdrawalConfirmRecheck)[];
+  /** (2026-12-01) 확인서 단위 문제 */
+  confirmProblems?: WithdrawalConfirmProblem[];
+  /** (2026-12-01 P16) 안 들어왔는데 이유가 없는 줄(또는 '기타'인데 글이 빔) — remainingLineProblems 와 같은 모양 */
+  missingLines?: ConfirmLineProblem[];
 };
 
 /** submitWithdrawalReport 성공(저장됨). 카톡은 kakao 로 따로 */
@@ -255,6 +371,11 @@ export type WithdrawalSubmitOk = {
   stockPending: number;
   /** 매칭을 사본 기준으로 다시 확인했을 때 주황 띠 문구 */
   warning?: string;
+  /**
+   * (2026-12-01 P19) 저장은 됐지만 알릴 것 — 이미 다른 보낸 보고에 들어온 줄을 또 "들어옴"으로 보냄(노란 띠, 막지 않음),
+   * 순번으로 임대리스트 기록을 못 읽음(confirm_only/error) 등. 쉬운 말 한 줄씩.
+   */
+  confirmWarnings?: string[];
   report: WithdrawalReport;
 };
 
@@ -265,3 +386,244 @@ export type WithdrawalKakaoRetryOk = {
   kakaoMessage?: string;
   report: WithdrawalReport;
 };
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+// 2026-12-01 영업 철수·교체 확인서 먼저 — docs/tasks/2026-12-01-withdrawal-pull-confirm.md (사용자 답 Q1~Q4 → P1~P28 → §5-2·§5-3)
+// 확인서 원본 = 우리 DB ① it_sales_confirms(영업 가져오기가 받아 둔 것 — 반출 코드는 읽기만, P4·P24).
+// 줄 읽기 = lib/withdrawal/confirmLines.ts(P5·P6), 맞추기·상태·검사 = lib/withdrawal/confirmMatch.ts(P10·P11·P16) — 둘 다 순수.
+// 브라우저로 가는 모양에는 연락처(contacts·custRequester·siteManager)·임대료(rent)·주소 칸이 없음 — 아래 타입 칸이 전부.
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 반출 보고가 보는 확인서 종류(P2) — ① type 이 이 둘일 때만. 이전·판매·출고 준비 종류는 안 봄 */
+export type ReturnConfirmType = '철수' | '교체';
+
+/** 줄 종류 — 철수 기기 / 교체 전 기기(교체 확인서의 '교체 전') */
+export type ConfirmLineKind = 'pull' | 'swap_before';
+
+/**
+ * 줄을 원문 어디서 읽었나(P5 — 확인·진단용, 화면은 안 보여 줘도 됨)
+ * items = payload.items[](영업 391dfbb — asset·sn·leaseNo) · doc_units = payload.doc.units[] ·
+ * replace_before = ① replace_info.before · doc_before = payload.doc.before
+ */
+export type ConfirmLinesFrom = 'items' | 'doc_units' | 'replace_before' | 'doc_before';
+
+/** 확인서 줄 하나(P5) — 확인서 값(읽기만). 연락처·임대료 없음 */
+export type ConfirmLine = {
+  /** 줄 열쇠(P6) — 종류 + 순서 + 지문. 같은 원문이면 늘 같음. 순서가 밀려도 findLineByKey 가 지문으로 찾음 */
+  lineKey: string;
+  kind: ConfirmLineKind;
+  /** 품목 원문(영업 값 — 예: 노트북, 복합기) */
+  item: string;
+  model: string;
+  maker: string;
+  /** 자산번호(대문자, 빈 값 가능 — 영업이 모를 때가 많음) */
+  assetId: string;
+  /** S/N(원문, 빈 값 가능) */
+  serial: string;
+  /** 순번(숫자 토막 하나 — 줄 leaseNo/no → 없으면 확인서 leaseNo, 토막이 여럿이면 '') */
+  seq: string;
+  /** 품목 판정(rentalItemToCategory — 서버가 넘겨 줌). 데스크탑·노트북·모니터가 아니면 '' */
+  category: WithdrawalCategory | '';
+  /** category 가 있을 때만 true — false(복합기 등)는 회색 "반출 보고 대상 아님"(P3) */
+  selectable: boolean;
+};
+
+/** 기기 → 확인서 줄 가리키기 */
+export type ConfirmLineRef = { confirmId: string; lineKey: string };
+
+/** 실제 값 ↔ 확인서 줄 값이 둘 다 있고 다른 칸(P11) — 자산번호(대소문자 무시) / S/N(serialKey) */
+export type ConfirmDiffField = 'assetId' | 'serial';
+
+/**
+ * 확인서 한 장(§5-2 confirms[] 의 한 항목). 서버 응답(ReturnConfirmView)의 바탕이자 보낼 때 저장하는 **사본** 모양.
+ * 저장 사본(confirmSnapshot)은 lines 를 IT 줄(selectable)만 남김 — otherLineCount 는 그대로.
+ */
+export type ReturnConfirm = {
+  /** ① id(영업 확인서 id — 16자 영문숫자, WITHDRAWAL_CONFIRM_ID_PATTERN) */
+  id: string;
+  /** 영업 번호(R-000000-01 철수 · C-000000-01 교체 꼴) */
+  docNo: string;
+  type: ReturnConfirmType;
+  /** 영업 판 번호 */
+  ver: number;
+  /** 상호(교체는 '상호-현장명' 꼴일 수 있음) */
+  company: string;
+  /** 지역(수도권A…) */
+  region: string;
+  /** 철수일·교체일 'YYYY-MM-DD'(① delivery_date, 없으면 '') */
+  date: string;
+  /** 확인서 순번 원문(짧게 — '10001' · '10001, 10002'). 줄 seq 는 ConfirmLine.seq */
+  leaseNo: string;
+  /** 회수사유 채우기 값(P15) — '계약종료 — 계약기간 만료' · '교체 — 기기고장' */
+  reasonLabel: string;
+  /** 요청자 채우기 값(P15) — 확인서 철수·교체 요청(영업) → 없으면 영업담당 */
+  requester: string;
+  /** 영업에서 지움(① sales_state '지움') — 고르기 목록엔 안 나오고, 번호로 찾았을 때만 흐리게(P2) */
+  salesDeleted: boolean;
+  /** 줄(API 응답 = 전부·selectable 표시 / 저장 사본 = IT 줄만) */
+  lines: ConfirmLine[];
+  /** 반출 보고 대상 아닌 줄 수(복합기 등) */
+  otherLineCount: number;
+  /** 줄을 원문 어디서 읽었나(줄이 없으면 '') */
+  linesFrom: ConfirmLinesFrom | '';
+  /** 원문 줄이 너무 많아 뒤를 잘랐음(CONFIRM_MAX_LINES) — 화면은 "확인서 줄이 너무 많아 일부만" 띠 */
+  linesTruncated?: true;
+};
+
+/** 찾기에서 줄이 어떻게 맞았나 — 자산번호 / S/N 같음 / S/N 표기 차이 무시 / 순번 */
+export type ConfirmMatchedBy = RentalMatchedBy | 'seq';
+
+/** 찾기(mode 'find')에서 맞은 줄 */
+export type ConfirmHit = { lineKey: string; matchedBy: ConfirmMatchedBy };
+
+/** 확인서 고르기·찾기 응답의 확인서 한 장 */
+export type ReturnConfirmView = ReturnConfirm & {
+  /** 영업 마지막 저장 시각(ISO, ① saved_at) — 정렬(늦게 저장된 것 먼저)·표시 */
+  savedAt: string | null;
+  /** ③ 처리여부(IT — '접수'·'취소' 등). 못 읽었거나 줄이 없으면 ''. '취소'면 흐리게(P2) */
+  workStatus: string;
+  /** mode 'find' 일 때 맞은 줄(자산번호·S/N·순번) */
+  hits?: ConfirmHit[];
+  /** mode 'find' 에서 줄이 아니라 머리로 잡힘 — 확인서 순번(seq) / 상호·번호 글(text) */
+  headMatch?: 'seq' | 'text';
+};
+
+/**
+ * 같은 확인서로 이미 저장된 반출 보고에 "들어옴"으로 적힌 줄(P16·P19).
+ * 시험 보고가 아닌 것만 잠금(🔒) — 시험 보고(isTest)는 흐린 "시험 보고에 있음" 표시만.
+ * lineKey 는 그 보고를 보낼 때의 열쇠 → 지금 줄은 findLineByKey(지문)로 찾음.
+ */
+export type ConfirmEarlierLine = {
+  confirmId: string;
+  lineKey: string;
+  reportId: string;
+  /** 그 보고의 회수일 'YYYY-MM-DD' */
+  reportDate: string;
+  isTest: boolean;
+};
+
+/**
+ * 영업 확인서 가져오기가 얼마나 최근인지(P20 — ⑤ 'main' 줄). stale 이면 주황 띠 + `🔄 영업 확인서 다시 받기`.
+ * 막지는 않음.
+ */
+export type ConfirmImportFreshness = {
+  /** 마지막 성공(ISO). 한 번도 없으면 null */
+  lastSuccessAt: string | null;
+  /** ⑤ last_error_code(no_key·unreachable·bad_shape 등) — 없으면 null */
+  lastErrorCode: string | null;
+  /** 30분(SALES_IMPORT_STALE_MS) 넘게 성공 없음 / 오류 코드 있음 / 상태를 못 읽음 */
+  stale: boolean;
+  /** 상태(⑤)를 못 읽음 */
+  unknown?: true;
+  /** stale 일 때 띠 문구(쉬운 말) */
+  message?: string;
+};
+
+/**
+ * POST /api/withdrawal/confirms 요청(§4·§6-1)
+ * - day : 그 날 ±1일(WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS). 날짜는 오늘 −60 ~ +30 안(P7). 영업에서 지운 확인서는 빼고 줌
+ * - find: 자산번호·S/N·순번·글(상호·확인서 번호) 중 하나 이상(맞는 것 아무거나 — OR). 기간 −60 ~ +30. 지운 확인서도 줌(흐리게)
+ * - ids : 그 확인서들(최대 WITHDRAWAL_CONFIRM_MAX) — 기간 제한 없음(`?confirm=`·다시 불러오기·나머지 보고)
+ */
+export type ConfirmLookupRequest =
+  | { mode: 'day'; date: string }
+  | { mode: 'find'; assetId?: string; serial?: string; seq?: string; text?: string }
+  | { mode: 'ids'; ids: string[] };
+
+type ConfirmLookupCommon = {
+  fresh: ConfirmImportFreshness;
+  /** 찾은 기간(day·find) 'YYYY-MM-DD' — ids 는 없음 */
+  range?: { from: string; to: string };
+  /** 블록 C 전 — 이미 들어온 줄을 못 셈 → 화면 "SQL 블록 C 먼저" 띠 + 확인서 불러오기 끔(§5-1) */
+  confirmColumnsMissing?: true;
+};
+
+/**
+ * 확인서 고르기·찾기 결과(P20 — 못 읽음 ≠ 없음)
+ * - found: 확인서 1장 이상(IT 줄 0인 확인서는 안 옴 — P3). 정렬: 날짜가 오늘에 가까운 것 → 늦게 저장된 것
+ * - none : 정말 없음(① 을 끝까지 봄) — message 는 "이 번호가 든 철수·교체 확인서가 없어요(11/1~12/31)" 꼴
+ * - input: 찾지 않음(입력이 비었거나 꼴이 다름) — 화면은 message 만
+ * - error: ① 을 못 읽음(우리 DB). **none 으로 보지 말 것** — "다시 찾기". 임대리스트 찾기·확인서 없이 보내기는 그대로
+ * earlier: 이미 저장된 반출 보고에 들어온 줄(시험 보고 포함 — isTest 로 가름). 못 읽으면 [] + earlierError(잠금을 못 셈 — 주황)
+ * missingIds: mode 'ids' 에서 못 찾은 id(없음·철수/교체 아님·IT 줄 0). 지운 확인서는 salesDeleted 로 옴
+ */
+export type ConfirmLookupResult =
+  | ({
+      state: 'found';
+      confirms: ReturnConfirmView[];
+      earlier: ConfirmEarlierLine[];
+      earlierError?: string;
+      missingIds?: string[];
+      /** 너무 많아 앞 WITHDRAWAL_CONFIRM_LIST_MAX 장만 보냄 — 빠진 장 수(화면 "더 좁혀 찾아 주세요") */
+      omitted?: number;
+    } & ConfirmLookupCommon)
+  | ({ state: 'none'; message: string; missingIds?: string[] } & ConfirmLookupCommon)
+  | { state: 'input'; message: string }
+  | { state: 'error'; error: string; fresh?: ConfirmImportFreshness };
+
+/** 안 들어온 이유(P16) — '기타'는 글(text) 필수 */
+export type MissingReason = '고객 보관' | '분실' | '다음에 회수' | '확인서 잘못' | '기타';
+
+/** 확인서에 있는데 이 보고에 안 들어온 IT 줄 + 이유(§5-2 missing_units[] · draft.missing) */
+export type MissingUnit = {
+  confirmId: string;
+  lineKey: string;
+  reason: MissingReason;
+  /** 덧붙이는 글(WITHDRAWAL_MISSING_TEXT_MAX 자까지, '기타'면 필수) */
+  text: string;
+};
+
+/**
+ * 확인서 줄 하나의 상태(confirmMatch.ts confirmLineStatuses — 화면 체크표·서버 검사·상세가 같이 씀)
+ * - not_target: 반출 보고 대상 아님(복합기 등, selectable false)
+ * - in        : 이 보고에 들어옴(unitIndex = 기기 순서). earlier 가 있으면 이미 보낸 다른 보고에도 들어옴(P19 노란 경고, 막지 않음)
+ * - locked    : 이미 보낸 보고(시험 아님)에 들어옴 — 🔒 잠금(그 보고 날짜)
+ * - missing   : 안 들어옴 + 이유
+ * - open      : 아직 안 정함(보내기 전에 이유가 있어야 함 — P16)
+ * testEarlier: 시험 보고에만 들어옴(잠그지 않음 — 흐린 "시험 보고에 있음")
+ */
+export type ConfirmLineStatus =
+  | { state: 'not_target' }
+  | { state: 'in'; unitIndex: number; earlier?: ConfirmEarlierLine; testEarlier?: ConfirmEarlierLine }
+  | { state: 'locked'; earlier: ConfirmEarlierLine }
+  | { state: 'missing'; reason: MissingReason; text: string; testEarlier?: ConfirmEarlierLine }
+  | { state: 'open'; testEarlier?: ConfirmEarlierLine };
+
+/** 체크표 한 줄 = 확인서 줄 + 상태 */
+export type ConfirmLineView = { confirmId: string; line: ConfirmLine; status: ConfirmLineStatus };
+
+/** 확인서 한 장의 진행(맨 위 "들어옴 2 / 3", 카톡 "IT 3대 중 2대 들어옴") */
+export type ConfirmProgress = {
+  confirmId: string;
+  /** IT 줄 수 */
+  total: number;
+  /** 이 보고에 들어옴 */
+  inNow: number;
+  /** 이미 보낸 보고(시험 아님)에 들어와 잠긴 줄 */
+  inEarlier: number;
+  /** 안 들어옴 + 이유 */
+  missing: number;
+  /** 아직 안 정함 */
+  open: number;
+  /** 이 보고에 들어왔는데 이미 보낸 다른 보고에도 있음(P19 경고) */
+  overlap: number;
+};
+
+/** 보내기 전 "남은 줄" 문제(P16) — 이유 없음 / '기타'인데 글 없음 */
+export type ConfirmLineProblem = ConfirmLineRef & { message: string };
+
+/**
+ * 자산번호·S/N 을 쳤을 때 확인서 줄 자동 맞춤(P10 — confirmMatch.ts autoMatchLine). 자산번호 → S/N 같음 → serialKey 순서,
+ * 앞 단계에서 맞는 줄이 하나라도 있으면 거기서 멈춤. 번호가 빈 줄·반출 대상 아닌 줄은 자동으로 안 맞춤.
+ * - one   : 맞는 줄 하나 → 그 줄로(✅)
+ * - many  : 맞는 줄이 여럿(같은 번호가 두 줄 등) → 자동 안 맞춤, 사람이 고름
+ * - taken : 이 보고의 다른 기기가 이미 그 줄(unitIndex) — 같은 기기를 두 번 넣었을 수 있음
+ * - locked: 이미 보낸 보고(시험 아님)에 들어온 줄 → 🔒 "이미 ○/○ 보고에 들어왔어요"
+ * - none  : 맞는 줄 없음(→ 확인서 밖 기기 — 임대리스트 찾기)
+ */
+export type ConfirmAutoMatch =
+  | { state: 'one'; ref: ConfirmLineRef; matchedBy: RentalMatchedBy }
+  | { state: 'many'; refs: ConfirmLineRef[]; matchedBy: RentalMatchedBy }
+  | { state: 'taken'; ref: ConfirmLineRef; unitIndex: number; matchedBy: RentalMatchedBy }
+  | { state: 'locked'; ref: ConfirmLineRef; earlier: ConfirmEarlierLine; matchedBy: RentalMatchedBy }
+  | { state: 'none' };

@@ -1,0 +1,236 @@
+'use client';
+
+import { useState } from 'react';
+import { WITHDRAWAL_CONFIRM_MAX } from '@/lib/withdrawal/config';
+import { itLines } from '@/lib/withdrawal/confirmLines';
+import { addDaysYmd, confirmWindow, earlierByLine } from '@/lib/withdrawal/confirmMatch';
+import type { ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
+import { ymdShort, ymdWithDow } from './cfFormat';
+
+/**
+ * "어떤 회수인가요?"(설계 P8·P20·P21) — 날짜 칩 · 지역 칩 · 검색칸 · 확인서 카드 · `확인서 없이 쓰기`. 보여 주기만.
+ * 날짜를 고르면 부모가 mode 'day', 검색칸에 글이 있으면 mode 'find' 로 찾고 그 결과를 result 로 넘김(글 입력 딜레이도 부모).
+ *
+ * props
+ * - today          : 'YYYY-MM-DD'(한국 오늘) — 어제·오늘·내일 칩과 "다른 날" 범위(오늘 −60 ~ +30)
+ * - date           : 고른 날짜('YYYY-MM-DD')
+ * - onDateChange   : (date)
+ * - region         : 고른 지역('' = 전체) / onRegionChange(region)  — 지역 칩은 result 의 확인서에서 뽑음
+ * - query          : 검색칸 글 / onQueryChange(text)
+ * - loading        : 찾는 중
+ * - result         : ConfirmLookupResult | null (null = 아직 안 찾음)
+ * - selectedIds    : 이미 고른 확인서 id(카드가 "고름"으로 바뀌고 눌러도 안 됨, 최대 WITHDRAWAL_CONFIRM_MAX)
+ * - pickDisabled   : true 면 카드를 못 누름(블록 C SQL 전·보내는 중). 이유는 result.confirmColumnsMissing 띠가 말함
+ * - refreshing     : `🔄 영업 확인서 다시 받기` 진행 중
+ * - onPick(confirm): 카드를 눌러 확인서를 고름(영업에서 지운 확인서는 못 누름)
+ * - onSkip()       : `확인서 없이 쓰기`
+ * - onRetry()      : 에러일 때 `다시 찾기`
+ * - onRefreshImport(): `🔄 영업 확인서 다시 받기`(부모가 POST /api/sales-confirms/import trigger 'page')
+ * - skipLabel?     : 맨 아래 단추 글(기본 '확인서 없이 쓰기')
+ */
+export default function ConfirmPicker({
+  today,
+  date,
+  onDateChange,
+  region,
+  onRegionChange,
+  query,
+  onQueryChange,
+  loading,
+  result,
+  selectedIds,
+  pickDisabled = false,
+  refreshing = false,
+  onPick,
+  onSkip,
+  onRetry,
+  onRefreshImport,
+  skipLabel = '확인서 없이 쓰기',
+}: {
+  today: string;
+  date: string;
+  onDateChange: (date: string) => void;
+  region: string;
+  onRegionChange: (region: string) => void;
+  query: string;
+  onQueryChange: (text: string) => void;
+  loading: boolean;
+  result: ConfirmLookupResult | null;
+  selectedIds: string[];
+  pickDisabled?: boolean;
+  refreshing?: boolean;
+  onPick: (c: ReturnConfirmView) => void;
+  onSkip: () => void;
+  onRetry: () => void;
+  onRefreshImport: () => void;
+  skipLabel?: string;
+}) {
+  const yesterday = addDaysYmd(today, -1);
+  const tomorrow = addDaysYmd(today, 1);
+  const quick = [date === yesterday, date === today, date === tomorrow].some(Boolean);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const otherOn = otherOpen || !quick;
+  const win = confirmWindow(today);
+  const searching = query.trim().length > 0;
+
+  const found = result?.state === 'found' ? result : null;
+  const regions = found ? [...new Set(found.confirms.map((c) => c.region).filter(Boolean))].sort() : [];
+  const list = found ? found.confirms.filter((c) => !region || c.region === region) : [];
+  const locks = found ? earlierByLine(found.confirms, found.earlier) : null;
+  const fresh = result && result.state !== 'input' ? result.fresh : undefined;
+  const full = selectedIds.length >= WITHDRAWAL_CONFIRM_MAX;
+
+  const dateChip = (label: string, ymd: string) => (
+    <button
+      key={label}
+      type="button"
+      className={`chip${!searching && date === ymd && !otherOpen ? ' active' : ''}`}
+      onClick={() => {
+        setOtherOpen(false);
+        onDateChange(ymd);
+      }}
+    >
+      {label}
+      <small className="wd-cf-chip-sub">{ymdShort(ymd)}</small>
+    </button>
+  );
+
+  return (
+    <div className="wd-cf-picker">
+      <div className="wd-cf-chips" role="group" aria-label="날짜">
+        {dateChip('어제', yesterday)}
+        {dateChip('오늘', today)}
+        {dateChip('내일', tomorrow)}
+        <button type="button" className={`chip${!searching && otherOn ? ' active' : ''}`} onClick={() => setOtherOpen(true)}>
+          다른 날
+        </button>
+        {otherOn && (
+          <input
+            type="date"
+            className="wd-cf-date-input"
+            value={date}
+            min={win.from}
+            max={win.to}
+            aria-label="다른 날 고르기"
+            onChange={(e) => e.target.value && onDateChange(e.target.value)}
+          />
+        )}
+      </div>
+
+      {regions.length > 1 && (
+        <div className="wd-cf-chips" role="group" aria-label="지역">
+          <button type="button" className={`chip${!region ? ' active' : ''}`} onClick={() => onRegionChange('')}>
+            지역 전체
+          </button>
+          {regions.map((r) => (
+            <button key={r} type="button" className={`chip${region === r ? ' active' : ''}`} onClick={() => onRegionChange(r)}>
+              {r}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <input
+        className="wd-cf-search"
+        type="search"
+        value={query}
+        placeholder="업체 · 순번 · 자산번호 · S/N 으로 찾기"
+        autoCapitalize="characters"
+        autoCorrect="off"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => onQueryChange(e.target.value)}
+      />
+
+      {fresh?.stale && (
+        <div className="wd-match-warn wd-cf-fresh" role="status">
+          <span>⚠ {fresh.message ?? '영업 확인서를 최근에 못 받았어요 — 방금 만든 확인서는 안 보일 수 있어요.'}</span>
+          <button type="button" className="btn btn-ghost wd-btn" onClick={onRefreshImport} disabled={refreshing}>
+            {refreshing ? '받는 중…' : '🔄 영업 확인서 다시 받기'}
+          </button>
+        </div>
+      )}
+      {found?.confirmColumnsMissing && (
+        <div className="wd-match-warn" role="status">
+          ⚠ 표(SQL 블록 C)를 먼저 실행해야 확인서를 불러올 수 있어요. 지금은 &lsquo;확인서 없이 쓰기&rsquo;만 돼요.
+        </div>
+      )}
+      {found?.earlierError && <div className="wd-match-warn">⚠ 이미 보고된 줄을 못 읽었어요. 목록의 &lsquo;이미 들어옴&rsquo; 숫자가 맞지 않을 수 있어요.</div>}
+
+      {loading && <div className="wd-match-note wd-cf-loading">🔎 영업 확인서를 찾는 중…</div>}
+
+      {!loading && result?.state === 'error' && (
+        <div className="wd-match bad" role="alert">
+          <div>❌ 확인서를 못 읽었어요 — {result.error}</div>
+          <div className="wd-match-sub">확인서가 없는 게 아니라 읽기에 실패한 거예요. 다시 찾거나 &lsquo;{skipLabel}&rsquo;로 쓸 수 있어요.</div>
+          <button type="button" className="btn btn-ghost wd-btn" onClick={onRetry}>
+            🔁 다시 찾기
+          </button>
+        </div>
+      )}
+
+      {!loading && result?.state === 'input' && <div className="wd-match-note">{result.message}</div>}
+
+      {!loading && result?.state === 'none' && (
+        <div className="wd-cf-empty">
+          {result.message || (searching ? '이 글·번호가 든 철수·교체 확인서가 없어요.' : `${ymdWithDow(date)} 앞뒤 하루에 철수·교체 확인서가 없어요.`)}
+          <small>영업 확인서 메뉴의 &lsquo;철수·이전·판매&rsquo;가 비어 있다면 영업 쪽 확인이 필요해요.</small>
+        </div>
+      )}
+
+      {!loading && found && (
+        <>
+          <div className="wd-cf-listhead">
+            {searching ? '찾은 확인서' : `${ymdWithDow(date)} 앞뒤 하루`} · {list.length}장
+            {full && <span className="wd-cf-sub"> · 한 보고에 확인서는 {WITHDRAWAL_CONFIRM_MAX}장까지예요</span>}
+          </div>
+          {list.length === 0 ? (
+            <div className="wd-cf-empty">이 지역에는 확인서가 없어요. 지역을 &lsquo;전체&rsquo;로 바꿔 보세요.</div>
+          ) : (
+            <ul className="wd-cf-cards">
+              {list.map((c) => {
+                const it = itLines(c);
+                const inCount = it.filter((l) => locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
+                const picked = selectedIds.includes(c.id);
+                const cancelled = c.workStatus === '취소';
+                const dim = c.salesDeleted || cancelled;
+                const blocked = pickDisabled || c.salesDeleted || picked || (full && !picked);
+                return (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className={`wd-cf-card${dim ? ' dim' : ''}${picked ? ' picked' : ''}`}
+                      disabled={blocked}
+                      onClick={() => onPick(c)}
+                    >
+                      <span className="wd-cf-card-top">
+                        <b className="wd-cf-doc">{c.docNo || '확인서'}</b>
+                        <span className={`wd-badge ${c.type === '교체' ? 'tone-warn' : 'tone-cat'}`}>{c.type}</span>
+                        {c.region && <span className="wd-badge tone-region">{c.region}</span>}
+                        {picked && <span className="wd-badge tone-good">고름</span>}
+                      </span>
+                      <span className="wd-cf-card-co">{c.company || '(업체 없음)'}</span>
+                      <span className="wd-cf-card-meta">
+                        {c.date && <span>{ymdShort(c.date)}</span>}
+                        <span>IT {it.length}대</span>
+                        {inCount > 0 && <span className="wd-cf-in-k">이미 들어옴 {inCount}대</span>}
+                        {c.otherLineCount > 0 && <span className="wd-cf-sub">복합기 등 {c.otherLineCount}</span>}
+                      </span>
+                      {c.salesDeleted && <span className="wd-cf-card-flag bad">영업에서 지운 확인서예요</span>}
+                      {!c.salesDeleted && cancelled && <span className="wd-cf-card-flag">처리여부가 &lsquo;취소&rsquo;예요</span>}
+                      {c.headMatch === 'seq' && <span className="wd-cf-card-flag info">순번이 같아요</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+
+      <button type="button" className="btn btn-ghost wd-btn wd-cf-skip" onClick={onSkip}>
+        {skipLabel}
+      </button>
+    </div>
+  );
+}

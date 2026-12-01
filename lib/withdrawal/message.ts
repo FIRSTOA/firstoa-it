@@ -1,8 +1,10 @@
 /**
  * 반출 보고 — 카톡 글·날짜·카톡 상태 계산(순수, import 는 타입만). 서버가 글을 만들고(§5-3 4번), 화면은 미리 보기에 같은 함수를 씀.
  * 글 모양: 설계 §5-4 + 사용자 답 Q7(줄 이름 '회수사유'). 빈 칸은 "(미입력)".
+ * + 2026-12-01 확인서 줄·안 들어옴·특이사항(설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md P23·§7).
+ *   **확인서 없는 보고(confirms 없음·condition 없음·note 비어 있음)의 글은 예전과 글자까지 같아야 함** — 바꾸면 Node 비교로 확인.
  */
-import type { WithdrawalKakaoState } from './types';
+import type { WithdrawalCondition, WithdrawalKakaoState } from './types';
 
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 export const EMPTY_MARK = '(미입력)';
@@ -41,6 +43,33 @@ export type WithdrawalMessageUnit = {
   broken: boolean;
   /** 임대리스트에 없는 기기(체크해서 보낸 기기) */
   notInList: boolean;
+  /** (2026-12-01) 상태 — 있으면 broken 대신 이것('정상'이면 꼬리표 없음, '고장'·'파손'이면 그 글자). 없으면 예전처럼 broken */
+  condition?: WithdrawalCondition;
+  /** (2026-12-01) 확인서 줄로 들어온 기기 — 확인서가 있는 보고에서만 봄(false 면 '(확인서 없음)' / 어디에도 없으면 '(어디에도 없음)') */
+  onConfirm?: boolean;
+};
+
+/** (2026-12-01) 확인서 줄 재료 — confirmMatch.ts messageConfirmParts 가 만듦 */
+export type WithdrawalMessageConfirm = {
+  docNo: string;
+  /** '철수' | '교체' */
+  type: string;
+  /** IT 줄 수 */
+  total: number;
+  /** 이 보고에 들어옴 */
+  inNow: number;
+  /** 이미 보낸 보고에 들어옴(0 이면 글에 안 나옴) */
+  inEarlier: number;
+};
+
+/** (2026-12-01) 안 들어온 줄 재료 */
+export type WithdrawalMessageMissing = {
+  category: string;
+  assetId: string;
+  serial: string;
+  model: string;
+  reason: string;
+  text: string;
 };
 
 export type WithdrawalMessageInput = {
@@ -54,13 +83,36 @@ export type WithdrawalMessageInput = {
   photoCount: number;
   /** 공개 앨범 주소(https://<앱>/album?id=<보고 id>) */
   albumUrl: string;
+  /** (2026-12-01) 고른 확인서 — 없거나 비면 확인서 없는 보고(예전 글 그대로) */
+  confirms?: readonly WithdrawalMessageConfirm[];
+  /** (2026-12-01) 안 들어온 줄(이유 있는 것) */
+  missing?: readonly WithdrawalMessageMissing[];
+  /** (2026-12-01) 특이사항 — 비면 줄 없음 */
+  note?: string;
 };
 
-function unitTags(u: WithdrawalMessageUnit): string[] {
+function unitTags(u: WithdrawalMessageUnit, withConfirm: boolean): string[] {
   const tags: string[] = [];
-  if (u.broken) tags.push('고장');
-  if (u.notInList) tags.push('임대리스트 없음');
+  if (u.condition) {
+    if (u.condition !== '정상') tags.push(u.condition);
+  } else if (u.broken) tags.push('고장');
+  if (withConfirm) {
+    if (!u.onConfirm) tags.push(u.notInList ? '어디에도 없음' : '확인서 없음');
+  } else if (u.notInList) tags.push('임대리스트 없음');
   return tags;
+}
+
+/** 확인서 줄 — '확인서 : R-000000-01 철수 (IT 3대 중 2대 들어옴)' (+ ' · 이전 보고 1대') */
+function confirmLine(c: WithdrawalMessageConfirm): string {
+  const earlier = c.inEarlier > 0 ? ` · 이전 보고 ${c.inEarlier}대` : '';
+  return `확인서 : ${one(c.docNo)} ${one(c.type)} (IT ${c.total}대 중 ${c.inNow}대 들어옴${earlier})`;
+}
+
+/** 안 들어온 줄 한 개 — '노트북 / A0003 (고객 보관)' · 번호가 없으면 S/N → 모델 */
+function missingText(m: WithdrawalMessageMissing): string {
+  const id = String(m.assetId ?? '').trim() || String(m.serial ?? '').trim() || String(m.model ?? '').trim();
+  const text = String(m.text ?? '').replace(/\s+/g, ' ').trim();
+  return `${[m.category, id].map(one).join(' / ')} (${one(m.reason)}${text ? ` — ${text}` : ''})`;
 }
 
 /**
@@ -77,24 +129,39 @@ function unitTags(u: WithdrawalMessageUnit): string[] {
  *
  * 📷 현장사진 3장 모아보기:
  * https://<앱 주소>/album?id=<보고 id>
+ *
+ * (2026-12-01 P23) 확인서가 있으면 업체명 아래 `확인서 : R-… 철수 (IT 3대 중 2대 들어옴)`(확인서마다 한 줄),
+ * 기기 줄 아래 `안 들어옴 : 1) 노트북 / A0003 (고객 보관)`(2개 이상이면 `안 들어옴 : n대` + 번호 줄),
+ * 확인서 밖 기기는 `(확인서 없음)`(어디에도 없으면 `(어디에도 없음)`), 작성자 아래 `특이사항 : …`(있을 때만 — 확인서 없는 보고도).
  */
 export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
+  const confirms = input.confirms ?? [];
+  const withConfirm = confirms.length > 0;
   const lines: string[] = [`[IT 반출 보고] ${reportDateLabel(input.date)}`, `업체명 : ${one(input.company)}`];
+  for (const c of confirms) lines.push(confirmLine(c));
   if (input.units.length === 1) {
     const u = input.units[0];
     lines.push(`모델명 : ${one(u.model)}`, `시리얼 : ${one(u.serial)}`, `자산번호 : ${one(u.assetId)}`);
-    const tags = unitTags(u);
+    const tags = unitTags(u, withConfirm);
     if (tags.length) lines.push(`비고 : ${tags.join(' · ')}`);
   } else {
     lines.push(`기기 : ${input.units.length}대 (품목 / 모델명 / 시리얼 / 자산번호)`);
     input.units.forEach((u, i) => {
-      const tags = unitTags(u);
+      const tags = unitTags(u, withConfirm);
       lines.push(
         `${i + 1}) ${[u.category, u.model, u.serial, u.assetId].map(one).join(' / ')}${tags.map((t) => ` (${t})`).join('')}`,
       );
     });
   }
+  const missing = input.missing ?? [];
+  if (missing.length === 1) lines.push(`안 들어옴 : 1) ${missingText(missing[0])}`);
+  else if (missing.length > 1) {
+    lines.push(`안 들어옴 : ${missing.length}대`);
+    missing.forEach((m, i) => lines.push(`${i + 1}) ${missingText(m)}`));
+  }
   lines.push(`요청자 : ${one(input.requester)}`, `회수사유 : ${one(input.reason)}`, `작성자 : ${one(input.author)}`);
+  const note = String(input.note ?? '').replace(/\s+/g, ' ').trim();
+  if (note) lines.push(`특이사항 : ${note}`);
   lines.push('', `📷 현장사진 ${input.photoCount}장 모아보기:`, input.albumUrl);
   return lines.join('\n');
 }

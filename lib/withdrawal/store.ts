@@ -8,16 +8,24 @@ import 'server-only';
  *   확실한 거절(설정 없음·4xx)만 "내가 차지한 값일 때" 되돌림, 시간 초과·연결 끊김·5xx 는 되돌리지 않고 "발송 여부 확인 필요".
  *   차지한 뒤엔 sent_at 을 다시 쓰지 않음(kakao_error·kakao_tried_at 만).
  * - 표가 없으면(42P01/PGRST205 만) missingTable 오류. 그 밖 오류는 오류. 로그·오류 문구엔 code 만(details 에 행 값이 들어감).
+ * - (2026-12-01 블록 C — 설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md §5-1) 칸 confirm_ids·confirms·missing_units·note.
+ *   칸이 아직 없으면(42703/PGRST204 + 그 칸 이름 — isMissingConfirmColumns) 읽기는 옛 칸으로 한 번 더 읽고 confirmColumnsMissing 표시,
+ *   쓰기는 confirmColumnsMissing 오류(부르는 쪽이 "SQL 블록 C 먼저"). 옛 보고는 새 칸 기본값([]·'')으로 읽음.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { enqueueOutbox } from '@/lib/messengerOutbox';
 import { createAdminClient, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
 import { WITHDRAWAL_KAKAO_ROOM } from './config';
+import { readStoredConfirms, readStoredMissing } from './confirmLines';
+import { confirmSummaryOf, unitCondition } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
 import { withdrawalKakaoState } from './message';
 import { removeWithdrawalFolder } from './storage';
 import type {
+  MissingUnit,
+  ReturnConfirm,
   WithdrawalCategory,
+  WithdrawalCondition,
   WithdrawalEdit,
   WithdrawalListItem,
   WithdrawalPhoto,
@@ -28,11 +36,27 @@ import type {
 
 const T = WITHDRAWAL_REPORTS_TABLE;
 
-const REPORT_COLS =
+/** 블록 C 전 칸(①단계) — 블록 C 가 없을 때 이것으로 다시 읽음 */
+const OLD_REPORT_COLS =
   'id,report_date,company,company_full,region,lease_no,requester,requester_check,reason,author,units,photos,message,is_test,' +
   'sent_at,kakao_error,kakao_tried_at,stock_applied,stock_issues,stock_started_at,receiving_links,prep_event_id,edits,created_at,updated_at';
-const LIST_COLS =
+const REPORT_COLS = `${OLD_REPORT_COLS},confirm_ids,confirms,missing_units,note`;
+const OLD_LIST_COLS =
   'id,report_date,company,company_full,region,requester,author,reason,units,photos,is_test,sent_at,kakao_error,stock_applied,stock_issues,created_at,updated_at';
+/** 목록은 요약(번호·n/m)만 — confirm_ids·note 는 안 읽음(전송량) */
+const LIST_COLS = `${OLD_LIST_COLS},confirms,missing_units`;
+
+/** 블록 C 칸 이름(낱말 경계 — note 는 흔한 낱말이라 앞뒤가 영문·숫자·밑줄이 아닐 때만) */
+const CONFIRM_COLUMN_RE = /(?:^|[^A-Za-z0-9_])(confirm_ids|confirms|missing_units|note)(?:[^A-Za-z0-9_]|$)/;
+
+/**
+ * 블록 C 칸이 아직 없음 — code 42703(undefined_column)·PGRST204(스키마에 칸 없음) **이고** 오류 문구에 그 칸 이름이 있을 때만.
+ * (문구는 판정에만 씀 — 로그·응답엔 code 만). 권한 오류·다른 칸 오류는 오류로.
+ */
+export function isMissingConfirmColumns(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err || (err.code !== '42703' && err.code !== 'PGRST204')) return false;
+  return CONFIRM_COLUMN_RE.test(String(err.message ?? ''));
+}
 
 type Row = {
   id: string;
@@ -60,26 +84,40 @@ type Row = {
   edits: unknown;
   created_at: string;
   updated_at: string;
+  // 블록 C(없으면 옛 칸으로 읽은 줄 — undefined)
+  confirm_ids?: unknown;
+  confirms?: unknown;
+  missing_units?: unknown;
+  note?: unknown;
 };
 
 // ── 오류 ─────────────────────────────────────────────────────
 
-type PgErr = { code?: string } | null | undefined;
+type PgErr = { code?: string; message?: string } | null | undefined;
 
 /** 표가 아직 없음 — 42P01(undefined_table)·PGRST205(스키마에 표 없음) 만. 권한 오류 등은 오류로 */
 export function isMissingWithdrawalTable(err: PgErr): boolean {
   return err?.code === '42P01' || err?.code === 'PGRST205';
 }
 
-/** 표 오류 → code 만 담은 Error(missingTable 표시). 메시지·details(행 값) 버림 */
-function storeError(what: string, err: PgErr): Error & { code?: string; missingTable?: boolean } {
+/** 표 오류 → code 만 담은 Error(missingTable·confirmColumnsMissing 표시). 메시지·details(행 값) 버림 */
+function storeError(what: string, err: PgErr): Error & { code?: string; missingTable?: boolean; confirmColumnsMissing?: boolean } {
   const code = err?.code ?? 'unknown';
-  return Object.assign(new Error(`${what}(${code})`), { code, missingTable: isMissingWithdrawalTable(err) });
+  return Object.assign(new Error(`${what}(${code})`), {
+    code,
+    missingTable: isMissingWithdrawalTable(err),
+    confirmColumnsMissing: isMissingConfirmColumns(err),
+  });
 }
 
 /** storeError 로 던진 오류가 "표 없음"인지(액션이 missingTable 로 돌려줄 때) */
 export function isMissingTableError(err: unknown): boolean {
   return Boolean((err as { missingTable?: boolean } | null)?.missingTable);
+}
+
+/** storeError 로 던진 오류가 "블록 C 칸 없음"인지(액션이 "SQL 블록 C 먼저"로 돌려줄 때) */
+export function isConfirmColumnsMissingError(err: unknown): boolean {
+  return Boolean((err as { confirmColumnsMissing?: boolean } | null)?.confirmColumnsMissing);
 }
 
 const logCode = (what: string, err: PgErr) => console.warn(`[withdrawal] ${what}`, err?.code ?? 'unknown');
@@ -89,11 +127,48 @@ const logCode = (what: string, err: PgErr) => console.warn(`[withdrawal] ${what}
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
+/**
+ * 저장된 units → 화면 모양. 모양이 다른 항목은 버림(예전 그대로).
+ * 블록 C 칸(2026-12-01)은 옛 보고에 없으므로 기본값: condition = unitCondition(broken 으로), accessories [], note ''.
+ * confirmLine 은 모양이 맞을 때만, lineAck 는 true 일 때만 남김.
+ */
 function toUnits(v: unknown): WithdrawalUnit[] {
-  return arr(v).filter((u): u is WithdrawalUnit => {
-    const o = obj(u);
-    return typeof o.key === 'string' && isWithdrawalCategory(o.category) && !!o.match && typeof o.match === 'object';
-  });
+  return arr(v)
+    .filter((u): u is WithdrawalUnit => {
+      const o = obj(u);
+      return typeof o.key === 'string' && isWithdrawalCategory(o.category) && !!o.match && typeof o.match === 'object';
+    })
+    .map((u) => {
+      const o = u as unknown as Record<string, unknown>;
+      const { confirmLine: _cl, lineAck: _ack, ...rest } = u;
+      void _cl;
+      void _ack;
+      const cl = obj(o.confirmLine);
+      const confirmLine = typeof cl.confirmId === 'string' && typeof cl.lineKey === 'string' ? { confirmId: cl.confirmId, lineKey: cl.lineKey } : null;
+      return {
+        ...rest,
+        ...(confirmLine ? { confirmLine } : {}),
+        ...(o.lineAck === true ? { lineAck: true } : {}),
+        condition: unitCondition({ condition: o.condition as WithdrawalCondition | undefined, broken: u.broken === true }),
+        accessories: arr(o.accessories).filter((a): a is string => typeof a === 'string'),
+        note: typeof o.note === 'string' ? o.note : '',
+      };
+    });
+}
+
+/** 블록 C 칸 → 화면 모양(옛 보고·옛 칸으로 읽은 줄은 [] · '') */
+function confirmFields(r: Pick<Row, 'confirm_ids' | 'confirms' | 'missing_units' | 'note'>): {
+  confirmIds: string[];
+  confirms: ReturnConfirm[];
+  missingUnits: MissingUnit[];
+  note: string;
+} {
+  return {
+    confirmIds: arr(r.confirm_ids).filter((x): x is string => typeof x === 'string'),
+    confirms: readStoredConfirms(r.confirms),
+    missingUnits: readStoredMissing(r.missing_units),
+    note: typeof r.note === 'string' ? r.note : '',
+  };
 }
 
 function toPhotos(v: unknown): WithdrawalPhoto[] {
@@ -103,9 +178,11 @@ function toPhotos(v: unknown): WithdrawalPhoto[] {
   });
 }
 
-function toReport(r: Row): WithdrawalReport {
+function toReport(r: Row, confirmColumnsMissing = false): WithdrawalReport {
   const requesterCheck = r.requester_check === 'ok' || r.requester_check === 'unavailable' ? r.requester_check : '';
   return {
+    ...confirmFields(r),
+    ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
     id: r.id,
     reportDate: r.report_date,
     company: r.company,
@@ -154,10 +231,13 @@ type ListRow = Pick<
   | 'stock_issues'
   | 'created_at'
   | 'updated_at'
+  | 'confirms'
+  | 'missing_units'
 >;
 
 function toListItem(r: ListRow): WithdrawalListItem {
   const units = toUnits(r.units);
+  const confirmSummary = confirmSummaryOf(readStoredConfirms(r.confirms), units, readStoredMissing(r.missing_units));
   const keys = new Set(units.map((u) => u.key));
   const applied = arr(r.stock_applied).filter((k) => typeof k === 'string' && keys.has(k)).length;
   const issues = Object.keys(obj(r.stock_issues)).filter((k) => keys.has(k)).length;
@@ -187,6 +267,7 @@ function toListItem(r: ListRow): WithdrawalListItem {
     stockIssueCount: issues,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    confirmSummary,
   };
 }
 
@@ -206,14 +287,24 @@ export function newUnitKeys(n: number): string[] {
 
 // ── 읽기 ─────────────────────────────────────────────────────
 
-/** 보고 하나(없으면 null). 표 없음·읽기 실패는 throw(storeError — isMissingTableError 로 구분) */
+/**
+ * 보고 하나(없으면 null). 표 없음·읽기 실패는 throw(storeError — isMissingTableError 로 구분).
+ * 블록 C 칸이 없으면 옛 칸으로 한 번 더 읽고 report.confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠).
+ */
 export async function readWithdrawalReport(id: string): Promise<WithdrawalReport | null> {
-  const { data, error } = await createAdminClient().from(T).select(REPORT_COLS).eq('id', id).maybeSingle();
-  if (error) {
-    logCode('보고 읽기 실패', error);
-    throw storeError('보고를 못 읽었어요', error);
+  const supabase = createAdminClient();
+  const first = await supabase.from(T).select(REPORT_COLS).eq('id', id).maybeSingle();
+  if (!first.error) return first.data ? toReport(first.data as unknown as Row) : null;
+  if (!isMissingConfirmColumns(first.error)) {
+    logCode('보고 읽기 실패', first.error);
+    throw storeError('보고를 못 읽었어요', first.error);
   }
-  return data ? toReport(data as unknown as Row) : null;
+  const old = await supabase.from(T).select(OLD_REPORT_COLS).eq('id', id).maybeSingle();
+  if (old.error) {
+    logCode('보고 읽기 실패(옛 칸)', old.error);
+    throw storeError('보고를 못 읽었어요', old.error);
+  }
+  return old.data ? toReport(old.data as unknown as Row, true) : null;
 }
 
 /** 그 id 의 보고 줄이 있는지(사진 올리기·지우기 — 저장된 보고는 사진을 안 바꿈). 실패는 throw */
@@ -228,25 +319,37 @@ export async function withdrawalReportExists(id: string): Promise<boolean> {
 
 /**
  * 목록(최근 것부터). 1000줄 넘으면 페이지로 이어 읽음(.range). limit 기본 500·최대 5000, since = 회수일 'YYYY-MM-DD' 이후만.
+ * 블록 C 칸이 없으면 옛 칸으로 다시 읽고 confirmColumnsMissing(그때 confirmSummary 는 전부 null).
  */
-export async function readWithdrawalList(opts: { limit?: number; since?: string } = {}): Promise<WithdrawalListItem[]> {
+export async function readWithdrawalList(
+  opts: { limit?: number; since?: string } = {},
+): Promise<{ items: WithdrawalListItem[]; confirmColumnsMissing: boolean }> {
   const limit = Math.max(1, Math.min(5000, Math.floor(opts.limit ?? 500)));
   const supabase = createAdminClient();
   const out: WithdrawalListItem[] = [];
-  for (let from = 0; from < limit; from += 1000) {
+  let cols = LIST_COLS;
+  let confirmColumnsMissing = false;
+  for (let from = 0; from < limit; ) {
     const to = Math.min(from + 1000, limit) - 1;
-    let q = supabase.from(T).select(LIST_COLS);
+    let q = supabase.from(T).select(cols);
     if (opts.since && /^\d{4}-\d{2}-\d{2}$/.test(opts.since)) q = q.gte('report_date', opts.since);
     const { data, error } = await q.order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to);
     if (error) {
+      if (!confirmColumnsMissing && isMissingConfirmColumns(error)) {
+        // 블록 C 전 — 같은 페이지를 옛 칸으로 다시(한 번만)
+        confirmColumnsMissing = true;
+        cols = OLD_LIST_COLS;
+        continue;
+      }
       logCode('목록 읽기 실패', error);
       throw storeError('반출 보고 목록을 못 읽었어요', error);
     }
     const rows = (data ?? []) as unknown as ListRow[];
     out.push(...rows.map(toListItem));
     if (rows.length < to - from + 1) break;
+    from += 1000;
   }
-  return out;
+  return { items: out, confirmColumnsMissing };
 }
 
 // ── 저장(INSERT 한 줄) ───────────────────────────────────────
@@ -267,16 +370,30 @@ export type WithdrawalInsertRow = {
   photos: WithdrawalPhoto[];
   message: string;
   is_test: boolean;
+  /**
+   * 블록 C 칸(2026-12-01) — 확인서·특이사항이 있을 때만 넣음. 넷 다 빼면 옛 칸만 INSERT(블록 C 전 DB 에서도 됨 — 칸 기본값으로 채워짐).
+   * 넣었는데 칸이 없으면 throw(isConfirmColumnsMissingError) — 부르는 쪽이 "SQL 블록 C 먼저".
+   */
+  confirm_ids?: string[];
+  confirms?: ReturnConfirm[];
+  missing_units?: MissingUnit[];
+  note?: string;
 };
 
 /**
  * 보고 한 줄 INSERT. 같은 id 가 이미 있으면(23505) duplicate(아무것도 안 씀 — 부르는 쪽이 그 줄을 읽어 "이미 저장됨").
- * 23514(검사 위반)·그 밖 오류는 code 로그 + throw(storeError). 표 없음은 missingTable.
+ * 23514(검사 위반)·그 밖 오류는 code 로그 + throw(storeError). 표 없음은 missingTable, 블록 C 칸 없음은 confirmColumnsMissing.
+ * 돌려받는 칸: 블록 C 칸을 넣었으면 새 칸까지, 아니면 옛 칸만(블록 C 전 DB 에서 42703 이 안 나게 — 새 칸은 기본값으로 보임).
  */
 export async function insertWithdrawalReport(
   row: WithdrawalInsertRow,
 ): Promise<{ inserted: true; report: WithdrawalReport } | { inserted: false; duplicate: true }> {
-  const { data, error } = await createAdminClient().from(T).insert(row).select(REPORT_COLS).single();
+  const withConfirm = row.confirm_ids !== undefined || row.confirms !== undefined || row.missing_units !== undefined || row.note !== undefined;
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .insert(row)
+    .select(withConfirm ? REPORT_COLS : OLD_REPORT_COLS)
+    .single();
   if (error) {
     if (error.code === '23505') return { inserted: false, duplicate: true };
     logCode('보고 저장 실패', error);

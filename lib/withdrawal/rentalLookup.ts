@@ -11,6 +11,7 @@ import { rentalItemToCategory } from '@/lib/rentals/spec';
 import { RENTAL_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { fetchWorksAssetsWhere, isWorksConfigured } from '@/lib/works/client';
 import { SERIAL_KEY_MIN_LENGTH } from './config';
+import { seqKey, singleSeq } from './confirmLines';
 import { isWithdrawalCategory, matchedByOf, normalizeAssetId, sameAssetId, sortCandidates } from './matchRules';
 import { sameSerialKey, serialKey, serialLikePatterns } from './serialKey';
 import type { RentalCandidate, RentalLookupResult, RentalRecord, RentalSource, WithdrawalCategory } from './types';
@@ -109,6 +110,8 @@ type Reader = {
   byAssetCode(code: string, limit: number): Promise<RentalRecord[]>;
   bySerialLike(pattern: string, limit: number): Promise<RentalRecord[]>;
   byIds(ids: number[]): Promise<RentalRecord[]>;
+  /** 순번(숫자 토막) 같음 — 2026-12-01 P13 확인서 줄 기기 */
+  bySeqs(seqs: string[], limit: number): Promise<RentalRecord[]>;
 };
 
 const worksReader: Reader = {
@@ -121,6 +124,9 @@ const worksReader: Reader = {
   },
   async byIds(ids) {
     return (await fetchWorksAssetsWhere<WorksRow>({ ids }, WORKS_COLS, { limit: ids.length })).map(fromWorks);
+  },
+  async bySeqs(seqs, limit) {
+    return (await fetchWorksAssetsWhere<WorksRow>({ seqs }, WORKS_COLS, { limit })).map(fromWorks);
   },
 };
 
@@ -153,6 +159,16 @@ const copyReader: Reader = {
   },
   async byIds(ids) {
     const { data, error } = await createAdminClient().from(RENTAL_TABLE).select(COPY_COLS).in('sheet_row', ids).limit(ids.length);
+    if (error) throw codeError(error);
+    return ((data ?? []) as unknown as CopyRow[]).map(fromCopy);
+  },
+  async bySeqs(seqs, limit) {
+    const { data, error } = await createAdminClient()
+      .from(RENTAL_TABLE)
+      .select(COPY_COLS)
+      .in('seq', seqs)
+      .order('sheet_row', { ascending: false })
+      .limit(limit);
     if (error) throw codeError(error);
     return ((data ?? []) as unknown as CopyRow[]).map(fromCopy);
   },
@@ -274,6 +290,55 @@ export async function readRentalRecordsByIds(
     } catch (copyErr) {
       const code = (copyErr as { code?: string } | null)?.code ?? 'unknown';
       console.warn('[withdrawal] 보내기 다시 확인 — 사본도 못 읽음', code);
+      throw new Error(`임대리스트를 못 읽었어요(works ${reason}, 사본 ${code})`);
+    }
+  }
+}
+
+/** 순번으로 한 번에 읽는 줄 상한 — 다 차면 끝까지 못 본 것이라 throw(일부만 돌려주지 않음) */
+const SEQ_ROW_LIMIT = 1000;
+/** 한 번에 묻는 순번 상한(앞 0 붙은 원문까지 합쳐 works 갈래 상한 200 안) */
+const SEQ_KEY_MAX = 100;
+
+/**
+ * 확인서 줄 기기의 순번으로 임대리스트 기록 읽기(설계 2026-12-01 P13): works classification_number 같음 한 번 → 못 읽으면 사본 seq 한 번.
+ * 둘 다 못 읽으면 throw(부르는 쪽이 그 기기들을 confirm_only/error 로 저장 — 막지 않음).
+ * 돌려주는 bySeq 열쇠 = seqKey(앞 0 뗀 숫자). 그 순번 기록이 없으면 열쇠 없음(→ confirm_only/none).
+ * 한 순번에 기록이 여럿이면 고르는 건 confirmMatch.ts pickSeqRecord(순수). 읽기만 — works·사본에 쓰는 코드 없음.
+ */
+export async function readRentalRecordsBySeq(
+  seqs: readonly string[],
+): Promise<{ source: RentalSource; bySeq: Map<string, ReturnType<typeof withCategory>[]>; warning?: string }> {
+  const keys = [...new Set(seqs.map(seqKey).filter(Boolean))];
+  if (!keys.length) return { source: 'works', bySeq: new Map() };
+  if (keys.length > SEQ_KEY_MAX) throw new Error(`순번이 너무 많아요(${keys.length})`);
+  // 순번 칸은 글자라 앞 0 이 붙은 원문도 같이 물음 — 받은 줄은 seqKey 로 다시 묶음
+  const variants = [...new Set([...seqs.map((s) => singleSeq(s)).filter(Boolean), ...keys])];
+  const keySet = new Set(keys);
+  const group = (rows: RentalRecord[]) => {
+    if (rows.length >= SEQ_ROW_LIMIT) throw new Error('순번 기록이 너무 많아 끝까지 못 읽었어요');
+    const m = new Map<string, ReturnType<typeof withCategory>[]>();
+    for (const r of rows) {
+      const k = seqKey(r.seq);
+      if (!keySet.has(k)) continue;
+      const list = m.get(k) ?? [];
+      list.push(withCategory(r));
+      m.set(k, list);
+    }
+    return m;
+  };
+  try {
+    if (!isWorksConfigured()) throw new Error('works 접속 설정 없음');
+    return { source: 'works', bySeq: group(await worksReader.bySeqs(variants, SEQ_ROW_LIMIT)) };
+  } catch (worksErr) {
+    const reason = worksFailReason(worksErr);
+    console.warn('[withdrawal] 순번 기록 읽기 — works 못 읽음, 사본으로', reason);
+    if (!isSupabaseConfigured()) throw new Error(`임대리스트를 못 읽었어요(works ${reason})`);
+    try {
+      return { source: 'rental_copy', bySeq: group(await copyReader.bySeqs(variants, SEQ_ROW_LIMIT)), warning: copyWarning(reason) };
+    } catch (copyErr) {
+      const code = (copyErr as { code?: string } | null)?.code ?? 'unknown';
+      console.warn('[withdrawal] 순번 기록 읽기 — 사본도 못 읽음', code);
       throw new Error(`임대리스트를 못 읽었어요(works ${reason}, 사본 ${code})`);
     }
   }

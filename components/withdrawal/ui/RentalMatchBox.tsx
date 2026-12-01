@@ -8,6 +8,28 @@ export type LookupView = { status: 'idle' } | { status: 'loading' } | { status: 
 
 const isRenting = (s: string) => /임대\s*중/.test(s);
 
+/** P22 안내 문구 */
+export const STALE_RENTAL_NOTICE =
+  '끝난 지 오래된 임대예요 — 교체로 가져온 기기면 지금 업체 순번에는 새 기기 번호가 적혀 있어 안 나와요. 교체 확인서를 고르거나, 맞는 기록이 없으면 ‘임대리스트에 없는 기기’에 체크해 주세요.';
+
+/**
+ * P22 — 찾은 기록이 전부 임대종료이고 마지막 종료일이 30일 넘게 지났으면 안내 글, 아니면 null.
+ * 화면(UnitCard 의 staleNotice 로 넘김)이 찾기 결과마다 부르면 됨. 종료일 모양이 낯설면 안내하지 않음.
+ */
+export function staleRentalNotice(result: RentalLookupResult | null | undefined, todayYmd: string): string | null {
+  if (!result || result.state !== 'found' || !result.candidates.length) return null;
+  if (!result.candidates.every((c) => /종료/.test(c.status))) return null;
+  const today = Date.parse(`${todayYmd}T00:00:00Z`);
+  if (!Number.isFinite(today)) return null;
+  let latest = -Infinity;
+  for (const c of result.candidates) {
+    const m = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(c.endDate || '');
+    if (!m) return null;
+    latest = Math.max(latest, Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  }
+  return today - latest > 30 * 86_400_000 ? STALE_RENTAL_NOTICE : null;
+}
+
 /** 임대리스트 기록 한 건 — 업체·현장·상태·계약일·순번·품목/모델·자산번호/S/N(W30 칸만) */
 export function RentalRecordLines({ rec }: { rec: RentalRecord }) {
   const product = [rec.item, [rec.maker, rec.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
@@ -49,6 +71,7 @@ export default function RentalMatchBox({
   onRetry,
   onNotInList,
   onShowNoMatch,
+  staleNotice,
 }: {
   lookup: LookupView;
   chosen: RentalCandidate | null;
@@ -63,6 +86,8 @@ export default function RentalMatchBox({
   onRetry: () => void;
   onNotInList: (v: boolean) => void;
   onShowNoMatch: () => void;
+  /** P22 노란 안내 글(없으면 안 보임) — staleRentalNotice(result, 오늘) 결과를 넘김 */
+  staleNotice?: string | null;
 }) {
   // 고른 기록이 지금 칸과 맞으면 그것만 보여 줌
   if (chosen && !chosenProblem) {
@@ -121,6 +146,8 @@ export default function RentalMatchBox({
           {r.note && <div className="wd-match-sub">{r.note}</div>}
         </div>
       )}
+
+      {r?.state === 'found' && staleNotice && <div className="wd-match-warn wd-cf-stale">⚠ {staleNotice}</div>}
 
       {r?.state === 'found' && (
         <div className="wd-cands">

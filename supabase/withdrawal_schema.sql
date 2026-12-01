@@ -232,3 +232,118 @@ comment on column public.it_withdrawal_reports.prep_event_id   is '⑤ 출고 �
 comment on column public.it_withdrawal_reports.edits           is '④ 고친 기록 [{at, by, fields}] — 값 없음';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 C (2026-12-01) — 영업 철수·교체 확인서 연결 + 현장에서 손으로 적는 특이사항
+--
+-- ※ 위(①단계 표)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(위쪽은 전부 if not exists·create or replace·같은 이름으로 다시 만듦).
+--   설계: docs/tasks/2026-12-01-withdrawal-pull-confirm.md (맨 위 "사용자 답" Q1~Q4 → 결정 P18 → §5-1·§5-2)
+--
+-- 왜(쉬운 말): 반출 보고가 영업 철수·교체 확인서를 먼저 불러오게 바뀝니다. 그래서 보고 한 줄에
+--   "어느 확인서로 보고했나 · 그때 확인서에 무엇이 적혀 있었나 · 확인서에 있는데 안 가져온 기기와 이유 · 특이사항"을 남깁니다.
+--   영업이 나중에 확인서를 고치거나 지워도 "그때 무엇을 보고 맞췄나"가 남고,
+--   같은 확인서로 다음에 보고할 때 이미 들어온 기기를 잠글 수 있습니다(설계 P16).
+--
+-- 무엇(칸 4개 — jsonb 안 모양은 lib/withdrawal/types.ts 가 기준):
+--   confirm_ids   text[] not null default '{}' — 이 보고가 고른 영업 확인서 id(it_sales_confirms.id), 최대 5개(P9).
+--                 FK 없음(배열이라 못 걺 — 확인서를 지우는 코드도 없음). 같은 확인서의 이전 보고 찾기용 GIN 색인.
+--   confirms      jsonb  not null default '[]' — 보낼 때 서버가 만든 확인서 사본(머리 + IT 줄). 연락처·주소·임대료 없음.
+--   missing_units jsonb  not null default '[]' — 확인서에 있는데 안 들어온 IT 줄과 이유.
+--   note          text   not null default ''   — 보고 전체 특이사항(300자 한도는 서버가 검사).
+--   기기마다 적는 칸(상태·부속품·메모·확인서 줄 연결)은 기존 units(jsonb) 안에 들어가서 칸을 더하지 않습니다.
+--
+-- 기존 줄(시험 보고들): 새 칸은 기본값('{}'·'[]'·'')으로 채워집니다 — 상수 기본값이라 표를 다시 쓰지 않고 바로 끝남.
+--   아래 검사(배열·5개까지)는 기본값에서 통과합니다. 기존 칸·검사·색인·트리거는 건드리지 않습니다.
+-- 데이터를 바꾸는 문장 없음(insert·update·delete 없음).
+-- 여러 번 실행해도 안전: add column if not exists / create index if not exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+-- 같은 이름의 칸이 이미 다른 모양으로 있으면(이 파일 밖에서 만든 것) 아무것도 바꾸기 전에 멈춥니다(맨 앞 확인).
+-- 권한: 같은 표라 위의 RLS(정책 없음)·anon·authenticated 권한 회수가 새 칸에도 그대로 — 서버(관리자 키)만 읽고 씀.
+--   정책·grant 를 만들지 않습니다.
+--
+-- 실행 순서: 이 블록 → 앱 배포(설계 §5-1). 지금 돌고 있는 앱은 새 칸을 읽지도 쓰지도 않으므로 먼저 실행해도 그대로입니다.
+--   앱이 먼저 배포돼도 화면은 안 죽음 — 새 칸이 없다는 오류(42703/PGRST204 + 칸 이름)면 앱이 옛 칸으로 다시 읽고
+--   "SQL 블록 C 를 먼저 실행해 주세요" 띠 + 확인서 불러오기만 꺼짐(확인서 없이 쓰는 예전 흐름은 됨).
+--
+-- 되돌리기(롤백) — 앱을 먼저 블록 C 전으로 되돌린 뒤에:
+--   !! 지우면 영구히 사라집니다: 보고마다 고른 확인서 번호(confirm_ids)·그때의 확인서 사본(confirms)·
+--      안 들어온 기기와 이유(missing_units)·특이사항(note). 같은 확인서의 "이미 들어옴" 잠금도 풀립니다.
+--      기기마다 적은 상태·부속품·메모는 units 안이라 남지만, 어느 확인서 줄이었는지 보여 줄 사본이 없어집니다.
+--      이미 나간 카톡 글은 message 칸에 그대로 남습니다.
+--      데이터가 있으면 먼저 Table Editor 에서 it_withdrawal_reports 를 CSV 로 내보내 두세요.
+--      칸을 지우면 그 칸의 검사·색인도 같이 지워집니다. !!
+--   alter table public.it_withdrawal_reports
+--     drop column if exists confirm_ids,
+--     drop column if exists confirms,
+--     drop column if exists missing_units,
+--     drop column if exists note;
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+-- 먼저 확인(아무것도 바꾸기 전에 — 쉬운 말로 멈춤)
+--   ① 표가 없으면(①단계 SQL 전) ② 네 칸 중 이미 있는 칸이 모양(종류·not null·기본값)이 다르면
+--      (add column if not exists 는 같은 이름이 있으면 조용히 건너뛰어서 — 그대로 두면 아래 검사·앱이 엉뚱하게 깨짐)
+do $$
+declare
+  bad text;
+begin
+  if to_regclass('public.it_withdrawal_reports') is null then
+    raise exception '반출 보고 표(it_withdrawal_reports)가 없어요 — supabase/withdrawal_schema.sql 파일 전체를 먼저 실행해 주세요.';
+  end if;
+
+  select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod), ', ' order by a.attnum)
+    into bad
+    from pg_attribute a
+    join (values ('confirm_ids', 'text[]'), ('confirms', 'jsonb'), ('missing_units', 'jsonb'), ('note', 'text')) as w(col, typ)
+      on w.col = a.attname
+   where a.attrelid = 'public.it_withdrawal_reports'::regclass
+     and a.attnum > 0
+     and not a.attisdropped
+     and (format_type(a.atttypid, a.atttypmod) <> w.typ or not a.attnotnull or not a.atthasdef);
+
+  if bad is not null then
+    raise exception '반출 보고 표에 같은 이름의 칸(%)이 다른 모양으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+-- 칸 4개(한 문장 — 넷이 같이 생기거나 같이 안 생김). 기존 줄은 기본값으로 채워짐.
+alter table public.it_withdrawal_reports
+  add column if not exists confirm_ids   text[] not null default '{}'::text[],
+  add column if not exists confirms      jsonb  not null default '[]'::jsonb,
+  add column if not exists missing_units jsonb  not null default '[]'::jsonb,
+  add column if not exists note          text   not null default '';
+
+-- 모양 검사 — 같은 이름으로 지우고 다시 만듦(위 ①의 값 목록 검사와 같은 방식, DO 블록 하나라 틈 없음).
+do $$
+begin
+  -- 확인서 사본·안 들어온 줄은 배열([…])만(위 units·photos 와 같은 꼴). 기본값 '[]' 은 통과.
+  alter table public.it_withdrawal_reports drop constraint if exists it_withdrawal_reports_confirms_is_array;
+  alter table public.it_withdrawal_reports add constraint it_withdrawal_reports_confirms_is_array
+    check (jsonb_typeof(confirms) = 'array');
+
+  alter table public.it_withdrawal_reports drop constraint if exists it_withdrawal_reports_missing_units_is_array;
+  alter table public.it_withdrawal_reports add constraint it_withdrawal_reports_missing_units_is_array
+    check (jsonb_typeof(missing_units) = 'array');
+
+  -- 보고 하나에 확인서 5개까지(P9). 기본값 '{}' = 0개 → 통과. id 꼴(16자 영문·숫자)은 서버가 검사.
+  alter table public.it_withdrawal_reports drop constraint if exists it_withdrawal_reports_confirm_ids_max;
+  alter table public.it_withdrawal_reports add constraint it_withdrawal_reports_confirm_ids_max
+    check (cardinality(confirm_ids) <= 5);
+end
+$$;
+
+-- "이 확인서로 이미 보낸 보고" 찾기(earlierReportsByConfirm — confirm_ids @> 또는 && 로 찾음).
+-- GIN(배열 기본 방식)은 @>(PostgREST cs)·&&(ov) 둘 다 씀. 확인서 없는 보고('{}')도 들어가지만 작음.
+create index if not exists it_withdrawal_reports_confirm_ids_idx
+  on public.it_withdrawal_reports using gin (confirm_ids);
+
+-- 칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_withdrawal_reports.confirm_ids   is '블록 C — 고른 영업 확인서 id(it_sales_confirms.id) 최대 5개. FK 없음. 같은 확인서의 이전 보고 찾기(GIN)';
+comment on column public.it_withdrawal_reports.confirms      is '블록 C — 보낼 때 확인서 사본 [{id, docNo, type, ver, company, region, date, leaseNo, reasonLabel, requester, salesDeleted, lines, otherLineCount}] — 연락처·주소·임대료 없음';
+comment on column public.it_withdrawal_reports.missing_units is '블록 C — 확인서에 있는데 안 들어온 IT 줄 [{confirmId, lineKey, reason, text}] — reason: 고객 보관·분실·다음에 회수·확인서 잘못·기타';
+comment on column public.it_withdrawal_reports.note          is '블록 C — 보고 전체 특이사항(300자 한도는 서버가 검사)';
+
+notify pgrst, 'reload schema';

@@ -109,13 +109,15 @@ export async function fetchWorksAssetsByItems<T>(
  *   - assetCodeIlike: asset_code ILIKE 값(와일드카드 없이 주면 "대소문자 무시 같음")
  *   - serialIlike   : device_sn ILIKE 패턴('%' 와일드카드 — lib/withdrawal/serialKey.ts serialLikePatterns)
  *   - ids           : id 목록(최대 1000개, 정수만)
+ *   - seqs          : 순번(classification_number) 목록 — 숫자 토막(1~12자리)만, 최대 200개, 같음(in) — 반출 보고 확인서 줄 기기(2026-12-01 P13)
  * 값은 여기서 encodeURIComponent. order=id.desc · limit(기본 50, 최대 1000) — 넘치면 앞 limit 줄만(부르는 쪽이 받은 줄 수로 판단).
  * 항상 새로 읽음(cache: 'no-store') + 시간 제한(기본 8초). 실패하면 throw — 일부만 돌려주지 않음.
  */
 export type WorksAssetsFilter =
   | { assetCodeIlike: string }
   | { serialIlike: string }
-  | { ids: readonly number[] };
+  | { ids: readonly number[] }
+  | { seqs: readonly string[] };
 
 export async function fetchWorksAssetsWhere<T>(
   filter: WorksAssetsFilter,
@@ -131,6 +133,12 @@ export async function fetchWorksAssetsWhere<T>(
     if (!ids.length) return [];
     if (ids.length > PAGE_SIZE) throw new Error('firstoa-works assets id 조건이 너무 많아요.');
     cond = `id=${encodeURIComponent(`in.(${ids.join(',')})`)}`;
+  } else if ('seqs' in filter) {
+    // 숫자 토막만(따옴표·쉼표·괄호가 섞일 수 없게) — 큰따옴표로 감싼 in.("…") (칸이 글자여도 숫자여도 같게)
+    const seqs = [...new Set(filter.seqs.map((s) => String(s).trim()))].filter((s) => /^\d{1,12}$/.test(s));
+    if (!seqs.length) return [];
+    if (seqs.length > 200) throw new Error('firstoa-works assets 순번 조건이 너무 많아요.');
+    cond = `classification_number=${encodeURIComponent(`in.(${seqs.map((s) => `"${s}"`).join(',')})`)}`;
   } else if ('assetCodeIlike' in filter) {
     cond = `asset_code=${encodeURIComponent(`ilike.${filter.assetCodeIlike}`)}`;
   } else {

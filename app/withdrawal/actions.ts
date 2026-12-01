@@ -5,18 +5,43 @@
  * 설계 docs/tasks/2026-11-30-it-withdrawal-report.md §5-3·§5-4·W7~W11·W15, §8 A 보강.
  * 로그인 전이라 누구나 부를 수 있음 → 화면 값을 믿지 않음: 입력 검사·사진 목록·임대리스트 매칭을 서버가 다시 함, 시험 여부·카톡 글도 서버가 정함.
  * 표가 없으면(42P01/PGRST205 만) { ok:false, missingTable:true } — 화면은 "SQL 먼저" 안내.
+ * + 2026-12-01 영업 철수·교체 확인서(docs/tasks/2026-12-01-withdrawal-pull-confirm.md P10~P19·§6-2): 보낼 때 확인서를 우리 DB 에서 다시 읽어
+ *   줄을 지문으로 다시 맞추고(confirm_changed), 다른데 ☑ 확인 없음·남은 줄 이유 없음은 거절, 확인서 줄 기기는 순번으로 임대리스트 기록을 붙임(P13).
+ *   블록 C(SQL) 전이면 확인서를 고른 보고는 거절("SQL 블록 C 먼저"), 확인서 없는 보고는 옛 칸으로 INSERT(지금처럼).
+ *   반출 코드는 it_sales_* 표에 쓰지 않음(읽기만 — confirmSource.ts).
  */
 import { headers } from 'next/headers';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import {
+  WITHDRAWAL_CONFIRM_MAX,
   WITHDRAWAL_FIELD_MAX,
   WITHDRAWAL_KAKAO_ENABLED,
   WITHDRAWAL_MAX_UNITS,
+  WITHDRAWAL_MISSING_TEXT_MAX,
+  WITHDRAWAL_NOTE_MAX,
   WITHDRAWAL_PHOTO_MAX_COUNT,
+  WITHDRAWAL_UNIT_NOTE_MAX,
 } from '@/lib/withdrawal/config';
+import { confirmSnapshot, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
+import {
+  accessoriesFor,
+  checkUnitLines,
+  confirmLineStatuses,
+  isConfirmId,
+  isMissingReason,
+  isWithdrawalCondition,
+  lineLabel,
+  messageConfirmParts,
+  pickSeqRecord,
+  remainingLineProblems,
+  resolveMissing,
+  unitEvidence,
+  type UnitLineCheck,
+} from '@/lib/withdrawal/confirmMatch';
+import { earlierReportsByConfirm, readReturnConfirmsByIds } from '@/lib/withdrawal/confirmSource';
 import { checkUnitAgainstRecord, duplicateUnitProblems, isWithdrawalCategory, normalizeAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
-import { readRentalRecordsByIds } from '@/lib/withdrawal/rentalLookup';
+import { readRentalRecordsByIds, readRentalRecordsBySeq } from '@/lib/withdrawal/rentalLookup';
 import { parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
 import { listWithdrawalPhotos } from '@/lib/withdrawal/storage';
 import {
@@ -24,15 +49,24 @@ import {
   deleteUnsentWithdrawalReport,
   deliverWithdrawalKakao,
   insertWithdrawalReport,
+  isConfirmColumnsMissingError,
   isMissingTableError,
   newUnitKeys,
   readWithdrawalList,
   readWithdrawalReport,
   type KakaoDelivery,
+  type WithdrawalInsertRow,
 } from '@/lib/withdrawal/store';
 import type {
+  ConfirmEarlierLine,
+  ConfirmLineRef,
+  MissingUnit,
   RentalRecord,
+  ReturnConfirmView,
   WithdrawalCategory,
+  WithdrawalCondition,
+  WithdrawalConfirmProblem,
+  WithdrawalConfirmRecheck,
   WithdrawalDraft,
   WithdrawalFail,
   WithdrawalKakaoRetryOk,
@@ -50,9 +84,12 @@ const MSG_MISSING_TABLE =
   '반출 보고 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 을 먼저 실행해 주세요.';
 const MSG_NO_SUPABASE = 'Supabase 설정이 없어 반출 보고를 쓸 수 없어요.';
 const MSG_BAD_ID = '보고 번호가 이상해요 — 새 보고를 다시 열어 주세요.';
+const MSG_BLOCK_C =
+  '영업 확인서를 고른 보고를 저장할 칸이 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 "블록 C" 를 먼저 실행해 주세요. (확인서 없이 쓰는 보고는 지금처럼 보낼 수 있어요)';
 
 function failFrom(err: unknown, fallback: string): WithdrawalFail {
   if (isMissingTableError(err)) return { ok: false, missingTable: true, error: MSG_MISSING_TABLE };
+  if (isConfirmColumnsMissingError(err)) return { ok: false, confirmColumnsMissing: true, error: MSG_BLOCK_C };
   // 이 폴더의 오류 문구는 code 만 담음(행 값 없음)
   return { ok: false, error: err instanceof Error && err.message ? err.message : fallback };
 }
@@ -135,9 +172,17 @@ type CleanUnit = {
   model: string;
   assetId: string;
   serial: string;
+  /** = condition 이 '정상'이 아님 */
   broken: boolean;
+  /** 확인서 줄 기기면 늘 null(서버가 순번으로 붙임 — P13) */
   rentalRow: number | null;
   stockWant: boolean;
+  /** (2026-12-01) 확인서 줄(draft.confirmIds 안) — 없으면 null */
+  confirmLine: ConfirmLineRef | null;
+  lineAck: boolean;
+  condition: WithdrawalCondition;
+  accessories: string[];
+  note: string;
 };
 
 type CleanDraft = {
@@ -151,7 +196,14 @@ type CleanDraft = {
   author: string;
   units: CleanUnit[];
   photoPaths: string[] | null;
+  /** (2026-12-01) 고른 확인서 id(고른 순서, 겹침 없음) */
+  confirmIds: string[];
+  missing: MissingUnit[];
+  note: string;
 };
+
+/** 화면이 보내는 줄 열쇠 길이 상한(confirmLines lineKey 는 20자 안쪽) */
+const LINE_KEY_MAX = 40;
 
 const FIELD_LABEL: Record<keyof typeof WITHDRAWAL_FIELD_MAX, string> = {
   company: '업체명',
@@ -200,6 +252,47 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
     } else photoPaths = [...new Set(d.photoPaths as string[])];
   }
 
+  // (2026-12-01) 확인서 칸 — 옛 화면은 안 보냄(= 확인서 없는 보고)
+  let confirmIds: string[] = [];
+  if (d.confirmIds !== undefined && d.confirmIds !== null) {
+    if (!Array.isArray(d.confirmIds) || !d.confirmIds.every(isConfirmId)) errors.push('고른 확인서 번호가 이상해요 — 화면을 새로 고쳐 주세요.');
+    else {
+      confirmIds = [...new Set(d.confirmIds as string[])];
+      if (confirmIds.length > WITHDRAWAL_CONFIRM_MAX) errors.push(`확인서는 한 보고에 ${WITHDRAWAL_CONFIRM_MAX}장까지예요.`);
+    }
+  }
+  const confirmSet = new Set(confirmIds);
+  const note = typeof d.note === 'string' ? d.note.trim() : '';
+  if (d.note !== undefined && d.note !== null && typeof d.note !== 'string') errors.push('특이사항이 이상해요 — 화면을 새로 고쳐 주세요.');
+  if (note.length > WITHDRAWAL_NOTE_MAX) errors.push(`특이사항은 ${WITHDRAWAL_NOTE_MAX}자까지예요.`);
+  const missing: MissingUnit[] = [];
+  if (d.missing !== undefined && d.missing !== null) {
+    let shapeBad = !Array.isArray(d.missing) || d.missing.length > 500;
+    let textLong = false;
+    if (!shapeBad) {
+      for (const raw of d.missing as unknown[]) {
+        const m = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const text = typeof m.text === 'string' ? m.text.trim() : m.text === undefined ? '' : null;
+        if (
+          typeof m.confirmId !== 'string' ||
+          !confirmSet.has(m.confirmId) ||
+          typeof m.lineKey !== 'string' ||
+          !m.lineKey ||
+          m.lineKey.length > LINE_KEY_MAX ||
+          !isMissingReason(m.reason) ||
+          text === null
+        ) {
+          shapeBad = true;
+          break;
+        }
+        if (text.length > WITHDRAWAL_MISSING_TEXT_MAX) textLong = true;
+        missing.push({ confirmId: m.confirmId, lineKey: m.lineKey, reason: m.reason, text });
+      }
+    }
+    if (shapeBad) errors.push('안 들어온 기기 목록이 이상해요 — 확인서를 다시 불러 주세요.');
+    if (textLong) errors.push(`안 들어온 이유 글은 ${WITHDRAWAL_MISSING_TEXT_MAX}자까지예요.`);
+  }
+
   const rawUnits = Array.isArray(d.units) ? d.units : null;
   if (!rawUnits || rawUnits.length === 0) errors.push('기기를 한 대 이상 넣어 주세요.');
   else if (rawUnits.length > WITHDRAWAL_MAX_UNITS) errors.push(`기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요 — 나눠서 보내 주세요.`);
@@ -220,19 +313,65 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
     const assetId = normalizeAssetId(t(u.assetId, 'assetId'));
     const serial = t(u.serial, 'serial');
     if (!assetId && !serial) msgs.push('자산번호나 S/N 을 적어 주세요');
+
+    // 확인서 줄(고른 확인서 안이어야 함)
+    let confirmLine: ConfirmLineRef | null = null;
+    if (u.confirmLine !== undefined && u.confirmLine !== null) {
+      const cl = (typeof u.confirmLine === 'object' ? u.confirmLine : {}) as Record<string, unknown>;
+      if (
+        typeof cl.confirmId === 'string' &&
+        confirmSet.has(cl.confirmId) &&
+        typeof cl.lineKey === 'string' &&
+        cl.lineKey &&
+        cl.lineKey.length <= LINE_KEY_MAX
+      ) {
+        confirmLine = { confirmId: cl.confirmId, lineKey: cl.lineKey };
+      } else msgs.push('고른 확인서 줄이 이상해요 — 확인서를 다시 불러 주세요');
+    }
+
+    // 상태(없으면 옛 화면 — broken 으로)·부속품(그 품목 목록 안만)·메모
+    let condition: WithdrawalCondition = u.broken === true ? '고장' : '정상';
+    if (u.condition !== undefined && u.condition !== null) {
+      if (isWithdrawalCondition(u.condition)) condition = u.condition;
+      else msgs.push('상태(정상·고장·파손)를 골라 주세요');
+    }
+    let accessories: string[] = [];
+    if (u.accessories !== undefined && u.accessories !== null) {
+      const allowed = accessoriesFor(category ?? '');
+      const list = Array.isArray(u.accessories) ? u.accessories : null;
+      if (!list || list.some((a) => typeof a !== 'string' || !allowed.includes(a))) msgs.push('부속품 목록이 이상해요 — 다시 골라 주세요');
+      else accessories = allowed.filter((a) => list.includes(a));
+    }
+    const unitNote = typeof u.note === 'string' ? u.note.trim() : '';
+    if (unitNote.length > WITHDRAWAL_UNIT_NOTE_MAX) msgs.push(`메모는 ${WITHDRAWAL_UNIT_NOTE_MAX}자까지예요`);
+
+    // 근거(P12) — 확인서 줄 / 임대리스트 기록 / 어디에도 없음 체크
     const rr = u.rentalRow;
-    const rentalRow = typeof rr === 'number' && Number.isSafeInteger(rr) && rr > 0 ? rr : null;
-    if (rr !== null && rr !== undefined && rentalRow === null) msgs.push('고른 임대리스트 기록 번호가 이상해요');
-    else if (rentalRow === null && u.notInList !== true) msgs.push("임대리스트 기록을 고르거나 '임대리스트에 없는 기기예요'를 체크해 주세요");
+    let rentalRow = typeof rr === 'number' && Number.isSafeInteger(rr) && rr > 0 ? rr : null;
+    const evidence = unitEvidence({ confirmLine, rentalRow, notInList: u.notInList === true });
+    if (evidence === 'confirm') rentalRow = null;
+    else if (rr !== null && rr !== undefined && rentalRow === null) msgs.push('고른 임대리스트 기록 번호가 이상해요');
+    else if (evidence === null) {
+      msgs.push(
+        confirmIds.length
+          ? "확인서 줄을 고르거나, 임대리스트 기록을 고르거나, '어디에도 없는 기기예요'를 체크해 주세요"
+          : "임대리스트 기록을 고르거나 '임대리스트에 없는 기기예요'를 체크해 주세요",
+      );
+    }
     if (msgs.length) badUnits.push({ index, message: `${index + 1}번 기기: ${msgs.join(' · ')}` });
     return {
       category: (category ?? '노트북') as WithdrawalCategory,
       model,
       assetId,
       serial,
-      broken: u.broken === true,
+      broken: condition !== '정상',
       rentalRow,
       stockWant: u.stockWant !== false,
+      confirmLine,
+      lineAck: u.lineAck === true,
+      condition,
+      accessories,
+      note: unitNote,
     };
   });
   for (const dup of duplicateUnitProblems(units)) badUnits.push({ index: dup.index, message: `${dup.index + 1}번 기기: ${dup.message}` });
@@ -240,7 +379,7 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
     badUnits.sort((a, b) => a.index - b.index);
     return { ok: false, error: badUnits.map((b) => b.message).join('\n'), badUnits };
   }
-  return { ok: true, value: { reportDate, ...head, units, photoPaths } };
+  return { ok: true, value: { reportDate, ...head, units, photoPaths, confirmIds, missing, note } };
 }
 
 /** 저장소 폴더를 서버가 다시 읽어 그 안의 사진만(§5-3 2번) */
@@ -249,7 +388,7 @@ async function serverPhotos(id: string, wanted: string[] | null): Promise<{ ok: 
   try {
     listed = await listWithdrawalPhotos(id);
   } catch (err) {
-    console.warn('[withdrawal] 보내기 — 사진 목록 읽기 실패', err instanceof Error ? err.message : 'unknown');
+    console.warn('[withdrawal] 보내기 — 사진 목록 읽기 실패', (err as { code?: string; statusCode?: string } | null)?.code ?? (err as { statusCode?: string } | null)?.statusCode ?? 'unknown');
     return { ok: false, error: '사진 목록을 못 읽어서 보내지 않았어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
   let photos = listed;
@@ -292,11 +431,134 @@ function recordOnly(r: RentalRecord): RentalRecord {
   };
 }
 
+/** 보낼 때 확인서로 정한 것(확인서를 고른 보고만) */
+type ConfirmContext = {
+  /** 서버가 방금 다시 읽은 확인서(고른 순서) */
+  confirms: ReturnConfirmView[];
+  /** 기기마다 지금 줄(확인서 밖 기기는 null) */
+  lineCheck: UnitLineCheck;
+  /** 기기마다 지금 줄 열쇠(상태·글 계산용) */
+  unitRefs: { confirmLine: ConfirmLineRef | null }[];
+  /** 저장할 안 들어옴 — 지금 열쇠, 상태가 '안 들어옴'인 줄만(들어옴·잠김 줄에 붙은 이유는 버림) */
+  missing: MissingUnit[];
+  /** 이미 저장된 보고에 들어온 줄(시험 포함) */
+  earlier: ConfirmEarlierLine[];
+  /** 저장은 하되 알릴 것(P19 — 이미 보낸 보고에 든 줄을 또 들어옴) */
+  warnings: string[];
+};
+
+const confirmFail = (fail: WithdrawalSubmitFail): { ok: false; fail: WithdrawalSubmitFail } => ({ ok: false, fail });
+
+/**
+ * 보내기 — 확인서 다시 확인(설계 2026-12-01 P19·§6-2 3·4번). 순서:
+ * ① 확인서 다시 읽기(우리 DB ① — readReturnConfirmsByIds) → 없음·IT 줄 0 = gone, 영업에서 지움 = deleted → 거절(그 확인서 빼라고)
+ * ② checkUnitLines(기기 ↔ 줄, 지문으로) → 줄을 못 찾음 = needRecheck confirm_changed / resolveMissing → 못 찾은 이유 = confirmProblems changed → 거절
+ * ③ 이미 저장된 보고(earlierReportsByConfirm — 블록 C 전이면 "SQL 블록 C 먼저")
+ * ④ 다른데 ☑ 확인 없음·같은 줄 두 기기·대상 아닌 줄(badUnits) + 남은 줄 이유 없음(remainingLineProblems → missingLines) → 거절
+ * ⑤ 저장할 안 들어옴 + 겹침 경고
+ * 확인서를 안 고른 보고는 아무것도 안 읽음(ctx null).
+ */
+async function checkConfirms(d: CleanDraft): Promise<{ ok: true; ctx: ConfirmContext | null } | { ok: false; fail: WithdrawalSubmitFail }> {
+  if (!d.confirmIds.length) return { ok: true, ctx: null };
+
+  // ① 확인서 다시 읽기
+  let read: Awaited<ReturnType<typeof readReturnConfirmsByIds>>;
+  try {
+    read = await readReturnConfirmsByIds(d.confirmIds);
+  } catch {
+    const message = '영업 확인서를 못 읽어서 보내지 않았어요 — 잠시 뒤 다시 눌러 주세요.';
+    return confirmFail({
+      ok: false,
+      error: message,
+      confirmProblems: d.confirmIds.map((confirmId) => ({ confirmId, reason: 'unreadable' as const, message })),
+    });
+  }
+  const byId = new Map(read.confirms.map((c) => [c.id, c] as const));
+  const problems: WithdrawalConfirmProblem[] = [];
+  for (const confirmId of d.confirmIds) {
+    const c = byId.get(confirmId);
+    const name = c?.docNo || '고른 확인서';
+    if (!c || !itLines(c).length) {
+      problems.push({ confirmId, reason: 'gone', message: `${name}: 지금은 반출 보고에 쓸 수 없는 확인서예요(없어졌거나 반출 대상 기기가 없어요) — 빼고 다시 보내 주세요.` });
+    } else if (c.salesDeleted) {
+      problems.push({ confirmId, reason: 'deleted', message: `${name}: 영업에서 지운 확인서예요 — 빼고 보내 주세요(가져온 기기는 '확인서에 없는 기기'로).` });
+    }
+  }
+  if (problems.length) return confirmFail({ ok: false, error: problems.map((p) => p.message).join('\n'), confirmProblems: problems });
+  const confirms = d.confirmIds.map((cid) => byId.get(cid)!);
+
+  // ② 기기 ↔ 줄(지문), 안 들어옴 열쇠
+  const lineCheck = checkUnitLines(d.units, confirms);
+  const { resolved, gone: missGone } = resolveMissing(d.missing, confirms);
+  const needRecheck: WithdrawalConfirmRecheck[] = lineCheck.gone.map((g) => ({
+    index: g.index,
+    reason: 'confirm_changed',
+    confirmLine: g.ref,
+    message: `${g.index + 1}번 기기: 고른 확인서 줄이 바뀌었어요(영업이 확인서를 고쳤어요) — 확인서를 다시 불러 이 기기를 다시 맞춰 주세요.`,
+  }));
+  const goneByConfirm = new Map<string, string[]>();
+  for (const m of missGone) goneByConfirm.set(m.confirmId, [...(goneByConfirm.get(m.confirmId) ?? []), m.lineKey]);
+  const changed: WithdrawalConfirmProblem[] = [...goneByConfirm].map(([confirmId, lineKeys]) => ({
+    confirmId,
+    reason: 'changed',
+    lineKeys,
+    message: `${byId.get(confirmId)?.docNo || '고른 확인서'}: 확인서가 바뀌어 '안 들어옴'으로 고른 줄 ${lineKeys.length}개를 못 찾았어요 — 확인서를 다시 불러 주세요.`,
+  }));
+  if (needRecheck.length || changed.length) {
+    return confirmFail({
+      ok: false,
+      error: [...needRecheck, ...changed].map((x) => x.message).join('\n'),
+      ...(needRecheck.length ? { needRecheck } : {}),
+      ...(changed.length ? { confirmProblems: changed } : {}),
+    });
+  }
+
+  // ③ 이미 저장된 보고(잠금)
+  let earlier: Awaited<ReturnType<typeof earlierReportsByConfirm>>;
+  try {
+    earlier = await earlierReportsByConfirm(d.confirmIds);
+  } catch {
+    return confirmFail({ ok: false, error: '이미 보낸 반출 보고를 못 읽어서 보내지 않았어요(이미 들어온 기기를 못 셈) — 잠시 뒤 다시 눌러 주세요.' });
+  }
+  if (earlier.columnsMissing) return confirmFail({ ok: false, confirmColumnsMissing: true, error: MSG_BLOCK_C });
+
+  // ④ 입력 잘못 + 남은 줄 이유
+  const unitRefs = d.units.map((_, i) => ({ confirmLine: lineCheck.lines[i]?.ref ?? null }));
+  const missingLines = remainingLineProblems(confirms, unitRefs, resolved, earlier.lines);
+  if (lineCheck.bad.length || missingLines.length) {
+    const msgs = lineCheck.bad.map((b) => b.message);
+    if (missingLines.length) msgs.push(`안 들어온 기기 ${missingLines.length}대의 이유를 골라 주세요(예: '남은 것 전부: 다음에 회수').`);
+    return confirmFail({
+      ok: false,
+      error: msgs.join('\n'),
+      ...(lineCheck.bad.length ? { badUnits: lineCheck.bad } : {}),
+      ...(missingLines.length ? { missingLines } : {}),
+    });
+  }
+
+  // ⑤ 저장할 안 들어옴 + 겹침 경고
+  const missing: MissingUnit[] = [];
+  const warnings: string[] = [];
+  for (const c of confirms) {
+    for (const v of confirmLineStatuses(c, unitRefs, resolved, earlier.lines)) {
+      if (v.status.state === 'missing') missing.push({ confirmId: c.id, lineKey: v.line.lineKey, reason: v.status.reason, text: v.status.text });
+      else if (v.status.state === 'in' && v.status.earlier) {
+        warnings.push(
+          `${c.docNo || '확인서'} ${lineLabel(v.line)}: 이미 ${v.status.earlier.reportDate} 반출 보고에 들어온 기기예요 — 두 번 보고된 건 아닌지 확인해 주세요.`,
+        );
+      }
+    }
+  }
+  return { ok: true, ctx: { confirms, lineCheck, unitRefs, missing, earlier: earlier.lines, warnings } };
+}
+
 // ── 액션 ─────────────────────────────────────────────────────
 
 /**
- * 보내기 — 서버 한 곳(§5-3): 입력 검사 → 사진(저장소 다시 읽기) → 매칭 다시 확인(works → 사본) → 글(서버) →
- * 보고 INSERT 한 줄(시험 여부 = 카톡 스위치, 서버가 정함) → 시험이 아니면 카톡(deliverWithdrawalKakao 한 길).
+ * 보내기 — 서버 한 곳(§5-3, 2026-12-01 §6-2): 입력 검사 → 사진(저장소 다시 읽기) →
+ * (확인서를 고른 보고만) 확인서 다시 읽기·줄 다시 맞추기·이미 보낸 보고·남은 줄 이유(checkConfirms) →
+ * 매칭 다시 확인(사람이 고른 기록 — works → 사본) + 확인서 줄 기기는 순번으로 기록 붙이기(P13, 못 읽어도 막지 않음) → 글(서버) →
+ * 보고 INSERT 한 줄(시험 여부 = 카톡 스위치, 서버가 정함 · 확인서·특이사항이 없으면 옛 칸만) → 시험이 아니면 카톡(deliverWithdrawalKakao 한 길).
  * 같은 id 로 이미 저장돼 있으면 아무것도 안 쓰고 alreadySaved(카톡은 W9 로 한 번 — 안 간 보고는 🔁 다시 보내기로).
  * 화면이 보낸 isTest 같은 칸은 읽지 않음.
  */
@@ -331,19 +593,75 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
     const ph = await serverPhotos(rid, d.photoPaths);
     if (!ph.ok) return { ok: false, error: ph.error };
 
-    // 3) 매칭 다시 확인 — 화면이 고른 기록 번호로 works 한 번(못 읽으면 사본), 둘 다 못 읽으면 거절
-    const ids = d.units.map((u) => u.rentalRow).filter((n): n is number => n !== null);
+    // 3) (2026-12-01) 확인서 다시 확인 — 확인서를 고른 보고만(P19·§6-2 3·4번). 문제가 있으면 아무것도 안 쓰고 거절
+    const cc = await checkConfirms(d);
+    if (!cc.ok) return cc.fail;
+    const ctx = cc.ctx;
+    const confirmWarnings: string[] = ctx ? [...ctx.warnings] : [];
+    const lineOf = (i: number) => ctx?.lineCheck.lines[i] ?? null;
+
+    // 4) 매칭 다시 확인 — 사람이 고른 기록(확인서 줄 기기 빼고)은 기록 번호로 works 한 번(못 읽으면 사본), 둘 다 못 읽으면 거절
+    const ids = d.units.map((u, i) => (lineOf(i) ? null : u.rentalRow)).filter((n): n is number => n !== null);
     let lookup: Awaited<ReturnType<typeof readRentalRecordsByIds>>;
     try {
       lookup = await readRentalRecordsByIds(ids);
     } catch {
       return { ok: false, error: '임대리스트를 못 읽어서 보내지 않았어요(works·사본 둘 다 실패) — 잠시 뒤 다시 눌러 주세요.' };
     }
+    // 4-2) 확인서 줄 기기는 순번으로 기록을 붙임(P13) — 못 읽어도 막지 않음(confirm_only/error, 확인서가 근거)
+    const seqs = d.units.flatMap((_, i) => {
+      const l = lineOf(i);
+      return l && l.line.seq ? [l.line.seq] : [];
+    });
+    let seqRead: Awaited<ReturnType<typeof readRentalRecordsBySeq>> | null = null;
+    let seqFailed = false;
+    if (seqs.length) {
+      try {
+        seqRead = await readRentalRecordsBySeq(seqs);
+      } catch {
+        seqFailed = true;
+        confirmWarnings.push('확인서 순번으로 임대리스트 기록을 못 읽었어요(works·사본 둘 다) — 확인서 기준으로 저장했어요(상세에 "임대리스트 기록 없이").');
+      }
+    }
+
     const checkedAt = new Date().toISOString();
     const needRecheck: WithdrawalRecheck[] = [];
     const keys = newUnitKeys(d.units.length);
-    const units: WithdrawalUnit[] = d.units.map((u, index) => {
-      const base = { key: keys[index], category: u.category, model: u.model, assetId: u.assetId, serial: u.serial, broken: u.broken, stock: { want: u.stockWant } };
+    let differCount = 0;
+    const units: WithdrawalUnit[] = d.units.map((u, index): WithdrawalUnit => {
+      const base = {
+        key: keys[index],
+        category: u.category,
+        model: u.model,
+        assetId: u.assetId,
+        serial: u.serial,
+        broken: u.broken,
+        stock: { want: u.stockWant },
+        condition: u.condition,
+        accessories: u.accessories,
+        note: u.note,
+      };
+      const cl = lineOf(index);
+      if (cl) {
+        // 확인서 줄 기기 — 줄(지금 열쇠)·☑ 확인(다를 때만)·순번 기록
+        const onLine = { ...base, confirmLine: cl.ref, ...(cl.diff.length && u.lineAck ? { lineAck: true } : {}) };
+        if (seqFailed) return { ...onLine, match: { state: 'confirm_only', reason: 'error', checkedAt } };
+        const recs = seqRead && cl.line.seq ? (seqRead.bySeq.get(seqKey(cl.line.seq)) ?? []) : [];
+        const pick = seqRead ? pickSeqRecord(recs, cl.line.kind, { assetId: u.assetId, serial: u.serial, category: u.category }) : null;
+        if (!pick || !seqRead) return { ...onLine, match: { state: 'confirm_only', reason: 'none', checkedAt } };
+        if (pick.differs.length) differCount += 1;
+        return {
+          ...onLine,
+          match: {
+            state: 'matched',
+            source: seqRead.source,
+            checkedAt,
+            via: 'confirm_seq',
+            ...(pick.differs.length ? { differs: pick.differs } : {}),
+            ...recordOnly(pick.record),
+          },
+        };
+      }
       if (u.rentalRow === null) return { ...base, match: { state: 'not_in_list', checkedAt } };
       const rec = lookup.records.get(u.rentalRow);
       if (!rec) {
@@ -356,7 +674,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       }
       const snap = rec ? recordOnly(rec) : null;
       return snap
-        ? { ...base, match: { state: 'matched', source: lookup.source, checkedAt, ...snap } }
+        ? { ...base, match: { state: 'matched', source: lookup.source, checkedAt, via: 'direct', ...snap } }
         : { ...base, match: { state: 'not_in_list', checkedAt } };
     });
     if (needRecheck.length) {
@@ -366,8 +684,12 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         needRecheck,
       };
     }
+    if (differCount) {
+      confirmWarnings.push(`${differCount}대는 확인서 순번의 임대리스트 기록과 자산번호·S/N 이 달라요 — 상세에서 확인해 주세요(저장은 됐어요).`);
+    }
 
-    // 4) 카톡 글(서버가 만듦)
+    // 5) 카톡 글(서버가 만듦) — 확인서가 있으면 확인서·안 들어옴 줄(P23), 특이사항
+    const parts = ctx ? messageConfirmParts(ctx.confirms, ctx.unitRefs, ctx.missing, ctx.earlier) : null;
     const message = buildWithdrawalMessage({
       date: d.reportDate,
       company: d.company,
@@ -381,14 +703,18 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         assetId: u.assetId,
         broken: u.broken,
         notInList: u.match.state === 'not_in_list',
+        condition: u.condition,
+        onConfirm: Boolean(u.confirmLine),
       })),
       photoCount: ph.photos.length,
       albumUrl: `${await siteOrigin()}/album?id=${rid}`,
+      ...(parts ? { confirms: parts.confirms, missing: parts.missing } : {}),
+      note: d.note,
     });
 
-    // 5)·6) 시험 여부는 서버(카톡 스위치) — INSERT 한 줄
+    // 6) 시험 여부는 서버(카톡 스위치) — INSERT 한 줄. 확인서·특이사항이 없으면 옛 칸만(블록 C 전 DB 에서도 됨)
     const isTest = !WITHDRAWAL_KAKAO_ENABLED;
-    const ins = await insertWithdrawalReport({
+    const baseRow: WithdrawalInsertRow = {
       id: rid,
       report_date: d.reportDate,
       company: d.company,
@@ -403,8 +729,27 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       photos: ph.photos,
       message,
       is_test: isTest,
-    });
-    const warning = lookup.warning;
+    };
+    const row: WithdrawalInsertRow =
+      ctx || d.note
+        ? {
+            ...baseRow,
+            confirm_ids: d.confirmIds,
+            confirms: ctx ? ctx.confirms.map(confirmSnapshot) : [],
+            missing_units: ctx ? ctx.missing : [],
+            note: d.note,
+          }
+        : baseRow;
+    let ins: Awaited<ReturnType<typeof insertWithdrawalReport>>;
+    try {
+      ins = await insertWithdrawalReport(row);
+    } catch (err) {
+      // 블록 C 전인데 확인서 없이 특이사항만 적음 → 옛 칸으로 다시(특이사항은 카톡 글에 들어 있음). 확인서가 있으면 아래 failFrom → "SQL 블록 C 먼저"
+      if (ctx || row === baseRow || !isConfirmColumnsMissingError(err)) throw err;
+      ins = await insertWithdrawalReport(baseRow);
+      confirmWarnings.push('특이사항은 카톡 글에만 남았어요 — 표에 특이사항 칸이 아직 없어요(SQL 블록 C 먼저).');
+    }
+    const warning = lookup.warning ?? seqRead?.warning;
     if (!ins.inserted) {
       // 두 번 누름(그 사이 다른 요청이 먼저 저장) — 그 줄 그대로
       const saved = await readWithdrawalReport(rid);
@@ -424,6 +769,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         message: ins.report.message,
         stockPending: 0,
         ...(warning ? { warning } : {}),
+        ...(confirmWarnings.length ? { confirmWarnings } : {}),
         report: ins.report,
       };
     }
@@ -438,6 +784,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       message: after.report.message,
       stockPending: 0,
       ...(warning ? { warning } : {}),
+      ...(confirmWarnings.length ? { confirmWarnings } : {}),
       report: after.report,
     };
   } catch (err) {
@@ -515,10 +862,12 @@ export async function getWithdrawalReport(id: string): Promise<{ ok: true; repor
 /** 목록(최근 것부터, 기본 500줄 — 1000줄 넘으면 페이지로). since = 회수일 'YYYY-MM-DD' 이후만 */
 export async function listWithdrawalReports(
   opts: { limit?: number; since?: string } = {},
-): Promise<{ ok: true; items: WithdrawalListItem[] } | WithdrawalFail> {
+): Promise<{ ok: true; items: WithdrawalListItem[]; confirmColumnsMissing?: true } | WithdrawalFail> {
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   try {
-    return { ok: true, items: await readWithdrawalList(opts) };
+    // 블록 C 전이면 옛 칸으로 읽고 confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠 — 목록 칸 '확인서'는 비어 보임)
+    const r = await readWithdrawalList(opts);
+    return { ok: true, items: r.items, ...(r.confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}) };
   } catch (err) {
     return failFrom(err, '반출 보고 목록을 못 읽었어요.');
   }
