@@ -114,6 +114,12 @@
     이으면 빈 칸만 기록 값(확인 창 없음), 보낼 때 `match.via = 'photo_auto'`(표시만 — 서버 재확인 W7 그대로). 손으로 친 카드는 W6 그대로.
   - 임대리스트 찾기 묶음 = `POST /api/withdrawal/lookup {items}`(1~50, `lookupRentalMany` — works `or` 1~2번, 실패면 묶음 전체 사본). 사진 카드는 읽기 대기열이 빈 뒤 0.45초에 1번, **되살리기(새로 고침)도 기기마다 → 묶음 1번**. 단건 본문은 그대로.
   - draft v2 선택 칸: photoReads(≤40, 읽는 중이던 것은 'lost' → 다시 읽기)·units[].fromPhotos·autoLinked·photoTyped·categoryGuessed. 판독 품질은 실제 라벨로만 확인 가능(배포 뒤 사용자 시험).
+- **보낸 보고 취소·같은 사진으로 다시 쓰기**(2026-12-02, 설계 `docs/tasks/2026-12-02-withdrawal-edit-sent.md` — 맨 위 사용자 답·§7-연동 C1~C8 우선. 사용자 "확인서 없는 다른 현장을 착각해 다른 확인서로 보냄 — 수정할 수 있게", "삭제하고 다시 올리게도"):
+  - **진짜 삭제 없음 = 취소(숨김)**: SQL 블록 D(voided_at·voided_by·void_reason·replaces_id, check 보낸·시험 아님만, 자기 FK set null — 사용자 실행함). 취소 = updated_at 조건부 update + **confirm_ids 비움**(그래서 확인서 잠금·반출 끝 표시가 코드 변경 없이 풀림, 어느 확인서였는지는 confirms 사본), 기록·사진·앨범 링크는 남김, `↩ 취소 되돌리기`.
+    막는 장치(로그인 전): 이유 칩 필수 + 이름 + 보고 업체명 똑같이 입력. 취소된 보고는 재고 🔁·위치 넣기·입고 대장 넘기기·claimStock 전부 서버 거절. 블록 D 전 판정 `isMissingVoidColumns`(store.ts — 42703/PGRST204 + 칸 이름).
+  - **다시 쓰기**(`startWithdrawalRewrite`): 현장 사진만 storage.copy(원본·cf- 그림 안 옮김) + 기기 칸 미리 채움(임대리스트 기록·확인서는 안 옮김 — flow 'pick' 부터), 업체 잘못 취소면 업체·지역·순번·**요청자·회수사유도 비움**. 보낼 때 draft.replacesId → 서버가 옛 보고(취소됨·보냄·시험 아님·대신 보고 없음)를 다시 읽어 replaces_id.
+  - **카톡 = 다시 쓴 보고 글 맨 위 정정 줄**(`[IT 반출 보고 · 정정]` + "※ 정정 — 앞서 보낸 …보고(n대)는 잘못 올려 취소했어요") — 값은 서버가 옛 보고에서(C1), 보내는 길·보고당 1번 그대로. replaces 없으면 글이 예전과 글자까지 같아야(C4 — 고치면 Node 비교).
+  - **IT재고 비고 꼬리 교체**: 다시 쓴 보고가 재고에 넣을 때 옛 보고 stock_applied 기기와 **자산번호·S/N 이 같은 기기만**(기기 열쇠는 보고마다 새로라 열쇠로 못 찾음) 비고의 옛 꼬리 토막 하나를 새 꼬리로 정확히 치환(`replaceTailInHistory` — 재조립 금지, 2개 이상이면 안 씀). 위치 skipped 면 꼬리도 그대로 + "옛 꼬리 남음" 안내. 안 들어온 기기는 VoidStockBox 목록만 → 사람이(예전 위치 기록 없음).
 - **반출 끝 표시**(영업 확인서 목록, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` R1~R10, R4 = 시험 보고 안 셈): `lib/withdrawal/returnProgress.ts`(순수)·`returnProgressSource.ts`(읽기만, `is_test=false`) · `app/confirm-form/withdrawalBadgeActions.ts`. `/confirm-form` 은 열 때·🔄·날짜 받기·열 때 가져온 게 바뀐 뒤에만 읽음 — **1분 자동 새로 고침에 붙이지 말 것**(전송량). 철수·이전·판매의 철수 줄만 접고 교체는 배지만, isHiddenByDefault·groupCounts 안 건드림.
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
@@ -123,7 +129,7 @@
   공개 앨범은 기존 `/album?id=` 가 출고 준비 보고에 없으면 반출 보고에서 찾음.
 - **임대리스트 찾기** `POST /api/withdrawal/lookup`: works 실시간 → 실패면 `it_rental_list` 사본(주황 띠) → 둘 다 실패면 error(**none 으로 보지 않음**, 보내기 막음). 응답에 키맨 이름·전화 없음. 보낼 때 서버가 기록 id 로 다시 확인(needRecheck).
 - 표 `supabase/withdrawal_schema.sql`(it_withdrawal_reports·it_ocr_usage). 표 없음 판정은 42P01/PGRST205 만 → 화면 "SQL 먼저" 띠.
-- **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`/api/withdrawal/ocr`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만).
+- **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`/api/withdrawal/ocr`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만 — 특히 취소·되돌리기·다시 쓰기 `voidWithdrawalReport`·`restoreWithdrawalReport`·`startWithdrawalRewrite`·`getWithdrawalVoidStock`·`getWithdrawalRewriteHead`).
 - 화면 `components/withdrawal/*`, CSS `.wd-*`(PC 는 핸드폰 블록 앞, 핸드폰은 블록 끝), 홈 맨 위 `📥 반출 보고 쓰기`, 설명서 `withdrawal`. 남은 단계: ② OCR·요청자(인사DB 키 필요) ③ IT재고 회수 입고 ④ 고치기 ⑤ 출고 준비 철수 줄 연결.
 - **영업 철수·교체 확인서 먼저**(2026-12-01, 설계 `docs/tasks/2026-12-01-withdrawal-pull-confirm.md` — 사용자 "응 진행해" = Q1~Q4 추천안 → P1~P28 우선):
   원인 = works 임대리스트는 **순번마다 지금 기기**만 적음 → 교체로 회수한 옛 기기 번호로 찾으면 예전 다른 업체의 끝난 임대만 나옴. 그래서 찾는 순서 = ① 우리 DB `it_sales_confirms`(type 철수 = 기기 줄 `payload.items`(asset·sn·leaseNo) → 없으면 `doc.units`, 교체 = `replace_info.before` → `doc.before`) → ② works.

@@ -136,6 +136,58 @@ export function appendTail(history: string, tail: string): string {
   return [String(history ?? '').trim(), tail].filter(Boolean).join(' / ');
 }
 
+/**
+ * 비고의 옛 꼬리 토막을 새 꼬리로 바꿈(보낸 보고 취소 → 다시 쓰기, 설계 2026-12-02-withdrawal-edit-sent V14·C6).
+ * 토막 = '/' 로 나눈 조각(앞뒤 공백 뗀 글자). **문자열 위치로만 치환**(split/join 재조립 금지 — 사람이 쓴 `a/b` 모양·공백 유지).
+ * - kind 'replaced' : 옛 토막 1개 → 그 토막만 새 꼬리로(앞뒤 공백 유지)
+ * - kind 'removed'  : 옛 토막 1개 + 새 꼬리가 이미 있음 → 옛 토막과 이웃 구분 '/' 하나만 뺌
+ * - kind 'appended' : 옛 토막 0개 + 새 꼬리 없음 → 지금처럼 끝에 ' / 새 꼬리'
+ * - kind 'unchanged': 옛 토막 0개 + 새 꼬리 이미 있음(또는 옛·새가 같거나 옛이 빔 → 지금 규칙) → 그대로
+ * - kind 'ambiguous': 옛 토막 2개 이상 → 안 씀(부르는 쪽이 issue)
+ */
+export type TailReplace = { kind: 'replaced' | 'removed' | 'appended' | 'unchanged' | 'ambiguous'; history: string; oldCount: number };
+
+export function replaceTailInHistory(history: string, oldTail: string, newTail: string): TailReplace {
+  const h = String(history ?? '');
+  const hasNew = historyHasTail(h, newTail);
+  const plain = (): TailReplace => (hasNew ? { kind: 'unchanged', history: h, oldCount: 0 } : { kind: 'appended', history: appendTail(h, newTail), oldCount: 0 });
+  const ot = String(oldTail ?? '').trim();
+  if (!ot || ot === String(newTail ?? '').trim()) return plain();
+
+  // 토막 위치(앞뒤 공백 뗀 [s, e)) — 원문 글자는 안 건드림
+  const segs: { s: number; e: number; raw: number; slashBefore: number }[] = [];
+  let start = 0;
+  let slashBefore = -1;
+  for (let i = 0; i <= h.length; i++) {
+    if (i === h.length || h[i] === '/') {
+      let s = start;
+      let e = i;
+      while (s < e && /\s/.test(h[s])) s++;
+      while (e > s && /\s/.test(h[e - 1])) e--;
+      segs.push({ s, e, raw: start, slashBefore });
+      slashBefore = i;
+      start = i + 1;
+    }
+  }
+  const hits = segs.map((g, idx) => (h.slice(g.s, g.e) === ot ? idx : -1)).filter((i) => i >= 0);
+  if (hits.length === 0) return plain();
+  if (hits.length > 1) return { kind: 'ambiguous', history: h, oldCount: hits.length };
+  const idx = hits[0];
+  const g = segs[idx];
+  if (!hasNew) return { kind: 'replaced', history: h.slice(0, g.s) + newTail + h.slice(g.e), oldCount: 1 };
+  // 새 꼬리가 이미 다른 토막에 있음 → 옛 토막과 이웃 '/' 하나만 뺌
+  if (idx < segs.length - 1) {
+    const next = segs[idx + 1];
+    return { kind: 'removed', history: h.slice(0, g.s) + h.slice(next.s), oldCount: 1 };
+  }
+  if (g.slashBefore >= 0) {
+    let p = g.slashBefore;
+    while (p > 0 && /\s/.test(h[p - 1])) p--;
+    return { kind: 'removed', history: h.slice(0, p) + h.slice(g.e), oldCount: 1 };
+  }
+  return { kind: 'removed', history: h.slice(0, g.s) + h.slice(g.e), oldCount: 1 };
+}
+
 /** 자산 이력 메모(S9) — "반출 보고 — OO상사 회수(고장)". 시트에는 안 씀(이력 표만) */
 export function stockMovementMemo(company: string, condition: WithdrawalCondition): string {
   const name = String(company ?? '').trim() || '업체 미입력';
@@ -215,9 +267,14 @@ export type StockJudge =
   | { result: 'write'; location: string; history: string; locationChanges: boolean; historyChanges: boolean }
   /** 이미 목표 위치 + 같은 꼬리 — 안 씀, 넣은 것으로 셈 */
   | { result: 'applied' }
-  | { result: 'skipped'; currentLocation: string }
+  /** oldTailLeft: 꼬리 바꿔 쓰기 중이었는데 위치 가드로 안 써서 옛 꼬리가 남아 있음(C7) — 값은 옛 꼬리 글자 */
+  | { result: 'skipped'; currentLocation: string; oldTailLeft?: string }
   | { result: 'no_asset_id' }
-  | { result: 'conflict'; sheetAssetId: string };
+  | { result: 'conflict'; sheetAssetId: string }
+  /** 꼬리 바꿔 쓰기 — 비고에 옛 꼬리 토막이 2개 이상이라 안 씀(C6) */
+  | { result: 'ambiguous_tail'; count: number };
+
+export type JudgeOpts = { replaceTail?: { oldTail: string } };
 
 /**
  * 찾은 줄로 판정(S8) — 위에서부터:
@@ -226,13 +283,30 @@ export type StockJudge =
  * ④ 지금 위치 ≠ 목표 && 지금 위치가 허용 넷(임대중·빈 칸·오버홀대기·수리대기) 밖 → skipped(사람이 적은 목표여도 — 가드는 시트의 지금 위치를 봄)
  * ⑤ 그 밖 → write(위치 = 목표, 비고 = 꼬리가 없을 때만 ' / 꼬리')
  */
-export function judgeStockRow(unit: { assetId: string }, row: StockSheetRow, target: string, tail: string): StockJudge {
+export function judgeStockRow(unit: { assetId: string }, row: StockSheetRow, target: string, tail: string, opts?: JudgeOpts): StockJudge {
   const rowId = String(row.assetId ?? '').trim();
   if (!rowId) return { result: 'no_asset_id' };
   const ua = normalizeAssetId(unit.assetId);
   if (ua && normalizeAssetId(rowId) !== ua) return { result: 'conflict', sheetAssetId: rowId };
   const cur = String(row.location ?? '').trim();
   const hasTail = historyHasTail(row.history, tail);
+  const oldTail = String(opts?.replaceTail?.oldTail ?? '').trim();
+  if (oldTail && oldTail !== tail.trim()) {
+    // 꼬리 바꿔 쓰기(V14) — 위치 판정은 아래와 같은 순서·같은 규칙, 비고만 replaceTailInHistory
+    const r = replaceTailInHistory(row.history, oldTail, tail);
+    if (cur === target && hasTail && r.kind === 'unchanged') return { result: 'applied' };
+    if (cur !== target && !WITHDRAWAL_STOCK_REPLACEABLE.includes(cur)) {
+      return { result: 'skipped', currentLocation: cur, ...(r.oldCount > 0 ? { oldTailLeft: oldTail } : {}) };
+    }
+    if (r.kind === 'ambiguous') return { result: 'ambiguous_tail', count: r.oldCount };
+    return {
+      result: 'write',
+      location: target,
+      history: r.history,
+      locationChanges: cur !== target,
+      historyChanges: r.history !== String(row.history ?? ''),
+    };
+  }
   if (cur === target && hasTail) return { result: 'applied' };
   if (cur !== target && !WITHDRAWAL_STOCK_REPLACEABLE.includes(cur)) return { result: 'skipped', currentLocation: cur };
   return {
@@ -245,10 +319,14 @@ export function judgeStockRow(unit: { assetId: string }, row: StockSheetRow, tar
 }
 
 /** 결과 문구(쉬운 말) — 실행 결과(stock_issues)·미리 보기 줄이 같이 씀 */
-export function skippedMessage(currentLocation: string, preview = false): string {
-  return preview
+export function skippedMessage(currentLocation: string, preview = false, oldTailLeft?: string): string {
+  const base = preview
     ? `지금 위치가 ${currentLocation} 라 안 바꿀 거예요(이미 선반·판매 등 — 바꾸려면 IT 재고 화면에서 직접).`
     : `지금 위치가 ${currentLocation} 라 안 바꿨어요(이미 선반·판매 등 — 바꾸려면 IT 재고 화면에서 직접).`;
+  return oldTailLeft ? `${base} 비고에 옛 꼬리(${oldTailLeft})가 남아 있음 — 직접 정리해 주세요.` : base;
+}
+export function ambiguousTailMessage(count: number): string {
+  return `비고에 같은 옛 회수 기록이 ${count}번 들어 있어 안 썼어요 — IT 재고 화면에서 직접 정리해 주세요.`;
 }
 export const NO_ASSET_ID_MESSAGE = 'S/N 으로 찾은 IT재고 줄에 자산번호가 비어 있어 안 썼어요 — IT재고 시트에 자산번호를 먼저 적어 주세요.';
 export function conflictMessage(sheetAssetId: string): string {

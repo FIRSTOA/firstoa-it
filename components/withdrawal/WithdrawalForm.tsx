@@ -3,7 +3,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listWithdrawalLocations, lookupWithdrawalSpecs, previewWithdrawalStock, submitWithdrawalReport } from '@/app/withdrawal/actions';
+import {
+  getWithdrawalRewriteHead,
+  listWithdrawalLocations,
+  lookupWithdrawalSpecs,
+  previewWithdrawalStock,
+  submitWithdrawalReport,
+} from '@/app/withdrawal/actions';
 import PasteDropZone from '@/components/PasteDropZone';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { resizeImageFile } from '@/lib/imageResize';
@@ -43,7 +49,7 @@ import {
 import { itLines } from '@/lib/withdrawal/confirmLines';
 import { entriesFromResponse, idsToLookup, specCellFor, type SpecEntry } from '@/lib/withdrawal/specView';
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
-import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
+import { buildWithdrawalMessage, correctionTarget, isValidYmd, kstToday } from '@/lib/withdrawal/message';
 import {
   autoHeadFill,
   autoLinkedLabel,
@@ -86,7 +92,7 @@ import type {
   WithdrawalStockPreviewRow,
   WithdrawalSubmitFail,
 } from '@/lib/withdrawal/types';
-import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredFlow, type StoredHead } from './draftStorage';
+import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredFlow, type StoredHead, type StoredRewrite } from './draftStorage';
 import WithdrawalDetail, { type WithdrawalNotice } from './WithdrawalDetail';
 import ConfirmChecklist, { type ChecklistActual, type ChecklistRow } from './ui/ConfirmChecklist';
 import ConfirmImageCard from './ui/ConfirmImageCard';
@@ -113,6 +119,14 @@ const MSG_BLOCK_C =
   '표(SQL 블록 C)를 아직 실행하지 않아 영업 확인서로는 보낼 수 없어요. 지금은 ‘확인서 없이 쓰기’만 돼요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 블록 C 를 먼저 실행해 주세요.';
 
 type CfLookupView = { status: 'idle' } | { status: 'loading' } | { status: 'done'; result: ConfirmLookupResult };
+
+/** (2026-12-02 대신 쓰기) getWithdrawalRewriteHead 성공 머리 — 옛 보고 회수일·업체·대수·취소됨·정정 줄 재료(correction) */
+export type RewriteHead = Extract<Awaited<ReturnType<typeof getWithdrawalRewriteHead>>, { ok: true }>['head'];
+/** 새 보고 화면 파란 띠(대신하는 취소된 보고) — page 가 처음 값을 읽어 넘김, 없으면 화면이 1번 읽음. id = 옛 보고 id */
+export type RewriteHeadState =
+  | { status: 'loading'; id: string }
+  | { status: 'done'; id: string; head: RewriteHead }
+  | { status: 'error'; id: string; message: string };
 
 type Unit = UnitFields & {
   /** 화면 안에서만 쓰는 열쇠(서버 기기 열쇠와 다름) */
@@ -491,6 +505,8 @@ export default function WithdrawalForm({
   notice,
   missingTable: missingTableAtStart = false,
   initialConfirmId,
+  initialReplacesId,
+  initialRewrite,
 }: {
   id: string;
   people: string[];
@@ -499,6 +515,10 @@ export default function WithdrawalForm({
   missingTable?: boolean;
   /** `?confirm=<id>` — 그 확인서를 불러와 바로 체크표(상세의 `같은 확인서로 나머지 보고 쓰기`) */
   initialConfirmId?: string;
+  /** (2026-12-02) `?replaces=<취소된 보고 id>` — 이 보고가 그 보고를 대신함(브라우저 기억의 replacesId 가 있으면 그게 먼저) */
+  initialReplacesId?: string;
+  /** page 가 읽어 둔 옛 보고 머리(initialReplacesId 와 같은 id 일 때만 씀) */
+  initialRewrite?: RewriteHeadState;
 }) {
   const router = useRouter();
   const [head, setHead] = useState<StoredHead>(blankHead);
@@ -506,6 +526,16 @@ export default function WithdrawalForm({
   const [restored, setRestored] = useState(false);
   const [restoredNote, setRestoredNote] = useState('');
   const [origin, setOrigin] = useState('');
+
+  // ── 대신 쓰기(2026-12-02 보낸 보고 취소·같은 사진으로 다시 쓰기 — V11·C1·C3) ──
+  /** 이 보고가 대신하는 취소된 보고 id — 보낼 때 draft.replacesId 로(서버가 옛 보고를 다시 읽어 확인) */
+  const [replacesId, setReplacesId] = useState<string | null>(initialReplacesId ?? null);
+  /** 옛 보고 머리(파란 띠·미리 보기 정정 줄) */
+  const [rewrite, setRewrite] = useState<RewriteHeadState | null>(
+    initialRewrite && initialReplacesId && initialRewrite.id === initialReplacesId ? initialRewrite : null,
+  );
+  /** 사진 옮긴 결과(못 옮긴 장이 있으면 안내) — × 로 닫으면 null */
+  const [rewritePhotos, setRewritePhotos] = useState<StoredRewrite | null>(null);
 
   const [photos, setPhotos] = useState<WithdrawalPhoto[]>([]);
   const [photosLoading, setPhotosLoading] = useState(true);
@@ -1159,7 +1189,14 @@ export default function WithdrawalForm({
       void runBatchLookup({ base: finalUnits, uids: finalUnits.filter((u) => !u.confirmLine && hasNumber(u)).map((u) => u.uid) });
       if (flowNow === 'confirm') void reloadConfirms({ confirms: d.confirms, units: finalUnits, missing: d.missing });
       else if (flowNow === 'pick' && initialConfirmId) void loadInitialConfirm(initialConfirmId);
-      setRestoredNote('이 기기에서 쓰던 내용을 되살렸어요.');
+      // (2026-12-02) 대신 쓰기 — 기억의 값이 주소 값보다 먼저(같은 보고의 기록)
+      if (d.replacesId) setReplacesId(d.replacesId);
+      setRewritePhotos(d.rewrite ?? null);
+      setRestoredNote(
+        d.carried
+          ? '취소한 보고의 기기 번호·사진을 옮겨 왔어요 — 영업 확인서부터 다시 골라 주세요(확인서가 없는 회수면 맨 아래 ‘확인서 없이 쓰기’).'
+          : '이 기기에서 쓰던 내용을 되살렸어요.',
+      );
     } else {
       const remembered = loadAuthor();
       if (remembered) setHead((h) => ({ ...h, author: remembered }));
@@ -1186,6 +1223,7 @@ export default function WithdrawalForm({
         photos.length > 0 ||
         Object.keys(readsNow).length > 0 ||
         confirms.length > 0 ||
+        !!replacesId ||
         [head.company, head.companyFull, head.region, head.leaseNo, head.requester, head.reasonChip, head.reasonText, head.note].some((v) => v.trim()) ||
         units.some((u) => u.assetId.trim() || u.serial.trim() || u.model.trim() || u.category || u.chosen || u.notInList || u.broken || u.note.trim());
       if (!hasContent) {
@@ -1225,10 +1263,42 @@ export default function WithdrawalForm({
         })),
         ...(Object.keys(readsNow).length ? { photoReads: { ...readsNow } } : {}),
         ...(readUploadBase ? { readUploadBase } : {}),
+        // 대신 쓰기(선택 — 있을 때만). carried 는 안 넣음(처음 한 번만 안내)
+        ...(replacesId ? { replacesId } : {}),
+        ...(rewritePhotos ? { rewrite: rewritePhotos } : {}),
       });
     }, 400);
     return () => clearTimeout(t);
-  }, [restored, result, id, head, units, photos.length, flow, confirms, missing, photoReads.reads, readUploadBase]);
+  }, [restored, result, id, head, units, photos.length, flow, confirms, missing, photoReads.reads, readUploadBase, replacesId, rewritePhotos]);
+
+  // ── 대신 쓰기: 옛 보고 머리 읽기(page 가 안 읽었거나 기억의 id 가 다를 때 1번 · 🔄 다시 읽기 · 보내기 거절 뒤) ──
+  const loadRewriteHead = useCallback(async (rid: string) => {
+    setRewrite({ status: 'loading', id: rid });
+    let next: RewriteHeadState;
+    try {
+      const res = await getWithdrawalRewriteHead(rid);
+      next = res.ok ? { status: 'done', id: rid, head: res.head } : { status: 'error', id: rid, message: res.error };
+    } catch {
+      next = { status: 'error', id: rid, message: '연결이 끊겨 대신할(취소한) 보고를 못 읽었어요.' };
+    }
+    if (!alive.current) return;
+    setRewrite((cur) => (cur && cur.id === rid ? next : cur));
+  }, []);
+  useEffect(() => {
+    if (!replacesId || (rewrite && rewrite.id === replacesId)) return;
+    void loadRewriteHead(replacesId);
+  }, [replacesId, rewrite, loadRewriteHead]);
+  /** 지금 대신하는 보고의 머리(id 가 맞을 때만) */
+  const rewriteNow = replacesId && rewrite && rewrite.id === replacesId ? rewrite : null;
+  const rewriteDone = rewriteNow?.status === 'done' ? rewriteNow.head : null;
+  /** 보낼 수 없는 대신 쓰기 이유(옛 보고가 취소 안 됨·시험·이미 다른 대신 보고) — 서버도 같은 것을 거절 */
+  const rewriteBlock = !rewriteDone
+    ? null
+    : rewriteDone.isTest || !rewriteDone.voided
+      ? '그 보고가 지금 취소돼 있지 않아요 — 그 보고를 먼저 🚫 취소해야 이 보고를 보낼 수 있어요.'
+      : rewriteDone.replacement && rewriteDone.replacement.id !== id
+        ? `그 보고를 대신한 보고가 이미 있어요(${ymdShort(rewriteDone.replacement.reportDate)} ${rewriteDone.replacement.company || '업체 미입력'}) — 같은 보고를 두 번 대신할 수 없어요. 목록에서 이 쓰던 보고를 버려 주세요.`
+        : null;
 
   // ── 확인서 고르기(P8·P20·P21) ─────────────────────────────────
   // `?confirm=` 로 바로 불러오는 동안은 목록을 안 읽음(불러오면 고르기 단계를 안 거침 — 전송량)
@@ -2056,6 +2126,13 @@ export default function WithdrawalForm({
 
   const problems: Problem[] = [];
   if (missingTable) problems.push({ sec: 'photos', text: '반출 보고 표(SQL)를 먼저 실행해야 해요.' });
+  // (2026-12-02 대신 쓰기) 옛 보고 머리를 읽어야 정정 줄 미리 보기 = 실제 글(C3). 보낼 수 없는 대신 쓰기는 서버도 거절(V11)
+  if (replacesId) {
+    const band = { sec: 'preview' as const, target: 'wd-replaces-band' };
+    if (!rewriteNow || rewriteNow.status === 'loading') problems.push({ ...band, text: '대신할(취소한) 보고를 읽는 중이에요.' });
+    else if (rewriteNow.status === 'error') problems.push({ ...band, text: '대신할(취소한) 보고를 못 읽었어요 — 맨 위 파란 띠의 🔄 다시 읽기를 눌러 주세요.' });
+    else if (rewriteBlock) problems.push({ ...band, text: rewriteBlock });
+  }
   if (photosLoading) problems.push({ sec: 'photos', text: '사진 목록을 읽는 중이에요.' });
   else if (uploading)
     problems.push({
@@ -2138,8 +2215,10 @@ export default function WithdrawalForm({
       albumUrl: `${origin || ''}/album?id=${id}`,
       ...(parts ? { confirms: parts.confirms, missing: parts.missing } : {}),
       note: head.note,
+      // (2026-12-02 C3) 대신 쓰기 — 서버 보내기와 같은 정정 줄 재료(옛 보고 줄에서 읽은 값). 없으면 예전 글 그대로
+      ...(rewriteDone ? { replaces: rewriteDone.correction } : {}),
     });
-  }, [flow, confirms, units, missing, earlier, head, reason, ordered, photos.length, origin, id]);
+  }, [flow, confirms, units, missing, earlier, head, reason, ordered, photos.length, origin, id, rewriteDone]);
   // 📦 IT재고 미리 보기 — 누를 때만 시트를 읽음(안 눌러도 보내짐). 누른 뒤 칸이 바뀌면 "다시 눌러 주세요"
   const stockPreviewKey = useMemo(
     () => JSON.stringify(ordered.map((u) => [u.category, u.assetId.trim().toUpperCase(), u.serial.trim(), u.condition, u.stockWant, u.stockLocation.trim()])),
@@ -2220,6 +2299,8 @@ export default function WithdrawalForm({
     }
     if (res.missingLines?.length || res.confirmProblems?.length || msgs.size) setRevealLines(true);
     if (reload) void reloadConfirms();
+    // (2026-12-02) 대신 쓰기를 서버가 안 받음 — 옛 보고 머리를 다시 읽어 띠·고칠 것을 지금 값으로
+    if ((res.replacesRejected || res.voidColumnsMissing) && replacesId) void loadRewriteHead(replacesId);
     setSubmitError(res.error);
     // 첫 문제 자리로
     setTimeout(() => {
@@ -2271,6 +2352,7 @@ export default function WithdrawalForm({
       WITHDRAWAL_KAKAO_ENABLED
         ? `카톡방 "${WITHDRAWAL_KAKAO_ROOM}" 으로 반출 보고를 보낼까요?`
         : '시험 모드예요 — 카톡·IT재고에는 아무것도 안 쓰고 보고만 저장할까요?',
+      ...(replacesId && rewriteDone ? [`정정 — 취소한 ${correctionTarget(rewriteDone.correction)}를 대신해요(카톡 맨 위에 정정 한 줄).`] : []),
       ...confirmLines,
       ...imageLines,
       `기기 ${units.length}대 · 사진 ${photos.length}장${withConfirm && manualUnits.length ? ` · 확인서 밖 ${manualUnits.length}대` : ''}${notInListCount ? ` · 임대리스트 없음 ${notInListCount}대` : ''}`,
@@ -2312,6 +2394,8 @@ export default function WithdrawalForm({
       photoPaths: photos.map((p) => p.path),
       ...(withConfirm ? { confirmIds: confirms.map((c) => c.id), missing: draftMissing } : {}),
       note: head.note.trim(),
+      // (2026-12-02 V11) 대신 쓰기 — id 하나만(정정 줄 값·취소됨 확인은 서버가 옛 보고 줄에서). 없으면 칸 자체가 없음(예전 본문 그대로)
+      ...(replacesId ? { replacesId } : {}),
     };
 
     setSubmitting(true);
@@ -2369,6 +2453,43 @@ export default function WithdrawalForm({
       {missingTable && (
         <div className="wd-error" role="alert">
           {MSG_MISSING_TABLE}
+        </div>
+      )}
+      {replacesId && (
+        // 대신 쓰기 파란 띠(§5-2 3번) — 옛 보고 회수일·업체·대수 + 정정 줄 안내, 못 보내는 이유
+        <div className="wd-fill" id="wd-replaces-band" role="status">
+          <span>
+            {rewriteDone ? (
+              <>
+                ✍ 취소한 <b>{correctionTarget(rewriteDone.correction)}</b>를 대신하는 보고예요 — 보내면 카톡 맨 위에 &lsquo;정정&rsquo; 한 줄이 붙어요.
+                {rewritePhotos && rewritePhotos.photoTotal > 0 && rewritePhotos.photoFailed === 0 ? ` 사진 ${rewritePhotos.photoTotal}장은 옮겨 왔어요.` : ''}
+                {rewriteBlock && <b className="wd-cf-note-warn"> ⚠ {rewriteBlock}</b>}
+              </>
+            ) : rewriteNow?.status === 'error' ? (
+              <>⚠ 대신할(취소한) 보고를 못 읽었어요 — {rewriteNow.message}</>
+            ) : (
+              <>✍ 대신할(취소한) 보고를 읽는 중…</>
+            )}
+          </span>
+          <span>
+            {rewriteNow?.status === 'error' && (
+              <button type="button" className="wd-link" onClick={() => void loadRewriteHead(replacesId)}>
+                🔄 다시 읽기
+              </button>
+            )}{' '}
+            <Link className="wd-link" href={`/withdrawal/${replacesId}`} prefetch={false}>
+              취소한 보고 보기 →
+            </Link>
+          </span>
+        </div>
+      )}
+      {rewritePhotos && rewritePhotos.photoFailed > 0 && (
+        <div className="pr-warn" role="alert">
+          ⚠ 취소한 보고의 사진 {rewritePhotos.photoTotal}장 중 {rewritePhotos.photoFailed}장을 못 옮겼어요 — 취소한 보고 상세에서 사진을 보고 여기에 직접
+          올려 주세요.
+          <button type="button" className="pr-warn-x" onClick={() => setRewritePhotos(null)} aria-label="알림 닫기">
+            ×
+          </button>
         </div>
       )}
       {restoredNote && (

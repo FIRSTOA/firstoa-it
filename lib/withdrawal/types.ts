@@ -190,6 +190,12 @@ export type WithdrawalDraft = {
   missing?: MissingUnit[];
   /** 보고 전체 특이사항(WITHDRAWAL_NOTE_MAX 자까지) */
   note?: string;
+  /**
+   * (2026-12-02 보낸 보고 취소·다시 쓰기 — docs/tasks/2026-12-02-withdrawal-edit-sent.md V11) 이 보고가 대신하는 **취소된** 보고 id.
+   * 서버가 옛 보고를 다시 읽어 취소됨·시험 아님·다른 대신 보고 없음을 확인한 뒤에만 replaces_id 로 저장 + 카톡 맨 위 정정 줄(값은 서버가 옛 줄에서 읽음 — C1).
+   * 없으면(옛 화면·보통 보고) 지금과 같음.
+   */
+  replacesId?: string | null;
 };
 
 /**
@@ -302,7 +308,97 @@ export type WithdrawalReport = {
    * store 가 읽을 때 공개 URL 을 만들어 채움(사본엔 경로만). 그림 없는 확인서는 안 들어감. 상세는 `보기`를 누를 때만 이 URL 을 내려받음.
    */
   confirmImages?: WithdrawalConfirmImage[];
+  // ── 2026-12-02 블록 D 칸(보낸 보고 취소·다시 쓰기 — docs/tasks/2026-12-02-withdrawal-edit-sent.md V2·V5·V7·V11) ──
+  // 블록 D 전(칸 없음)이면 voidedAt null · '' · null + voidColumnsMissing(화면 "SQL 블록 D 먼저" — 취소 단추 대신 안내).
+  /** 취소한 때(ISO). null = 살아 있는 보고 */
+  voidedAt: string | null;
+  /** 취소한 사람(20자) — 살아 있으면 '' */
+  voidedBy: string;
+  /** 취소 이유 '칩 — 글'(살아 있으면 '') */
+  voidReason: string;
+  /** 이 보고가 대신하는 취소된 보고 id(대신 쓴 보고만) */
+  replacesId: string | null;
+  /** 표에 블록 D 칸이 아직 없어 옛 칸으로 읽음 → 취소·다시 쓰기 단추 대신 "SQL 블록 D 먼저" */
+  voidColumnsMissing?: true;
+  /**
+   * 취소된 보고만 — 이 보고를 대신 쓴 보고(취소 안 된 것, 가장 최근 하나). 없으면 null(✍ 다시 쓰기·↩ 되돌리기 가능).
+   * 살아 있는 보고는 칸 없음(안 읽음).
+   */
+  replacement?: WithdrawalReplacementRef | null;
+  /** 대신 쓴 보고만(replacesId 있음) — 대신하는 옛 보고 머리. 옛 줄이 없으면 null */
+  replaces?: WithdrawalReplacesRef | null;
 };
+
+/** 취소된 보고를 대신 쓴 보고(V8·V15) — units 는 "새 보고가 이어받음" 나눔(voidRules.handoverOf)에만 */
+export type WithdrawalReplacementRef = {
+  id: string;
+  reportDate: string;
+  company: string;
+  isTest: boolean;
+  sentAt: string | null;
+  units: { category: WithdrawalCategory; assetId: string; serial: string }[];
+};
+
+/** 대신 쓴 보고가 가리키는 옛 보고 머리(V11·§5-2 파란 띠) */
+export type WithdrawalReplacesRef = {
+  id: string;
+  reportDate: string;
+  company: string;
+  /** 옛 보고 기기 수(units.length) — 정정 줄 "(3대)" */
+  unitCount: number;
+  /** 옛 보고가 지금 취소돼 있음(대신 쓴 보고를 보낸 뒤 옛 보고를 되돌렸으면 false — 보통 true) */
+  voided: boolean;
+};
+
+/**
+ * (V9·V10) `✍ 같은 사진으로 다시 쓰기` 가 돌려주는 미리 채울 칸 — voidRules.carryDraft(순수)가 만듦.
+ * 화면은 이것으로 브라우저 기억(draftStorage StoredDraft v2)을 만들어 `/withdrawal/new?id=<newId>&replaces=<replacesId>` 로 감.
+ * **임대리스트 기록(chosen)·확인서 줄·확인서 사본·안 들어옴·사진 칩은 안 옮김**(사고 원인이 확인서를 잘못 고른 것 — 다시 고름).
+ * 작성자는 비움(화면이 그 기기에 기억된 이름으로 채움).
+ */
+export type WithdrawalCarryDraft = {
+  /** 대신할(취소된) 보고 id — 보내기 draft.replacesId 로 그대로 */
+  replacesId: string;
+  /** 늘 'pick'(확인서 고르기부터) */
+  flow: 'pick';
+  /** 취소 이유가 "다른 현장·업체를 잘못 고름"이라 업체·상호 전체·지역·순번을 비웠음 */
+  companyCleared: boolean;
+  head: {
+    reportDate: string;
+    company: string;
+    companyFull: string;
+    region: string;
+    leaseNo: string;
+    requester: string;
+    /** 회수사유 칩(WITHDRAWAL_REASON_CHIPS 중 하나 또는 '') + 글 — 저장된 '칩 — 글'을 나눈 것 */
+    reasonChip: string;
+    reasonText: string;
+    /** 늘 '' — 화면이 기억된 작성자로 */
+    author: string;
+    note: string;
+  };
+  units: WithdrawalCarryUnit[];
+};
+
+/** 미리 채울 기기 한 대 — 번호·상태·부속품·메모·재고(chosen·confirmLine 없음) */
+export type WithdrawalCarryUnit = {
+  category: WithdrawalCategory;
+  model: string;
+  assetId: string;
+  serial: string;
+  broken: boolean;
+  condition: WithdrawalCondition;
+  accessories: string[];
+  note: string;
+  stockWant: boolean;
+  /** 저장된 재고 위치(없으면 칸 없음 — 화면이 상태로 기본값) */
+  stockLocation?: string;
+};
+
+/** (V15) `📦 IT재고 지금 값 보기` 한 기기 — label 은 상자에 그대로 보일 한 줄 */
+export type WithdrawalVoidStockNow =
+  | { state: 'found'; assetId: string; location: string; history: string; label: string }
+  | { state: 'not_found' | 'error'; label: string };
 
 /** 저장된 보고의 확인서 그림 하나(확인서 하나 = 여러 장일 수 있음) — 상세 "📄 확인서 그림 n장 · 보기" */
 export type WithdrawalConfirmImage = {
@@ -348,6 +444,10 @@ export type WithdrawalListItem = {
    * 숫자는 저장된 사본(confirms)·units·missing_units 로만 셈(영업 표 안 읽음).
    */
   confirmSummary?: WithdrawalConfirmSummary | null;
+  /** (2026-12-02 V8) 취소한 때 — null = 살아 있음(블록 D 전이면 늘 null). 목록은 기본 숨김·`취소 n` 칩·재고 셈에서 뺌(화면) */
+  voidedAt: string | null;
+  /** 대신 쓴 보고면 옛 보고 id */
+  replacesId: string | null;
 };
 
 /** 목록 한 줄의 확인서 요약 — "R-… 외 1장 · 3대 중 2대" */
@@ -383,6 +483,8 @@ export type WithdrawalFail = {
   notFound?: true;
   /** (2026-12-01) 블록 C 칸이 아직 없어 확인서를 고른 보고를 저장 못 함 → 화면 "SQL 블록 C 먼저"(확인서 없이 쓰기는 됨) */
   confirmColumnsMissing?: true;
+  /** (2026-12-02) 블록 D 칸이 아직 없어 취소·되돌리기·다시 쓰기·대신 보고 보내기를 못 함 → 화면 "SQL 블록 D 먼저" */
+  voidColumnsMissing?: true;
 };
 
 /**
@@ -422,6 +524,11 @@ export type WithdrawalSubmitFail = WithdrawalFail & {
   confirmProblems?: WithdrawalConfirmProblem[];
   /** (2026-12-01 P16) 안 들어왔는데 이유가 없는 줄(또는 '기타'인데 글이 빔) — remainingLineProblems 와 같은 모양 */
   missingLines?: ConfirmLineProblem[];
+  /**
+   * (2026-12-02 V11) draft.replacesId 가 받아들여지지 않음(옛 보고가 없음·취소 안 됨·시험·이미 다른 대신 보고가 있음) — 아무것도 안 씀.
+   * 화면은 error 를 보여 주고, 옛 보고를 먼저 취소하거나 대신 쓰기를 빼고(새 보고로) 보내게.
+   */
+  replacesRejected?: true;
 };
 
 /** submitWithdrawalReport 성공(저장됨). 카톡은 kakao 로 따로 */

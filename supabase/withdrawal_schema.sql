@@ -347,3 +347,184 @@ comment on column public.it_withdrawal_reports.missing_units is '블록 C — �
 comment on column public.it_withdrawal_reports.note          is '블록 C — 보고 전체 특이사항(300자 한도는 서버가 검사)';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 D (2026-12-02) — 보낸 반출 보고 취소(숨김) + 같은 사진으로 다시 쓴 보고 연결
+--
+-- ※ 위(①단계 표 + 블록 C)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(위쪽은 전부 if not exists·create or replace·같은 이름으로 다시 만듦).
+--   블록 C 가 먼저 있어야 합니다(취소가 confirm_ids 를 비우므로) — 없으면 아래 맨 앞 확인에서 멈춥니다.
+--   설계: docs/tasks/2026-12-02-withdrawal-edit-sent.md (맨 위 "사용자 답" Q1~Q4 → 결정 V1~V18 → §4)
+--
+-- 왜(쉬운 말): 잘못 보낸 반출 보고(예: 다른 업체 OO상사의 확인서를 골라 보냄)를 지우지 않고 "취소"로 표시해
+--   목록에서 숨기고, 같은 사진으로 맞는 보고(예: △△상사)를 다시 써서 보냅니다. 카톡에 나간 사진 링크(/album?id=)는 그대로 열리고,
+--   누가·언제·왜 취소했는지 남으며, 잘못 취소했으면 되돌릴 수 있습니다.
+--
+-- 무엇(칸 4개):
+--   voided_at   timestamptz (null 허용, 기본값 없음) — 취소한 때. null = 살아 있는 보고.
+--   voided_by   text not null default ''              — 취소한 사람(20자 한도는 서버가 검사).
+--   void_reason text not null default ''              — 취소 이유 '칩 — 글'(200자 한도는 서버가 검사).
+--   replaces_id uuid (null 허용)                      — 이 보고가 대신하는 취소된 보고 id. 같은 표를 가리키는 FK,
+--                                                     옛 보고 줄이 지워지면 null(on delete set null).
+--   + 검사 2개: 취소는 보낸 보고(시험 아님)만 · 자기 자신을 대신할 수 없음.
+--   + 색인 1개: replaces_id 가 있는 줄만(대신 쓴 보고 찾기·FK 가 쓰는 색인).
+--   취소·되돌림 기록(누가·언제)은 기존 edits 칸에 [{at, by, fields:['취소'|'취소 되돌림']}] 로 남깁니다(칸 안 더함 — 값 없음).
+--   취소할 때 앱이 confirm_ids 를 '{}' 로 비웁니다(영업 확인서 잠금·"반출 끝" 표시가 풀림). 어느 확인서였는지는 confirms 사본에 남음.
+--
+-- replaces_id 에 unique 를 걸지 않습니다(일부러): 보내기 INSERT 의 23505 를 앱이 "같은 id 로 이미 저장됨"으로 읽는데
+--   (lib/withdrawal/store.ts insertWithdrawalReport), unique 를 걸면 "이미 다른 보고가 대신함"도 23505 가 되어 두 뜻이 섞입니다.
+--   "대신 쓴 보고는 하나만"은 앱이 보내기 전에 확인합니다(설계 V11 — 두 화면이 동시에 보내는 드문 경쟁은 둘째를 취소).
+--
+-- 기존 줄: voided_at·replaces_id = null, voided_by·void_reason = '' 로 채워집니다(상수 기본값 — 표를 다시 쓰지 않고 바로 끝남).
+--   → 기존 보고는 전부 "살아 있음". 아래 검사 둘 다 첫 조건(voided_at is null / replaces_id is null)에서 통과합니다.
+--   (실제 DB 는 조회하지 못해 파일 기준으로 따졌습니다 — 이 칸들은 이 블록에서 처음 생기므로 기존 줄 값은 반드시 null·'' 입니다.)
+-- 기존 검사와 부딪히지 않음(파일 기준):
+--   · test_not_sent(시험이면 sent_at 없음)·test_no_stock(시험이면 stock_started_at 없음) — 취소된 줄은 늘 "시험 아님 + sent_at 있음"이라
+--     시험 보고와 겹칠 수 없고, 살아 있는 줄(voided_at null)에는 새 검사가 아무것도 요구하지 않습니다.
+--   · confirm_ids_max(5개까지) — 취소는 '{}'(0개), 되돌림은 confirms 사본의 id(5개까지)라 통과.
+--   · 카톡: 차지 뒤 "확실한 거절"로 sent_at 을 null 로 되돌리는 update 가 취소된 줄에서는 23514 로 실패 →
+--     지금 코드(deliverWithdrawalKakao)가 "되돌림 실패 → 확인 필요(uncertain)"로 처리합니다(카톡 다시 안 감 — 안전).
+--     앱은 카톡 처리 중에는 취소를 막으므로(설계 V3) 실제로는 생기지 않습니다.
+--   · [확인함](confirmWithdrawalKakaoManually)의 sent_at 채우기는 sent_at 빈 줄만이라 취소된 줄에 닿지 않음.
+--   · 🗑 지우기(deleteUnsentWithdrawalReport)는 sent_at 빈 줄만 — 취소된 보고(sent_at 있음)는 지금처럼 못 지움.
+--     대신 쓴 보고를 안 보낸 채 지워도 옛 보고는 그대로(FK 는 대신 쓴 쪽에 있음).
+--     옛 보고 줄을 Supabase 화면에서 직접 지우면 대신 쓴 보고의 replaces_id 만 null 이 됨(그 update 로 그 줄의 updated_at 도 바뀜).
+-- 데이터를 바꾸는 문장 없음(insert·update·delete 없음).
+-- 여러 번 실행해도 안전: add column if not exists / create index if not exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   두 번째 실행 때 이미 취소된 줄이 있어도 검사는 그대로 통과(처음부터 이 검사로 막아 왔으므로).
+-- 같은 이름의 칸이 이미 다른 모양으로 있거나 replaces_id 에 연결(FK)이 없으면 아무것도 바꾸기 전에 멈춥니다(맨 앞 확인).
+-- 권한: 같은 표라 위의 RLS(정책 없음)·anon·authenticated 권한 회수가 새 칸에도 그대로 — 서버(관리자 키)만 읽고 씀.
+--   정책·grant 를 만들지 않습니다. updated_at 트리거도 위의 것이 모든 update 에 그대로 돎(새로 안 만듦).
+--
+-- 실행 순서: 이 블록 → 앱 배포(설계 §4). 지금 돌고 있는 앱은 새 칸을 읽지도 쓰지도 않으므로 먼저 실행해도 그대로입니다.
+--   앱이 새 칸이 없다는 오류를 알아채는 판정 = code 42703(undefined_column)·PGRST204 + 문구에 칸 이름
+--   voided_at · voided_by · void_reason · replaces_id 중 하나(낱말 경계) — 권한 오류는 오류로.
+--
+-- 되돌리기(롤백) — 앱을 먼저 블록 D 전으로 되돌린 뒤에(앱이 voided_at 조건으로 거르는 곳이 칸 없음 오류가 나므로):
+--   !! 지우면 영구히 사라집니다: 어떤 보고를 취소했는지(voided_at)·누가(voided_by)·왜(void_reason)·어느 보고를 대신했는지(replaces_id).
+--      edits 칸의 '취소'·'취소 되돌림' 기록(때·이름)은 남지만 이유와 연결은 없어집니다.
+--      → **취소한 보고가 다시 살아 있는 보고로 보입니다**: 목록에 옛 보고와 대신 쓴 보고가 둘 다 보이고,
+--        옛 보고에서 🔁 재고 다시 넣기·위치 넣기가 다시 열려 잘못된 업체 꼬리(yy.mm.dd OO상사 회수)를 또 쓸 수 있습니다.
+--      → **영업 확인서 잠금·"반출 끝" 표시는 돌아오지 않습니다**: 취소할 때 confirm_ids 를 비웠고, 칸을 지워도 다시 채워지지 않기 때문
+--        (그때 고른 확인서 id 는 confirms 사본에 남아 있음 — 되살리려면 롤백 전에 앱의 ↩ 취소 되돌리기를 쓰거나,
+--         따로 검토받은 update 로 confirm_ids 를 confirms 의 id 로 채워야 함 — 이 파일엔 넣지 않음).
+--      데이터가 있으면 먼저 Table Editor 에서 it_withdrawal_reports 를 CSV 로 내보내 두세요. !!
+--   alter table public.it_withdrawal_reports
+--     drop constraint if exists it_withdrawal_reports_void_only_sent,
+--     drop constraint if exists it_withdrawal_reports_replaces_not_self,
+--     drop constraint if exists it_withdrawal_reports_replaces_id_fkey;
+--   alter table public.it_withdrawal_reports
+--     drop column if exists voided_at,
+--     drop column if exists voided_by,
+--     drop column if exists void_reason,
+--     drop column if exists replaces_id;   -- 색인 it_withdrawal_reports_replaces_id_idx 도 같이 지워짐
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+-- 먼저 확인(아무것도 바꾸기 전에 — 쉬운 말로 멈춤)
+--   ① 표가 없으면 ② 블록 C 칸(confirm_ids)이 없으면 ③ 네 칸 중 이미 있는 칸의 모양(종류·null 허용·기본값 유무)이 다르면
+--   ④ replaces_id 칸은 있는데 같은 표로 이어 주는 FK(지우면 null)가 없으면
+--   (add column if not exists 는 같은 이름이 있으면 연결·모양을 안 보고 조용히 건너뛰어서 — 그대로 두면 아래 검사·앱이 엉뚱하게 깨짐.
+--    특히 voided_at 에 기본값(now() 등)이 있으면 새 줄이 전부 취소된 채 생기므로 막음)
+do $$
+declare
+  bad text;
+begin
+  if to_regclass('public.it_withdrawal_reports') is null then
+    raise exception '반출 보고 표(it_withdrawal_reports)가 없어요 — supabase/withdrawal_schema.sql 파일 전체를 먼저 실행해 주세요.';
+  end if;
+
+  if not exists (
+    select 1 from pg_attribute a
+     where a.attrelid = 'public.it_withdrawal_reports'::regclass
+       and a.attname = 'confirm_ids' and a.attnum > 0 and not a.attisdropped
+  ) then
+    raise exception '반출 보고 표에 블록 C 칸(confirm_ids)이 아직 없어요 — 이 파일의 블록 C 를 먼저 실행한 뒤 블록 D 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                    || case when a.attnotnull then ' not null' else '' end
+                    || case when a.atthasdef then ' default' else '' end,
+                    ', ' order by a.attnum)
+    into bad
+    from pg_attribute a
+    join (values
+           ('voided_at',   'timestamp with time zone', false, false),
+           ('voided_by',   'text',                     true,  true),
+           ('void_reason', 'text',                     true,  true),
+           ('replaces_id', 'uuid',                     false, false)
+         ) as w(col, typ, want_notnull, want_default)
+      on w.col = a.attname
+   where a.attrelid = 'public.it_withdrawal_reports'::regclass
+     and a.attnum > 0
+     and not a.attisdropped
+     and (format_type(a.atttypid, a.atttypmod) <> w.typ
+          or a.attnotnull <> w.want_notnull
+          or a.atthasdef  <> w.want_default);
+
+  if bad is not null then
+    raise exception '반출 보고 표에 같은 이름의 칸(%)이 다른 모양으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  if exists (
+       select 1 from pg_attribute a
+        where a.attrelid = 'public.it_withdrawal_reports'::regclass
+          and a.attname = 'replaces_id' and a.attnum > 0 and not a.attisdropped
+     )
+     and not exists (
+       select 1
+         from pg_constraint c
+         join pg_attribute a
+           on a.attrelid = c.conrelid and a.attname = 'replaces_id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid  = 'public.it_withdrawal_reports'::regclass
+          and c.contype   = 'f'
+          and c.confrelid = 'public.it_withdrawal_reports'::regclass
+          and c.confdeltype = 'n'                -- on delete set null
+          and c.conkey    = array[a.attnum]
+     ) then
+    raise exception '반출 보고 표에 replaces_id 칸은 있는데 같은 표로 이어 주는 연결(FK, 지우면 비움)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+end
+$$;
+
+-- 칸 4개(한 문장 — 넷이 같이 생기거나 같이 안 생김, FK 도 칸과 같이 생김). 기존 줄은 null·'' 로 채워짐.
+alter table public.it_withdrawal_reports
+  add column if not exists voided_at   timestamptz,
+  add column if not exists voided_by   text not null default '',
+  add column if not exists void_reason text not null default '',
+  add column if not exists replaces_id uuid
+    constraint it_withdrawal_reports_replaces_id_fkey
+    references public.it_withdrawal_reports(id) on delete set null;
+
+-- 검사 — 같은 이름으로 지우고 다시 만듦(위 ①·블록 C 의 검사와 같은 방식, DO 블록 하나라 틈 없음).
+do $$
+begin
+  -- 취소는 보낸 보고(시험 아님)만(설계 V3·V5). 안 보낸·시험 보고는 지금처럼 🗑 지우기.
+  -- 살아 있는 줄(voided_at null)은 첫 조건에서 통과 — 기존 줄 전부 통과.
+  -- 덤: 취소된 줄의 sent_at 을 null 로 되돌리는 update 도 여기서 23514 로 막힘(카톡 되돌림 경로 — 위 설명).
+  alter table public.it_withdrawal_reports drop constraint if exists it_withdrawal_reports_void_only_sent;
+  alter table public.it_withdrawal_reports add constraint it_withdrawal_reports_void_only_sent
+    check (voided_at is null or (not is_test and sent_at is not null));
+
+  -- 자기 자신을 대신할 수 없음. replaces_id null(기존 줄 전부)이면 통과.
+  -- "대신하는 보고가 취소된 보고인지"는 다른 줄을 봐야 해서 검사로 못 걸고 앱이 보내기 전에 확인(설계 V11).
+  alter table public.it_withdrawal_reports drop constraint if exists it_withdrawal_reports_replaces_not_self;
+  alter table public.it_withdrawal_reports add constraint it_withdrawal_reports_replaces_not_self
+    check (replaces_id is null or replaces_id <> id);
+end
+$$;
+
+-- "이 취소된 보고를 대신 쓴 보고" 찾기(replaces_id = 옛 id) + 옛 줄이 지워질 때 FK(set null)가 이 표를 찾는 색인 — 연결된 줄만.
+-- unique 아님(일부러 — 위 설명).
+create index if not exists it_withdrawal_reports_replaces_id_idx
+  on public.it_withdrawal_reports (replaces_id) where replaces_id is not null;
+
+-- 칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_withdrawal_reports.voided_at   is '블록 D — 취소한 때(null = 살아 있음). 보낸 보고(시험 아님)만 — 검사 void_only_sent. 취소하면 앱이 confirm_ids 를 비움(그때 확인서는 confirms 사본에 남음)';
+comment on column public.it_withdrawal_reports.voided_by   is '블록 D — 취소한 사람(20자 한도는 서버가 검사). 살아 있는 보고는 빈 값';
+comment on column public.it_withdrawal_reports.void_reason is '블록 D — 취소 이유 "칩 — 글"(200자 한도는 서버가 검사). 살아 있는 보고는 빈 값';
+comment on column public.it_withdrawal_reports.replaces_id is '블록 D — 이 보고가 대신하는 취소된 보고 id(같은 표 FK, 옛 줄이 지워지면 null). unique 아님 — 하나만인지는 앱이 확인';
+
+notify pgrst, 'reload schema';

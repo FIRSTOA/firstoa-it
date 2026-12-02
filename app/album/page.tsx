@@ -12,6 +12,18 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 const SECTION_TITLE = { fontSize: 15, margin: '16px 0 8px' } as const;
 
+/** (2026-12-02 V8) 취소된 반출 보고 띠 — 회색, 맨 위 */
+const VOID_BAND = {
+  background: '#f1f5f9',
+  border: '1px solid #cbd5e1',
+  borderRadius: 8,
+  color: '#334155',
+  fontSize: 14,
+  lineHeight: 1.5,
+  padding: '10px 12px',
+  margin: '4px 0 12px',
+} as const;
+
 /** 카톡 보고의 "📷 사진 모아보기" 공개 뷰어 — 로그인 없이 사진만 보여줍니다. */
 export default async function AlbumPage({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
   const { id } = await searchParams;
@@ -22,8 +34,10 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
   const rr = id && !prep && !wd ? await getReceivingAlbum(id) : null;
   const album = prep ?? wd ?? rr;
   // (2026-12-01 I19) 반출 보고의 영업 확인서 그림 — 있을 때만 맨 위 "📄 영업 확인서" → 아래 "📷 현장사진". 없으면 예전 화면 그대로
+  // (2026-12-02 V8) 취소된 반출 보고는 그림이 [] 로 옴(잘못 고른 확인서) → 현장 사진만 + 맨 위 회색 띠
   const confirms = wd?.confirms ?? [];
   const confirmPages = confirms.reduce((n, c) => n + c.pages.length, 0);
+  const voided = wd?.voided ?? null;
 
   return (
     <main style={{ maxWidth: 1100, margin: '0 auto', padding: '16px', background: '#fff', minHeight: '100vh' }}>
@@ -31,6 +45,21 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
         <p style={{ color: '#64748b' }}>앨범을 찾을 수 없어요.</p>
       ) : (
         <>
+          {voided && (
+            <div role="status" style={VOID_BAND}>
+              🚫 이 반출 보고는 취소됐어요(잘못 올림).
+              {voided.replacementId ? (
+                <>
+                  {' '}
+                  맞는 보고 사진은{' '}
+                  <a href={`/album?id=${encodeURIComponent(voided.replacementId)}`} style={{ color: '#4f46e5', fontWeight: 600 }}>
+                    여기
+                  </a>
+                  에서 봐 주세요.
+                </>
+              ) : null}
+            </div>
+          )}
           <h1 style={{ fontSize: 18, margin: '4px 0 2px' }}>📷 {album.title}</h1>
           <div style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>
             {album.date ? `${shortDateLabel(album.date)} · ` : ''}

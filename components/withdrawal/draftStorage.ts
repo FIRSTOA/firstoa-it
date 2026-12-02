@@ -13,18 +13,25 @@
  *     그 사이 닫히면 되살릴 때 결과를 못 받은 사진을 'lost'(다시 읽기)로)
  *   + units[] 의 fromPhotos(사진 경로)·autoLinked·photoTyped·categoryGuessed. 없으면(옛 기억) 손으로 쓴 카드로 봄.
  *   읽는 중(reading)이던 사진은 되살릴 때 'lost'.
+ * v2 선택 칸(2026-12-02 보낸 보고 취소·같은 사진으로 다시 쓰기 — docs/tasks/2026-12-02-withdrawal-edit-sent.md V9·V10·V11):
+ *   + replacesId(이 보고가 대신하는 취소된 보고 id — 보낼 때 draft.replacesId 로) · rewrite(옛 보고 사진 수·못 옮긴 수 — 새 보고 화면 안내)
+ *   + carried(✍ 로 막 만든 기억 — 처음 열 때 안내 글만 다르게, 화면이 다시 저장하면 없어짐). 없으면(옛 기억·보통 보고) 지금과 같음.
+ *   draftFromCarry = 서버 startWithdrawalRewrite 가 준 미리 채울 칸 → 이 기억 모양(임대리스트 기록·확인서 줄 없음, flow 'pick').
  */
 import { readStoredConfirms, readStoredMissing } from '@/lib/withdrawal/confirmLines';
 import { WITHDRAWAL_OCR_DEVICES_MAX, WITHDRAWAL_PHOTO_FOLDER, WITHDRAWAL_PHOTO_MAX_COUNT } from '@/lib/withdrawal/config';
 import { cleanAccessories, isWithdrawalCondition } from '@/lib/withdrawal/confirmMatch';
 import { isWithdrawalCategory } from '@/lib/withdrawal/matchRules';
 import type { PhotoReadView } from '@/lib/withdrawal/photoPlace';
+import { parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
+import { defaultStockLocation } from '@/lib/withdrawal/stockRules';
 import type {
   ConfirmLineRef,
   MissingUnit,
   PhotoLabelDevice,
   RentalCandidate,
   ReturnConfirm,
+  WithdrawalCarryDraft,
   WithdrawalCategory,
   WithdrawalCondition,
 } from '@/lib/withdrawal/types';
@@ -98,7 +105,17 @@ export type StoredDraft = {
   photoReads?: Record<string, PhotoReadView>;
   /** 읽으며 올리는 중일 때만 — 시작할 때 있던 사진 경로(끝나면 없음) */
   readUploadBase?: string[];
+  // ── 2026-12-02 보낸 보고 취소·다시 쓰기(선택 칸) ──
+  /** 이 보고가 대신하는 취소된 보고 id(uuid) — 보낼 때 draft.replacesId 로. 없으면 보통 보고 */
+  replacesId?: string;
+  /** ✍ 같은 사진으로 다시 쓰기 — 옛 보고 사진 수·못 옮긴 수(새 보고 화면 안내) */
+  rewrite?: StoredRewrite;
+  /** ✍ 로 막 만든 기억(처음 열 때만 — 화면이 다시 저장하면 빠짐) */
+  carried?: true;
 };
+
+/** 다시 쓰기 때 사진 옮긴 결과 */
+export type StoredRewrite = { photoTotal: number; photoFailed: number };
 
 function storage(): Storage | null {
   try {
@@ -245,6 +262,9 @@ export function loadDraft(id: string): StoredDraft | null {
     const missing = d.v === 2 ? readStoredMissing(d.missing) : [];
     const photoReads = d.v === 2 ? readPhotoReads(d.photoReads) : {};
     const readUploadBase = d.v === 2 && Array.isArray(d.readUploadBase) ? readPaths(d.readUploadBase) : null;
+    // 대신 쓰기(2026-12-02) — uuid 꼴이고 자기 자신이 아닐 때만(서버가 보낼 때 다시 확인)
+    const replacesId = d.v === 2 ? parseWithdrawalId(d.replacesId) : null;
+    const rewrite = d.v === 2 ? readRewrite(d.rewrite) : null;
     return {
       v: 2,
       id,
@@ -258,10 +278,71 @@ export function loadDraft(id: string): StoredDraft | null {
       // 선택 칸은 있을 때만 키를 둠(옛 기억과 같은 모양)
       ...(Object.keys(photoReads).length ? { photoReads } : {}),
       ...(readUploadBase ? { readUploadBase } : {}),
+      ...(replacesId && replacesId !== id ? { replacesId } : {}),
+      ...(rewrite ? { rewrite } : {}),
+      ...(d.v === 2 && d.carried === true ? { carried: true as const } : {}),
     };
   } catch {
     return null;
   }
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(Math.trunc(v), 999) : 0);
+
+function readRewrite(v: unknown): StoredRewrite | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  return { photoTotal: count(r.photoTotal), photoFailed: count(r.photoFailed) };
+}
+
+/**
+ * ✍ 같은 사진으로 다시 쓰기(V9·V10) — 서버가 준 미리 채울 칸(carryDraft) → 이 기기 기억(StoredDraft v2).
+ * 확인서 고르기부터(flow 'pick'), 확인서·안 들어옴 없음, 임대리스트 기록(chosen)·확인서 줄 없음 — 화면은 지금 되살리기 길 그대로
+ * (번호 있는 기기는 묶어서 찾고, 확인서를 고르면 번호 맞는 기기가 그 줄로 옮겨 감).
+ * 재고 위치: 옮겨 온 위치가 상태 기본값과 다르거나 `재고 안 바꿈`이면 "직접 고름"으로 둬서 화면이 기본값으로 덮지 않게.
+ * 작성자 = 이 기기에 기억된 이름(서버는 비워 보냄).
+ */
+export function draftFromCarry(
+  newId: string,
+  carry: WithdrawalCarryDraft,
+  opts: { photoCount: number; photoTotal: number; photoFailed: number; author: string },
+): StoredDraft {
+  const units: StoredUnit[] = carry.units.map((u) => {
+    const location = (u.stockLocation ?? '').slice(0, 60);
+    const auto = defaultStockLocation(u.category, u.condition);
+    const touched = !u.stockWant || (u.stockLocation !== undefined && location !== auto);
+    return {
+      category: u.category,
+      model: u.model,
+      assetId: u.assetId,
+      serial: u.serial,
+      broken: u.condition !== '정상',
+      notInList: false,
+      chosen: null,
+      confirmLine: null,
+      lineAck: false,
+      condition: u.condition,
+      accessories: cleanAccessories(u.category, u.accessories),
+      note: u.note.slice(0, 400),
+      stockWant: u.stockWant,
+      stockLocation: u.stockLocation !== undefined ? location : auto,
+      ...(touched ? { locationTouched: true } : {}),
+    };
+  });
+  return {
+    v: 2,
+    id: newId,
+    savedAt: Date.now(),
+    photoCount: opts.photoCount,
+    head: { ...carry.head, author: carry.head.author || opts.author },
+    units,
+    flow: 'pick',
+    confirms: [],
+    missing: [],
+    replacesId: carry.replacesId,
+    rewrite: { photoTotal: count(opts.photoTotal), photoFailed: count(opts.photoFailed) },
+    carried: true,
+  };
 }
 
 export function saveDraft(d: StoredDraft): void {

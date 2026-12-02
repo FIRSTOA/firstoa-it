@@ -20,11 +20,13 @@ import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { receivingInputToRow } from '@/lib/receiving';
 import { createAdminClient, LOCATION_FLOOR_MAP_TABLE, RECEIVING_TABLE, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
 import type { Asset } from '@/lib/types';
-import { WITHDRAWAL_STOCK_ENABLED } from './config';
-import { isWithdrawalCategory, normalizeAssetId } from './matchRules';
+import { SERIAL_KEY_MIN_LENGTH, WITHDRAWAL_STOCK_ENABLED } from './config';
+import { sameSerialKey, serialKey } from './serialKey';
+import { isWithdrawalCategory, normalizeAssetId, sameAssetId } from './matchRules';
 import {
   NO_ASSET_ID_MESSAGE,
   STOCK_LOCATION_REQUIRED_MESSAGE,
+  ambiguousTailMessage,
   checkStockLocation,
   conditionOf,
   conflictMessage,
@@ -34,8 +36,9 @@ import {
   skippedMessage,
   stockMovementMemo,
   stockTail,
+  tailCompany,
 } from './stockRules';
-import { readWithdrawalStockSource, type WithdrawalStockSource } from './store';
+import { isMissingVoidColumns, readWithdrawalStockSource, type WithdrawalStockSource } from './store';
 import type {
   WithdrawalCategory,
   WithdrawalCondition,
@@ -59,6 +62,26 @@ const STOCK_REST_MS = 3_000;
 /** 요청이 시작된 때 → 재고 실행을 멈출 때(maxDuration − 30초) */
 export function stockStopAt(requestStartMs: number): number {
   return requestStartMs + FUNCTION_MAX_MS - STOCK_MIN_LEFT_MS;
+}
+
+/** developer A 가 WithdrawalStockSource 에 더할 칸(취소 보고·대신 쓴 보고) — 아직 없어도 컴파일되게 선택 칸으로 받음 */
+type ReplacesInfo = {
+  reportDate: string;
+  company: string;
+  /** (선택·안 씀) 옛 보고 stock_applied 열쇠 — 열쇠는 보고마다 새로라 비교하지 않음 */
+  applied?: string[];
+  /** 옛 보고에서 stock_applied 에 든 기기의 자산번호·S/N(C5 대상 판정 — 없거나 비면 교체 없음) */
+  appliedUnits?: { assetId: string; serial: string }[];
+};
+type VoidExt = { voidedAt?: string | null; replaces?: ReplacesInfo | null };
+const voidedAtOf = (src: WithdrawalStockSource): string | null => (src as WithdrawalStockSource & VoidExt).voidedAt ?? null;
+const replacesOf = (src: WithdrawalStockSource): ReplacesInfo | null => (src as WithdrawalStockSource & VoidExt).replaces ?? null;
+
+/** 옛 보고가 IT재고에 넣었던 기기인지(C5) — 자산번호 같음 또는 S/N 열쇠 같음(5자 이상, sameSerialKey) */
+export function wasAppliedBefore(unit: { assetId: string; serial: string }, rep: Pick<ReplacesInfo, 'appliedUnits'>): boolean {
+  return (rep.appliedUnits ?? []).some(
+    (o) => sameAssetId(unit.assetId, o.assetId) || (serialKey(unit.serial).length >= SERIAL_KEY_MIN_LENGTH && sameSerialKey(unit.serial, o.serial)),
+  );
 }
 
 type PgErr = { code?: string } | null | undefined;
@@ -143,9 +166,17 @@ async function claimStock(
 ): Promise<{ ok: true; token: string; issues: Record<string, WithdrawalStockIssue> } | { ok: false; why: 'raced' | 'error'; code?: string }> {
   const issues = { ...src.issues };
   for (const k of targetKeys) delete issues[k];
-  let q = createAdminClient().from(T).update({ stock_started_at: nowIso(), stock_issues: issues }).eq('id', src.id).eq('is_test', false);
-  q = src.startedAt ? q.eq('stock_started_at', src.startedAt) : q.is('stock_started_at', null);
-  const { data, error } = await q.select('stock_started_at');
+  const build = (withVoidCond: boolean) => {
+    let q = createAdminClient().from(T).update({ stock_started_at: nowIso(), stock_issues: issues }).eq('id', src.id).eq('is_test', false);
+    if (withVoidCond) q = q.is('voided_at', null); // 취소한 보고는 DB 단에서 차지 불가(C8)
+    q = src.startedAt ? q.eq('stock_started_at', src.startedAt) : q.is('stock_started_at', null);
+    return q.select('stock_started_at');
+  };
+  let { data, error } = await build(true);
+  if (error && isMissingVoidColumns(error)) {
+    // 블록 D(SQL) 전 배포 대비 안전망 — 칸이 없으면 조건 없이 다시(취소 자체가 SQL 전엔 안 됨)
+    ({ data, error } = await build(false));
+  }
   if (error) {
     logCode('재고 — 시작 표시(차지) 실패', error);
     return { ok: false, why: 'error', code: error.code };
@@ -177,7 +208,7 @@ async function recordStock(id: string, token: string, st: RunState): Promise<'ok
 export type StockStartFail = {
   started: false;
   /** disabled: 스위치 끔 · test: 시험 보고 · missing: 보고 없음 · none: 넣을 기기 없음 · busy: 다른 실행이 넣는 중 · raced: 그 사이 다른 실행이 먼저 시작 · error: 못 읽음/못 씀 */
-  reason: 'disabled' | 'test' | 'missing' | 'none' | 'busy' | 'raced' | 'error';
+  reason: 'disabled' | 'test' | 'voided' | 'missing' | 'none' | 'busy' | 'raced' | 'error';
   message: string;
 };
 export type StockStartOk = {
@@ -207,6 +238,7 @@ export async function startWithdrawalStock(
   }
   if (!src) return { started: false, reason: 'missing', message: '보고를 찾지 못했어요.' };
   if (src.isTest) return { started: false, reason: 'test', message: '시험 보고는 IT재고에 넣지 않아요.' };
+  if (voidedAtOf(src)) return { started: false, reason: 'voided', message: '취소한 보고는 IT재고에 넣지 않아요.' };
   if (stockRunInProgress(src)) {
     return { started: false, reason: 'busy', message: '지금 IT재고에 넣는 중이에요 — 잠시 뒤 결과를 봐 주세요.' };
   }
@@ -310,6 +342,9 @@ async function runClaimed(
   }
 
   const tail = stockTail(src.reportDate, src.company);
+  // 꼬리 바꿔 쓰기(V14·C5) — 대신 쓴 보고만, 옛 보고가 넣었던 기기만, 옛 업체가 비면 안 바꾸고 붙이기
+  const rep = replacesOf(src);
+  const oldTail = rep && tailCompany(rep.company) ? stockTail(rep.reportDate, rep.company) : '';
   const rest = work.length > STOCK_REST_OVER;
 
   // 3) 기기마다 — 찾기·판정(순수) → 쓰기 → 바로 기록
@@ -328,10 +363,11 @@ async function runClaimed(
     else if (found.state === 'error') issue(unit.key, 'error', found.message);
     else {
       const row = found.row;
-      const j = judgeStockRow(unit, row, target, tail);
+      const j = judgeStockRow(unit, row, target, tail, rep && oldTail && wasAppliedBefore(unit, rep) ? { replaceTail: { oldTail } } : undefined);
       if (j.result === 'no_asset_id') issue(unit.key, 'no_asset_id', NO_ASSET_ID_MESSAGE);
       else if (j.result === 'conflict') issue(unit.key, 'conflict', conflictMessage(j.sheetAssetId), { sheetAssetId: j.sheetAssetId });
-      else if (j.result === 'skipped') issue(unit.key, 'skipped', skippedMessage(j.currentLocation), { currentLocation: j.currentLocation });
+      else if (j.result === 'skipped') issue(unit.key, 'skipped', skippedMessage(j.currentLocation, false, j.oldTailLeft), { currentLocation: j.currentLocation });
+      else if (j.result === 'ambiguous_tail') issue(unit.key, 'error', ambiguousTailMessage(j.count), { currentLocation: String(row.location ?? '').trim() });
       else if (j.result === 'applied') done(unit.key);
       else {
         try {
@@ -378,6 +414,7 @@ export async function saveStockLocations(
   src: WithdrawalStockSource,
   locations: unknown,
 ): Promise<{ ok: true; changed: number } | { ok: false; error: string }> {
+  if (voidedAtOf(src)) return { ok: false, error: '취소한 보고는 재고 위치를 바꿀 수 없어요.' };
   const raw = obj(locations);
   if (locations !== undefined && locations !== null && (typeof locations !== 'object' || Array.isArray(locations))) {
     return { ok: false, error: '재고 위치 목록이 이상해요 — 화면을 새로 고쳐 주세요.' };

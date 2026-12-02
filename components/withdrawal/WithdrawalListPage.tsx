@@ -12,14 +12,16 @@ import { listDrafts, removeDraft, type StoredDraft } from './draftStorage';
 import { TestModeBand } from './ui/SendPreview';
 import { KAKAO_BADGE, confirmSummaryText, kstStamp } from './wdFormat';
 
-type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'missingUnits';
+type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'missingUnits' | 'voided';
 
 /** (2026-12-01) 확인서 요약 — 확인서 없는 보고·블록 C 전은 null */
 const confirmOf = (i: WithdrawalListItem) => (i.confirmSummary && i.confirmSummary.docNos.length ? i.confirmSummary : null);
 
-const needsKakao = (i: WithdrawalListItem) => i.kakao === 'failed' || i.kakao === 'uncertain' || i.kakao === 'pending';
-/** ③ 재고 — 넣기로 한 대수보다 넣은 대수가 적음(시험 보고 빼고) */
-const needsStock = (i: WithdrawalListItem) => !i.isTest && i.stockWantCount > i.stockAppliedCount;
+/** (2026-12-02 V8) 취소된 보고 — 기본 숨김, `취소 n` 칩으로만 보임, 다른 칩 숫자에서 뺌 */
+const isVoided = (i: WithdrawalListItem) => !!i.voidedAt;
+const needsKakao = (i: WithdrawalListItem) => !isVoided(i) && (i.kakao === 'failed' || i.kakao === 'uncertain' || i.kakao === 'pending');
+/** ③ 재고 — 넣기로 한 대수보다 넣은 대수가 적음(시험·취소한 보고 빼고 — 취소한 보고는 재고에 안 넣음) */
+const needsStock = (i: WithdrawalListItem) => !i.isTest && !isVoided(i) && i.stockWantCount > i.stockAppliedCount;
 
 function devicesText(i: WithdrawalListItem): string {
   const cats = Object.entries(i.categoryCounts)
@@ -103,23 +105,28 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
     setDrafts((prev) => prev.filter((x) => x.id !== d.id));
   }
 
+  // 취소된 보고는 `취소` 칩을 누를 때만(그때는 취소된 보고만) — 나머지 칩·숫자는 살아 있는 보고만
+  const live = useMemo(() => items.filter((i) => !isVoided(i)), [items]);
+  const voidedItems = useMemo(() => items.filter(isVoided), [items]);
+
   const counts = useMemo(
     () => ({
-      all: items.length,
-      kakao: items.filter(needsKakao).length,
-      stock: items.filter(needsStock).length,
-      notInList: items.filter((i) => i.notInListCount > 0).length,
-      test: items.filter((i) => i.isTest).length,
-      confirm: items.filter((i) => confirmOf(i)).length,
-      noConfirm: items.filter((i) => !confirmOf(i)).length,
-      missingUnits: items.filter((i) => (confirmOf(i)?.missingCount ?? 0) > 0).length,
+      all: live.length,
+      kakao: live.filter(needsKakao).length,
+      stock: live.filter(needsStock).length,
+      notInList: live.filter((i) => i.notInListCount > 0).length,
+      test: live.filter((i) => i.isTest).length,
+      confirm: live.filter((i) => confirmOf(i)).length,
+      noConfirm: live.filter((i) => !confirmOf(i)).length,
+      missingUnits: live.filter((i) => (confirmOf(i)?.missingCount ?? 0) > 0).length,
+      voided: voidedItems.length,
     }),
-    [items],
+    [live, voidedItems],
   );
 
   const visible = useMemo(() => {
     const term = q.trim().toLowerCase();
-    return items.filter((i) => {
+    return (filter === 'voided' ? voidedItems : live).filter((i) => {
       if (filter === 'kakao' && !needsKakao(i)) return false;
       if (filter === 'stock' && !needsStock(i)) return false;
       if (filter === 'notInList' && i.notInListCount === 0) return false;
@@ -132,7 +139,7 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
         v.toLowerCase().includes(term),
       );
     });
-  }, [items, filter, q]);
+  }, [live, voidedItems, filter, q]);
 
   const chips: { key: Filter; label: string; n: number }[] = [
     { key: 'all', label: '전체', n: counts.all },
@@ -143,13 +150,15 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
     { key: 'missingUnits', label: '안 들어온 기기 있음', n: counts.missingUnits },
     { key: 'notInList', label: '임대리스트 없음', n: counts.notInList },
     { key: 'test', label: '시험', n: counts.test },
+    ...(counts.voided > 0 || filter === 'voided' ? [{ key: 'voided' as const, label: '취소', n: counts.voided }] : []),
   ];
 
   return (
     <div className="app wd-page wd-list">
       <div className="topbar">
         <div className="meta wd-list-meta">
-          최근 {items.length}건{items.length >= 500 ? '(500건까지)' : ''} · 현장에서 회수한 IT 기기 보고
+          최근 {items.length}건{items.length >= 500 ? '(500건까지)' : ''}
+          {counts.voided > 0 && filter !== 'voided' ? ` · 취소한 ${counts.voided}건은 숨김` : ''} · 현장에서 회수한 IT 기기 보고
         </div>
         <div className="actions">
           <button type="button" className="btn btn-ghost" onClick={refresh} disabled={loading}>
@@ -181,10 +190,14 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
                     <b>{d.head.company || '(업체 미입력)'}</b>
                     <small>
                       {kstStamp(new Date(d.savedAt).toISOString())} 저장 · 기기 {n}대 · 사진 {d.photoCount}장
+                      {d.replacesId ? ' · 취소한 보고를 대신함(정정)' : ''}
                     </small>
                   </span>
                   <span className="wd-draft-btns">
-                    <Link href={`/withdrawal/new?id=${encodeURIComponent(d.id)}`} className="btn btn-primary wd-btn">
+                    <Link
+                      href={`/withdrawal/new?id=${encodeURIComponent(d.id)}${d.replacesId ? `&replaces=${encodeURIComponent(d.replacesId)}` : ''}`}
+                      className="btn btn-primary wd-btn"
+                    >
                       이어 쓰기
                     </Link>
                     <button type="button" className="btn btn-ghost wd-btn" onClick={() => void discardDraft(d)}>
@@ -249,17 +262,30 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
           <tbody>
             {visible.map((i) => {
               const b = KAKAO_BADGE[i.kakao];
+              const voided = isVoided(i);
               return (
-                <tr key={i.id} className="wd-row" onClick={() => router.push(`/withdrawal/${i.id}`)}>
+                <tr
+                  key={i.id}
+                  className="wd-row"
+                  // 취소된 보고는 흐리게 + 업체 줄 그음(V8 — 핸드폰 카드도 같음)
+                  style={voided ? { opacity: 0.62 } : undefined}
+                  onClick={() => router.push(`/withdrawal/${i.id}`)}
+                >
                   <td>
                     {reportDateLabel(i.reportDate)}
                     <span className="wd-row-sub"> · 사진 {i.photoCount}장</span>
                   </td>
                   <td>
-                    <Link href={`/withdrawal/${i.id}`} className="wd-row-title" onClick={(e) => e.stopPropagation()}>
+                    <Link
+                      href={`/withdrawal/${i.id}`}
+                      className="wd-row-title"
+                      style={voided ? { textDecoration: 'line-through' } : undefined}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {i.company || i.companyFull || '(업체 미입력)'}
                     </Link>
                     {i.region && <span className="wd-row-region">{i.region}</span>}
+                    {i.replacesId && <span className="wd-badge tone-cat wd-row-tag">정정</span>}
                   </td>
                   <td>
                     {devicesText(i)}
@@ -281,9 +307,15 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
                   <td>{i.author || '-'}</td>
                   <td className="wd-row-reason">{i.reason || '-'}</td>
                   <td>
-                    <span className={`wd-badge tone-${b.tone}`} title={i.kakaoError || undefined}>
-                      {b.label}
-                    </span>
+                    {voided ? (
+                      <span className="wd-badge tone-muted" title={`취소한 보고(${kstStamp(i.voidedAt)})`}>
+                        취소
+                      </span>
+                    ) : (
+                      <span className={`wd-badge tone-${b.tone}`} title={i.kakaoError || undefined}>
+                        {b.label}
+                      </span>
+                    )}
                   </td>
                   {WITHDRAWAL_STOCK_ENABLED && (
                     <td>

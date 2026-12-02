@@ -17,10 +17,14 @@
  *   보낼 때 폴더 목록 한 번(사진 + cf-)에서 고른 확인서마다 가장 새 "다 갖춘" batch 를 사본 confirms[i].image 로(경로만 — SQL 없음).
  *   그림 없는 확인서는 막지 않고 confirmWarnings. 카톡 사진 줄의 "확인서 m장" = 서버가 센 그림 장 수(그림 0장이면 예전 글 그대로).
  *   INSERT 뒤 안 쓴 cf- 는 응답 뒤 최선노력 삭제. 나중에 붙이기 = attachWithdrawalConfirmImage(카톡·revalidatePath 안 부름).
+ * + 2026-12-02 보낸 보고 취소·같은 사진으로 다시 쓰기(docs/tasks/2026-12-02-withdrawal-edit-sent.md V3~V15·C1~C8):
+ *   voidWithdrawalReport·restoreWithdrawalReport·startWithdrawalRewrite·getWithdrawalRewriteHead·getWithdrawalVoidStock —
+ *   카톡(outbox)·시트 쓰기·revalidatePath 0(지금 값 보기만 IT재고 batchGet 1번 읽기). 보내기의 draft.replacesId 는 서버가 옛 보고를 다시 읽어 확인(V11),
+ *   정정 줄 값도 옛 보고 줄에서(C1). 취소한 보고는 재고 다시 넣기·위치 넣기·입고 대장 넘기기를 액션 입구에서 거절(C8-c).
  */
 import { headers } from 'next/headers';
 import { after } from 'next/server';
-import { findAssetsInSheets, isInventorySheetConfigured } from '@/lib/inventory/sheets';
+import { findAssetsInSheets, isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import {
@@ -40,7 +44,7 @@ import {
   pickConfirmFilesToDelete,
   type ConfirmImageBatch,
 } from '@/lib/withdrawal/confirmImageRules';
-import { confirmSnapshot, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
+import { confirmSnapshot, findLineByKey, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
 import {
   accessoriesFor,
   checkUnitLines,
@@ -73,25 +77,38 @@ import {
   stockStopAt,
   type StockPreviewUnit,
 } from '@/lib/withdrawal/stock';
-import { checkStockLocation } from '@/lib/withdrawal/stockRules';
-import { listWithdrawalFolder, removeConfirmImageFiles, type ConfirmImageFile, type WithdrawalFolderListing } from '@/lib/withdrawal/storage';
+import { checkStockLocation, findStockRow } from '@/lib/withdrawal/stockRules';
+import {
+  copyWithdrawalPhotos,
+  listWithdrawalFolder,
+  removeConfirmImageFiles,
+  type ConfirmImageFile,
+  type WithdrawalFolderListing,
+} from '@/lib/withdrawal/storage';
 import {
   confirmWithdrawalKakaoManually,
+  createWithdrawalId,
   deleteUnsentWithdrawalReport,
   deliverWithdrawalKakao,
   insertWithdrawalReport,
   isConfirmColumnsMissingError,
   isMissingTableError,
+  isVoidColumnsMissingError,
   newUnitKeys,
   readConfirmImageTarget,
   readWithdrawalList,
   readWithdrawalReport,
   readWithdrawalStockSource,
   readWithdrawalStockView,
+  restoreWithdrawalReportRow,
   updateWithdrawalConfirms,
+  voidWithdrawalReportRow,
+  withdrawalKakaoInFlight,
   type KakaoDelivery,
   type WithdrawalInsertRow,
 } from '@/lib/withdrawal/store';
+import { carryDraft, checkVoidInput, correctionOf, RESTORE_EDIT_FIELD, VOID_BY_MAX, VOID_EDIT_FIELD } from '@/lib/withdrawal/voidRules';
+import type { WithdrawalMessageReplaces } from '@/lib/withdrawal/message';
 import type {
   ConfirmEarlierLine,
   ConfirmImageStored,
@@ -117,6 +134,9 @@ import type {
   WithdrawalSubmitFail,
   WithdrawalSubmitOk,
   WithdrawalUnit,
+  WithdrawalCarryDraft,
+  WithdrawalEdit,
+  WithdrawalVoidStockNow,
 } from '@/lib/withdrawal/types';
 
 const MSG_MISSING_TABLE =
@@ -126,9 +146,15 @@ const MSG_BAD_ID = '보고 번호가 이상해요 — 새 보고를 다시 열�
 const MSG_BLOCK_C =
   '영업 확인서를 고른 보고를 저장할 칸이 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 "블록 C" 를 먼저 실행해 주세요. (확인서 없이 쓰는 보고는 지금처럼 보낼 수 있어요)';
 
+const MSG_BLOCK_D =
+  '보낸 보고를 취소·다시 쓰는 칸이 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 맨 끝 "블록 D" 를 먼저 실행해 주세요. (새 보고 쓰기·보내기는 지금처럼 돼요)';
+const MSG_CHANGED = '그 사이 보고가 바뀌었어요 — 화면을 새로 고쳐 다시 눌러 주세요.';
+const MSG_VOIDED_STOCK = '취소한 보고는 IT재고에 넣지 않아요(재고 다시 넣기·위치 넣기 안 됨) — 다시 쓴 보고에서 넣어 주세요.';
+
 function failFrom(err: unknown, fallback: string): WithdrawalFail {
   if (isMissingTableError(err)) return { ok: false, missingTable: true, error: MSG_MISSING_TABLE };
   if (isConfirmColumnsMissingError(err)) return { ok: false, confirmColumnsMissing: true, error: MSG_BLOCK_C };
+  if (isVoidColumnsMissingError(err)) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
   // 이 폴더의 오류 문구는 code 만 담음(행 값 없음)
   return { ok: false, error: err instanceof Error && err.message ? err.message : fallback };
 }
@@ -672,6 +698,36 @@ async function checkConfirms(d: CleanDraft): Promise<{ ok: true; ctx: ConfirmCon
   return { ok: true, ctx: { confirms, lineCheck, unitRefs, missing, earlier: earlier.lines, warnings } };
 }
 
+/**
+ * (2026-12-02 V11·C1) 보내기의 draft.replacesId 검사 — 빈 값이면 대신 쓰기 아님(null).
+ * uuid 꼴 → 옛 보고 다시 읽기 → 있음 · 블록 D 칸 있음 · 시험 아님 · 취소됨 · 대신 쓴 보고(취소 안 된 것, 이 보고 아님) 없음 → 아니면 거절(아무것도 안 씀).
+ * 정정 줄 값은 옛 줄에서만(correctionOf — 날짜 isValidYmd·업체·units.length). 두 화면이 동시에 대신 보고를 보내는 경쟁은 안 막음(V11 — 드묾, 둘째를 취소).
+ */
+async function checkReplaces(
+  raw: unknown,
+  rid: string,
+): Promise<{ ok: true; replaces: { id: string; message: WithdrawalMessageReplaces } | null } | { ok: false; fail: WithdrawalSubmitFail }> {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, replaces: null };
+  const reject = (error: string) => ({ ok: false as const, fail: { ok: false as const, replacesRejected: true as const, error } });
+  const oldId = parseWithdrawalId(raw);
+  if (!oldId || oldId === rid) return reject('대신할 보고 번호가 이상해요 — 취소한 보고의 상세에서 ✍ 같은 사진으로 다시 쓰기를 다시 눌러 주세요.');
+  const old = await readWithdrawalReport(oldId);
+  if (!old) return reject('대신할(취소한) 보고를 찾지 못했어요 — 화면을 새로 고쳐 주세요.');
+  if (old.voidColumnsMissing) return { ok: false, fail: { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D } };
+  if (old.isTest || !old.voidedAt) {
+    return reject('대신하려는 보고가 취소돼 있지 않아요 — 옛 보고를 먼저 🚫 취소한 뒤 보내 주세요(이 보고는 아직 안 보냈어요).');
+  }
+  if (old.replacement && old.replacement.id !== rid) {
+    return reject(
+      `그 보고를 대신한 보고가 이미 있어요(${old.replacement.reportDate} ${old.replacement.company || '업체 없음'}) — 같은 보고를 두 번 대신하지 않아요. 이 보고는 안 보냈어요.`,
+    );
+  }
+  return {
+    ok: true,
+    replaces: { id: oldId, message: correctionOf({ reportDate: old.reportDate, company: old.company, unitCount: old.units.length }) },
+  };
+}
+
 // ── 액션 ─────────────────────────────────────────────────────
 
 /**
@@ -709,6 +765,11 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
     const clean = cleanDraft(draft);
     if (!clean.ok) return { ok: false, error: clean.error, ...(clean.badUnits ? { badUnits: clean.badUnits } : {}) };
     const d = clean.value;
+
+    // 1-2) (2026-12-02 V11·C1) 대신 쓰기 — 옛 보고를 서버가 다시 읽어 확인(화면 값은 id 하나만 믿음). 아니면 아무것도 안 쓰고 거절
+    const rep = await checkReplaces((draft as { replacesId?: unknown } | null)?.replacesId, rid);
+    if (!rep.ok) return rep.fail;
+    const replaces = rep.replaces;
 
     // 2) 사진 — 저장소를 서버가 다시 읽어 그 안의 경로만(확인서 그림 cf- 도 같은 목록 한 번에)
     const fr = await readFolder(rid);
@@ -842,6 +903,8 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       note: d.note,
       // 그림 장 수 = 서버가 저장소에서 다시 센 값(0 이면 예전 글 그대로 — I21)
       ...(cfImg.pages > 0 ? { confirmImageCount: cfImg.pages } : {}),
+      // (V12·C1) 정정 줄 — 옛 보고 줄에서 읽은 값만(없으면 예전 글 그대로)
+      ...(replaces ? { replaces: replaces.message } : {}),
     });
 
     // 6) 시험 여부는 서버(카톡 스위치) — INSERT 한 줄. 확인서·특이사항이 없으면 옛 칸만(블록 C 전 DB 에서도 됨)
@@ -861,6 +924,8 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       photos: ph.photos,
       message,
       is_test: isTest,
+      // (V11) 대신 쓴 보고만 — 블록 D 칸(옛 보고 확인이 블록 D 를 이미 확인함)
+      ...(replaces ? { replaces_id: replaces.id } : {}),
     };
     const row: WithdrawalInsertRow =
       ctx || d.note
@@ -1008,12 +1073,18 @@ export async function getWithdrawalReport(id: string): Promise<{ ok: true; repor
 /** 목록(최근 것부터, 기본 500줄 — 1000줄 넘으면 페이지로). since = 회수일 'YYYY-MM-DD' 이후만 */
 export async function listWithdrawalReports(
   opts: { limit?: number; since?: string } = {},
-): Promise<{ ok: true; items: WithdrawalListItem[]; confirmColumnsMissing?: true } | WithdrawalFail> {
+): Promise<{ ok: true; items: WithdrawalListItem[]; confirmColumnsMissing?: true; voidColumnsMissing?: true } | WithdrawalFail> {
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   try {
     // 블록 C 전이면 옛 칸으로 읽고 confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠 — 목록 칸 '확인서'는 비어 보임)
+    // (2026-12-02) 블록 D 전이면 voidColumnsMissing(전부 살아 있는 보고로 — 취소 칩 0)
     const r = await readWithdrawalList(opts);
-    return { ok: true, items: r.items, ...(r.confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}) };
+    return {
+      ok: true,
+      items: r.items,
+      ...(r.confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
+      ...(r.voidColumnsMissing ? { voidColumnsMissing: true as const } : {}),
+    };
   } catch (err) {
     return failFrom(err, '반출 보고 목록을 못 읽었어요.');
   }
@@ -1140,6 +1211,8 @@ export async function retryWithdrawalStock(
     let src = await readWithdrawalStockSource(rid);
     if (!src) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
     if (src.isTest) return { ok: false, error: '시험 보고는 IT재고에 넣지 않아요.' };
+    // (2026-12-02 C8-c) 취소한 보고 — 재고 다시 넣기·위치 넣기 둘 다 여기서 거절(시트·DB 안 씀)
+    if (src.voidedAt) return { ok: false, error: MSG_VOIDED_STOCK };
     if (stockRunInProgress(src)) return { ok: true, started: false, message: '지금 IT재고에 넣는 중이에요 — 잠시 뒤 결과를 봐 주세요.' };
 
     const locations = (opts as { locations?: unknown } | undefined)?.locations;
@@ -1149,6 +1222,7 @@ export async function retryWithdrawalStock(
       if (saved.changed) {
         src = await readWithdrawalStockSource(rid);
         if (!src) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+        if (src.voidedAt) return { ok: false, error: MSG_VOIDED_STOCK };
       }
     }
 
@@ -1220,6 +1294,10 @@ export async function handoffWithdrawalToReceiving(
   if (!rid) return { ok: false, error: MSG_BAD_ID };
   if (typeof unitKey !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(unitKey)) return { ok: false, error: '기기 열쇠가 이상해요 — 화면을 새로 고쳐 주세요.' };
   try {
+    // (2026-12-02 C8-c) 취소한 보고는 입고 대장으로 안 넘김 — 입구에서 줄을 읽어 거절(입고 대장·보고 줄 안 씀)
+    const src = await readWithdrawalStockSource(rid);
+    if (!src) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (src.voidedAt) return { ok: false, error: '취소한 보고의 기기는 입고 대장으로 넘기지 않아요 — 다시 쓴 보고에서 넘겨 주세요.' };
     const r = await handoffStockToReceiving(rid, unitKey);
     if (r.ok) return r;
     return { ok: false, ...(r.notFound ? { notFound: true as const } : {}), error: r.error };
@@ -1267,5 +1345,308 @@ export async function lookupWithdrawalSpecs(
   } catch (err) {
     console.warn('[withdrawal] 재고 사양 읽기 실패', (err as { code?: string; status?: number } | null)?.code ?? 'unknown', ids.length);
     return { ok: false, error: 'IT재고 시트를 못 읽었어요 — 잠시 뒤 다시 읽어 주세요.' };
+  }
+}
+
+// ── 보낸 보고 취소·같은 사진으로 다시 쓰기(2026-12-02 — docs/tasks/2026-12-02-withdrawal-edit-sent.md V3~V15·C1~C8) ──
+// 전부 카톡(outbox) 안 부름 · 시트 쓰기 없음 · revalidatePath 안 부름. 로그·응답엔 code 만(이유 글·이름은 표·화면에만).
+
+/** 고친 기록 한 줄 더하기(V16 — 값 없음). 너무 길어지지 않게 뒤 200개만 */
+function withEdit(edits: readonly WithdrawalEdit[], by: string, field: string): unknown[] {
+  return [...edits, { at: new Date().toISOString(), by, fields: [field] }].slice(-200);
+}
+
+/** 화면이 본 updated_at(DB 가 준 문자열 그대로) */
+function cleanUpdatedAt(v: unknown): string | null {
+  return typeof v === 'string' && v && v.length <= 64 ? v : null;
+}
+
+/**
+ * 🚫 이 보고 취소하기(V3·V4·V5) — 보낸(시험 아님) 보고만. 조건(서버가 확인): 보고 있음 · 블록 D 칸 있음 · 시험 아님 · 보냄(sent_at) ·
+ * 아직 취소 안 됨 · 화면이 본 updated_at 과 같음 · 재고 넣는 중 아님 · 카톡 넣는 중 아님(2분) · 이유 칩·글·이름·업체명 확인(voidRules.checkVoidInput).
+ * 쓰기 = 조건부 update 한 번(confirm_ids 비움 — 확인서 잠금·반출 끝이 바로 풀림, 사본은 남김) + edits '취소'. 카톡·시트·저장소 0.
+ * 안 보낸·시험 보고는 거절(🗑 지우기를 쓰게).
+ */
+export async function voidWithdrawalReport(
+  id: string,
+  input: { chip: string; text?: string; by: string; confirm: string; expectedUpdatedAt: string },
+): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  if (!input || typeof input !== 'object') return { ok: false, error: '취소 내용이 비어 있어요 — 화면을 새로 고쳐 주세요.' };
+  const expectedUpdatedAt = cleanUpdatedAt(input.expectedUpdatedAt);
+  if (!expectedUpdatedAt) return { ok: false, error: '화면의 보고 시각이 이상해요 — 새로 고쳐 주세요.' };
+  try {
+    const cur = await readWithdrawalReport(rid);
+    if (!cur) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (cur.voidColumnsMissing) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
+    if (cur.isTest) return { ok: false, error: '시험 보고는 취소 대신 🗑 이 보고 지우기를 써 주세요.' };
+    if (!cur.sentAt) return { ok: false, error: '아직 카톡으로 안 보낸 보고는 취소 대신 🗑 이 보고 지우기를 써 주세요.' };
+    if (cur.voidedAt) return { ok: false, error: '이미 취소된 보고예요 — 화면을 새로 고쳐 주세요.' };
+    if (cur.updatedAt !== expectedUpdatedAt) return { ok: false, error: MSG_CHANGED };
+    if (stockRunInProgress({ startedAt: cur.stockStartedAt, units: cur.units, applied: cur.stockApplied, issues: cur.stockIssues })) {
+      return { ok: false, error: '지금 IT재고에 넣는 중이에요 — 끝난 뒤(1~2분) 다시 눌러 주세요.' };
+    }
+    if (withdrawalKakaoInFlight(cur)) return { ok: false, error: '지금 카톡을 보내는 중이에요 — 2분쯤 뒤 다시 눌러 주세요.' };
+
+    const v = checkVoidInput({ company: cur.company, chip: input.chip, text: input.text, by: input.by, confirm: input.confirm });
+    if (!v.ok) return { ok: false, error: v.error };
+
+    const done = await voidWithdrawalReportRow(rid, {
+      expectedUpdatedAt,
+      by: v.by,
+      reason: v.reason,
+      edits: withEdit(cur.edits, v.by, VOID_EDIT_FIELD),
+    });
+    if (!done) return { ok: false, error: MSG_CHANGED };
+    const report = await readWithdrawalReport(rid);
+    if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    return { ok: true, report };
+  } catch (err) {
+    return failFrom(err, '보고를 취소하지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/**
+ * ↩ 취소 되돌리기(V7) — 취소된 보고만. 막는 것: 대신 쓴 보고(취소 안 된 것)가 있음 / 이 보고 기기가 들어간 확인서 줄을 그 사이
+ * 다른 보낸(시험 아님) 보고가 가져감(earlierReportsByConfirm(사본 id, {excludeReportId}) — 줄 열쇠는 지문으로 비교) / updated_at 다름.
+ * 쓰기 = voided_* 비움 + confirm_ids = 사본(confirms) id + edits '취소 되돌림'. by 는 선택(20자). 카톡·시트·저장소 0.
+ */
+export async function restoreWithdrawalReport(
+  id: string,
+  input: { expectedUpdatedAt: string; by?: string },
+): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  if (!input || typeof input !== 'object') return { ok: false, error: '요청 모양이 이상해요 — 화면을 새로 고쳐 주세요.' };
+  const expectedUpdatedAt = cleanUpdatedAt(input.expectedUpdatedAt);
+  if (!expectedUpdatedAt) return { ok: false, error: '화면의 보고 시각이 이상해요 — 새로 고쳐 주세요.' };
+  if (input.by !== undefined && input.by !== null && typeof input.by !== 'string') return { ok: false, error: '이름 칸이 이상해요.' };
+  const by = typeof input.by === 'string' ? input.by.replace(/\s+/g, ' ').trim() : '';
+  if (by.length > VOID_BY_MAX) return { ok: false, error: `이름은 ${VOID_BY_MAX}자까지예요.` };
+  try {
+    const cur = await readWithdrawalReport(rid);
+    if (!cur) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (cur.voidColumnsMissing) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
+    if (!cur.voidedAt) return { ok: false, error: '취소된 보고가 아니에요 — 화면을 새로 고쳐 주세요.' };
+    if (cur.updatedAt !== expectedUpdatedAt) return { ok: false, error: MSG_CHANGED };
+    if (cur.replacement) {
+      return {
+        ok: false,
+        error: `이 보고를 대신 쓴 보고(${cur.replacement.reportDate} ${cur.replacement.company || '업체 없음'})가 있어 되돌릴 수 없어요 — 되돌리려면 그 보고를 먼저 취소해 주세요.`,
+      };
+    }
+
+    // 사본에 남은 확인서 id 로 되돌림(취소 때 confirm_ids 만 비웠음)
+    const confirmIds = [...new Set((cur.confirms ?? []).map((c) => c.id).filter(isConfirmId))].slice(0, WITHDRAWAL_CONFIRM_MAX);
+    if (confirmIds.length) {
+      const earlier = await earlierReportsByConfirm(confirmIds, { excludeReportId: rid });
+      if (earlier.columnsMissing) return { ok: false, confirmColumnsMissing: true, error: MSG_BLOCK_C };
+      const others = earlier.lines.filter((e) => !e.isTest);
+      const takenBy: string[] = [];
+      let taken = 0;
+      for (const u of cur.units) {
+        const cl = u.confirmLine;
+        if (!cl) continue;
+        const hit = others.find((e) => e.confirmId === cl.confirmId && findLineByKey([{ lineKey: e.lineKey }], cl.lineKey) !== null);
+        if (!hit) continue;
+        taken += 1;
+        if (!takenBy.includes(hit.reportDate)) takenBy.push(hit.reportDate);
+      }
+      if (taken) {
+        return {
+          ok: false,
+          error: `이 보고 기기 ${taken}대가 들어간 영업 확인서 줄을 그 사이 다른 반출 보고(${takenBy.join('·') || '날짜 모름'})가 가져가서 되돌릴 수 없어요.`,
+        };
+      }
+    }
+
+    const done = await restoreWithdrawalReportRow(rid, {
+      expectedUpdatedAt,
+      confirmIds,
+      edits: withEdit(cur.edits, by, RESTORE_EDIT_FIELD),
+    });
+    if (!done) return { ok: false, error: MSG_CHANGED };
+    const report = await readWithdrawalReport(rid);
+    if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    return { ok: true, report };
+  } catch (err) {
+    return failFrom(err, '취소를 되돌리지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/**
+ * ✍ 같은 사진으로 다시 쓰기(V9·V10) — 취소된 보고 + 대신 쓴 보고(취소 안 된 것) 없음일 때만.
+ * 새 보고 id 는 서버가 만듦(createWithdrawalId) → 현장 사진(photos 칸 — 확인서 그림 cf- 제외)을 새 폴더로 storage.copy(3장씩, 40장까지, 원본 안 건드림)
+ * → 미리 채울 칸(voidRules.carryDraft — 임대리스트 기록·확인서 줄은 안 옮김). DB·카톡·시트 쓰기 0(새 보고 줄은 보낼 때 INSERT).
+ * 사진을 한 장도 못 옮기면 실패(다시 누르게), 일부만 못 옮기면 성공 + warning("n장 못 옮김 — 직접 올려 주세요").
+ * 화면: draft 로 브라우저 기억을 만들고 `/withdrawal/new?id=<newId>&replaces=<draft.replacesId>` 로 — 보낼 때 draft.replacesId 를 같이.
+ */
+export async function startWithdrawalRewrite(oldId: string): Promise<
+  | {
+      ok: true;
+      newId: string;
+      draft: WithdrawalCarryDraft;
+      /** 새 폴더로 옮긴 사진(올린 순서) */
+      photos: WithdrawalPhoto[];
+      /** 옛 보고 사진 수 */
+      photoTotal: number;
+      /** 못 옮긴 장 수(0 이면 다 옮김) */
+      photoFailed: number;
+      warning?: string;
+    }
+  | WithdrawalFail
+> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(oldId);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  try {
+    const old = await readWithdrawalReport(rid);
+    if (!old) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (old.voidColumnsMissing) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
+    if (!old.voidedAt || old.isTest) return { ok: false, error: '취소한 보고만 같은 사진으로 다시 쓸 수 있어요 — 먼저 🚫 이 보고 취소하기를 눌러 주세요.' };
+    if (old.replacement) {
+      return {
+        ok: false,
+        error: `이미 이 보고를 대신 쓴 보고가 있어요(${old.replacement.reportDate} ${old.replacement.company || '업체 없음'}) — 그 보고를 봐 주세요.`,
+      };
+    }
+
+    const newId = createWithdrawalId();
+    const paths = old.photos.map((p) => p.path);
+    let copy: Awaited<ReturnType<typeof copyWithdrawalPhotos>>;
+    try {
+      copy = await copyWithdrawalPhotos(rid, newId, paths, WITHDRAWAL_PHOTO_MAX_COUNT);
+    } catch (err) {
+      console.warn('[withdrawal] 다시 쓰기 — 사진 옮기기 중단', (err as { statusCode?: string | number } | null)?.statusCode ?? 'unknown');
+      return { ok: false, error: '사진을 새 보고로 옮기지 못했어요 — 잠시 뒤 다시 눌러 주세요(옛 보고 사진은 그대로예요).' };
+    }
+    const failed = copy.failed + copy.skipped;
+    if (paths.length > 0 && copy.copied.length === 0) {
+      return { ok: false, error: '사진을 한 장도 옮기지 못했어요 — 잠시 뒤 다시 눌러 주세요(옛 보고 사진은 그대로예요).' };
+    }
+    return {
+      ok: true,
+      newId,
+      draft: carryDraft(old),
+      photos: copy.copied,
+      photoTotal: paths.length,
+      photoFailed: failed,
+      ...(failed > 0 ? { warning: `사진 ${failed}장을 못 옮겼어요 — 새 보고 화면에서 직접 올려 주세요.` } : {}),
+    };
+  } catch (err) {
+    return failFrom(err, '다시 쓰기를 시작하지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/**
+ * 새 보고 화면 파란 띠(§5-2 3번)·보낼 글 미리 보기(C3)용 — 대신할 옛 보고 머리 + 정정 줄 재료(correction — 서버 보내기와 같은 값).
+ * 읽기만. 취소 안 됨·이미 대신 쓴 보고가 있음도 돌려줌(화면이 띠 문구로 — 보낼 때 서버가 다시 거름).
+ */
+export async function getWithdrawalRewriteHead(oldId: string): Promise<
+  | {
+      ok: true;
+      head: {
+        id: string;
+        reportDate: string;
+        company: string;
+        unitCount: number;
+        voided: boolean;
+        isTest: boolean;
+        voidReason: string;
+        /** 이미 대신 쓴 보고(취소 안 된 것) — 있으면 이 대신 쓰기는 보낼 때 거절됨(화면은 같은 보고면 무시: replacement.id === 지금 새 보고 id) */
+        replacement: { id: string; reportDate: string; company: string } | null;
+        /** buildWithdrawalMessage 의 replaces 로 그대로(C3 — 미리 보기 = 실제 글) */
+        correction: WithdrawalMessageReplaces;
+      };
+    }
+  | WithdrawalFail
+> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(oldId);
+  if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
+  try {
+    const old = await readWithdrawalReport(rid);
+    if (!old) return { ok: false, notFound: true, error: '대신할 보고를 찾지 못했어요.' };
+    if (old.voidColumnsMissing) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
+    return {
+      ok: true,
+      head: {
+        id: old.id,
+        reportDate: old.reportDate,
+        company: old.company,
+        unitCount: old.units.length,
+        voided: Boolean(old.voidedAt),
+        isTest: old.isTest,
+        voidReason: old.voidReason,
+        replacement: old.replacement ? { id: old.replacement.id, reportDate: old.replacement.reportDate, company: old.replacement.company } : null,
+        correction: correctionOf({ reportDate: old.reportDate, company: old.company, unitCount: old.units.length }),
+      },
+    };
+  } catch (err) {
+    return failFrom(err, '대신할 보고를 못 읽었어요.');
+  }
+}
+
+/** 지금 값 한 줄 — '지금 위치 임대중 · 비고 …(끝 60자)' */
+function voidStockLabel(location: string, history: string): string {
+  const h = history.replace(/\s+/g, ' ').trim();
+  const tail = h.length > 60 ? `…${h.slice(-60)}` : h;
+  return `지금 위치 ${location || '빈 칸'} · ${tail ? `비고 ${tail}` : '비고 없음'}`;
+}
+
+/**
+ * `📦 IT재고 지금 값 보기`(V15) — 취소한 보고에서 IT재고를 바꿨던 기기(stock_applied)의 지금 위치·비고. 누를 때만 IT재고 batchGet **1번**(listAllAssets), 쓰기 0,
+ * 결과 보관 안 함, revalidatePath 안 부름. values 는 기기 열쇠 → 지금 값(label 이 상자에 보일 한 줄). 다섯 탭 모두 못 읽으면 실패(빈 값으로 안 보임).
+ */
+export async function getWithdrawalVoidStock(
+  id: string,
+): Promise<{ ok: true; values: Record<string, WithdrawalVoidStockNow>; failedTabs: string[] } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
+  let report: WithdrawalReport | null;
+  try {
+    report = await readWithdrawalReport(rid);
+  } catch (err) {
+    return failFrom(err, '보고를 못 읽었어요.');
+  }
+  if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+  if (report.voidColumnsMissing) return { ok: false, voidColumnsMissing: true, error: MSG_BLOCK_D };
+  if (!report.voidedAt) return { ok: false, error: '취소한 보고에서만 볼 수 있어요.' };
+  const applied = new Set(report.stockApplied);
+  const units = report.units.filter((u) => applied.has(u.key));
+  if (!units.length) return { ok: true, values: {}, failedTabs: [] };
+  if (!isInventorySheetConfigured()) return { ok: false, error: 'IT재고 시트 설정이 없어요(환경값) — 관리자에게 알려 주세요.' };
+  try {
+    const read = await listAllAssets();
+    if (failedEveryTab(read.failed)) {
+      return {
+        ok: false,
+        error: read.failed.some(isQuotaFailure)
+          ? 'IT재고 시트를 못 읽었어요(구글시트 읽기 한도) — 1분쯤 뒤 다시 눌러 주세요.'
+          : 'IT재고 시트를 못 읽었어요 — 잠시 뒤 다시 눌러 주세요.',
+      };
+    }
+    const failedTabs = [...new Set(read.failed.map((f) => f.tab))];
+    const values: Record<string, WithdrawalVoidStockNow> = {};
+    for (const u of units) {
+      const found = findStockRow(u, read.assets, failedTabs);
+      if (found.state === 'found') {
+        const location = String(found.row.location ?? '').trim();
+        const history = String(found.row.history ?? '');
+        values[u.key] = { state: 'found', assetId: found.row.assetId, location, history, label: voidStockLabel(location, history) };
+      } else if (found.state === 'not_found') {
+        values[u.key] = { state: 'not_found', label: 'IT재고에서 이 번호를 못 찾았어요.' };
+      } else {
+        values[u.key] = { state: 'error', label: 'IT재고에서 어느 줄인지 못 정했어요(못 읽은 탭·같은 번호 여러 줄) — IT 재고 화면에서 직접 봐 주세요.' };
+      }
+    }
+    return { ok: true, values, failedTabs };
+  } catch (err) {
+    console.warn('[withdrawal] 취소 보고 재고 지금 값 읽기 실패', (err as { code?: string; status?: number } | null)?.code ?? 'unknown', units.length);
+    return { ok: false, error: 'IT재고 시트를 못 읽었어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
 }

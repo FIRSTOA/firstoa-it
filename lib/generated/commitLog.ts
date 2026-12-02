@@ -3,6 +3,29 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "e003bb9ff2",
+    "date": "2026-12-02",
+    "time": "15:00",
+    "subject": "반출 보고 상세 · \"IT재고 반영\" 상자 줄마다 생기던 큰 빈칸 고침 — 사용자 캡처(\"IT 재고반영 PC에서 보는 UI수정할것\")",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "2b5a9d53a6",
+    "date": "2026-12-02",
+    "time": "14:39",
+    "subject": "반출 보고 · 확인서 없이 쓸 때 라벨 사진으로 기기 카드 채우기 + 확실한 것만 임대리스트 저절로 잇기 — 사용자 요청(\"예전 확인서 없는것들에서 확인서 없이 쓰게 해야하는데 반출되는게 많아서 일일이 하나씩 쓰는게 힘들어서 이러건 사진 올리면 자산번호에 맞춰서 자동으로 들어갔으면 좋겠어\", 답: Q1 확실할 때만 저절로 · Q2 단추로 고른 사진만 읽기 · Q3 반출 사진만 하루 300장 · Q4 이번엔 확인서 없이 쓰기만)",
+    "crew": [
+      "feature-planner",
+      "ui-designer",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "f8fa04b742",
     "date": "2026-12-02",
     "time": "14:05",

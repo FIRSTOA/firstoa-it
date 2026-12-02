@@ -7,6 +7,7 @@ import 'server-only';
  * + (2026-12-01 확인서 그림 — docs/tasks/2026-12-01-withdrawal-confirm-image.md I10·I11·I23·I24) 같은 폴더의
  *   'cf-<확인서 id>-<batch 13자리>-p<k>of<n>-<16진 8>.jpg'(이름 규칙 confirmImageRules.ts). 현장 사진 이름(FILE_NAME)과 안 겹쳐서
  *   listWithdrawalPhotos·사진 수·photos 칸은 cf- 를 모름(그대로). 폴더 목록은 listWithdrawalFolder 한 번으로 둘 다.
+ * + (2026-12-02 보낸 보고 다시 쓰기 V9) copyWithdrawalPhotos — 현장 사진만 새 보고 폴더로 복사(원본·cf- 는 안 건드림, 이름은 서버가 정함).
  */
 import { randomBytes } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/server';
@@ -153,6 +154,62 @@ export async function removeConfirmImageFiles(id: string, names: readonly string
     .storage.from(WITHDRAWAL_BUCKET)
     .remove(names.map((n) => `${folder}/${n}`));
   if (error) throw storageErr('확인서 그림을 못 지웠어요', error);
+}
+
+/** 사진 복사를 한 번에 몇 장씩(V9 — 3장씩 동시) */
+const COPY_CONCURRENCY = 3;
+
+/**
+ * (2026-12-02 보낸 보고 다시 쓰기 V9) 옛 보고의 **현장 사진만** 새 보고 폴더로 저장소 안 복사(storage.copy — 서버 안 복사라 전송량 거의 0).
+ * - 받는 것: isWithdrawalPhotoPath(oldId, …) 꼴 경로만(확인서 그림 cf- 는 이름 꼴이 달라 저절로 빠짐), 겹침 없이, WITHDRAWAL 사진 상한(40장)까지.
+ * - 새 이름 = 'withdrawal/<newId>/<원래 13자리 시각>-<새 16진 12자>.jpg' — 지금 이름 규칙(FILE_NAME) 그대로라 사진 목록·보내기 검사 변경 0, 올린 순서도 그대로.
+ * - 원본은 안 건드림(복사만). 못 옮긴 장은 failed 로 셈(막지 않음 — 부르는 쪽이 "n장 못 옮김 — 직접 올려 주세요").
+ * - 같은 이름이 이미 있으면(upsert 없음) 그 장은 실패로 셈.
+ */
+export async function copyWithdrawalPhotos(
+  oldId: string,
+  newId: string,
+  paths: readonly string[],
+  max: number,
+): Promise<{ copied: WithdrawalPhoto[]; failed: number; skipped: number }> {
+  if (oldId === newId) throw new Error('같은 보고로는 사진을 옮기지 않아요.');
+  const wanted = [...new Set(paths.filter((p) => isWithdrawalPhotoPath(oldId, p)))];
+  const skipped = paths.length - wanted.length;
+  const list = wanted.slice(0, Math.max(0, max));
+  const over = wanted.length - list.length;
+  if (!list.length) return { copied: [], failed: over, skipped };
+  await ensureWithdrawalBucket();
+  const bucket = createAdminClient().storage.from(WITHDRAWAL_BUCKET);
+  const prefix = `${withdrawalFolder(oldId)}/`;
+  const results: (WithdrawalPhoto | null)[] = list.map(() => null);
+  let failed = over;
+  for (let i = 0; i < list.length; i += COPY_CONCURRENCY) {
+    const chunk = list.slice(i, i + COPY_CONCURRENCY);
+    await Promise.all(
+      chunk.map(async (from, j) => {
+        const m = FILE_NAME.exec(from.slice(prefix.length));
+        if (!m) {
+          failed += 1;
+          return;
+        }
+        const to = `${withdrawalFolder(newId)}/${m[1]}-${randomBytes(6).toString('hex')}.jpg`;
+        try {
+          const { error } = await bucket.copy(from, to);
+          if (error) {
+            const e = error as { statusCode?: string | number; status?: number };
+            console.warn('[withdrawal] 사진 복사 실패', e.statusCode ?? e.status ?? 'unknown');
+            failed += 1;
+            return;
+          }
+          results[i + j] = { path: to, url: publicUrl(to), at: new Date(Number(m[1])).toISOString() };
+        } catch (err) {
+          console.warn('[withdrawal] 사진 복사 중단', (err as { statusCode?: string | number } | null)?.statusCode ?? 'unknown');
+          failed += 1;
+        }
+      }),
+    );
+  }
+  return { copied: results.filter((p): p is WithdrawalPhoto => p !== null), failed, skipped };
 }
 
 /**

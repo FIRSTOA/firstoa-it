@@ -3,6 +3,8 @@
  * 글 모양: 설계 §5-4 + 사용자 답 Q7(줄 이름 '회수사유'). 빈 칸은 "(미입력)".
  * + 2026-12-01 확인서 줄·안 들어옴·특이사항(설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md P23·§7).
  *   **확인서 없는 보고(confirms 없음·condition 없음·note 비어 있음)의 글은 예전과 글자까지 같아야 함** — 바꾸면 Node 비교로 확인.
+ * + 2026-12-02 보낸 보고 취소·다시 쓰기(docs/tasks/2026-12-02-withdrawal-edit-sent.md V12·C1~C4): 선택 입력 replaces 가 있으면 머리 두 줄(정정).
+ *   **replaces 가 없으면 글자까지 예전과 같음**(Node 비교함).
  */
 import type { WithdrawalCondition, WithdrawalKakaoState } from './types';
 
@@ -94,7 +96,28 @@ export type WithdrawalMessageInput = {
    * 1 이상일 때만 사진 줄이 `📷 현장사진 n장 · 확인서 m장 모아보기:` — 없거나 0 이면 예전 글과 글자까지 같음.
    */
   confirmImageCount?: number;
+  /**
+   * (2026-12-02 보낸 보고 취소·다시 쓰기 V12 — 사용자 답 Q2) 이 보고가 대신하는 취소된 보고. 있으면 첫 줄 `[IT 반출 보고 · 정정] 날짜` +
+   * 둘째 줄 `※ 정정 — 앞서 보낸 12/2(화) OO상사 반출 보고(3대)는 잘못 올려 취소했어요. 이 글이 맞는 보고예요.`
+   * 값은 서버가 옛 보고 줄에서 읽은 것(C1 — voidRules.correctionOf). **없으면 예전 글과 글자까지 같음**(C4 — Node 비교).
+   */
+  replaces?: WithdrawalMessageReplaces | null;
 };
+
+/** 정정 줄 재료(V12·C1) — date = 옛 회수일 'YYYY-MM-DD'(isValidYmd 통과만, 아니면 ''), company = 옛 업체명, count = 옛 기기 수 */
+export type WithdrawalMessageReplaces = { date: string; company: string; count: number };
+
+/** 정정 줄 업체명 상한(C2 — 한 줄, 30자 안팎) */
+const CORRECTION_COMPANY_MAX = 30;
+
+/** 정정 줄의 옛 보고 이름 — '12/2(화) OO상사 반출 보고(3대)'. 업체 = one()(줄바꿈 없음·비면 (미입력)) 뒤 30자로 자름, 날짜가 이상하면 날짜 뺌 */
+export function correctionTarget(r: WithdrawalMessageReplaces): string {
+  const c = one(r.company);
+  const company = c.length > CORRECTION_COMPANY_MAX ? `${c.slice(0, CORRECTION_COMPANY_MAX)}…` : c;
+  const date = isValidYmd(r.date) ? `${reportDateLabel(r.date)} ` : '';
+  const n = Number.isFinite(r.count) && r.count > 0 ? Math.trunc(r.count) : 0;
+  return `${date}${company} 반출 보고${n ? `(${n}대)` : ''}`;
+}
 
 function unitTags(u: WithdrawalMessageUnit, withConfirm: boolean): string[] {
   const tags: string[] = [];
@@ -143,7 +166,14 @@ function missingText(m: WithdrawalMessageMissing): string {
 export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
   const confirms = input.confirms ?? [];
   const withConfirm = confirms.length > 0;
-  const lines: string[] = [`[IT 반출 보고] ${reportDateLabel(input.date)}`, `업체명 : ${one(input.company)}`];
+  // (2026-12-02 V12) 정정 — replaces 가 있을 때만 머리 두 줄이 바뀜(없으면 예전 첫 줄 그대로)
+  const lines: string[] = input.replaces
+    ? [
+        `[IT 반출 보고 · 정정] ${reportDateLabel(input.date)}`,
+        `※ 정정 — 앞서 보낸 ${correctionTarget(input.replaces)}는 잘못 올려 취소했어요. 이 글이 맞는 보고예요.`,
+      ]
+    : [`[IT 반출 보고] ${reportDateLabel(input.date)}`];
+  lines.push(`업체명 : ${one(input.company)}`);
   for (const c of confirms) lines.push(confirmLine(c));
   if (input.units.length === 1) {
     const u = input.units[0];

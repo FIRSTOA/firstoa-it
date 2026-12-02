@@ -16,6 +16,10 @@ import 'server-only';
  * - (2026-12-01 확인서 그림 — docs/tasks/2026-12-01-withdrawal-confirm-image.md I11·I14·I22) confirms[].image(경로만)를 읽는 곳은 여기 한 곳
  *   (readStoredConfirms 는 image 를 안 읽음 — draft 에 안 섞이게). 읽을 때 공개 URL 을 만들어 report.confirmImages 로.
  *   나중에 붙이기는 readConfirmImageTarget(원문 confirms + updated_at) → updateWithdrawalConfirms(DB 가 준 updated_at 문자열 그대로 .eq).
+ * - (2026-12-02 블록 D — 보낸 보고 취소·다시 쓰기, docs/tasks/2026-12-02-withdrawal-edit-sent.md V2·V5·V7·V11·C8) 칸 voided_at·voided_by·void_reason·replaces_id.
+ *   읽기는 D+C → C → 옛 칸 순서로 다시 읽음(isMissingVoidColumns → voidColumnsMissing 표시), 취소·되돌림 쓰기는 voidColumnsMissing 오류("SQL 블록 D 먼저").
+ *   취소 = voidWithdrawalReportRow(updated_at 조건부 한 번 — confirm_ids 비움, confirms 사본은 남김), 되돌림 = restoreWithdrawalReportRow.
+ *   취소·되돌림·대신 보고 읽기는 카톡(outbox)·시트·저장소를 부르지 않음. 카톡 한 길·INSERT(insertWithdrawalReport)는 그대로.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { enqueueOutbox } from '@/lib/messengerOutbox';
@@ -37,6 +41,8 @@ import type {
   WithdrawalEdit,
   WithdrawalListItem,
   WithdrawalPhoto,
+  WithdrawalReplacementRef,
+  WithdrawalReplacesRef,
   WithdrawalReport,
   WithdrawalStockIssue,
   WithdrawalStockView,
@@ -54,6 +60,25 @@ const OLD_LIST_COLS =
   'id,report_date,company,company_full,region,requester,author,reason,units,photos,is_test,sent_at,kakao_error,stock_applied,stock_issues,created_at,updated_at';
 /** 목록은 요약(번호·n/m)만 — confirm_ids·note 는 안 읽음(전송량) */
 const LIST_COLS = `${OLD_LIST_COLS},confirms,missing_units`;
+/**
+ * 블록 D 칸(2026-12-02). REPORT_COLS 자체는 안 바꿈 — insertWithdrawalReport 가 REPORT_COLS 로 돌려받으므로(블록 D 전에도 INSERT 가 되게).
+ * 읽기만 VOID_REPORT_COLS → 칸이 없으면 REPORT_COLS → OLD_REPORT_COLS.
+ */
+const VOID_COLS = 'voided_at,voided_by,void_reason,replaces_id';
+const VOID_REPORT_COLS = `${REPORT_COLS},${VOID_COLS}`;
+const VOID_LIST_COLS = `${LIST_COLS},voided_at,replaces_id`;
+
+/** 블록 D 칸 이름(낱말 경계) */
+const VOID_COLUMN_RE = /(?:^|[^A-Za-z0-9_])(voided_at|voided_by|void_reason|replaces_id)(?:[^A-Za-z0-9_]|$)/;
+
+/**
+ * 블록 D 칸이 아직 없음 — code 42703·PGRST204 **이고** 오류 문구에 그 칸 이름(낱말 경계)이 있을 때만(isMissingConfirmColumns 와 같은 방식).
+ * 문구는 판정에만(로그·응답엔 code 만). 권한 오류·다른 칸 오류는 오류로. stock.ts claimStock 의 안전망(C8-b)도 이것.
+ */
+export function isMissingVoidColumns(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err || (err.code !== '42703' && err.code !== 'PGRST204')) return false;
+  return VOID_COLUMN_RE.test(String(err.message ?? ''));
+}
 
 /** 블록 C 칸 이름(낱말 경계 — note 는 흔한 낱말이라 앞뒤가 영문·숫자·밑줄이 아닐 때만) */
 const CONFIRM_COLUMN_RE = /(?:^|[^A-Za-z0-9_])(confirm_ids|confirms|missing_units|note)(?:[^A-Za-z0-9_]|$)/;
@@ -98,6 +123,11 @@ type Row = {
   confirms?: unknown;
   missing_units?: unknown;
   note?: unknown;
+  // 블록 D(없으면 옛 칸으로 읽은 줄 — undefined)
+  voided_at?: string | null;
+  voided_by?: unknown;
+  void_reason?: unknown;
+  replaces_id?: string | null;
 };
 
 // ── 오류 ─────────────────────────────────────────────────────
@@ -109,14 +139,23 @@ export function isMissingWithdrawalTable(err: PgErr): boolean {
   return err?.code === '42P01' || err?.code === 'PGRST205';
 }
 
-/** 표 오류 → code 만 담은 Error(missingTable·confirmColumnsMissing 표시). 메시지·details(행 값) 버림 */
-function storeError(what: string, err: PgErr): Error & { code?: string; missingTable?: boolean; confirmColumnsMissing?: boolean } {
+/** 표 오류 → code 만 담은 Error(missingTable·confirmColumnsMissing·voidColumnsMissing 표시). 메시지·details(행 값) 버림 */
+function storeError(
+  what: string,
+  err: PgErr,
+): Error & { code?: string; missingTable?: boolean; confirmColumnsMissing?: boolean; voidColumnsMissing?: boolean } {
   const code = err?.code ?? 'unknown';
   return Object.assign(new Error(`${what}(${code})`), {
     code,
     missingTable: isMissingWithdrawalTable(err),
     confirmColumnsMissing: isMissingConfirmColumns(err),
+    voidColumnsMissing: isMissingVoidColumns(err),
   });
+}
+
+/** storeError 로 던진 오류가 "블록 D 칸 없음"인지(액션이 "SQL 블록 D 먼저"로 돌려줄 때) */
+export function isVoidColumnsMissingError(err: unknown): boolean {
+  return Boolean((err as { voidColumnsMissing?: boolean } | null)?.voidColumnsMissing);
 }
 
 /** storeError 로 던진 오류가 "표 없음"인지(액션이 missingTable 로 돌려줄 때) */
@@ -233,12 +272,29 @@ function toPhotos(v: unknown): WithdrawalPhoto[] {
   });
 }
 
-function toReport(r: Row, confirmColumnsMissing = false): WithdrawalReport {
+/** 블록 D 칸 → 화면 모양(옛 칸으로 읽은 줄·살아 있는 보고는 null · '') */
+function voidFields(r: Pick<Row, 'voided_at' | 'voided_by' | 'void_reason' | 'replaces_id'>): {
+  voidedAt: string | null;
+  voidedBy: string;
+  voidReason: string;
+  replacesId: string | null;
+} {
+  return {
+    voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
+    voidedBy: typeof r.voided_by === 'string' ? r.voided_by : '',
+    voidReason: typeof r.void_reason === 'string' ? r.void_reason : '',
+    replacesId: typeof r.replaces_id === 'string' && r.replaces_id ? r.replaces_id : null,
+  };
+}
+
+function toReport(r: Row, confirmColumnsMissing = false, voidColumnsMissing = false): WithdrawalReport {
   const requesterCheck = r.requester_check === 'ok' || r.requester_check === 'unavailable' ? r.requester_check : '';
   return {
     ...confirmFields(r),
     confirmImages: toConfirmImages(r.confirms, r.id),
     ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
+    ...voidFields(r),
+    ...(voidColumnsMissing ? { voidColumnsMissing: true as const } : {}),
     id: r.id,
     reportDate: r.report_date,
     company: r.company,
@@ -289,6 +345,8 @@ type ListRow = Pick<
   | 'updated_at'
   | 'confirms'
   | 'missing_units'
+  | 'voided_at'
+  | 'replaces_id'
 >;
 
 function toListItem(r: ListRow): WithdrawalListItem {
@@ -324,6 +382,8 @@ function toListItem(r: ListRow): WithdrawalListItem {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     confirmSummary,
+    voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
+    replacesId: typeof r.replaces_id === 'string' && r.replaces_id ? r.replaces_id : null,
   };
 }
 
@@ -343,24 +403,100 @@ export function newUnitKeys(n: number): string[] {
 
 // ── 읽기 ─────────────────────────────────────────────────────
 
+type PgErrFull = { code?: string; message?: string } | null;
+
 /**
  * 보고 하나(없으면 null). 표 없음·읽기 실패는 throw(storeError — isMissingTableError 로 구분).
- * 블록 C 칸이 없으면 옛 칸으로 한 번 더 읽고 report.confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠).
+ * 칸 순서: 블록 D+C → (D 없음) 블록 C → (C 없음) 옛 칸. 블록 C 가 없으면 report.confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠),
+ * 블록 D 가 없으면 report.voidColumnsMissing(취소 단추 대신 "SQL 블록 D 먼저" — 취소 없음으로 읽음).
+ * (2026-12-02) 취소된 보고면 대신 쓴 보고(replacement), 대신 쓴 보고면 옛 보고 머리(replaces)를 같이 읽음 — 그 경우에만 한 번씩 더.
  */
 export async function readWithdrawalReport(id: string): Promise<WithdrawalReport | null> {
   const supabase = createAdminClient();
-  const first = await supabase.from(T).select(REPORT_COLS).eq('id', id).maybeSingle();
-  if (!first.error) return first.data ? toReport(first.data as unknown as Row) : null;
-  if (!isMissingConfirmColumns(first.error)) {
-    logCode('보고 읽기 실패', first.error);
-    throw storeError('보고를 못 읽었어요', first.error);
+  const read = async (cols: string): Promise<{ data: unknown; error: PgErrFull }> => {
+    const { data, error } = await supabase.from(T).select(cols).eq('id', id).maybeSingle();
+    return { data, error };
+  };
+  let voidMissing = false;
+  let confirmMissing = false;
+  let res = await read(VOID_REPORT_COLS);
+  if (res.error && isMissingVoidColumns(res.error)) {
+    voidMissing = true;
+    res = await read(REPORT_COLS);
   }
-  const old = await supabase.from(T).select(OLD_REPORT_COLS).eq('id', id).maybeSingle();
-  if (old.error) {
-    logCode('보고 읽기 실패(옛 칸)', old.error);
-    throw storeError('보고를 못 읽었어요', old.error);
+  if (res.error && isMissingConfirmColumns(res.error)) {
+    // 블록 C 가 없으면 블록 D 도 없음(블록 D SQL 이 블록 C 먼저를 확인함)
+    voidMissing = true;
+    confirmMissing = true;
+    res = await read(OLD_REPORT_COLS);
   }
-  return old.data ? toReport(old.data as unknown as Row, true) : null;
+  if (res.error) {
+    logCode(voidMissing ? '보고 읽기 실패(옛 칸)' : '보고 읽기 실패', res.error);
+    throw storeError('보고를 못 읽었어요', res.error);
+  }
+  if (!res.data) return null;
+  const report = toReport(res.data as unknown as Row, confirmMissing, voidMissing);
+  if (voidMissing) return report;
+  if (report.voidedAt) report.replacement = await readReplacementOf(report.id);
+  if (report.replacesId) report.replaces = await readReplacesHead(report.replacesId);
+  return report;
+}
+
+// ── (2026-12-02) 취소·대신 쓴 보고 잇기 — 읽기만 ───────────────────────
+
+/**
+ * 취소된 보고(oldId)를 대신 쓴 보고 — replaces_id = oldId 이고 **취소 안 된** 것 중 가장 최근 하나(없으면 null).
+ * 되돌리기(V7)·다시 쓰기(V9)·대신 보고 보내기(V11)·상세 띠가 이것으로 판단. units 는 V15 나눔용(번호만).
+ * 실패는 throw(storeError — 블록 D 전이면 voidColumnsMissing).
+ */
+export async function readReplacementOf(oldId: string): Promise<WithdrawalReplacementRef | null> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .select('id,report_date,company,is_test,sent_at,units')
+    .eq('replaces_id', oldId)
+    .is('voided_at', null)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1);
+  if (error) {
+    logCode('대신 쓴 보고 읽기 실패', error);
+    throw storeError('대신 쓴 보고를 못 읽었어요', error);
+  }
+  const r = ((data ?? []) as unknown as Pick<Row, 'id' | 'report_date' | 'company' | 'is_test' | 'sent_at' | 'units'>[])[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    reportDate: r.report_date,
+    company: r.company,
+    isTest: r.is_test,
+    sentAt: r.sent_at,
+    units: toUnits(r.units).map((u) => ({ category: u.category, assetId: u.assetId, serial: u.serial })),
+  };
+}
+
+/**
+ * 대신 쓴 보고가 가리키는 옛 보고 머리(회수일·업체·대수·취소됨) — 새 보고 화면 파란 띠·상세. 없으면 null. 실패는 throw.
+ * unitCount 는 toUnits 뒤 개수(보내기 정정 줄 C1 과 같은 값 — readWithdrawalReport(oldId).units.length).
+ */
+export async function readReplacesHead(oldId: string): Promise<WithdrawalReplacesRef | null> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .select('id,report_date,company,units,voided_at')
+    .eq('id', oldId)
+    .maybeSingle();
+  if (error) {
+    logCode('대신하는 옛 보고 읽기 실패', error);
+    throw storeError('대신하는 옛 보고를 못 읽었어요', error);
+  }
+  if (!data) return null;
+  const r = data as unknown as Pick<Row, 'id' | 'report_date' | 'company' | 'units' | 'voided_at'>;
+  return {
+    id: r.id,
+    reportDate: r.report_date,
+    company: r.company,
+    unitCount: toUnits(r.units).length,
+    voided: typeof r.voided_at === 'string' && r.voided_at !== '',
+  };
 }
 
 // ── ③ 재고 칸만 작게 읽기(2026-12-01 go-live-stock S12·S14) ──────────────
@@ -390,6 +526,18 @@ export async function readWithdrawalStockView(id: string): Promise<WithdrawalSto
   return data ? toStockView(data as unknown as StockRow) : null;
 }
 
+/**
+ * (2026-12-02 V14·C5) 대신 쓴 보고의 재고 실행이 쓰는 옛 보고 값 — 옛 보고가 **취소됐고·보냈고·시험 아님**일 때만 채움(아니면 replaces null).
+ * applied = 옛 stock_applied 열쇠 원문, appliedUnits = 옛 units 중 열쇠가 applied 에 든 기기의 자산번호·S/N(원문 — 서버 안에서만, 응답·로그에 싣지 말 것).
+ * 기기 열쇠는 보고마다 새로 만들므로 새 보고의 같은 기기는 appliedUnits(번호)로 찾음(stock.ts wasAppliedBefore).
+ */
+export type WithdrawalStockReplaces = {
+  reportDate: string;
+  company: string;
+  applied: string[];
+  appliedUnits: { assetId: string; serial: string }[];
+};
+
 /** ③ 재고 실행·🔁·입고 대장 넘기기가 읽는 줄(카톡 글·사진·확인서 칸 없음). rawUnits = 저장된 units 원문(위치만 고쳐 다시 쓸 때 — 다른 칸 모양을 안 바꾸게) */
 export type WithdrawalStockSource = WithdrawalStockView & {
   id: string;
@@ -398,17 +546,59 @@ export type WithdrawalStockSource = WithdrawalStockView & {
   company: string;
   units: WithdrawalUnit[];
   rawUnits: unknown[];
+  /** (2026-12-02 V6·C8) 취소한 때 — 있으면 재고 넣기·위치 넣기·입고 대장 넘기기 거절. 블록 D 전이면 null */
+  voidedAt: string | null;
+  /** (2026-12-02 V14·C5) 대신 쓴 보고면 옛 보고 값(꼬리 바꿔 쓰기), 아니면 null. 블록 D 전이면 null */
+  replaces: WithdrawalStockReplaces | null;
 };
 
-/** 재고 실행용 줄 읽기(블록 C 칸을 안 읽으므로 블록 C 전에도 됨). 없으면 null, 실패는 throw(storeError) */
-export async function readWithdrawalStockSource(id: string): Promise<WithdrawalStockSource | null> {
-  const { data, error } = await createAdminClient().from(T).select(STOCK_SOURCE_COLS).eq('id', id).maybeSingle();
+const STOCK_SOURCE_VOID_COLS = `${STOCK_SOURCE_COLS},voided_at,replaces_id`;
+
+/** 대신 쓴 보고의 옛 보고 값(위 WithdrawalStockReplaces) — 옛 줄이 없거나 취소 안 됨·안 보냄·시험이면 null. 실패는 throw */
+async function readStockReplaces(oldId: string): Promise<WithdrawalStockReplaces | null> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .select('id,is_test,sent_at,voided_at,report_date,company,units,stock_applied')
+    .eq('id', oldId)
+    .maybeSingle();
   if (error) {
-    logCode('재고용 보고 읽기 실패', error);
-    throw storeError('보고를 못 읽었어요', error);
+    logCode('재고용 옛 보고 읽기 실패', error);
+    throw storeError('대신하는 옛 보고를 못 읽었어요', error);
   }
   if (!data) return null;
-  const r = data as unknown as Pick<Row, 'id' | 'is_test' | 'report_date' | 'company' | 'units'> & StockRow;
+  const r = data as unknown as Pick<Row, 'is_test' | 'sent_at' | 'voided_at' | 'report_date' | 'company' | 'units' | 'stock_applied'>;
+  if (r.is_test || !r.sent_at || !r.voided_at) return null;
+  const applied = arr(r.stock_applied).filter((k): k is string => typeof k === 'string');
+  const set = new Set(applied);
+  return {
+    reportDate: r.report_date,
+    company: r.company,
+    applied,
+    appliedUnits: toUnits(r.units)
+      .filter((u) => set.has(u.key))
+      .map((u) => ({ assetId: u.assetId, serial: u.serial })),
+  };
+}
+
+/**
+ * 재고 실행용 줄 읽기(블록 C 칸을 안 읽으므로 블록 C 전에도 됨). 없으면 null, 실패는 throw(storeError).
+ * 블록 D 칸이 없으면 옛 칸으로 다시(voidedAt null·replaces null). replaces_id 가 있으면 옛 보고를 한 번 더 읽음(못 읽으면 throw — 꼬리를 잘못 붙이지 않게).
+ */
+export async function readWithdrawalStockSource(id: string): Promise<WithdrawalStockSource | null> {
+  const supabase = createAdminClient();
+  const read = async (cols: string): Promise<{ data: unknown; error: PgErrFull }> => {
+    const { data, error } = await supabase.from(T).select(cols).eq('id', id).maybeSingle();
+    return { data, error };
+  };
+  let res = await read(STOCK_SOURCE_VOID_COLS);
+  if (res.error && isMissingVoidColumns(res.error)) res = await read(STOCK_SOURCE_COLS);
+  if (res.error) {
+    logCode('재고용 보고 읽기 실패', res.error);
+    throw storeError('보고를 못 읽었어요', res.error);
+  }
+  if (!res.data) return null;
+  const r = res.data as unknown as Pick<Row, 'id' | 'is_test' | 'report_date' | 'company' | 'units' | 'voided_at' | 'replaces_id'> & StockRow;
+  const v = voidFields(r);
   return {
     ...toStockView(r),
     id: r.id,
@@ -417,6 +607,8 @@ export async function readWithdrawalStockSource(id: string): Promise<WithdrawalS
     company: r.company,
     units: toUnits(r.units),
     rawUnits: arr(r.units),
+    voidedAt: v.voidedAt,
+    replaces: v.replacesId ? await readStockReplaces(v.replacesId) : null,
   };
 }
 
@@ -494,24 +686,34 @@ export async function updateWithdrawalConfirms(id: string, confirms: unknown[], 
 /**
  * 목록(최근 것부터). 1000줄 넘으면 페이지로 이어 읽음(.range). limit 기본 500·최대 5000, since = 회수일 'YYYY-MM-DD' 이후만.
  * 블록 C 칸이 없으면 옛 칸으로 다시 읽고 confirmColumnsMissing(그때 confirmSummary 는 전부 null).
+ * (2026-12-02) 블록 D 칸(voided_at·replaces_id)도 읽음 — 없으면 블록 C 칸으로 다시(voidColumnsMissing, 전부 살아 있는 보고로).
+ * 취소된 보고도 목록에 들어감(숨김·`취소 n` 칩·재고 셈 빼기는 화면 — voidedAt).
  */
 export async function readWithdrawalList(
   opts: { limit?: number; since?: string } = {},
-): Promise<{ items: WithdrawalListItem[]; confirmColumnsMissing: boolean }> {
+): Promise<{ items: WithdrawalListItem[]; confirmColumnsMissing: boolean; voidColumnsMissing: boolean }> {
   const limit = Math.max(1, Math.min(5000, Math.floor(opts.limit ?? 500)));
   const supabase = createAdminClient();
   const out: WithdrawalListItem[] = [];
-  let cols = LIST_COLS;
+  let cols = VOID_LIST_COLS;
   let confirmColumnsMissing = false;
+  let voidColumnsMissing = false;
   for (let from = 0; from < limit; ) {
     const to = Math.min(from + 1000, limit) - 1;
     let q = supabase.from(T).select(cols);
     if (opts.since && /^\d{4}-\d{2}-\d{2}$/.test(opts.since)) q = q.gte('report_date', opts.since);
     const { data, error } = await q.order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to);
     if (error) {
+      if (!voidColumnsMissing && isMissingVoidColumns(error)) {
+        // 블록 D 전 — 같은 페이지를 블록 C 칸으로 다시(한 번만)
+        voidColumnsMissing = true;
+        cols = LIST_COLS;
+        continue;
+      }
       if (!confirmColumnsMissing && isMissingConfirmColumns(error)) {
-        // 블록 C 전 — 같은 페이지를 옛 칸으로 다시(한 번만)
+        // 블록 C 전 — 같은 페이지를 옛 칸으로 다시(한 번만, 블록 D 도 없음)
         confirmColumnsMissing = true;
+        voidColumnsMissing = true;
         cols = OLD_LIST_COLS;
         continue;
       }
@@ -523,7 +725,7 @@ export async function readWithdrawalList(
     if (rows.length < to - from + 1) break;
     from += 1000;
   }
-  return { items: out, confirmColumnsMissing };
+  return { items: out, confirmColumnsMissing, voidColumnsMissing };
 }
 
 // ── 저장(INSERT 한 줄) ───────────────────────────────────────
@@ -552,6 +754,11 @@ export type WithdrawalInsertRow = {
   confirms?: ReturnConfirm[];
   missing_units?: MissingUnit[];
   note?: string;
+  /**
+   * (2026-12-02 V11) 대신하는 취소된 보고 id — 부르는 쪽이 옛 보고를 다시 읽어 확인한 뒤에만 넣음(블록 D 칸).
+   * 칸이 없으면 throw(isVoidColumnsMissingError) — 보통은 그 전에 옛 보고 읽기에서 "SQL 블록 D 먼저"로 멈춤.
+   */
+  replaces_id?: string;
 };
 
 /**
@@ -753,4 +960,63 @@ export async function deleteUnsentWithdrawalReport(
       photoError: '보고는 지웠는데 사진 파일을 저장소에서 못 지웠어요(용량만 남음).',
     };
   }
+}
+
+// ── 보낸 보고 취소·되돌림(2026-12-02 블록 D — V3·V5·V7·C8-a) — 카톡·시트·저장소 호출 0 ─────────
+
+/** 카톡을 넣는 중으로 보는 시간(V3) — 처리 중 표시가 이보다 새로우면 취소를 막음(카톡 되돌림과 엇갈리지 않게) */
+const KAKAO_IN_FLIGHT_HOLD_MS = 2 * 60_000;
+
+/** 지금 카톡을 넣는 중인지 — kakao_error 가 처리 중 표시이고 kakao_tried_at 이 2분 안(V3). deliverWithdrawalKakao 는 안 바뀜(읽기만) */
+export function withdrawalKakaoInFlight(r: { kakaoError: string; kakaoTriedAt: string | null }, now = Date.now()): boolean {
+  if (r.kakaoError !== KAKAO_ERR_IN_FLIGHT) return false;
+  const t = Date.parse(r.kakaoTriedAt ?? '');
+  return Number.isFinite(t) && now - t < KAKAO_IN_FLIGHT_HOLD_MS;
+}
+
+/**
+ * 취소 쓰기 — 조건부 update **한 번**(V5): voided_at=지금, voided_by, void_reason, **confirm_ids='{}'**(잠금·반출 끝이 바로 풀림 — confirms 사본·missing_units·units 는 그대로),
+ * edits(부르는 쪽이 지금 edits + {at, by, fields:['취소']}). 조건 = 화면이 본 updated_at(문자열 그대로) · 아직 취소 안 됨 · 시험 아님 · 보냄(sent_at 있음).
+ * 0줄이면 false(그 사이 바뀜 — 재고 차지·카톡 표시도 updated_at 을 바꿈, C8-a). 실패는 throw(storeError — 블록 D 전이면 voidColumnsMissing).
+ */
+export async function voidWithdrawalReportRow(
+  id: string,
+  v: { expectedUpdatedAt: string; by: string; reason: string; edits: unknown[] },
+): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .update({ voided_at: new Date().toISOString(), voided_by: v.by, void_reason: v.reason, confirm_ids: [], edits: v.edits })
+    .eq('id', id)
+    .eq('updated_at', v.expectedUpdatedAt)
+    .is('voided_at', null)
+    .eq('is_test', false)
+    .not('sent_at', 'is', null)
+    .select('id');
+  if (error) {
+    logCode('보고 취소 저장 실패', error);
+    throw storeError('보고를 취소하지 못했어요', error);
+  }
+  return (data ?? []).length > 0;
+}
+
+/**
+ * 취소 되돌림 쓰기(V7) — voided_* 비움, confirm_ids = 사본(confirms) id 로 되돌림, edits(+ '취소 되돌림').
+ * 조건 = 화면이 본 updated_at · 지금 취소돼 있음. 대신 쓴 보고·다른 보고가 가져간 줄 검사는 부르는 쪽(actions)이 먼저. 0줄이면 false. 실패는 throw.
+ */
+export async function restoreWithdrawalReportRow(
+  id: string,
+  v: { expectedUpdatedAt: string; confirmIds: string[]; edits: unknown[] },
+): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .update({ voided_at: null, voided_by: '', void_reason: '', confirm_ids: v.confirmIds, edits: v.edits })
+    .eq('id', id)
+    .eq('updated_at', v.expectedUpdatedAt)
+    .not('voided_at', 'is', null)
+    .select('id');
+  if (error) {
+    logCode('보고 취소 되돌림 저장 실패', error);
+    throw storeError('취소를 되돌리지 못했어요', error);
+  }
+  return (data ?? []).length > 0;
 }

@@ -1481,6 +1481,49 @@ textarea.rr-input{resize:vertical;}
 .rr-link{background:none; border:0; padding:0; color:var(--indigo-600); font:inherit; font-weight:700; text-decoration:underline; cursor:pointer;}
 .rr-mark{margin-left:4px; font-size:12px;}
 
+/* 반출 보고 취소(설계 2026-12-02) — components/withdrawal/ui/{VoidSheet,VoidBanner,VoidStockBox}.tsx (핸드폰은 아래 "핸드폰 화면" 블록 끝) */
+.wd-void-sheet{width:500px;}
+.wd-void-notes{margin:8px 0 14px; padding:10px 12px 10px 28px; border-radius:10px; background:var(--ink-100); font-size:12.5px; line-height:1.6; color:var(--ink-700);}
+.wd-void-block{display:flex; flex-direction:column; gap:6px; margin:0 0 14px; min-width:0;}
+.wd-void-label{font-size:12px; font-weight:700; color:var(--ink-700); overflow-wrap:anywhere;}
+.wd-void-word{color:var(--ink-900); background:var(--amber-50); border-radius:5px; padding:1px 6px;}
+.wd-void-chips{display:flex; flex-wrap:wrap; gap:6px;}
+.wd-void-chip.active{background:var(--red-50); border-color:var(--red-100); color:var(--red-600);}
+.wd-void-input{width:100%; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:9px 10px; font-size:13.5px; font-family:inherit; color:var(--ink-900); background:#fff; outline:none; transition:.15s border-color,.15s box-shadow;}
+.wd-void-input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.wd-void-input.invalid{border-color:var(--red-600);}
+.wd-void-input:disabled{background:var(--ink-100); color:var(--ink-500);}
+.wd-void-err{margin:0 0 10px; padding:9px 12px; border-radius:10px; background:var(--red-50); border:1px solid var(--red-100); color:var(--red-600); font-size:13px; line-height:1.5; overflow-wrap:anywhere;}
+.wd-void-need{margin:0 0 4px; font-size:12px; color:var(--ink-500);}
+.wd-void-go{color:#fff; background:var(--red-600); border-color:var(--red-600);}
+.wd-void-go:disabled{opacity:.4; cursor:not-allowed;}
+.wd-void-link{color:var(--indigo-600); font-weight:700; font-size:13px; text-decoration:underline; overflow-wrap:anywhere;}
+/* 상세 맨 위 회색 띠 */
+.wd-void-banner{margin:0 0 16px; padding:14px 16px; border-radius:var(--radius); border:1px solid var(--ink-200); background:#f4f4f6;}
+.wd-void-banner-head{display:flex; align-items:flex-start; gap:8px; font-size:14px; font-weight:800; color:var(--ink-700);}
+.wd-void-banner-title{min-width:0; overflow-wrap:anywhere;}
+.wd-void-banner-reason{margin-top:6px; font-size:13px; color:var(--ink-700); overflow-wrap:anywhere;}
+.wd-void-banner-note{margin:8px 0 0; font-size:12.5px; line-height:1.55; color:var(--ink-500);}
+.wd-void-banner-run{margin-top:8px; font-size:13px; font-weight:700; color:var(--indigo-600);}
+.wd-void-banner-next{margin-top:10px;}
+.wd-void-banner-btns{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+.wd-void-restore{font-size:12.5px; color:var(--ink-500);}
+.wd-void-banner-block{margin-top:8px; font-size:12.5px; color:#9a3412; overflow-wrap:anywhere;}
+/* 취소한 보고 — IT재고에서 바뀐 기기 상자 */
+.wd-void-stock{margin:0 0 16px; padding:14px 16px; border-radius:var(--radius); border:1px solid var(--ink-200); background:#fff;}
+.wd-void-stock-h{margin:0 0 8px; font-size:14px; font-weight:800; color:var(--ink-900);}
+.wd-void-stock-grp{margin-top:10px; padding:10px 12px; border-radius:12px; border:1px solid var(--ink-100);}
+.wd-void-stock-grp.manual{border-color:#fdba74; background:#fffbf5;}
+.wd-void-stock-grp.taken{border-color:#bbf7d0;}
+.wd-void-stock-gh{margin-bottom:6px;}
+.wd-void-stock-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column;}
+.wd-void-stock-item{display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:8px 0; border-top:1px solid var(--ink-100); font-size:13px; color:var(--ink-700);}
+.wd-void-stock-item:first-child{border-top:0;}
+.wd-void-stock-who{flex:0 1 auto; min-width:0; color:var(--ink-900); font-weight:700; overflow-wrap:anywhere;}
+.wd-void-stock-now{flex:1 1 100%; font-size:12.5px; color:var(--ink-500); overflow-wrap:anywhere;}
+.wd-void-stock-foot{display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin-top:12px; padding-top:10px; border-top:1px solid var(--ink-100);}
+.wd-void-stock-hint{font-size:12px; color:var(--ink-500);}
+
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
@@ -1860,6 +1903,18 @@ textarea.rr-input{resize:vertical;}
   .wd-unit-photo{min-height:32px; padding:4px 11px; font-size:12.5px;}
   .wd-fix-btn{width:100%; min-height:44px;}
   .wd-vmix{padding:10px;}
+  /* 반출 보고 취소: 입력 16px · 단추 44px · 긴 글 줄바꿈 */
+  .wd-void-sheet{width:100% !important;}
+  .wd-void-input{font-size:16px; min-height:44px;}
+  .wd-void-chip{min-height:40px; padding:8px 14px; font-size:13.5px;}
+  .wd-void-foot{position:sticky; bottom:calc(-14px - env(safe-area-inset-bottom)); background:#fff; flex-wrap:wrap;}
+  .wd-void-foot .wd-btn{flex:1 1 0; min-height:46px; font-size:15px;}
+  .wd-void-banner{padding:12px;}
+  .wd-void-banner-btns .wd-btn{flex:1 1 100%; min-height:46px;}
+  .wd-void-restore{min-height:44px;}
+  .wd-void-stock{padding:12px;}
+  .wd-void-stock-foot .wd-btn{width:100%; min-height:46px;}
+  .wd-void-link{display:inline-flex; align-items:center; min-height:36px;}
 }
 
 /* =====================================================================================
