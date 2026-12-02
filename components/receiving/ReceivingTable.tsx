@@ -53,6 +53,8 @@ type RowProps = {
   onEdit: (entry: ReceivingEntry) => void;
   onDelete: (id: string) => void;
   onComplete: (entry: ReceivingEntry) => void;
+  /** 입고 보고(카톡)에 든 줄 — 상태 옆 📨 표시 */
+  reported?: boolean;
 };
 
 function ReceivingRow({
@@ -60,6 +62,7 @@ function ReceivingRow({
   today,
   disabled,
   selected,
+  reported,
   onToggleSelect,
   onInlineSave,
   onEdit,
@@ -121,6 +124,11 @@ function ReceivingRow({
       </td>
       <td>
         <span className={`badge ${STATUS_BADGE_CLASS[entry.status] ?? 'badge-기타'}`} style={{ whiteSpace: 'nowrap' }}>{entry.status}</span>
+        {reported && (
+          <span className="rr-mark" title="입고 보고(카톡)에 들어간 줄이에요">
+            📨
+          </span>
+        )}
       </td>
       <td>
         <select
@@ -295,6 +303,7 @@ type Props = {
   onEdit: (entry: ReceivingEntry) => void;
   onDelete: (id: string) => void;
   onComplete: (entry: ReceivingEntry) => void;
+  reportedIds?: ReadonlySet<string>;
 };
 
 export default function ReceivingTable({
@@ -307,6 +316,7 @@ export default function ReceivingTable({
   onEdit,
   onDelete,
   onComplete,
+  reportedIds,
 }: Props) {
   const today = todayStr();
   const allSelected = entries.length > 0 && entries.every((e) => selectedIds.has(e.id));
@@ -346,6 +356,7 @@ export default function ReceivingTable({
               today={today}
               disabled={disabled}
               selected={selectedIds.has(entry.id)}
+              reported={reportedIds?.has(entry.id) ?? false}
               onToggleSelect={onToggleSelect}
               onInlineSave={onInlineSave}
               onEdit={onEdit}

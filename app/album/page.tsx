@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { getAlbum } from '@/app/shipment-prep/reportActions';
 import AlbumGallery from '@/components/shipmentPrep/AlbumGallery';
+import { getReceivingAlbum } from '@/lib/receivingReport/album';
 import { shortDateLabel } from '@/lib/shipmentPrep';
 import { getWithdrawalAlbum } from '@/lib/withdrawal/album';
 
@@ -17,7 +18,9 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
   // 출고 준비 보고에 없으면 반출 보고(둘 다 uuid 라 안 겹침 — 설계 W14)
   const prep = id ? await getAlbum(id) : null;
   const wd = id && !prep ? await getWithdrawalAlbum(id) : null;
-  const album = prep ?? wd;
+  // (2026-12-02 입고 보고 R15) 둘 다 없으면 입고 보고 — 제목·날짜·사진만(요청자 없음 T7)
+  const rr = id && !prep && !wd ? await getReceivingAlbum(id) : null;
+  const album = prep ?? wd ?? rr;
   // (2026-12-01 I19) 반출 보고의 영업 확인서 그림 — 있을 때만 맨 위 "📄 영업 확인서" → 아래 "📷 현장사진". 없으면 예전 화면 그대로
   const confirms = wd?.confirms ?? [];
   const confirmPages = confirms.reduce((n, c) => n + c.pages.length, 0);

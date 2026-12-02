@@ -4,8 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { resizeImageFile } from '@/lib/imageResize';
 import { scanLabelImage } from '@/lib/ocrClient';
 import type { ReceivingEntry } from '@/lib/receiving';
+import { reportUnitFrom } from '@/lib/receivingReport/message';
 import { applyPhotoScans, assetKey, type PhotoOutcome, type PhotoScan } from '@/lib/receivingScan';
 import { isLikelyAssetId } from '@/lib/stocktake';
+import ReceivingReportBox from './ReceivingReportBox';
+import { useReceivingPhotos } from './useReceivingPhotos';
 
 type Row = {
   id: string;
@@ -26,8 +29,11 @@ type Props = {
   locations: string[];
   pending: boolean;
   onClose: () => void;
-  onSubmit: (updates: CompleteUpdate[]) => void;
+  /** report = 카톡 보고를 켠 경우만(사진 폴더 id·작성자·특이사항) — 보내기는 부른 쪽이 입고완료 뒤에 */
+  onSubmit: (updates: CompleteUpdate[], report: CompleteReport | null) => void;
 };
+
+export type CompleteReport = { id: string; author: string; note: string };
 
 /** 마지막 사진 스캔 결과 — 사진마다 어디에 들어갔는지·왜 못 넣었는지(lib/receivingScan.ts) */
 type ScanReport = { outcomes: PhotoOutcome[]; names: string[]; multiModel: boolean };
@@ -77,6 +83,13 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 스캔 한 번마다 번호 — 창을 닫거나 다시 열면 바뀌어, 돌던 스캔이 새 창의 줄을 덮어쓰지 않고 멈춤
   const scanRunRef = useRef(0);
+  // 입고 보고 카톡 상자 — 창을 열 때 보고 id 를 받고 닫으면 정리(사진 폴더는 [취소]·카톡 끄고 [확인]일 때만 지움)
+  const rr = useReceivingPhotos();
+  const { begin: beginReport, end: endReport } = rr;
+  useEffect(() => {
+    if (open) void beginReport();
+    else endReport();
+  }, [open, beginReport, endReport]);
 
   useEffect(() => {
     scanRunRef.current++;
@@ -108,6 +121,7 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
 
+    void rr.addFiles(files); // 스캔한 사진은 입고 보고 사진으로도 올림(글자 읽기와 따로 — 아래 스캔 로직은 그대로)
     const run = ++scanRunRef.current;
     const base = rows;
     const names = files.map((f) => f.name);
@@ -150,7 +164,9 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const missingCount = neededRows.length - filledCount;
   const locationReady = allConsumable || location.trim() !== '';
   const scanning = scanProgress !== null;
-  const canSubmit = !pending && !scanning && locationReady && missingCount === 0;
+  const reportOn = rr.phase === 'ready' && rr.enabled && entries.length <= rr.maxUnits;
+  const reportReady = !reportOn || (rr.author.trim() !== '' && rr.uploading === null);
+  const canSubmit = !pending && !scanning && locationReady && missingCount === 0 && reportReady;
 
   // 줄마다 "몇 번째 사진으로 채웠나" — 사람이 그 뒤 번호를 고쳤으면(번호가 달라지면) 표시 안 함
   const photoByRow = new Map<string, { photo: number; checkModel: boolean }>();
@@ -178,11 +194,36 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   }
 
   function handleSubmit() {
-    onSubmit(buildUpdates());
+    const updates = buildUpdates();
+    if (reportOn && rr.reportId) {
+      onSubmit(updates, { id: rr.reportId, author: rr.author.trim(), note: rr.note.trim() });
+      return;
+    }
+    rr.discardFolder(); // 카톡 보고를 안 하면 올려 둔 사진은 쓸 곳이 없음 — 폴더 정리
+    onSubmit(updates, null);
+  }
+
+  function handleCancel() {
+    rr.cancel(); // 올린 사진 폴더 지움(안 보낸 보고)
+    onClose();
+  }
+
+  /** 미리보기용 기기 사본 — 창에 적힌 위치·자산번호 기준(서버는 저장된 값으로 다시 만듦) */
+  function previewUnits() {
+    return entries.map((e) => {
+      const r = rows.find((x) => x.id === e.id);
+      const consumable = e.category === '기타주변기기';
+      return reportUnitFrom({
+        ...e,
+        location: consumable ? e.location : location,
+        assetId: r?.assetId.trim() ?? e.assetId,
+        serialNumber: r?.serialNumber.trim() ?? e.serialNumber,
+      });
+    });
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && onClose()}>
+    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && handleCancel()}>
       <div className="modal" style={{ width: '620px' }}>
         <h2>입고완료 처리</h2>
         <div className="sub">
@@ -318,12 +359,17 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
           </>
         )}
 
+        <ReceivingReportBox rr={rr} disabled={pending} showToggle unitCount={entries.length} getUnits={previewUnits} />
+        {reportOn && rr.author.trim() === '' && (
+          <div className="rr-hint" style={{ marginTop: '6px' }}>카톡 보고를 보내려면 작성자를 적어 주세요(안 보내려면 위 체크를 끄세요).</div>
+        )}
+
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={pending}>
+          <button type="button" className="btn btn-ghost" onClick={handleCancel} disabled={pending}>
             취소
           </button>
           <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={!canSubmit}>
-            {pending ? '처리 중…' : '확인'}
+            {pending ? '처리 중…' : reportOn ? '확인 · 재고 반영 + 카톡' : '확인'}
           </button>
         </div>
       </div>

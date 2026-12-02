@@ -126,6 +126,16 @@
   - SQL `withdrawal_schema.sql` 맨 끝 **블록 C**(confirm_ids·confirms·missing_units·note). 전 판정 = 42703/PGRST204 + 칸 이름 낱말 경계(`isMissingConfirmColumns`) → 옛 칸으로 다시 읽고 "SQL 블록 C 먼저" 띠, 확인서 없는 보고는 그대로 됨.
   - 화면은 폴링 없음(find 0.45초 멈춘 뒤·같은 값 안 다시·AbortController). draft v2(v1 읽기 유지). 카톡 글은 확인서·안 들어옴·특이사항 줄만 더함 — **확인서 없는 보고는 예전 글과 글자까지 같음**, 보내는 길 변경 0.
 
+## 입고 보고 카톡 (/receiving — '! IT 입고') — 2026-12-02
+
+설계 `docs/tasks/2026-12-02-receiving-kakao.md`(맨 위 사용자 답 Q1~Q4 → T1~T8 → R1~R20). 사용자 결정: 입고완료 창 [확인] 한 번 = 보고 하나 = 카톡 한 번, 사진 ≥1 이면 카톡 체크 저절로, 봇 초대됨 → 시험 모드 없이 켬, **구매 요청자·요청일은 글에 넣음**(매입가·링크·비고는 안 넣음).
+- 표 `it_receiving_reports`(`supabase/receiving_report_schema.sql` — 사용자 실행함), `it_receiving_log` 는 **읽기만**(필요한 칸만, status 입고완료만). 사진 = 공개 버킷 `prep-photos` 의 `receiving/<보고 id>/`, 앨범 `/album?id=` 는 출고 준비 → 반출 → 입고 보고 순서로 찾음(요청자 안 보냄).
+- 카톡 한 길 `lib/receivingReport/store.ts deliverReceivingKakao`(반출과 같은 규칙 — sent_at 조건부 차지·확실한 거절만 되돌림·uncertain 은 [확인함]·다시 보내기는 저장된 글). `enqueueOutbox` import 는 그 파일 한 곳, 방 이름 상수 `lib/receivingReport/config.ts` 한 곳(스위치 `RECEIVING_KAKAO_ENABLED`). 같은 입고 줄은 두 보고에 안 들어감(모든 상태 보고와 겹침 확인 + INSERT 뒤 재확인).
+- 글 `message.ts`(순수): 요청자 = `manager`(구매입고 줄만, `cleanRequester` — 전화·URL·긴 숫자 지움·20자), 요청일 = created_at 한국 날짜(`Intl` Asia/Seoul — 로컬 Date 금지), 한 쌍이면 머리 `구매요청 :` 한 줄·둘 이상이면 줄 끝. 업체·모델·특이사항은 URL·전화 꼴만 지움(날짜·수량·모델 숫자는 살림).
+- 입고완료 흐름(`completeReceiving`·시트 쓰기)은 그대로 — `createAndCompleteReceivingBatch` 가 `successIds` 만 더 돌려줌. 새 액션·라우트는 revalidatePath 안 부름, 보고 목록은 화면 열 때 1번 + 보낸 뒤만.
+- **로그인 붙일 때 같이 막을 곳**: `/api/receiving/photo`, `app/receiving/reportActions.ts`(+ 반출 쪽 `lookupWithdrawalSpecs`·`app/confirm-form/withdrawalBadgeActions.ts`).
+- 그대로 남은 위험(안 고침): `/receiving` page 가 IT재고 5탭을 읽는데 같은 화면 액션이 revalidatePath 를 부름(「속도」 절 금지 모양) · page `select('*')` 1000줄 잘림 · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
+
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
 설계 `docs/tasks/2026-11-19-billing-allocation.md`(§8 팀장 결정이 우선). 사용자 결정: 지정표 새로 만듦, works 번호 우선, 옛 줄 단위 입력 옮기기 없음, 일괄 확정은 체크한 것만.

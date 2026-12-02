@@ -1,13 +1,17 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createAndCompleteReceivingBatch } from '@/app/receiving/actions';
+import { sendReceivingReport } from '@/app/receiving/reportActions';
 import PasteDropZone from '@/components/PasteDropZone';
 import { normalizeWonInput } from '@/lib/currency';
 import { resizeImageFile } from '@/lib/imageResize';
 import { scanLabelImage } from '@/lib/ocrClient';
 import { RECEIVING_KINDS, type ReceivingInput } from '@/lib/receiving';
+import { reportUnitFrom } from '@/lib/receivingReport/message';
 import { CATEGORIES } from '@/lib/types';
+import ReceivingReportBox from './ReceivingReportBox';
+import { describeSendResult, useReceivingPhotos } from './useReceivingPhotos';
 
 type Row = { assetId: string; serialNumber: string };
 
@@ -51,25 +55,39 @@ export default function PhotoBatchImportModal({
   locations,
   onClose,
   onDone,
+  onReportChanged,
 }: {
   open: boolean;
   locations: string[];
   onClose: () => void;
-  onDone: (msg: string) => void;
+  onDone: (msg: string, warn?: boolean) => void;
+  /** 입고 보고(카톡)가 저장된 뒤 — 부른 쪽이 📨 목록을 새로 읽음 */
+  onReportChanged?: () => void;
 }) {
   const [header, setHeader] = useState<Header>(BLANK_HEADER);
   const [rows, setRows] = useState<Row[]>([]);
   const [pastedText, setPastedText] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // 입고 보고 카톡 상자 — 스캔한 사진이 보고 사진으로도 올라감
+  const rr = useReceivingPhotos();
+  const { begin: beginReport, end: endReport } = rr;
+  useEffect(() => {
+    if (open) void beginReport();
+    else endReport();
+  }, [open, beginReport, endReport]);
 
   if (!open) return null;
+
+  const reportOn = rr.phase === 'ready' && rr.enabled && rows.length <= rr.maxUnits;
+  const reportReady = !reportOn || (rr.author.trim() !== '' && rr.uploading === null);
 
   function setHeaderField<K extends keyof Header>(key: K, value: Header[K]) {
     setHeader((prev) => ({ ...prev, [key]: value }));
   }
 
   async function scanFiles(files: File[]) {
+    void rr.addFiles(files); // 입고 보고 사진으로도 올림(글자 읽기와 따로)
     setProgress({ done: 0, total: files.length });
     const next: Row[] = [];
     for (let i = 0; i < files.length; i++) {
@@ -111,6 +129,33 @@ export default function PhotoBatchImportModal({
     onClose();
   }
 
+  /** [취소]·바깥 누름 — 올린 사진 폴더도 지움(안 보낸 보고) */
+  function handleCancel() {
+    rr.cancel();
+    handleClose();
+  }
+
+  /** 미리보기용 기기 사본 — 위 공통 정보 + 줄(서버는 입고완료 뒤 저장된 값으로 다시 만듦) */
+  function previewUnits() {
+    const now = new Date().toISOString();
+    return rows.map((r) =>
+      reportUnitFrom({
+        id: '',
+        kind: header.kind,
+        category: header.category,
+        brand: header.brand,
+        model: header.model,
+        assetId: r.assetId.trim(),
+        serialNumber: r.serialNumber.trim(),
+        location: header.location,
+        vendor: header.vendor,
+        quantity: 1,
+        manager: header.manager,
+        createdAt: now,
+      }),
+    );
+  }
+
   async function handleSubmit() {
     if (!header.location.trim()) {
       onDone('위치를 입력해주세요.');
@@ -149,11 +194,34 @@ export default function PhotoBatchImportModal({
         onDone(result.error);
         return;
       }
-      onDone(
+      const base =
         result.failures.length === 0
           ? `${result.successCount}건 입고완료 처리했어요.`
-          : `${result.successCount}건 처리, ${result.failures.length}건 실패 — ${result.failures.slice(0, 2).join(' / ')}`,
-      );
+          : `${result.successCount}건 처리, ${result.failures.length}건 실패 — ${result.failures.slice(0, 2).join(' / ')}`;
+
+      // 입고 보고 카톡 — 입고완료에 성공한 줄만 한 보고로. 보고가 안 돼도 입고완료는 그대로
+      let reportText = '';
+      let reportWarn = false;
+      if (reportOn && rr.reportId && result.successIds.length > 0) {
+        try {
+          const res = await sendReceivingReport({
+            id: rr.reportId,
+            receivingIds: result.successIds,
+            author: rr.author.trim(),
+            note: rr.note.trim(),
+          });
+          const d = describeSendResult(res);
+          reportText = d.text;
+          reportWarn = d.warn;
+        } catch {
+          reportText = '카톡 보고가 끊겼어요 — 📨 입고 보고 목록을 확인하고, 없으면 줄을 골라 📨 입고 보고 보내기로 보내 주세요.';
+          reportWarn = true;
+        }
+        onReportChanged?.();
+      } else {
+        rr.discardFolder(); // 카톡 보고를 안 하거나 입고완료가 하나도 안 됨 — 쓸 곳 없는 사진 폴더 정리
+      }
+      onDone(reportText ? `${base} ${reportText}` : base, reportWarn);
       handleClose();
     } finally {
       setSubmitting(false);
@@ -161,7 +229,7 @@ export default function PhotoBatchImportModal({
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && handleClose()}>
+    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !submitting && handleCancel()}>
       <div className="modal" style={{ width: '680px' }}>
         <h2>📷 사진으로 일괄 등록</h2>
         <div className="sub">공통 정보를 한 번만 입력하고, 자산 스티커 사진 여러 장을 넣으면 자산번호/시리얼을 순서대로 읽어 행을 만들어요. 위치까지 입력하고 등록하면 바로 입고완료 처리돼요.</div>
@@ -294,12 +362,17 @@ export default function PhotoBatchImportModal({
           </table>
         )}
 
+        <ReceivingReportBox rr={rr} disabled={submitting} showToggle unitCount={rows.length} getUnits={previewUnits} />
+        {reportOn && rr.author.trim() === '' && (
+          <div className="rr-hint" style={{ marginTop: '6px' }}>카톡 보고를 보내려면 작성자를 적어 주세요(안 보내려면 위 체크를 끄세요).</div>
+        )}
+
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={handleClose} disabled={submitting}>
+          <button type="button" className="btn btn-ghost" onClick={handleCancel} disabled={submitting}>
             취소
           </button>
-          <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={submitting || rows.length === 0}>
-            {submitting ? '등록 중…' : `${rows.length}건 등록하고 입고완료 처리`}
+          <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={submitting || rows.length === 0 || !reportReady}>
+            {submitting ? '등록 중…' : `${rows.length}건 등록하고 입고완료 처리${reportOn ? ' + 카톡' : ''}`}
           </button>
         </div>
       </div>

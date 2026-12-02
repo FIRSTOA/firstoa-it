@@ -73,3 +73,5 @@ export const SALES_IMPORT_STATE_TABLE = 'it_sales_import_state';
 export const WITHDRAWAL_REPORTS_TABLE = 'it_withdrawal_reports';
 /** OCR 하루 한도(②단계 — lib/ocr.ts 한 곳만 씀). id 는 DB 가 매김(보내면 428C9) */
 export const OCR_USAGE_TABLE = 'it_ocr_usage';
+/** 입고 보고 카톡 '! IT 입고'(supabase/receiving_report_schema.sql, 설계 docs/tasks/2026-12-02-receiving-kakao.md) — lib/receivingReport/store.ts·album.ts 만 씀. id 는 서버가 정함(DB 기본값 없음) */
+export const RECEIVING_REPORTS_TABLE = 'it_receiving_reports';

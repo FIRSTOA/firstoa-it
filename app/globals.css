@@ -1358,6 +1358,47 @@ tbody tr:hover{background:var(--indigo-50);}
 .rcv-scan-label{font-size:12.5px; color:var(--ink-600); min-width:0; overflow-wrap:anywhere;}
 .st-shelf-chip{color:var(--indigo-700); border-color:var(--indigo-100);}
 .st-shelf-chip:hover{background:var(--indigo-50); border-color:var(--indigo-600);}
+/* 입고 보고 카톡('! IT 입고') — 입고완료 창 상자(.rr-box) · 입고 보고 목록(.rr-panel) · 표의 📨 */
+.rr-box{margin-top:14px; padding:12px 14px; border:1px dashed var(--ink-200); border-radius:12px; background:#fff;}
+.rr-box-on{border-style:solid; border-color:var(--indigo-100); background:var(--indigo-50);}
+.rr-box-off{background:var(--ink-50);}
+.rr-title{font-size:13.5px; font-weight:800; color:var(--ink-900); margin-bottom:8px;}
+.rr-hint{font-size:11.5px; font-weight:500; color:var(--ink-500); line-height:1.5;}
+.rr-hint code{font-size:11px; background:var(--ink-100); padding:0 4px; border-radius:4px; word-break:break-all;}
+.rr-warn{margin-top:8px; padding:8px 10px; border-radius:8px; background:#ffedd5; color:#9a3412; font-size:12.5px; line-height:1.5; word-break:break-word;}
+.rr-photo-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+.rr-btn{padding:6px 11px; font-size:12.5px; text-decoration:none; white-space:nowrap;}
+.rr-photos{list-style:none; margin:10px 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(72px,1fr)); gap:6px; max-height:190px; overflow-y:auto;}
+.rr-photo{position:relative; min-width:0;}
+.rr-photo-img{display:block; width:100%; aspect-ratio:1; border:1px solid var(--ink-200); border-radius:8px; overflow:hidden; background:var(--ink-100);}
+.rr-photo-img img{display:block; width:100%; height:100%; object-fit:cover;}
+.rr-photo-no{position:absolute; top:3px; left:3px; background:rgba(15,23,42,.65); color:#fff; font-size:11px; padding:0 5px; border-radius:4px; pointer-events:none;}
+.rr-photo-x{position:absolute; top:3px; right:3px; width:22px; height:22px; border:0; border-radius:6px; background:rgba(220,38,38,.92); color:#fff; font-size:14px; line-height:1; cursor:pointer;}
+.rr-photo-x:disabled{opacity:.5; cursor:not-allowed;}
+.rr-check{display:flex; align-items:flex-start; gap:8px; margin-top:12px; font-size:13px; font-weight:700; color:var(--ink-800); cursor:pointer;}
+.rr-check input{margin-top:3px; width:16px; height:16px; flex:0 0 auto;}
+.rr-check.is-off{color:var(--ink-400); cursor:not-allowed;}
+.rr-fields{display:flex; flex-direction:column; gap:8px; margin-top:10px;}
+.rr-field{display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:700; color:var(--ink-600);}
+.rr-input{width:100%; min-width:0; padding:7px 10px; border:1px solid var(--ink-200); border-radius:8px; font:inherit; font-size:13px; font-weight:500; background:#fff; box-sizing:border-box;}
+textarea.rr-input{resize:vertical;}
+.rr-chips{display:flex; flex-wrap:wrap; gap:6px;}
+.rr-preview summary{cursor:pointer; font-size:12.5px; font-weight:700; color:var(--indigo-600); padding:2px 0;}
+.rr-pre{margin:6px 0; padding:10px 12px; border:1px solid var(--ink-200); border-radius:8px; background:#fff; font:inherit; font-size:12.5px; line-height:1.6; white-space:pre-wrap; word-break:break-word; max-height:220px; overflow:auto;}
+.rr-units{margin:10px 0 0; padding:0 0 0 18px; font-size:12.5px; color:var(--ink-700); line-height:1.6; max-height:140px; overflow-y:auto;}
+.rr-panel{margin-bottom:12px;}
+.rr-panel-sum{display:flex; align-items:center; gap:10px; flex-wrap:wrap; cursor:pointer; font-size:13.5px; font-weight:800; color:var(--ink-900); min-height:24px;}
+.rr-panel[open] .rr-panel-sum{margin-bottom:8px;}
+.rr-panel-count{font-size:12px; font-weight:600; color:var(--ink-500);}
+.rr-table{width:100%;}
+.rr-acts{display:flex; gap:6px; flex-wrap:wrap; align-items:center;}
+.rr-badge{display:inline-flex; align-items:center; border-radius:7px; padding:3px 9px; font-size:11.5px; font-weight:800; white-space:nowrap; background:var(--ink-100); color:var(--ink-700);}
+.rr-badge.tone-good{background:#dcfce7; color:#166534;}
+.rr-badge.tone-warn{background:#ffedd5; color:#9a3412;}
+.rr-badge.tone-bad{background:#fee2e2; color:var(--red-600);}
+.rr-err-line{margin-top:4px; font-size:11.5px; color:var(--ink-500); word-break:break-word;}
+.rr-link{background:none; border:0; padding:0; color:var(--indigo-600); font:inherit; font-weight:700; text-decoration:underline; cursor:pointer;}
+.rr-mark{margin-left:4px; font-size:12px;}
 
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
@@ -1640,6 +1681,19 @@ tbody tr:hover{background:var(--indigo-50);}
   /* 입고완료 창 기기 줄 — 모델은 위 한 줄, 자산번호·시리얼은 아래 두 칸 */
   .rcv-scan-row{grid-template-columns:1fr 1fr; gap:6px 8px; padding-bottom:8px; border-bottom:1px solid var(--ink-100);}
   .rcv-scan-label{grid-column:1 / -1;}
+  /* 입고 보고 카톡 상자 — 입력 16px(아이폰 확대 방지), 손가락 크기 단추, 사진 4칸 */
+  .rr-box{padding:12px;}
+  .rr-input{font-size:16px; min-height:44px;}
+  textarea.rr-input{min-height:64px;}
+  .rr-btn{min-height:44px; font-size:14px;}
+  .rr-photo-bar .rr-btn{flex:1 1 100%;}
+  .rr-photos{grid-template-columns:repeat(4,minmax(0,1fr)); max-height:170px;}
+  .rr-photo-x{width:30px; height:30px; font-size:17px;}
+  .rr-check{font-size:14px; padding:6px 0;}
+  .rr-check input{width:22px; height:22px;}
+  .rr-chips .chip{min-height:40px; padding:8px 12px; font-size:13.5px;}
+  .rr-acts .rr-btn{flex:1 1 auto;}
+  .rr-panel{padding:12px;}
   .wd-cand-foot .wd-btn, .wd-fill .wd-btn{flex:1 1 100%;}
   .wd-match-head .wd-link, .wd-cands > .wd-link{min-height:40px; display:inline-flex; align-items:center;}
   .wd-problems .wd-link{min-height:32px;}

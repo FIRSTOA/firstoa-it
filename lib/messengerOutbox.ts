@@ -4,7 +4,7 @@ import 'server-only';
  * 메신저 Supabase outbox 에 { room, text } 한 줄 → 카톡봇이 polling 해서 그 방으로 보냄.
  * 출고 준비(app/shipment-prep/reportActions.ts 안 비공개 enqueueOutbox)와 같은 요청·같은 환경값 — 그쪽은 안 바꾸고 안 씀
  * ('use server' 파일에서 꺼내 export 하면 누구나 부르는 서버 액션이 되므로 새 server-only 파일, 설계 W10).
- * 지금 부르는 곳: 반출 보고 lib/withdrawal/store.ts deliverWithdrawalKakao 한 곳.
+ * 지금 부르는 곳: 반출 보고 lib/withdrawal/store.ts deliverWithdrawalKakao, 입고 보고 lib/receivingReport/store.ts deliverReceivingKakao(2026-12-02) — 두 곳.
  *
  * 규칙(설계 §8 A 보강): 호출 1번 = INSERT 1줄 · 재시도 없음 · 8초 시간 제한 · 응답 본문은 읽지 않음(로그·오류 문구에도 안 실음).
  * 실패하면 throw — 오류 객체에 판정용 값을 붙임(형식은 export 하지 않음 — 부르는 쪽이 이 두 칸만 읽음):

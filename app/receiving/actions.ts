@@ -116,6 +116,8 @@ export type BatchCompleteResult = {
   ok: true;
   successCount: number;
   failures: string[];
+  /** 입고완료까지 성공한 입고 대장 줄 id(입고 보고 카톡용 — 시트·완료 동작과 무관) */
+  successIds: string[];
 } | { ok: false; error: string };
 
 /**
@@ -130,6 +132,7 @@ export async function createAndCompleteReceivingBatch(entries: ReceivingInput[])
   const supabase = createAdminClient();
   let successCount = 0;
   const failures: string[] = [];
+  const successIds: string[] = [];
 
   for (const entry of entries) {
     const invalid = validate(entry);
@@ -147,12 +150,14 @@ export async function createAndCompleteReceivingBatch(entries: ReceivingInput[])
       continue;
     }
     const result = await completeReceiving((data as { id: string }).id);
-    if (result.ok) successCount++;
-    else failures.push(`${entry.assetId || entry.model}: ${result.error}`);
+    if (result.ok) {
+      successCount++;
+      successIds.push((data as { id: string }).id);
+    } else failures.push(`${entry.assetId || entry.model}: ${result.error}`);
   }
 
   revalidatePath('/receiving');
-  return { ok: true, successCount, failures };
+  return { ok: true, successCount, failures, successIds };
 }
 
 export async function updateReceiving(id: string, entry: ReceivingInput): Promise<ActionResult> {

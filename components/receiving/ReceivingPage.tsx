@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
   completeReceivingWithDetails,
   createReceiving,
@@ -9,6 +9,8 @@ import {
   updateReceiving,
   type ActionResult,
 } from '@/app/receiving/actions';
+import { findUnreportedReceivingIds, listReceivingReports, sendReceivingReport } from '@/app/receiving/reportActions';
+import type { ReceivingReportListItem } from '@/lib/receivingReport/types';
 import {
   EMPTY_RECEIVING_FILTERS,
   filterReceivingEntries,
@@ -21,11 +23,14 @@ import BulkEditModal from './BulkEditModal';
 import PasteImportModal from './PasteImportModal';
 import PhotoBatchImportModal from './PhotoBatchImportModal';
 import PurchaseEntryModal from './PurchaseEntryModal';
-import ReceivingCompleteModal, { type CompleteUpdate } from './ReceivingCompleteModal';
+import ReceivingCompleteModal, { type CompleteReport, type CompleteUpdate } from './ReceivingCompleteModal';
 import ReceivingFilters from './ReceivingFilters';
 import ReceivingModal from './ReceivingModal';
+import ReceivingReportModal from './ReceivingReportModal';
+import ReceivingReportsPanel, { type ReceivingReportsStatus } from './ReceivingReportsPanel';
 import ReceivingStats from './ReceivingStats';
 import ReceivingTable from './ReceivingTable';
+import { describeSendResult, discardReceivingPhotoFolder } from './useReceivingPhotos';
 
 const EMPTY_LOCATIONS: string[] = [];
 
@@ -66,16 +71,40 @@ export default function ReceivingPage({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [completeTargets, setCompleteTargets] = useState<ReceivingEntry[]>([]);
-  const [toast, setToast] = useState({ msg: '', show: false });
+  const [toast, setToast] = useState({ msg: '', show: false, warn: false });
   const [pending, startTransition] = useTransition();
+  // 입고 보고(카톡) 목록 — 화면 열 때 1번 + 보낸·다시 보낸·확인한 뒤만(자동 새로 고침 없음)
+  const [reports, setReports] = useState<{ status: ReceivingReportsStatus; items: ReceivingReportListItem[]; errorText: string }>({
+    status: 'loading',
+    items: [],
+    errorText: '',
+  });
+  const [reportModal, setReportModal] = useState<{ entries: ReceivingEntry[]; skippedNote: string } | null>(null);
 
-  function showToast(msg: string) {
-    setToast({ msg, show: true });
+  function showToast(msg: string, warn = false) {
+    setToast({ msg, show: true, warn });
   }
 
   function closeToast() {
     setToast((t) => ({ ...t, show: false }));
   }
+
+  const reloadReports = useCallback(async () => {
+    try {
+      const res = await listReceivingReports();
+      if (res.ok) setReports({ status: 'ready', items: res.items, errorText: '' });
+      else if (res.missingTable) setReports({ status: 'missingTable', items: [], errorText: '' });
+      else setReports((p) => ({ ...p, status: 'error', errorText: res.error }));
+    } catch {
+      setReports((p) => ({ ...p, status: 'error', errorText: '연결이 끊겨 입고 보고 목록을 못 읽었어요.' }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadReports();
+  }, [reloadReports]);
+
+  const reportedIds = useMemo(() => new Set(reports.items.flatMap((r) => r.receivingIds)), [reports.items]);
 
   const visible = useMemo(
     () => filterReceivingEntries(entries, filters, searchTerm),
@@ -155,7 +184,7 @@ export default function ReceivingPage({
     setCompleteTargets([entry]);
   }
 
-  function handleCompleteSubmit(updates: CompleteUpdate[]) {
+  function handleCompleteSubmit(updates: CompleteUpdate[], report: CompleteReport | null) {
     startTransition(async () => {
       const results = await runWithConcurrency(updates, 3, async (u): Promise<ActionResult> => {
         try {
@@ -166,17 +195,71 @@ export default function ReceivingPage({
       });
       let success = 0;
       const failures: string[] = [];
+      const successIds: string[] = [];
       updates.forEach((u, i) => {
         const r = results[i];
-        if (r.ok) success++;
-        else failures.push(`${u.assetId || u.id}: ${r.error}`);
+        if (r.ok) {
+          success++;
+          successIds.push(u.id);
+        } else failures.push(`${u.assetId || u.id}: ${r.error}`);
       });
+
+      // 입고 보고 카톡 — 입고완료에 성공한 줄만 한 보고로(R1). 입고완료 결과는 이미 정해졌으니 보고가 안 돼도 입고완료는 그대로
+      let reportText = '';
+      let reportWarn = false;
+      if (report && successIds.length > 0) {
+        try {
+          const res = await sendReceivingReport({ id: report.id, receivingIds: successIds, author: report.author, note: report.note });
+          const d = describeSendResult(res);
+          reportText = d.text;
+          reportWarn = d.warn;
+        } catch {
+          reportText = '카톡 보고가 끊겼어요 — 📨 입고 보고 목록을 새로 열어 확인하고, 없으면 줄을 골라 📨 입고 보고 보내기로 보내 주세요.';
+          reportWarn = true;
+        }
+        void reloadReports();
+      } else if (report) {
+        void discardReceivingPhotoFolder(report.id); // 입고완료가 하나도 안 됨 — 쓸 곳 없는 사진 폴더 정리
+      }
+
       setCompleteTargets([]);
       clearSelection();
-      if (failures.length === 0) {
-        showToast(`${success}건 입고완료 처리했어요. 재고에 반영됐어요.`);
-      } else {
-        showToast(`${success}건 처리, ${failures.length}건 실패 — ${failures.slice(0, 2).join(' / ')}`);
+      const base =
+        failures.length === 0
+          ? `${success}건 입고완료 처리했어요. 재고에 반영됐어요.`
+          : `${success}건 처리, ${failures.length}건 실패 — ${failures.slice(0, 2).join(' / ')}`;
+      showToast(reportText ? `${base} ${reportText}` : base, failures.length > 0 || reportWarn);
+    });
+  }
+
+  /** 📨 입고 보고 보내기(R4) — 고른 줄 중 입고완료이고 아직 어느 보고에도 안 든 줄만 */
+  function handleOpenReportModal() {
+    const picked = selectedEntries;
+    if (picked.length === 0) return;
+    if (picked.length > 200) {
+      showToast('한 번에 200줄까지 골라 주세요.', true);
+      return;
+    }
+    startTransition(async () => {
+      try {
+        const res = await findUnreportedReceivingIds(picked.map((e) => e.id));
+        if (!res.ok) {
+          showToast(res.error, true);
+          return;
+        }
+        const ok = new Set(res.eligible);
+        const list = picked.filter((e) => ok.has(e.id));
+        const notes: string[] = [];
+        if (res.skipped.alreadyReported.length) notes.push(`이미 입고 보고에 든 ${res.skipped.alreadyReported.length}건은 뺐어요.`);
+        if (res.skipped.notCompleted.length) notes.push(`입고완료가 아닌 ${res.skipped.notCompleted.length}건은 뺐어요.`);
+        if (res.skipped.notFound.length) notes.push(`대장에 없는 ${res.skipped.notFound.length}건은 뺐어요.`);
+        if (list.length === 0) {
+          showToast(`보낼 입고완료 줄이 없어요. ${notes.join(' ')}`.trim(), true);
+          return;
+        }
+        setReportModal({ entries: list, skippedNote: notes.join(' ') });
+      } catch {
+        showToast('연결이 끊겨 입고 줄을 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.', true);
       }
     });
   }
@@ -305,6 +388,9 @@ export default function ReceivingPage({
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={handleBulkComplete}>
             입고완료 처리
           </button>
+          <button type="button" className="btn btn-ghost" disabled={pending} onClick={handleOpenReportModal}>
+            📨 입고 보고 보내기
+          </button>
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => setBulkEditOpen(true)}>
             일괄 수정
           </button>
@@ -317,7 +403,16 @@ export default function ReceivingPage({
         </div>
       )}
 
+      <ReceivingReportsPanel
+        items={reports.items}
+        status={reports.status}
+        errorText={reports.errorText}
+        onReload={() => void reloadReports()}
+        onToast={showToast}
+      />
+
       <ReceivingTable
+        reportedIds={reportedIds}
         entries={visible}
         disabled={pending}
         selectedIds={selectedIds}
@@ -372,6 +467,7 @@ export default function ReceivingPage({
         locations={locations}
         onClose={() => setPhotoModalOpen(false)}
         onDone={showToast}
+        onReportChanged={() => void reloadReports()}
       />
 
       <ReceivingCompleteModal
@@ -383,7 +479,18 @@ export default function ReceivingPage({
         onSubmit={handleCompleteSubmit}
       />
 
-      <div className={`toast${toast.show ? ' show' : ''}`}>
+      <ReceivingReportModal
+        open={reportModal !== null}
+        entries={reportModal?.entries ?? []}
+        skippedNote={reportModal?.skippedNote ?? ''}
+        onClose={() => setReportModal(null)}
+        onDone={(msg, warn) => {
+          showToast(msg, warn);
+          void reloadReports();
+        }}
+      />
+
+      <div className={`toast${toast.show ? ' show' : ''}${toast.warn ? ' toast-warn' : ''}`} role={toast.warn ? 'alert' : undefined}>
         <span>{toast.msg}</span>
         <button type="button" className="toast-close" onClick={closeToast} aria-label="닫기">
           ×
