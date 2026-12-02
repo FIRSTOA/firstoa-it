@@ -20,7 +20,7 @@ export const WITHDRAWAL_KAKAO_ENABLED = true; // 2026-12-01 사용자 승인("�
  * ③ IT재고 회수 입고(lib/withdrawal/stock.ts). false 면 보내기·🔁 재고 다시 넣기가 시트를 부르지 않음(코드로 — 차지도 안 함).
  * 켜는 커밋은 팀장이 integration-rules 후 검사 통과 뒤 따로(이 줄만).
  */
-export const WITHDRAWAL_STOCK_ENABLED = false;
+export const WITHDRAWAL_STOCK_ENABLED = true; // 2026-12-02 사용자 승인("재고에도 반영이 되고") + integration-rules 구현 후 검사 통과
 
 /** 기기 품목(W3) — IT재고 탭 이름 그대로 */
 export const WITHDRAWAL_CATEGORIES: readonly WithdrawalCategory[] = ['데스크탑', '노트북', '모니터'];
