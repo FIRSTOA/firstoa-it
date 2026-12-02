@@ -71,7 +71,20 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
     setDraftMsg('');
     try {
       const res = await fetch(`/api/withdrawal/photo?id=${encodeURIComponent(d.id)}`, { cache: 'no-store' });
-      const body = (await res.json().catch(() => null)) as { ok: boolean; photos?: { path: string }[]; saved?: boolean; error?: string } | null;
+      const body = (await res.json().catch(() => null)) as {
+        ok: boolean;
+        photos?: { path: string }[];
+        confirmImages?: { confirmId: string }[];
+        saved?: boolean;
+        error?: string;
+      } | null;
+      // 확인서 그림(cf- 파일)도 — 고른 확인서(덜 올라간 batch 포함) + 서버에 다 올라간 것, 확인서마다 DELETE ?confirm=(안 보낸 보고만 서버가 받음)
+      if (body?.ok && !body.saved) {
+        const cfIds = [...new Set([...d.confirms.map((c) => c.id), ...(body.confirmImages ?? []).map((c) => c.confirmId)])];
+        for (const cid of cfIds) {
+          await fetch(`/api/withdrawal/photo?id=${encodeURIComponent(d.id)}&confirm=${encodeURIComponent(cid)}`, { method: 'DELETE' }).catch(() => null);
+        }
+      }
       if (body?.ok && !body.saved && body.photos?.length) {
         const del = await fetch('/api/withdrawal/photo', {
           method: 'DELETE',

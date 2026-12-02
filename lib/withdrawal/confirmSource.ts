@@ -20,6 +20,7 @@ import {
   itLines,
   needsDocLines,
   parseReturnConfirmRow,
+  readStoredMissing,
   RETURN_CONFIRM_DOC_SELECT,
   RETURN_CONFIRM_HEAD_SELECT,
   seqTokens,
@@ -27,6 +28,7 @@ import {
 } from './confirmLines';
 import { confirmFreshness, findInConfirm, isConfirmId, sortReturnConfirms, type ConfirmFindQuery } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
+import type { ProgressReport } from './returnProgress';
 import { serialKey, serialLikePatterns } from './serialKey';
 import { isMissingConfirmColumns, isMissingWithdrawalTable } from './store';
 import type { ConfirmEarlierLine, ConfirmImportFreshness, ReturnConfirmView, WithdrawalCategory } from './types';
@@ -289,21 +291,24 @@ export async function readReturnConfirmsByIds(
  * 이미 저장된 반출 보고에 "들어옴"으로 적힌 확인서 줄(P16·P19) — confirm_ids **&&(ov, 겹침)** 로 찾음
  * (cs(@>)는 id 여럿이면 "전부 가진 보고"만 나옴 — 데이터실 메모. GIN 색인 it_withdrawal_reports_confirm_ids_idx 가 둘 다 씀).
  * 시험 보고도 돌려줌(isTest — 잠그지 않고 흐린 표시만). excludeReportId = 지금 보고(④ 고치기 등)는 빼고.
- * 블록 C 전(칸 없음)·반출 표 없음 → { lines: [], columnsMissing: true }. 그 밖 실패는 throw(잠금을 못 셈 — 부르는 쪽이 알림·거절).
+ * 블록 C 전(칸 없음)·반출 표 없음 → { lines: [], progressReports: [], columnsMissing: true }. 그 밖 실패는 throw(잠금을 못 셈 — 부르는 쪽이 알림·거절).
+ * (2026-12-01 확인서 그림 R9·R10 ⓐ) 같은 요청에 confirm_ids·missing_units 칸만 더 읽어 progressReports(**시험 아닌** 보고만 —
+ * returnProgress.ts computeReturnProgress 재료, returnProgressSource.ts 와 같은 모양·순서)도 돌려줌. lines 는 예전과 같은 결과.
  */
 export async function earlierReportsByConfirm(
   ids: readonly string[],
   opts: { excludeReportId?: string } = {},
-): Promise<{ lines: ConfirmEarlierLine[]; columnsMissing: boolean }> {
+): Promise<{ lines: ConfirmEarlierLine[]; progressReports: ProgressReport[]; columnsMissing: boolean }> {
   const want = [...new Set(ids)].filter(isConfirmId);
-  if (!want.length) return { lines: [], columnsMissing: false };
+  if (!want.length) return { lines: [], progressReports: [], columnsMissing: false };
   const wantSet = new Set(want);
   const supabase = createAdminClient();
   const lines: ConfirmEarlierLine[] = [];
+  const progressReports: ProgressReport[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from(WITHDRAWAL_REPORTS_TABLE)
-      .select('id,report_date,is_test,units')
+      .select('id,report_date,is_test,units,confirm_ids,missing_units')
       .overlaps('confirm_ids', want)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
@@ -311,24 +316,43 @@ export async function earlierReportsByConfirm(
     if (error) {
       if (isMissingConfirmColumns(error as PgErr) || isMissingWithdrawalTable(error)) {
         console.warn('[withdrawal] 이전 반출 보고 읽기 — 블록 C 칸(또는 표) 없음', error.code ?? 'unknown');
-        return { lines: [], columnsMissing: true };
+        return { lines: [], progressReports: [], columnsMissing: true };
       }
       throw readError('이전 반출 보고 읽기 실패', error);
     }
-    const page = (data ?? []) as { id: string; report_date: string; is_test: boolean; units: unknown }[];
+    const page = (data ?? []) as {
+      id: string;
+      report_date: string;
+      is_test: boolean;
+      units: unknown;
+      confirm_ids: unknown;
+      missing_units: unknown;
+    }[];
     for (const r of page) {
       if (opts.excludeReportId && r.id === opts.excludeReportId) continue;
+      const refs: { confirmLine: { confirmId: string; lineKey: string } }[] = [];
       for (const u of Array.isArray(r.units) ? r.units : []) {
         const cl = u && typeof u === 'object' ? (u as { confirmLine?: unknown }).confirmLine : null;
         if (!cl || typeof cl !== 'object') continue;
         const { confirmId, lineKey } = cl as { confirmId?: unknown; lineKey?: unknown };
         if (typeof confirmId !== 'string' || typeof lineKey !== 'string' || !wantSet.has(confirmId)) continue;
         lines.push({ confirmId, lineKey, reportId: r.id, reportDate: String(r.report_date ?? ''), isTest: r.is_test === true });
+        refs.push({ confirmLine: { confirmId, lineKey } });
+      }
+      // 반출 진행 — 시험 보고는 뺌(R4 바뀜 — returnProgressSource 와 같은 기준 is_test=false)
+      if (r.is_test === false) {
+        progressReports.push({
+          id: r.id,
+          reportDate: String(r.report_date ?? ''),
+          confirmIds: (Array.isArray(r.confirm_ids) ? r.confirm_ids : []).filter((x): x is string => typeof x === 'string' && wantSet.has(x)),
+          units: refs,
+          missing: readStoredMissing(r.missing_units),
+        });
       }
     }
     if (page.length < PAGE) break;
   }
-  return { lines, columnsMissing: false };
+  return { lines, progressReports, columnsMissing: false };
 }
 
 /**

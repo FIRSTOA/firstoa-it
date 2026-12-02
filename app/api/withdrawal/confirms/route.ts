@@ -12,6 +12,7 @@ import {
 } from '@/lib/withdrawal/confirmSource';
 import { kstToday, reportDateLabel } from '@/lib/withdrawal/message';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
+import { computeReturnProgress, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ConfirmEarlierLine, ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
 
 export const dynamic = 'force-dynamic';
@@ -32,6 +33,7 @@ const rangeLabel = (r: { from: string; to: string }) => `${reportDateLabel(r.fro
  * - 같은 사이트 요청만(isSameSiteRequest). 읽기만(우리 DB ①③⑤ + 반출 표) — 쓰기 없음, 영업 서버 안 부름.
  * - 응답 = lib/withdrawal/types.ts ReturnConfirmView 칸만 — 연락처(contacts·custRequester·siteManager)·임대료(rent)·주소 없음.
  * - 못 읽음은 state 'error'(none 아님 — P20). 이전 보고를 못 읽으면 earlier [] + earlierError(잠금을 못 셈).
+ * - (2026-12-01 확인서 그림 R9·R10 ⓐ) found 에 progress(확인서 id → 📥 반출 끝/일부, 시험 아닌 보고만) — earlier 를 읽는 같은 요청의 결과로 계산(추가 요청 0).
  * - 로그는 code 와 읽은 양(장 수·바이트 — 값 없음)만. 서버 쪽 반복 읽기 없음.
  */
 export async function POST(req: Request) {
@@ -82,11 +84,17 @@ export async function POST(req: Request) {
   let earlier: ConfirmEarlierLine[] = [];
   let earlierError: string | undefined;
   let confirmColumnsMissing = false;
+  let progress: Record<string, ReturnDone> = {};
   if (confirms.length) {
     try {
       const e = await earlierReportsByConfirm(confirms.map((c) => c.id));
       earlier = e.lines;
       confirmColumnsMissing = e.columnsMissing;
+      // 반출 진행(R9) — 지금 확인서 줄(응답과 같은 것)에 시험 아닌 보고를 맞춤. 쓰기·추가 읽기 없음
+      progress = computeReturnProgress(
+        confirms.map((c) => ({ id: c.id, lines: c.lines })),
+        e.progressReports,
+      );
     } catch {
       earlierError = '이미 보낸 반출 보고를 못 읽어서 "이미 들어옴" 잠금을 못 셌어요 — 잠시 뒤 다시 불러 주세요.';
     }
@@ -109,6 +117,7 @@ export async function POST(req: Request) {
       ...(earlierError ? { earlierError } : {}),
       ...(missingIds?.length ? { missingIds } : {}),
       ...(omitted ? { omitted } : {}),
+      ...(Object.keys(progress).length ? { progress } : {}),
       ...common,
       ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
     };

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { getAlbum } from '@/app/shipment-prep/reportActions';
 import AlbumGallery from '@/components/shipmentPrep/AlbumGallery';
 import { shortDateLabel } from '@/lib/shipmentPrep';
@@ -5,11 +6,21 @@ import { getWithdrawalAlbum } from '@/lib/withdrawal/album';
 
 export const dynamic = 'force-dynamic';
 
+/** 링크로만 여는 화면 — 검색에 잡히지 않게(반출 확인서 그림에 전화번호가 보임 — 설계 2026-12-01 I20, 출고 준비 앨범도 같이) */
+export const metadata: Metadata = { robots: { index: false, follow: false } };
+
+const SECTION_TITLE = { fontSize: 15, margin: '16px 0 8px' } as const;
+
 /** 카톡 보고의 "📷 사진 모아보기" 공개 뷰어 — 로그인 없이 사진만 보여줍니다. */
 export default async function AlbumPage({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
   const { id } = await searchParams;
   // 출고 준비 보고에 없으면 반출 보고(둘 다 uuid 라 안 겹침 — 설계 W14)
-  const album = id ? ((await getAlbum(id)) ?? (await getWithdrawalAlbum(id))) : null;
+  const prep = id ? await getAlbum(id) : null;
+  const wd = id && !prep ? await getWithdrawalAlbum(id) : null;
+  const album = prep ?? wd;
+  // (2026-12-01 I19) 반출 보고의 영업 확인서 그림 — 있을 때만 맨 위 "📄 영업 확인서" → 아래 "📷 현장사진". 없으면 예전 화면 그대로
+  const confirms = wd?.confirms ?? [];
+  const confirmPages = confirms.reduce((n, c) => n + c.pages.length, 0);
 
   return (
     <main style={{ maxWidth: 1100, margin: '0 auto', padding: '16px', background: '#fff', minHeight: '100vh' }}>
@@ -19,9 +30,26 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
         <>
           <h1 style={{ fontSize: 18, margin: '4px 0 2px' }}>📷 {album.title}</h1>
           <div style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>
-            {album.date ? `${shortDateLabel(album.date)} · ` : ''}사진 {album.photos.length}장
+            {album.date ? `${shortDateLabel(album.date)} · ` : ''}
+            {confirmPages > 0 ? `현장사진 ${album.photos.length}장 · 확인서 ${confirmPages}장` : `사진 ${album.photos.length}장`}
           </div>
-          <AlbumGallery photos={album.photos} title={album.title} />
+          {confirmPages > 0 ? (
+            <>
+              <h2 style={SECTION_TITLE}>📄 영업 확인서</h2>
+              {confirms.map((c) => (
+                <section key={c.confirmId} style={{ marginBottom: 12 }}>
+                  <div style={{ color: '#334155', fontSize: 13, marginBottom: 6 }}>
+                    {c.label} · {c.pages.length}장
+                  </div>
+                  <AlbumGallery photos={c.pages} title={c.label} />
+                </section>
+              ))}
+              <h2 style={SECTION_TITLE}>📷 현장사진</h2>
+              <AlbumGallery photos={album.photos} title={album.title} />
+            </>
+          ) : (
+            <AlbumGallery photos={album.photos} title={album.title} />
+          )}
         </>
       )}
     </main>

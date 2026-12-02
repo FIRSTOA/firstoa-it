@@ -1,6 +1,8 @@
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import type { ConfirmLineView, ConfirmProgress, ReturnConfirm } from '@/lib/withdrawal/types';
 import { lineLabel } from '@/lib/withdrawal/confirmMatch';
+import { kstStamp } from '../wdFormat';
 import { ymdShort } from './cfFormat';
 
 /** 상세 상자의 줄 하나 = 확인서 줄 상태 + 실제로 들어온 값(들어옴일 때만) */
@@ -28,12 +30,21 @@ export default function ConfirmSummaryBox({
   progress,
   note,
   remainHref,
+  image,
+  onViewImage,
+  attachSlot,
 }: {
   confirm: Pick<ReturnConfirm, 'docNo' | 'type' | 'company' | 'date' | 'region'>;
   rows: SummaryRow[];
   progress: ConfirmProgress;
   note?: string;
   remainHref?: string;
+  /** 이 확인서의 그림(저장된 보고의 confirmImages 한 칸) — 없으면 "그림 없음" + attachSlot */
+  image?: { pageCount: number; capturedAt: string } | null;
+  /** `보기` — 누를 때만 그림을 내려받음(부모가 PhotoLightbox) */
+  onViewImage?: () => void;
+  /** 그림 없을 때 `📄 확인서 그림 붙이기` 단추·진행 카드(부모가 정함 — 시험 보고엔 안 줌) */
+  attachSlot?: ReactNode;
 }) {
   const gotten = progress.inNow + progress.inEarlier;
   const allIn = progress.total > 0 && gotten === progress.total;
@@ -50,6 +61,26 @@ export default function ConfirmSummaryBox({
         {progress.inEarlier > 0 && <span className="wd-cf-sub"> · 이미 보고된 {progress.inEarlier}대</span>}
         {progress.missing > 0 && <span className="wd-cf-note-warn"> · 안 들어옴 {progress.missing}대</span>}
         {progress.open > 0 && <span className="wd-cf-note-warn"> · 이유 없이 남은 {progress.open}대</span>}
+      </div>
+
+      <div className="wd-cf-sum-img">
+        {image ? (
+          <>
+            <span>
+              📄 확인서 그림 {image.pageCount}장{kstStamp(image.capturedAt) ? ` · ${kstStamp(image.capturedAt)} 영업 양식` : ''}
+            </span>
+            {onViewImage && (
+              <button type="button" className="btn btn-ghost wd-btn" onClick={onViewImage}>
+                보기
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="wd-cf-sub">📄 확인서 그림 없음</span>
+            {attachSlot}
+          </>
+        )}
       </div>
 
       {rows.length === 0 ? (

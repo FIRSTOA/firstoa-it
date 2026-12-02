@@ -67,8 +67,10 @@ import type {
 import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredFlow, type StoredHead } from './draftStorage';
 import WithdrawalDetail, { type WithdrawalNotice } from './WithdrawalDetail';
 import ConfirmChecklist, { type ChecklistActual, type ChecklistRow } from './ui/ConfirmChecklist';
+import ConfirmImageCard from './ui/ConfirmImageCard';
 import ConfirmMatchBox from './ui/ConfirmMatchBox';
 import ConfirmPicker from './ui/ConfirmPicker';
+import { useConfirmImages } from './useConfirmImages';
 import { ymdShort } from './ui/cfFormat';
 import PhotoStrip from './ui/PhotoStrip';
 import { staleRentalNotice, type LookupView } from './ui/RentalMatchBox';
@@ -332,6 +334,8 @@ export default function WithdrawalForm({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  /** 확인서 그림이 다 만들어지길 기다리는 중(보내기를 눌렀을 때 — 최대 30초) */
+  const [waitingImages, setWaitingImages] = useState(false);
   const [result, setResult] = useState<{ report: WithdrawalReport; notice: WithdrawalNotice } | null>(null);
 
   // ── 확인서(2026-12-01) ──
@@ -401,6 +405,21 @@ export default function WithdrawalForm({
   blockedRef.current = confirmBlocked;
   const pickStateRef = useRef({ date: pickDate, query: pickQuery, result: pickResult });
   pickStateRef.current = { date: pickDate, query: pickQuery, result: pickResult };
+
+  // ── 확인서 그림(2026-12-02) — 고른 확인서마다 영업 양식을 그림으로 만들어 이 보고 사진 폴더에 올려 둠 ──
+  const confirmIdsKey = confirms.map((c) => c.id).join(',');
+  const confirmIdList = useMemo(() => (confirmIdsKey ? confirmIdsKey.split(',') : []), [confirmIdsKey]);
+  const {
+    states: imageStates,
+    registerFrame,
+    remake: remakeImage,
+    waitUntilIdle,
+    makingCount,
+  } = useConfirmImages({
+    reportId: id,
+    confirmIds: confirmIdList,
+    enabled: restored && !result && !missingTable && !confirmBlocked && flow === 'confirm',
+  });
 
   useEffect(() => {
     alive.current = true;
@@ -1079,6 +1098,11 @@ export default function WithdrawalForm({
     setMissing(resolved);
     setConfirmMsgs(msgs);
     for (const uid of detached) scheduleSettle(uid);
+    // 영업이 확인서를 고쳐 판(ver)이 바뀌었으면 그림도 새로 만듦(I17 — 만드는 중이면 훅이 무시)
+    for (const c of nextConfirms) {
+      const was = oldConfirms.find((o) => o.id === c.id);
+      if (was && byId.has(c.id) && was.ver !== c.ver) remakeImage(c.id);
+    }
     const notes = [
       rematched ? `확인서가 바뀌어 기기 ${rematched}대를 번호로 다시 맞췄어요 — 확인해 주세요.` : '',
       detached.length ? `기기 ${detached.length}대는 맞는 줄을 못 찾아 확인서 밖 기기로 옮겼어요.` : '',
@@ -1649,8 +1673,28 @@ export default function WithdrawalForm({
   }
 
   async function send() {
-    if (problems.length || submitting) return;
+    if (problems.length || submitting || waitingImages) return;
     const withConfirm = flow === 'confirm' && confirms.length > 0;
+    // 확인서 그림이 만들어지는 중이면 끝날 때까지(최대 30초) — 반쯤 올라간 채로 보내지 않게(I13)
+    let imageFailed: string[] = [];
+    if (withConfirm) {
+      setWaitingImages(true);
+      const w = await waitUntilIdle(30000);
+      if (!alive.current) return;
+      setWaitingImages(false);
+      if (!w.done) {
+        setSubmitError('확인서 그림을 아직 만드는 중이에요 — 잠시 뒤 보내기를 다시 눌러 주세요. 오래 걸리면 확인서 카드의 🔄 다시 만들기를 눌러 보세요.');
+        return;
+      }
+      imageFailed = w.failed;
+    }
+    const imageLines = withConfirm
+      ? confirms.map((c) => {
+          if (imageFailed.includes(c.id)) return `확인서 그림: ${c.docNo || '확인서'} 못 만듦(그림 없이 보내요)`;
+          const n = imageStates[c.id]?.total ?? 0; // 기다리는 동안 끝난 것은 아직 모를 수 있어 0 이면 장 수를 안 적음
+          return `확인서 그림: ${c.docNo || '확인서'}${n > 0 ? ` ${n}장` : ''}`;
+        })
+      : [];
     const empty = [
       !head.company.trim() && '업체명',
       !head.requester.trim() && '요청자',
@@ -1668,6 +1712,7 @@ export default function WithdrawalForm({
         ? `카톡방 "${WITHDRAWAL_KAKAO_ROOM}" 으로 반출 보고를 보낼까요?`
         : '시험 모드예요 — 카톡·IT재고에는 아무것도 안 쓰고 보고만 저장할까요?',
       ...confirmLines,
+      ...imageLines,
       `기기 ${units.length}대 · 사진 ${photos.length}장${withConfirm && manualUnits.length ? ` · 확인서 밖 ${manualUnits.length}대` : ''}${notInListCount ? ` · 임대리스트 없음 ${notInListCount}대` : ''}`,
       empty.length ? `\n비어 있는 칸: ${empty.join(', ')} — 글에 "(미입력)"으로 가요.` : '',
       '\n보낸 뒤에는 사진을 지울 수 없어요.',
@@ -1736,7 +1781,7 @@ export default function WithdrawalForm({
   // ── 보낸 뒤: 상세 화면 그대로 ───────────────────────────────
   if (result) return <WithdrawalDetail initial={result.report} notice={result.notice} justSaved />;
 
-  const busy = submitting;
+  const busy = submitting || waitingImages;
   const firstProblem = problems[0];
   const readyUnits = units.filter((u) => (unitProblems.get(u.uid) ?? []).length === 0).length;
   const today = kstToday();
@@ -2007,6 +2052,9 @@ export default function WithdrawalForm({
               {e}
             </div>
           ))}
+          {flow === 'confirm' && confirms.length > 0 && (
+            <div className="wd-match-sub">영업 확인서는 앱이 그림으로 넣어요 — 서명 받은 종이가 있으면 그건 찍어 주세요.</div>
+          )}
           <div className="wd-match-sub">보낸 뒤에는 사진을 지울 수 없어요(카톡의 사진 주소가 깨지지 않게).</div>
         </section>
 
@@ -2068,6 +2116,14 @@ export default function WithdrawalForm({
                           {confirmMsgs[c.id].text}
                         </div>
                       )}
+                      <ConfirmImageCard
+                        confirmId={c.id}
+                        docNo={c.docNo}
+                        state={imageStates[c.id]}
+                        registerFrame={registerFrame}
+                        onRemake={() => remakeImage(c.id)}
+                        disabled={busy}
+                      />
                       <ConfirmChecklist
                         confirm={c}
                         rows={checklistRows(c)}
@@ -2387,7 +2443,9 @@ export default function WithdrawalForm({
             ? '보내는 중… 창을 닫지 마세요.'
             : firstProblem
               ? `고칠 것 ${problems.length}가지 — ${firstProblem.text}`
-              : `사진 ${photos.length}장 · 기기 ${units.length}대 — 보낼 준비가 됐어요.`}
+              : makingCount > 0
+                ? `확인서 그림 ${makingCount}장 만드는 중 — 끝나면 보낼 수 있어요(눌러 두면 기다렸다 보내요).`
+                : `사진 ${photos.length}장 · 기기 ${units.length}대 — 보낼 준비가 됐어요.`}
         </div>
         {firstProblem && !submitting && (
           <button type="button" className="btn btn-ghost wd-btn" onClick={() => scrollToSection(firstProblem.sec, firstProblem.target)}>
@@ -2395,7 +2453,13 @@ export default function WithdrawalForm({
           </button>
         )}
         <button type="button" className="btn btn-primary wd-btn wd-send" onClick={() => void send()} disabled={problems.length > 0 || busy}>
-          {submitting ? '보내는 중…' : WITHDRAWAL_KAKAO_ENABLED ? '📨 보내기' : '📨 보내기(시험)'}
+          {submitting
+            ? '보내는 중…'
+            : waitingImages || makingCount > 0
+              ? '확인서 그림 만드는 중…'
+              : WITHDRAWAL_KAKAO_ENABLED
+                ? '📨 보내기'
+                : '📨 보내기(시험)'}
         </button>
       </div>
 

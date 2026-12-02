@@ -1,9 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { WITHDRAWAL_CONFIRM_MAX } from '@/lib/withdrawal/config';
 import { itLines } from '@/lib/withdrawal/confirmLines';
 import { addDaysYmd, confirmWindow, earlierByLine } from '@/lib/withdrawal/confirmMatch';
+import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
 import { ymdShort, ymdWithDow } from './cfFormat';
 
@@ -79,6 +81,75 @@ export default function ConfirmPicker({
   const locks = found ? earlierByLine(found.confirms, found.earlier) : null;
   const fresh = result && result.state !== 'input' ? result.fresh : undefined;
   const full = selectedIds.length >= WITHDRAWAL_CONFIRM_MAX;
+
+  // ── 반출 끝(R9): progress 가 없는 옛 응답이면 예전처럼 ──
+  const progress: Record<string, ReturnDone> | null = found?.progress ?? null;
+  const isDone = (id: string) => progress?.[id]?.state === 'done';
+  // 날짜 보기에서만 끝난 확인서를 아래 접힌 줄로(찾기·번호 검색은 보통 자리 + 배지)
+  const doneList = !searching && progress ? list.filter((c) => isDone(c.id)) : [];
+  const mainList = doneList.length ? list.filter((c) => !isDone(c.id)) : list;
+
+  const renderCard = (c: ReturnConfirmView) => {
+    const it = itLines(c);
+    const inCount = it.filter((l) => locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
+    const picked = selectedIds.includes(c.id);
+    const cancelled = c.workStatus === '취소';
+    const dim = c.salesDeleted || cancelled;
+    const blocked = pickDisabled || c.salesDeleted || picked || (full && !picked);
+    const p = progress?.[c.id];
+    const finished = p?.state === 'done';
+    const inner = (
+      <>
+        <span className="wd-cf-card-top">
+          <b className="wd-cf-doc">{c.docNo || '확인서'}</b>
+          <span className={`wd-badge ${c.type === '교체' ? 'tone-warn' : 'tone-cat'}`}>{c.type}</span>
+          {c.region && <span className="wd-badge tone-region">{c.region}</span>}
+          {picked && <span className="wd-badge tone-good">고름</span>}
+        </span>
+        <span className="wd-cf-card-co">{c.company || '(업체 없음)'}</span>
+        <span className="wd-cf-card-meta">
+          {c.date && <span>{ymdShort(c.date)}</span>}
+          <span>IT {it.length}대</span>
+          {p ? (
+            <span className={finished ? 'wd-cf-done-k' : 'wd-cf-in-k'}>
+              {finished ? `📥 반출 끝 ${ymdShort(p.reportDate)}` : `📥 반출 ${p.done}/${p.total}`}
+            </span>
+          ) : (
+            !progress && inCount > 0 && <span className="wd-cf-in-k">이미 들어옴 {inCount}대</span>
+          )}
+          {c.otherLineCount > 0 && <span className="wd-cf-sub">복합기 등 {c.otherLineCount}</span>}
+        </span>
+        {c.salesDeleted && <span className="wd-cf-card-flag bad">영업에서 지운 확인서예요</span>}
+        {!c.salesDeleted && cancelled && <span className="wd-cf-card-flag">처리여부가 &lsquo;취소&rsquo;예요</span>}
+        {c.headMatch === 'seq' && <span className="wd-cf-card-flag info">순번이 같아요</span>}
+      </>
+    );
+    if (finished && p) {
+      // 끝난 확인서 — 카드 전체가 단추가 아니라(안에 링크를 못 넣음) 위는 정보, 아래 두 동작
+      return (
+        <li key={c.id}>
+          <div className={`wd-cf-card wd-cf-card-done${dim ? ' dim' : ''}${picked ? ' picked' : ''}`}>
+            {inner}
+            <span className="wd-cf-done-acts">
+              <Link className="btn btn-ghost wd-btn wd-cf-done-view" href={`/withdrawal/${encodeURIComponent(p.reportId)}`}>
+                보고 보기
+              </Link>
+              <button type="button" className="wd-link wd-cf-done-again" disabled={blocked} onClick={() => onPick(c)}>
+                이 확인서로 다시 쓰기
+              </button>
+            </span>
+          </div>
+        </li>
+      );
+    }
+    return (
+      <li key={c.id}>
+        <button type="button" className={`wd-cf-card${dim ? ' dim' : ''}${picked ? ' picked' : ''}`} disabled={blocked} onClick={() => onPick(c)}>
+          {inner}
+        </button>
+      </li>
+    );
+  };
 
   const dateChip = (label: string, ymd: string) => (
     <button
@@ -187,43 +258,19 @@ export default function ConfirmPicker({
           {list.length === 0 ? (
             <div className="wd-cf-empty">이 지역에는 확인서가 없어요. 지역을 &lsquo;전체&rsquo;로 바꿔 보세요.</div>
           ) : (
-            <ul className="wd-cf-cards">
-              {list.map((c) => {
-                const it = itLines(c);
-                const inCount = it.filter((l) => locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
-                const picked = selectedIds.includes(c.id);
-                const cancelled = c.workStatus === '취소';
-                const dim = c.salesDeleted || cancelled;
-                const blocked = pickDisabled || c.salesDeleted || picked || (full && !picked);
-                return (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      className={`wd-cf-card${dim ? ' dim' : ''}${picked ? ' picked' : ''}`}
-                      disabled={blocked}
-                      onClick={() => onPick(c)}
-                    >
-                      <span className="wd-cf-card-top">
-                        <b className="wd-cf-doc">{c.docNo || '확인서'}</b>
-                        <span className={`wd-badge ${c.type === '교체' ? 'tone-warn' : 'tone-cat'}`}>{c.type}</span>
-                        {c.region && <span className="wd-badge tone-region">{c.region}</span>}
-                        {picked && <span className="wd-badge tone-good">고름</span>}
-                      </span>
-                      <span className="wd-cf-card-co">{c.company || '(업체 없음)'}</span>
-                      <span className="wd-cf-card-meta">
-                        {c.date && <span>{ymdShort(c.date)}</span>}
-                        <span>IT {it.length}대</span>
-                        {inCount > 0 && <span className="wd-cf-in-k">이미 들어옴 {inCount}대</span>}
-                        {c.otherLineCount > 0 && <span className="wd-cf-sub">복합기 등 {c.otherLineCount}</span>}
-                      </span>
-                      {c.salesDeleted && <span className="wd-cf-card-flag bad">영업에서 지운 확인서예요</span>}
-                      {!c.salesDeleted && cancelled && <span className="wd-cf-card-flag">처리여부가 &lsquo;취소&rsquo;예요</span>}
-                      {c.headMatch === 'seq' && <span className="wd-cf-card-flag info">순번이 같아요</span>}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              {mainList.length > 0 ? (
+                <ul className="wd-cf-cards">{mainList.map(renderCard)}</ul>
+              ) : (
+                <div className="wd-cf-empty">이 날 반출 보고가 남은 확인서가 없어요. 아래 &lsquo;반출 보고 끝&rsquo;을 열어 보세요.</div>
+              )}
+              {doneList.length > 0 && (
+                <details className="wd-cf-done">
+                  <summary className="wd-cf-done-sum">✅ 반출 보고 끝 {doneList.length}장</summary>
+                  <ul className="wd-cf-cards wd-cf-done-list">{doneList.map(renderCard)}</ul>
+                </details>
+              )}
+            </>
           )}
         </>
       )}

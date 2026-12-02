@@ -3,6 +3,28 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "a3d821fa06",
+    "date": "2026-12-02",
+    "time": "10:39",
+    "subject": "반출 보고 · IT재고 반영 켬(WITHDRAWAL_STOCK_ENABLED = true) — 사용자 승인(\"재고에도 반영이 되고\"), integration-rules 구현 후 검사 통과",
+    "crew": [
+      "integration-rules"
+    ]
+  },
+  {
+    "hash": "2ce29eff8b",
+    "date": "2026-12-02",
+    "time": "10:39",
+    "subject": "반출 보고 · ③ IT재고 회수 입고 + 기기마다 재고 위치 칸 / 영업 확인서 목록에 반출 끝 접기·배지 — 사용자 요청(\"재고에도 반영이 되고 … 재고에 위치 넣는 칸도 필요\", \"데스크탑 노트북은 오버홀대기로 빼고 모니터는 바로 재고로 잡아서 위치가 A1\", \"반출보고 하면 철수에서 빠지는 게 맞지?\")",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "8774480f02",
     "date": "2026-12-02",
     "time": "10:09",

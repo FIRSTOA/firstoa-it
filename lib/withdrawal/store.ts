@@ -13,21 +13,27 @@ import 'server-only';
  *   쓰기는 confirmColumnsMissing 오류(부르는 쪽이 "SQL 블록 C 먼저"). 옛 보고는 새 칸 기본값([]·'')으로 읽음.
  * - (2026-12-01 ③ go-live-stock) units[].stock = { want, location? }(toStock), 재고 칸만 작게 읽기 readWithdrawalStockView·readWithdrawalStockSource.
  *   재고 차지·결과 기록·위치 넣기·입고 대장 연결 쓰기는 lib/withdrawal/stock.ts 한 곳.
+ * - (2026-12-01 확인서 그림 — docs/tasks/2026-12-01-withdrawal-confirm-image.md I11·I14·I22) confirms[].image(경로만)를 읽는 곳은 여기 한 곳
+ *   (readStoredConfirms 는 image 를 안 읽음 — draft 에 안 섞이게). 읽을 때 공개 URL 을 만들어 report.confirmImages 로.
+ *   나중에 붙이기는 readConfirmImageTarget(원문 confirms + updated_at) → updateWithdrawalConfirms(DB 가 준 updated_at 문자열 그대로 .eq).
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { enqueueOutbox } from '@/lib/messengerOutbox';
 import { createAdminClient, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
 import { WITHDRAWAL_KAKAO_ROOM } from './config';
+import { CONFIRM_IMAGE_MAX_PAGES } from './confirmImageRules';
 import { readStoredConfirms, readStoredMissing } from './confirmLines';
 import { confirmSummaryOf, unitCondition } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
 import { withdrawalKakaoState } from './message';
-import { removeWithdrawalFolder } from './storage';
+import { isConfirmImagePath, removeWithdrawalFolder, withdrawalPublicUrl } from './storage';
 import type {
+  ConfirmImageStored,
   MissingUnit,
   ReturnConfirm,
   WithdrawalCategory,
   WithdrawalCondition,
+  WithdrawalConfirmImage,
   WithdrawalEdit,
   WithdrawalListItem,
   WithdrawalPhoto,
@@ -185,6 +191,41 @@ function confirmFields(r: Pick<Row, 'confirm_ids' | 'confirms' | 'missing_units'
   };
 }
 
+/**
+ * 사본 한 칸의 image(경로만) → 모양 검사. pages 는 1~CONFIRM_IMAGE_MAX_PAGES 장, 경로는 **이 보고 폴더 안 cf- 꼴**만(아니면 그 장을 버림).
+ * 남는 장이 없거나 capturedAt 이 글자가 아니면 null.
+ */
+export function readStoredConfirmImage(v: unknown, reportId: string): ConfirmImageStored | null {
+  const o = obj(v);
+  if (typeof o.capturedAt !== 'string' || !o.capturedAt) return null;
+  const pages: ConfirmImageStored['pages'] = [];
+  for (const p of arr(o.pages).slice(0, CONFIRM_IMAGE_MAX_PAGES)) {
+    const po = obj(p);
+    if (!isConfirmImagePath(reportId, po.path)) continue;
+    pages.push({ path: po.path as string, at: typeof po.at === 'string' ? po.at : '' });
+  }
+  return pages.length ? { capturedAt: o.capturedAt, pages } : null;
+}
+
+/** 표 confirms 칸(원문) → 확인서 그림 목록(확인서 순서 · URL 은 지금 만듦). 그림 없는 확인서는 빠짐 */
+function toConfirmImages(v: unknown, reportId: string): WithdrawalConfirmImage[] {
+  const out: WithdrawalConfirmImage[] = [];
+  for (const c of arr(v)) {
+    const o = obj(c);
+    if (typeof o.id !== 'string') continue;
+    const img = readStoredConfirmImage(o.image, reportId);
+    if (!img) continue;
+    out.push({
+      confirmId: o.id,
+      docNo: typeof o.docNo === 'string' ? o.docNo : '',
+      type: typeof o.type === 'string' ? o.type : '',
+      capturedAt: img.capturedAt,
+      pages: img.pages.map((p) => ({ url: withdrawalPublicUrl(p.path) })),
+    });
+  }
+  return out;
+}
+
 function toPhotos(v: unknown): WithdrawalPhoto[] {
   return arr(v).filter((p): p is WithdrawalPhoto => {
     const o = obj(p);
@@ -196,6 +237,7 @@ function toReport(r: Row, confirmColumnsMissing = false): WithdrawalReport {
   const requesterCheck = r.requester_check === 'ok' || r.requester_check === 'unavailable' ? r.requester_check : '';
   return {
     ...confirmFields(r),
+    confirmImages: toConfirmImages(r.confirms, r.id),
     ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
     id: r.id,
     reportDate: r.report_date,
@@ -386,6 +428,67 @@ export async function withdrawalReportExists(id: string): Promise<boolean> {
     throw storeError('보고를 못 읽었어요', error);
   }
   return Boolean(data);
+}
+
+// ── 확인서 그림 나중에 붙이기(2026-12-01 I14) ─────────────────────────
+
+/**
+ * 확인서 그림을 받을 수 있는지 볼 때 읽는 줄(작게 — id·confirm_ids·confirms·updated_at).
+ * - exists false: 보고 줄 없음(안 보낸 보고 — 사진 라우트는 지금 규칙대로 받음)
+ * - columnsMissing: 블록 C 칸이 없음(그림을 붙일 사본이 없음)
+ * - imaged: 사본에 image 칸이 이미 있는 확인서 id(모양과 상관없이 — "더하기만", 있는 것은 절대 안 바꿈)
+ * - rawConfirms: confirms 원문 그대로(붙일 때 다른 칸·다른 확인서를 안 바꾸고 다시 쓰려고)
+ * 표 없음·읽기 실패는 throw(storeError — isMissingTableError 로 구분).
+ */
+export type ConfirmImageTarget =
+  | { exists: false }
+  | { exists: true; columnsMissing: true }
+  | { exists: true; columnsMissing?: undefined; confirmIds: string[]; imaged: string[]; rawConfirms: unknown[]; updatedAt: string };
+
+export async function readConfirmImageTarget(id: string): Promise<ConfirmImageTarget> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.from(T).select('id,confirm_ids,confirms,updated_at').eq('id', id).maybeSingle();
+  if (error) {
+    if (isMissingConfirmColumns(error)) {
+      // 블록 C 전 — 줄이 있는지만
+      return (await withdrawalReportExists(id)) ? { exists: true, columnsMissing: true } : { exists: false };
+    }
+    logCode('확인서 그림 대상 읽기 실패', error);
+    throw storeError('보고를 못 읽었어요', error);
+  }
+  if (!data) return { exists: false };
+  const r = data as { confirm_ids: unknown; confirms: unknown; updated_at: string };
+  const rawConfirms = arr(r.confirms);
+  const imaged: string[] = [];
+  for (const c of rawConfirms) {
+    const o = obj(c);
+    if (typeof o.id === 'string' && o.image !== undefined && o.image !== null) imaged.push(o.id);
+  }
+  return {
+    exists: true,
+    confirmIds: arr(r.confirm_ids).filter((x): x is string => typeof x === 'string'),
+    imaged,
+    rawConfirms,
+    updatedAt: r.updated_at,
+  };
+}
+
+/**
+ * confirms 칸만 조건부로 다시 씀 — expectedUpdatedAt = readConfirmImageTarget 이 준 updated_at 문자열 그대로(Date 로 바꾸지 말 것).
+ * 그 사이 줄이 바뀌었으면(재고 결과·카톡 표시 등도 updated_at 을 바꿈) false. 실패는 throw(storeError).
+ */
+export async function updateWithdrawalConfirms(id: string, confirms: unknown[], expectedUpdatedAt: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .update({ confirms })
+    .eq('id', id)
+    .eq('updated_at', expectedUpdatedAt)
+    .select('id');
+  if (error) {
+    logCode('확인서 그림 붙이기 저장 실패', error);
+    throw storeError('확인서 그림을 저장하지 못했어요', error);
+  }
+  return (data ?? []).length > 0;
 }
 
 /**
@@ -620,11 +723,14 @@ export async function confirmWithdrawalKakaoManually(id: string, expectedSentAt:
 
 /**
  * 보고 지우기 — sent_at 이 빈 줄만(시험 보고는 늘 빈 줄). 보낸 보고는 거절(카톡 링크가 깨지지 않게).
- * 줄을 지운 뒤 사진 폴더도 지움(사진을 못 지우면 photoError — 보고는 지워짐).
+ * 줄을 지운 뒤 사진 폴더도 지움 — 현장 사진 + 확인서 그림(cf-, I23). 못 지우면 photoError(보고는 지워짐).
  */
 export async function deleteUnsentWithdrawalReport(
   id: string,
-): Promise<{ deleted: true; photosRemoved: number; photoError?: string } | { deleted: false; reason: 'not_found' | 'sent' }> {
+): Promise<
+  | { deleted: true; photosRemoved: number; confirmImagesRemoved: number; photoError?: string }
+  | { deleted: false; reason: 'not_found' | 'sent' }
+> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.from(T).delete().eq('id', id).is('sent_at', null).select('id');
   if (error) {
@@ -636,9 +742,15 @@ export async function deleteUnsentWithdrawalReport(
     return { deleted: false, reason: exists ? 'sent' : 'not_found' };
   }
   try {
-    return { deleted: true, photosRemoved: await removeWithdrawalFolder(id) };
+    const removed = await removeWithdrawalFolder(id);
+    return { deleted: true, photosRemoved: removed.photos, confirmImagesRemoved: removed.confirmImages };
   } catch (err) {
     console.warn('[withdrawal] 지운 보고의 사진 지우기 실패', err instanceof Error ? err.message : 'unknown');
-    return { deleted: true, photosRemoved: 0, photoError: '보고는 지웠는데 사진 파일을 저장소에서 못 지웠어요(용량만 남음).' };
+    return {
+      deleted: true,
+      photosRemoved: 0,
+      confirmImagesRemoved: 0,
+      photoError: '보고는 지웠는데 사진 파일을 저장소에서 못 지웠어요(용량만 남음).',
+    };
   }
 }

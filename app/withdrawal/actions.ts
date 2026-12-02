@@ -13,6 +13,10 @@
  *   기기마다 위치를 서버가 다시 검사(stockRules.checkStockLocation — 화면 값을 그대로 안 씀) → units[].stock = { want, location },
  *   시험 아님 + WITHDRAWAL_STOCK_ENABLED + 대상 있음이면 응답 뒤 after() 로 lib/withdrawal/stock.ts(시트 쓰기는 그 파일만).
  *   새 재고 액션(get·retry·preview·handoff·위치 목록)은 revalidatePath 를 부르지 않음(page 가 다시 그려지지 않게 — CLAUDE.md 속도 절).
+ * + 2026-12-01 영업 확인서 그림(docs/tasks/2026-12-01-withdrawal-confirm-image.md I11·I12·I14·I21·§6-3):
+ *   보낼 때 폴더 목록 한 번(사진 + cf-)에서 고른 확인서마다 가장 새 "다 갖춘" batch 를 사본 confirms[i].image 로(경로만 — SQL 없음).
+ *   그림 없는 확인서는 막지 않고 confirmWarnings. 카톡 사진 줄의 "확인서 m장" = 서버가 센 그림 장 수(그림 0장이면 예전 글 그대로).
+ *   INSERT 뒤 안 쓴 cf- 는 응답 뒤 최선노력 삭제. 나중에 붙이기 = attachWithdrawalConfirmImage(카톡·revalidatePath 안 부름).
  */
 import { headers } from 'next/headers';
 import { after } from 'next/server';
@@ -28,6 +32,12 @@ import {
   WITHDRAWAL_STOCK_ENABLED,
   WITHDRAWAL_UNIT_NOTE_MAX,
 } from '@/lib/withdrawal/config';
+import {
+  pickCompleteBatches,
+  pickConfirmFilesOf,
+  pickConfirmFilesToDelete,
+  type ConfirmImageBatch,
+} from '@/lib/withdrawal/confirmImageRules';
 import { confirmSnapshot, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
 import {
   accessoriesFor,
@@ -61,7 +71,7 @@ import {
   type StockPreviewUnit,
 } from '@/lib/withdrawal/stock';
 import { checkStockLocation } from '@/lib/withdrawal/stockRules';
-import { listWithdrawalPhotos } from '@/lib/withdrawal/storage';
+import { listWithdrawalFolder, removeConfirmImageFiles, type ConfirmImageFile, type WithdrawalFolderListing } from '@/lib/withdrawal/storage';
 import {
   confirmWithdrawalKakaoManually,
   deleteUnsentWithdrawalReport,
@@ -70,18 +80,22 @@ import {
   isConfirmColumnsMissingError,
   isMissingTableError,
   newUnitKeys,
+  readConfirmImageTarget,
   readWithdrawalList,
   readWithdrawalReport,
   readWithdrawalStockSource,
   readWithdrawalStockView,
+  updateWithdrawalConfirms,
   type KakaoDelivery,
   type WithdrawalInsertRow,
 } from '@/lib/withdrawal/store';
 import type {
   ConfirmEarlierLine,
+  ConfirmImageStored,
   ConfirmLineRef,
   MissingUnit,
   RentalRecord,
+  ReturnConfirm,
   ReturnConfirmView,
   WithdrawalCategory,
   WithdrawalCondition,
@@ -202,6 +216,52 @@ function scheduleStock(report: WithdrawalReport, requestStartMs: number): number
     if (!r.started && r.reason !== 'none') console.warn('[withdrawal] 보낸 뒤 재고 넣기 시작 안 함', r.reason);
   });
   return pending;
+}
+
+// ── 확인서 그림(2026-12-01 I11·I12·I14) — 재고 블록과 따로 ─────────────────
+
+/** 다 갖춘 batch → 사본에 넣을 그림(경로·올라간 시각, p1..pn). capturedAt = batch(캡처 시작 시각) */
+function storedImageOf(b: ConfirmImageBatch, files: readonly ConfirmImageFile[]): ConfirmImageStored {
+  const byName = new Map(files.map((f) => [f.name, f] as const));
+  const at = new Date(Number(b.batch)).toISOString();
+  return {
+    capturedAt: at,
+    pages: b.names.map((n) => {
+      const f = byName.get(n);
+      return { path: f?.path ?? '', at: f?.at || at };
+    }),
+  };
+}
+
+/**
+ * 보낼 때 고른 확인서마다 가장 새 "다 갖춘" batch(폴더 목록은 사진과 같은 한 번 — §6-3).
+ * byId = 확인서 id → 그림, pages = 그림 장 수(카톡 글 "확인서 m장"), unused = 보고에 안 쓰는 cf- 이름(고르지 않은 확인서·옛 batch·덜 올라간 batch).
+ */
+function serverConfirmImages(
+  folder: WithdrawalFolderListing,
+  confirmIds: readonly string[],
+): { byId: Map<string, ConfirmImageStored>; pages: number; unused: string[] } {
+  const picked = confirmIds.length ? pickCompleteBatches(folder.confirmNames, confirmIds) : [];
+  const byId = new Map<string, ConfirmImageStored>();
+  let pages = 0;
+  for (const b of picked) {
+    byId.set(b.confirmId, storedImageOf(b, folder.confirmFiles));
+    pages += b.names.length;
+  }
+  return { byId, pages, unused: pickConfirmFilesToDelete(folder.confirmNames, picked) };
+}
+
+/** 안 쓰는 확인서 그림 파일 지우기 — 응답 뒤(after) 최선노력, 실패는 code 만 로그(보고·화면엔 영향 없음) */
+function scheduleConfirmImageCleanup(id: string, names: readonly string[]): void {
+  if (!names.length) return;
+  const list = [...names];
+  after(async () => {
+    try {
+      await removeConfirmImageFiles(id, list);
+    } catch (err) {
+      console.warn('[withdrawal] 안 쓰는 확인서 그림 지우기 실패', (err as { code?: string; statusCode?: string } | null)?.code ?? (err as { statusCode?: string } | null)?.statusCode ?? 'unknown');
+    }
+  });
 }
 
 // ── 입력 검사 ────────────────────────────────────────────────
@@ -433,15 +493,18 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
   return { ok: true, value: { reportDate, ...head, units, photoPaths, confirmIds, missing, note } };
 }
 
-/** 저장소 폴더를 서버가 다시 읽어 그 안의 사진만(§5-3 2번) */
-async function serverPhotos(id: string, wanted: string[] | null): Promise<{ ok: true; photos: WithdrawalPhoto[] } | { ok: false; error: string }> {
-  let listed: WithdrawalPhoto[];
+/** 저장소 폴더를 서버가 다시 읽음 — 사진·확인서 그림 한 번에(§6-3 — 목록 1번) */
+async function readFolder(id: string): Promise<{ ok: true; folder: WithdrawalFolderListing } | { ok: false; error: string }> {
   try {
-    listed = await listWithdrawalPhotos(id);
+    return { ok: true, folder: await listWithdrawalFolder(id) };
   } catch (err) {
     console.warn('[withdrawal] 보내기 — 사진 목록 읽기 실패', (err as { code?: string; statusCode?: string } | null)?.code ?? (err as { statusCode?: string } | null)?.statusCode ?? 'unknown');
     return { ok: false, error: '사진 목록을 못 읽어서 보내지 않았어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
+}
+
+/** 서버가 다시 읽은 폴더 목록 안의 사진만(§5-3 2번) — 확인서 그림(cf-)은 listed 에 없음(사진 수에 안 듦) */
+function serverPhotos(listed: WithdrawalPhoto[], wanted: string[] | null): { ok: true; photos: WithdrawalPhoto[] } | { ok: false; error: string } {
   let photos = listed;
   if (wanted) {
     const byPath = new Map(listed.map((p) => [p.path, p] as const));
@@ -641,8 +704,10 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
     if (!clean.ok) return { ok: false, error: clean.error, ...(clean.badUnits ? { badUnits: clean.badUnits } : {}) };
     const d = clean.value;
 
-    // 2) 사진 — 저장소를 서버가 다시 읽어 그 안의 경로만
-    const ph = await serverPhotos(rid, d.photoPaths);
+    // 2) 사진 — 저장소를 서버가 다시 읽어 그 안의 경로만(확인서 그림 cf- 도 같은 목록 한 번에)
+    const fr = await readFolder(rid);
+    if (!fr.ok) return { ok: false, error: fr.error };
+    const ph = serverPhotos(fr.folder.photos, d.photoPaths);
     if (!ph.ok) return { ok: false, error: ph.error };
 
     // 3) (2026-12-01) 확인서 다시 확인 — 확인서를 고른 보고만(P19·§6-2 3·4번). 문제가 있으면 아무것도 안 쓰고 거절
@@ -651,6 +716,13 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
     const ctx = cc.ctx;
     const confirmWarnings: string[] = ctx ? [...ctx.warnings] : [];
     const lineOf = (i: number) => ctx?.lineCheck.lines[i] ?? null;
+    // 3-2) (2026-12-01 I11·I12) 확인서 그림 — 고른 확인서마다 가장 새 다 갖춘 batch. 없으면 막지 않고 알림(상세에서 붙이기)
+    const cfImg = serverConfirmImages(fr.folder, ctx ? d.confirmIds : []);
+    if (ctx) {
+      for (const c of ctx.confirms) {
+        if (!cfImg.byId.has(c.id)) confirmWarnings.push(`확인서 ${c.docNo || '(번호 없음)'} 그림 없이 저장했어요 — 상세에서 붙일 수 있어요.`);
+      }
+    }
 
     // 4) 매칭 다시 확인 — 사람이 고른 기록(확인서 줄 기기 빼고)은 기록 번호로 works 한 번(못 읽으면 사본), 둘 다 못 읽으면 거절
     const ids = d.units.map((u, i) => (lineOf(i) ? null : u.rentalRow)).filter((n): n is number => n !== null);
@@ -762,6 +834,8 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       albumUrl: `${await siteOrigin()}/album?id=${rid}`,
       ...(parts ? { confirms: parts.confirms, missing: parts.missing } : {}),
       note: d.note,
+      // 그림 장 수 = 서버가 저장소에서 다시 센 값(0 이면 예전 글 그대로 — I21)
+      ...(cfImg.pages > 0 ? { confirmImageCount: cfImg.pages } : {}),
     });
 
     // 6) 시험 여부는 서버(카톡 스위치) — INSERT 한 줄. 확인서·특이사항이 없으면 옛 칸만(블록 C 전 DB 에서도 됨)
@@ -787,7 +861,13 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         ? {
             ...baseRow,
             confirm_ids: d.confirmIds,
-            confirms: ctx ? ctx.confirms.map(confirmSnapshot) : [],
+            confirms: ctx
+              ? ctx.confirms.map((c): ReturnConfirm => {
+                  const snap = confirmSnapshot(c);
+                  const image = cfImg.byId.get(c.id);
+                  return image ? { ...snap, image } : snap;
+                })
+              : [],
             missing_units: ctx ? ctx.missing : [],
             note: d.note,
           }
@@ -809,6 +889,8 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       const msg = kakaoStateMessage(saved);
       return { ok: true, saved: true, alreadySaved: true, kakao: saved.kakao, ...(msg ? { kakaoMessage: msg } : {}), message: saved.message, stockPending: 0, report: saved };
     }
+    // (I11) 저장됨 — 보고에 안 쓰는 확인서 그림 파일은 응답 뒤 최선노력으로 지움(시험 보고도)
+    scheduleConfirmImageCleanup(rid, cfImg.unused);
 
     // 7) 시험이 아니면 카톡(한 길) → ③ 재고(응답 뒤 after() — 카톡 결과와 상관없이, 시험 보고·스위치 끔이면 안 함)
     if (ins.report.isTest) {
@@ -932,11 +1014,11 @@ export async function listWithdrawalReports(
 }
 
 /**
- * 보고 지우기 — 카톡으로 안 보낸 보고(시험 보고 포함)만, 사진 폴더도 같이(W15). 보낸 보고는 거절(카톡 사진 링크가 깨지지 않게).
+ * 보고 지우기 — 카톡으로 안 보낸 보고(시험 보고 포함)만, 사진 폴더도 같이(W15 — 현장 사진 + 확인서 그림 cf-, I23). 보낸 보고는 거절(카톡 사진 링크가 깨지지 않게).
  */
 export async function deleteWithdrawalReport(
   id: string,
-): Promise<{ ok: true; photosRemoved: number; warning?: string } | WithdrawalFail> {
+): Promise<{ ok: true; photosRemoved: number; confirmImagesRemoved?: number; warning?: string } | WithdrawalFail> {
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -947,9 +1029,72 @@ export async function deleteWithdrawalReport(
         ? { ok: false, notFound: true, error: '보고를 찾지 못했어요(이미 지워졌을 수 있어요).' }
         : { ok: false, error: '카톡으로 보낸 보고는 지울 수 없어요(카톡의 사진 링크가 깨져요).' };
     }
-    return { ok: true, photosRemoved: r.photosRemoved, ...(r.photoError ? { warning: r.photoError } : {}) };
+    return {
+      ok: true,
+      photosRemoved: r.photosRemoved,
+      confirmImagesRemoved: r.confirmImagesRemoved,
+      ...(r.photoError ? { warning: r.photoError } : {}),
+    };
   } catch (err) {
     return failFrom(err, '보고를 지우지 못했어요.');
+  }
+}
+
+// ── 확인서 그림 나중에 붙이기(2026-12-01 I14 — 사용자 답 Q1 추천안) — 카톡·revalidatePath 안 부름 ──
+
+/**
+ * 📄 확인서 그림 붙이기 — 저장된 보고에서 그림 없는 확인서 하나에 그림을 **더하기만**(이미 붙은 그림은 바꾸지도 지우지도 않음).
+ * 화면이 사진 라우트(kind 'confirm' — 저장된 보고 좁은 예외)로 장마다 올린 뒤 부름. 서버가 폴더를 다시 읽어 그 확인서의
+ * 가장 새 다 갖춘 batch 를 사본 confirms[i].image 에 넣음 — confirms 칸만, DB 가 준 updated_at 문자열 그대로 조건부 update.
+ * 그 사이 줄이 바뀌었으면(재고 결과·카톡 표시도 updated_at 을 바꿈) 한 번만 다시 읽어 같은 검사를 다시 하고, 그래도 바뀌면 "다시 읽어 주세요".
+ * 카톡 글은 안 바뀜(이미 보낸 글), 앨범엔 바로 보임. 붙인 뒤 그 확인서의 옛 batch 파일은 응답 뒤 최선노력으로 지움. 시험 보고도 됨.
+ */
+export async function attachWithdrawalConfirmImage(
+  id: string,
+  confirmId: string,
+): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  if (!isConfirmId(confirmId)) return { ok: false, error: '확인서 번호가 이상해요 — 화면을 새로 고쳐 주세요.' };
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const t = await readConfirmImageTarget(rid);
+      if (!t.exists) return { ok: false, notFound: true, error: '보고를 찾지 못했어요 — 아직 보내기 전이면 그림은 보낼 때 같이 들어가요.' };
+      if (t.columnsMissing) return { ok: false, confirmColumnsMissing: true, error: MSG_BLOCK_C };
+      if (!t.confirmIds.includes(confirmId)) return { ok: false, error: '이 보고에 고른 확인서가 아니에요 — 화면을 새로 고쳐 주세요.' };
+      if (t.imaged.includes(confirmId)) {
+        return { ok: false, error: '이 확인서에는 이미 그림이 붙어 있어요(붙은 그림은 바꿀 수 없어요) — 화면을 새로 고쳐 주세요.' };
+      }
+      const idx = t.rawConfirms.findIndex((c) => !!c && typeof c === 'object' && (c as { id?: unknown }).id === confirmId);
+      if (idx < 0) return { ok: false, error: '이 보고의 확인서 사본에 그 확인서가 없어 그림을 붙일 수 없어요.' };
+
+      let folder: WithdrawalFolderListing;
+      try {
+        folder = await listWithdrawalFolder(rid);
+      } catch (err) {
+        console.warn('[withdrawal] 붙이기 — 확인서 그림 목록 읽기 실패', (err as { code?: string; statusCode?: string } | null)?.code ?? (err as { statusCode?: string } | null)?.statusCode ?? 'unknown');
+        return { ok: false, error: '올린 확인서 그림 목록을 못 읽었어요 — 잠시 뒤 다시 눌러 주세요.' };
+      }
+      const [batch] = pickCompleteBatches(folder.confirmNames, [confirmId]);
+      if (!batch) return { ok: false, error: '다 올라간 확인서 그림이 없어요 — 🔄 다시 만들어 주세요.' };
+      const image = storedImageOf(batch, folder.confirmFiles);
+      const next = t.rawConfirms.map((c, i) => (i === idx ? { ...(c as Record<string, unknown>), image } : c));
+      if (!(await updateWithdrawalConfirms(rid, next, t.updatedAt))) continue; // 그 사이 바뀜 — 한 번만 다시 읽어 다시 검사
+
+      // 붙인 batch 말고 그 확인서의 다른 cf- (옛 batch·덜 올라간 것)는 응답 뒤 최선노력으로 지움
+      const keep = new Set(batch.names);
+      scheduleConfirmImageCleanup(
+        rid,
+        pickConfirmFilesOf(folder.confirmNames, confirmId).filter((n) => !keep.has(n)),
+      );
+      const report = await readWithdrawalReport(rid);
+      if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+      return { ok: true, report };
+    }
+    return { ok: false, error: '그 사이 보고가 바뀌었어요 — 화면을 다시 읽어 주세요(올린 그림은 남아 있어요 — 다시 붙이면 돼요).' };
+  } catch (err) {
+    return failFrom(err, '확인서 그림을 붙이지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
   }
 }
 

@@ -1296,6 +1296,34 @@ tbody tr:hover{background:var(--indigo-50);}
 .wd-stock-loc-input:focus, .wd-cf-manual input.wd-stock-loc:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
 .wd-stock-foot{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--ink-100);}
 
+/* 반출 보고 확인서 그림 — 새 보고 카드(.wd-cfimg-*) · 상세 확인서 상자 그림 줄 · 고르기 목록 "반출 보고 끝"(.wd-cf-done-*) */
+.wd-cfimg{margin:0 0 10px; padding:10px 12px; border:1px solid var(--indigo-100); border-radius:12px; background:var(--indigo-50);}
+.wd-cfimg.ready{border-color:#bbf7d0; background:#f0fdf4;}
+.wd-cfimg.failed{border-color:#fdba74; background:#fffbf5;}
+.wd-cfimg-head{display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; font-size:13.5px; color:var(--ink-900);}
+.wd-cfimg-st{font-size:12.5px; font-weight:800; color:var(--indigo-600);}
+.wd-cfimg-st.ok{color:var(--green-600);}
+.wd-cfimg-st.bad{color:#b45309;}
+.wd-cfimg-body{display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-top:8px;}
+/* 축소 미리보기: 794px 문서를 0.25배로 — 화면 안에 보여야 크롬이 그리기를 안 멈춤(display:none·화면 밖 금지) */
+.wd-cfimg-prev{position:relative; width:198px; height:150px; overflow:hidden; border:1px solid var(--ink-200); border-radius:8px; background:#fff;}
+.wd-cfimg-prev iframe{position:absolute; left:0; top:0; width:794px; height:1123px; border:0; background:#fff; transform:scale(.25); transform-origin:0 0; pointer-events:none;}
+.wd-cfimg-note{font-size:12.5px; color:var(--ink-500); line-height:1.5;}
+.wd-cfimg-fail{font-size:13px; font-weight:700; color:#9a3412; word-break:break-word;}
+.wd-cfimg-acts{display:flex; align-items:center; gap:6px 8px; flex-wrap:wrap;}
+.wd-cfimg-notes{margin:0; padding-left:18px; font-size:12px; color:#b45309;}
+.wd-cf-sum-img{display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; margin:0 0 8px; font-size:13px; color:var(--ink-700);}
+.wd-cf-sum-img .wd-cfimg{flex:1 1 100%; margin:0;}
+.wd-cf-done{margin-top:6px; border:1px solid var(--ink-200); border-radius:12px; background:var(--slate-50);}
+.wd-cf-done-sum{cursor:pointer; padding:9px 12px; font-size:13px; font-weight:800; color:var(--ink-700); list-style:none;}
+.wd-cf-done-sum::-webkit-details-marker{display:none;}
+.wd-cf-done-list{padding:0 10px 10px;}
+.wd-cf-card-done{cursor:default;}
+.wd-cf-done-k{color:var(--indigo-600); font-weight:800;}
+.wd-cf-done-acts{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; margin-top:4px;}
+.wd-cf-done-view{text-decoration:none;}
+.wd-cf-done-again{font-size:12px;}
+
 @media (max-width:900px){
   .wd-form-grid{grid-template-columns:minmax(0,1fr); gap:0;}
   .wd-dl{grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -1648,6 +1676,11 @@ tbody tr:hover{background:var(--indigo-50);}
   .wd-cf-sum{padding:12px;}
   .wd-cf-sum-mark{min-width:0;}
   .wd-cf-sum-row{flex-direction:column; gap:4px;}
+  /* 확인서 그림 카드·끝난 확인서 두 동작: 단추는 손가락 크기 */
+  .wd-cfimg-acts .wd-btn, .wd-cf-sum-img .wd-btn, .wd-cf-done-view{min-height:46px;}
+  .wd-cfimg-acts .wd-btn{flex:1 1 100%;}
+  .wd-cf-done-view{flex:1 1 100%; justify-content:center;}
+  .wd-cf-done-again{min-height:40px; padding:0 4px;}
   /* 반출 ③ IT재고: 재고 위치 칩은 줄바꿈, 입력은 16px(아이폰 확대 방지)·한 줄 통째 */
   .wd-stock-ctl{flex:1 1 100%;}
   .wd-cf-manual input.wd-stock-loc{flex:1 1 100%; width:100%; min-height:44px; font-size:16px;}

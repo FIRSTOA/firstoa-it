@@ -1,5 +1,5 @@
 /**
- * 반출(회수) 기기 보고 — 모양(타입)만. import 없음(브라우저·서버·Node 시험 어디서나).
+ * 반출(회수) 기기 보고 — 모양(타입)만. import 없음(브라우저·서버·Node 시험 어디서나 — 타입 자리 `import('./returnProgress')` 하나는 지워지는 타입).
  * 설계 docs/tasks/2026-11-30-it-withdrawal-report.md (맨 위 "사용자 답" → W1~W31 → "데이터실 보충"이 우선),
  * 표 supabase/withdrawal_schema.sql(칸 이름·검사는 그 파일이 기준).
  * + 2026-12-01 "영업 철수·교체 확인서 먼저" docs/tasks/2026-12-01-withdrawal-pull-confirm.md(P1~P28, §5-2·§5-3) — 이 파일 맨 아래 절.
@@ -295,6 +295,22 @@ export type WithdrawalReport = {
   note?: string;
   /** 표에 블록 C 칸이 아직 없어 옛 칸으로 읽음 → 화면 "SQL 블록 C 먼저" 띠 + 확인서 불러오기 끔(§5-1) */
   confirmColumnsMissing?: true;
+  /**
+   * (2026-12-01 확인서 그림 I11·I22) 사본(confirms[].image)에 붙은 영업 확인서 그림 — 확인서 순서, 장은 p1..pn.
+   * store 가 읽을 때 공개 URL 을 만들어 채움(사본엔 경로만). 그림 없는 확인서는 안 들어감. 상세는 `보기`를 누를 때만 이 URL 을 내려받음.
+   */
+  confirmImages?: WithdrawalConfirmImage[];
+};
+
+/** 저장된 보고의 확인서 그림 하나(확인서 하나 = 여러 장일 수 있음) — 상세 "📄 확인서 그림 n장 · 보기" */
+export type WithdrawalConfirmImage = {
+  confirmId: string;
+  docNo: string;
+  /** '철수' | '교체' (사본 값) */
+  type: string;
+  /** 캡처 시작 시각(ISO — batch) */
+  capturedAt: string;
+  pages: { url: string }[];
 };
 
 /** 목록 한 줄(상세보다 가벼움 — 카톡 글·사진 주소 없음) */
@@ -518,7 +534,16 @@ export type ReturnConfirm = {
   linesFrom: ConfirmLinesFrom | '';
   /** 원문 줄이 너무 많아 뒤를 잘랐음(CONFIRM_MAX_LINES) — 화면은 "확인서 줄이 너무 많아 일부만" 띠 */
   linesTruncated?: true;
+  /**
+   * (2026-12-01 확인서 그림 I11) **저장 사본에만** — 보낼 때(또는 상세 `📄 확인서 그림 붙이기` 때) 서버가 저장소에서 다시 읽은
+   * 가장 새 "다 갖춘" batch. 경로만(공개 URL 은 읽을 때 만듦 → WithdrawalReport.confirmImages). 그림이 없으면 칸 없음.
+   * readStoredConfirms(화면·draft 모양)는 이 칸을 읽지 않음(설계 위험 12) — 읽는 곳은 store.ts 한 곳.
+   */
+  image?: ConfirmImageStored;
 };
+
+/** 확인서 사본 안 그림(경로·올라간 시각) — pages 는 p1..pn 순, path = 'withdrawal/<보고 id>/cf-…'(confirmImageRules CONFIRM_FILE_NAME) */
+export type ConfirmImageStored = { capturedAt: string; pages: { path: string; at: string }[] };
 
 /** 찾기에서 줄이 어떻게 맞았나 — 자산번호 / S/N 같음 / S/N 표기 차이 무시 / 순번 */
 export type ConfirmMatchedBy = RentalMatchedBy | 'seq';
@@ -606,6 +631,11 @@ export type ConfirmLookupResult =
       missingIds?: string[];
       /** 너무 많아 앞 WITHDRAWAL_CONFIRM_LIST_MAX 장만 보냄 — 빠진 장 수(화면 "더 좁혀 찾아 주세요") */
       omitted?: number;
+      /**
+       * (2026-12-01 R9·R10 ⓐ) 확인서 id → 반출 진행(📥 반출 끝 / 📥 반출 1/2). **시험 아닌** 보고가 있는 확인서만(returnProgress.ts — 시험 보고는 뺌).
+       * earlier 를 읽는 같은 요청에서 계산(추가 요청 0). 이전 보고를 못 읽었으면(earlierError) 없음. 진행이 하나도 없으면 칸 없음.
+       */
+      progress?: Record<string, import('./returnProgress').ReturnDone>;
     } & ConfirmLookupCommon)
   | ({ state: 'none'; message: string; missingIds?: string[] } & ConfirmLookupCommon)
   | { state: 'input'; message: string }

@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  attachWithdrawalConfirmImage,
   confirmWithdrawalKakao,
   deleteWithdrawalReport,
   getWithdrawalReport,
@@ -26,7 +27,9 @@ import type {
   WithdrawalStockView,
   WithdrawalUnit,
 } from '@/lib/withdrawal/types';
+import ConfirmImageCard from './ui/ConfirmImageCard';
 import ConfirmSummaryBox, { type SummaryRow } from './ui/ConfirmSummaryBox';
+import { useConfirmImages } from './useConfirmImages';
 import KakaoBox from './ui/KakaoBox';
 import PhotoStrip from './ui/PhotoStrip';
 import StockBox from './ui/StockBox';
@@ -104,6 +107,44 @@ export default function WithdrawalDetail({
   const [watchToken, setWatchToken] = useState(justSaved && stockEligible ? 1 : 0);
   const [watching, setWatching] = useState(watchToken > 0);
   const room = `"${WITHDRAWAL_KAKAO_ROOM}"`;
+
+  // ── 확인서 그림 나중에 붙이기(I14) — 그림 없는 확인서 하나씩, 만들어 올린 뒤 서버 액션이 사본에 더함 ──
+  const [attachId, setAttachId] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [cfZoom, setCfZoom] = useState<{ urls: string[]; title: string } | null>(null);
+  const attachIds = useMemo(() => (attachId ? [attachId] : []), [attachId]);
+  const {
+    states: imageStates,
+    registerFrame,
+    remake: remakeImage,
+  } = useConfirmImages({ reportId: initial.id, confirmIds: attachIds, enabled: attachId !== null, allowSaved: true });
+  const attachState = attachId ? imageStates[attachId] : undefined;
+  const attachDone = useRef('');
+  useEffect(() => {
+    if (!attachId || attachState?.phase !== 'ready' || !attachState.batch) return;
+    const key = `${attachId}:${attachState.batch}`;
+    if (attachDone.current === key) return; // 같은 그림으로 두 번 붙이지 않음
+    attachDone.current = key;
+    const cid = attachId;
+    setAttaching(true);
+    void (async () => {
+      try {
+        const res = await attachWithdrawalConfirmImage(initial.id, cid);
+        if (res.ok) {
+          setReport(res.report);
+          setAttachId(null);
+          setError('');
+          setInfo('확인서 그림을 붙였어요 — 사진 모아보기 맨 위에 보여요.');
+        } else {
+          setError(res.error);
+        }
+      } catch {
+        setError('연결이 끊겨 확인서 그림을 붙이지 못했어요 — 🔄 다시 만들기를 눌러 주세요.');
+      } finally {
+        setAttaching(false);
+      }
+    })();
+  }, [attachId, attachState?.phase, attachState?.batch, initial.id]);
 
   // ── 확인서 상자(설계 §8-2) — 저장된 사본 + 이 보고의 기기·안 들어옴 ──
   const savedConfirms = useMemo(() => report.confirms ?? [], [report.confirms]);
@@ -463,9 +504,46 @@ export default function WithdrawalDetail({
               ⚠ 확인서를 다시 못 읽어서, 이 보고에 없는 줄은 &lsquo;🔒 다른 보고&rsquo;로만 보여요(날짜 없이).
             </div>
           )}
-          {confirmBoxes.map((b) => (
-            <ConfirmSummaryBox key={b.confirm.id} confirm={b.confirm} rows={b.rows} progress={b.progress} remainHref={b.remainHref} />
-          ))}
+          {confirmBoxes.map((b) => {
+            const cid = b.confirm.id;
+            const img = r.confirmImages?.find((i) => i.confirmId === cid && i.pages.length > 0);
+            const canAttach = !r.isTest && !r.confirmColumnsMissing;
+            return (
+              <ConfirmSummaryBox
+                key={cid}
+                confirm={b.confirm}
+                rows={b.rows}
+                progress={b.progress}
+                remainHref={b.remainHref}
+                image={img ? { pageCount: img.pages.length, capturedAt: img.capturedAt } : null}
+                onViewImage={
+                  img ? () => setCfZoom({ urls: img.pages.map((p) => p.url), title: `${b.confirm.docNo || '확인서'} 확인서 그림` }) : undefined
+                }
+                attachSlot={
+                  canAttach ? (
+                    attachId === cid ? (
+                      <ConfirmImageCard
+                        mode="attach"
+                        confirmId={cid}
+                        docNo={b.confirm.docNo}
+                        state={imageStates[cid]}
+                        registerFrame={registerFrame}
+                        onRemake={() => {
+                          attachDone.current = '';
+                          remakeImage(cid);
+                        }}
+                        disabled={attaching}
+                      />
+                    ) : (
+                      <button type="button" className="btn btn-ghost wd-btn" onClick={() => setAttachId(cid)} disabled={busy || attaching || attachId !== null}>
+                        📄 확인서 그림 붙이기
+                      </button>
+                    )
+                  ) : undefined
+                }
+              />
+            );
+          })}
         </section>
       )}
 
@@ -572,6 +650,10 @@ export default function WithdrawalDetail({
           </button>
           <span>{r.isTest ? '시험 보고라 지울 수 있어요.' : '카톡으로 아직 안 보낸 보고라 지울 수 있어요.'} 사진도 같이 지워져요.</span>
         </section>
+      )}
+
+      {cfZoom && cfZoom.urls.length > 0 && (
+        <PhotoLightbox photos={cfZoom.urls.map((u) => ({ url: u }))} startIndex={0} title={cfZoom.title} onClose={() => setCfZoom(null)} />
       )}
 
       {zoom !== null && r.photos.length > 0 && (

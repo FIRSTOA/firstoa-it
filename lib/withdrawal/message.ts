@@ -89,6 +89,11 @@ export type WithdrawalMessageInput = {
   missing?: readonly WithdrawalMessageMissing[];
   /** (2026-12-01) 특이사항 — 비면 줄 없음 */
   note?: string;
+  /**
+   * (2026-12-01 확인서 그림 I21·Q2) 보고에 붙은 영업 확인서 그림 **장 수**(서버가 저장소에서 다시 센 값 — 화면 값 아님).
+   * 1 이상일 때만 사진 줄이 `📷 현장사진 n장 · 확인서 m장 모아보기:` — 없거나 0 이면 예전 글과 글자까지 같음.
+   */
+  confirmImageCount?: number;
 };
 
 function unitTags(u: WithdrawalMessageUnit, withConfirm: boolean): string[] {
@@ -133,6 +138,7 @@ function missingText(m: WithdrawalMessageMissing): string {
  * (2026-12-01 P23) 확인서가 있으면 업체명 아래 `확인서 : R-… 철수 (IT 3대 중 2대 들어옴)`(확인서마다 한 줄),
  * 기기 줄 아래 `안 들어옴 : 1) 노트북 / A0003 (고객 보관)`(2개 이상이면 `안 들어옴 : n대` + 번호 줄),
  * 확인서 밖 기기는 `(확인서 없음)`(어디에도 없으면 `(어디에도 없음)`), 작성자 아래 `특이사항 : …`(있을 때만 — 확인서 없는 보고도).
+ * (2026-12-01 확인서 그림 I21) 그림이 1장 이상 붙은 보고만 사진 줄이 `📷 현장사진 3장 · 확인서 1장 모아보기:`.
  */
 export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
   const confirms = input.confirms ?? [];
@@ -162,7 +168,8 @@ export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
   lines.push(`요청자 : ${one(input.requester)}`, `회수사유 : ${one(input.reason)}`, `작성자 : ${one(input.author)}`);
   const note = String(input.note ?? '').replace(/\s+/g, ' ').trim();
   if (note) lines.push(`특이사항 : ${note}`);
-  lines.push('', `📷 현장사진 ${input.photoCount}장 모아보기:`, input.albumUrl);
+  const cfImages = typeof input.confirmImageCount === 'number' && input.confirmImageCount > 0 ? Math.trunc(input.confirmImageCount) : 0;
+  lines.push('', `📷 현장사진 ${input.photoCount}장${cfImages > 0 ? ` · 확인서 ${cfImages}장` : ''} 모아보기:`, input.albumUrl);
   return lines.join('\n');
 }
 
