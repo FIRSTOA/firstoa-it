@@ -86,7 +86,7 @@ export type WithdrawalUnitMatch =
       state: 'matched';
       source: RentalSource;
       checkedAt: string;
-      via?: 'direct' | 'confirm_seq';
+      via?: 'direct' | 'confirm_seq' | 'photo_auto';
       differs?: ConfirmDiffField[];
     } & RentalRecord)
   | { state: 'not_in_list'; checkedAt: string }
@@ -143,6 +143,8 @@ export type WithdrawalUnitDraft = {
    * confirmLine 이 있으면 안 봄(서버가 순번으로 붙임 — P12·P13).
    */
   rentalRow: number | null;
+  /** (2026-12-02 L18) 사진으로 저절로 이은 기록 — 서버는 match.via='photo_auto' 로 적기만 함(재확인은 그대로, 이 값을 믿지 않음) */
+  autoLinked?: boolean;
   /** ☐ 임대리스트(·확인서) 어디에도 없는 기기 — confirmLine·rentalRow 가 둘 다 없을 때만 봄 */
   notInList: boolean;
   /** ③ 재고에 넣기(빼면 true) — false = `재고 안 바꿈` */
@@ -707,3 +709,34 @@ export type ConfirmAutoMatch =
   | { state: 'taken'; ref: ConfirmLineRef; unitIndex: number; matchedBy: RentalMatchedBy }
   | { state: 'locked'; ref: ConfirmLineRef; earlier: ConfirmEarlierLine; matchedBy: RentalMatchedBy }
   | { state: 'none' };
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+// 2026-12-02 사진으로 기기 채우기 — docs/tasks/2026-12-02-withdrawal-photo-autofill.md §3-3
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 라벨 사진에서 읽은 기기 한 대 — assetId 는 꼴 검사 통과분만(아니면 ''), assetSure/serialSure = 또렷이 읽었다고 한 것 */
+export type PhotoLabelDevice = {
+  assetId: string;
+  serial: string;
+  model: string;
+  maker: string;
+  category: WithdrawalCategory | '';
+  assetSure: boolean;
+  serialSure: boolean;
+};
+
+/**
+ * 사진 한 장 판독 결과.
+ * - done : 읽음(kind = label 라벨 / paper 종이 / other 그 밖 — devices ≤ 10, 종이·그 밖은 [])
+ * - limit: 하루·보고 한도 — 사진은 저장됨, 손으로 적게
+ * - error: 판독 실패(다시 읽기)
+ * - off  : 키 없음·한도 표 오류 — 읽지 않음
+ */
+export type PhotoReadResult =
+  | { state: 'done'; kind: 'label' | 'paper' | 'other'; devices: PhotoLabelDevice[] }
+  | { state: 'limit'; message: string }
+  | { state: 'error'; message: string }
+  | { state: 'off'; message: string };
+
+/** POST /api/withdrawal/lookup {items} 응답 — results 는 items 와 같은 순서·길이 */
+export type RentalLookupManyResult = { state: 'many'; results: RentalLookupResult[] } | { state: 'error'; error: string };

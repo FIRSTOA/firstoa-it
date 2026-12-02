@@ -588,7 +588,11 @@ export default function WithdrawalDetail({
                 {u.match.state === 'matched' ? (
                   <div className="wd-unit-view-match">
                     <div className="wd-match-sub">
-                      {u.match.via === 'confirm_seq' ? '확인서 순번으로 이은 임대리스트 기록' : '임대리스트 기록'}
+                      {u.match.via === 'confirm_seq'
+                        ? '확인서 순번으로 이은 임대리스트 기록'
+                        : u.match.via === 'photo_auto'
+                          ? '사진으로 저절로 이은 임대리스트 기록'
+                          : '임대리스트 기록'}
                       {u.match.source === 'rental_copy' ? '(사본 기준)' : ''} — {kstStamp(u.match.checkedAt)} 확인
                     </div>
                     {u.match.differs && u.match.differs.length > 0 && (

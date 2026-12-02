@@ -106,6 +106,14 @@
     저장된 보고는 **그림 없는 확인서만** cf- 올리기 허용(좁은 예외) → `attachWithdrawalConfirmImage`(updated_at 조건부). 저장된 보고 cf- 지우기는 거절. 카톡 사진 줄 `· 확인서 m장` 은 그림 붙은 보고만(0장이면 예전 글 그대로).
   - 앨범: 반출 보고면 📄 영업 확인서 → 📷 현장사진(AlbumGallery 두 번, 그 파일은 안 고침), `robots noindex`. 영업이 토끼 말고 새 그림을 쓰면 캡처에서 빠짐 → `public/confirm/` 사본 + data URL 대상에 더할 것.
 - **들어올 장비 IT재고 사양**(2026-12-02 사용자 "어떤 스펙이 들어오는지 미리 — 매입할지 반출된 걸 기다릴지"): 확인서 카드·체크표 IT 줄마다 시트 B열 사양(`specLabel`, 모니터는 비면 인치+모델). 액션 `lookupWithdrawalSpecs` = `findAssetsInSheets`(batchGet 1회), 화면은 목록 도착 때 **새 번호만** 0.45초 뒤 한 번(이 화면 안에서만 기억 — 서버 캐시 없음), 실패는 자동 재시도 없이 `🔄 사양 다시 읽기`. 못 읽은 탭이 있으면 못 찾은 번호는 "사양 못 읽음"(재고에 없음 아님). 순수 `lib/withdrawal/specView.ts`.
+- **사진으로 기기 채우기**(2026-12-02, 설계 `docs/tasks/2026-12-02-withdrawal-photo-autofill.md` — 맨 위 사용자 답·**L2'** 우선. 사용자 "확인서 없는 것들 … 사진 올리면 자산번호에 맞춰서 자동으로"):
+  - 범위 = flow `'none'`(확인서 없이 쓰기)만. **`🔢 사진으로 기기 채우기`(PhotoReadBox) 단추로 고른 사진만** `POST /api/withdrawal/photo {…, read:true}` — 저장한 바로 그 JPEG 를 판독(`lib/ocrGuard.ts readWithdrawalPhoto` 한 길 → `lib/ocr.ts extractWithdrawalLabels`, 기존 OCR 3개 함수·`/api/ocr-image` 는 그대로).
+    보통 올리기·확인서 흐름은 판독 0. 다시 읽기만 `POST /api/withdrawal/ocr {id, path}`(저장소에서 그 한 장).
+  - 한도 = `it_ocr_usage` 에 부르기 전 한 줄 → 오늘(KST) > `OCR_DAILY_LIMIT`(기본 300) 또는 보고당 > 60 이면 limit, 표·키 문제 off — **사진 저장은 늘 성공**. 반출 읽기만 묶임(판매·실재고·입고 스캔은 한도 없음 — 사용자 Q3).
+  - 카드 넣기·저절로 잇기 = 순수 `lib/withdrawal/photoPlace.ts`(Node 시험 스크립트는 저장소 밖). 저절로 잇기 6조건(사진 카드·사람이 번호 안 고침 / 살아 있는 기록 딱 1건 = 임대중 또는 종료 30일 안 / 자산번호 같음(assetSure) 또는 S/N 정확히 같음(serialSure) / 다른 번호 안 어긋남 / 같은 기록 안 씀 / 기준 업체와 같음, 반반이면 하나도 안 이음).
+    이으면 빈 칸만 기록 값(확인 창 없음), 보낼 때 `match.via = 'photo_auto'`(표시만 — 서버 재확인 W7 그대로). 손으로 친 카드는 W6 그대로.
+  - 임대리스트 찾기 묶음 = `POST /api/withdrawal/lookup {items}`(1~50, `lookupRentalMany` — works `or` 1~2번, 실패면 묶음 전체 사본). 사진 카드는 읽기 대기열이 빈 뒤 0.45초에 1번, **되살리기(새로 고침)도 기기마다 → 묶음 1번**. 단건 본문은 그대로.
+  - draft v2 선택 칸: photoReads(≤40, 읽는 중이던 것은 'lost' → 다시 읽기)·units[].fromPhotos·autoLinked·photoTyped·categoryGuessed. 판독 품질은 실제 라벨로만 확인 가능(배포 뒤 사용자 시험).
 - **반출 끝 표시**(영업 확인서 목록, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` R1~R10, R4 = 시험 보고 안 셈): `lib/withdrawal/returnProgress.ts`(순수)·`returnProgressSource.ts`(읽기만, `is_test=false`) · `app/confirm-form/withdrawalBadgeActions.ts`. `/confirm-form` 은 열 때·🔄·날짜 받기·열 때 가져온 게 바뀐 뒤에만 읽음 — **1분 자동 새로 고침에 붙이지 말 것**(전송량). 철수·이전·판매의 철수 줄만 접고 교체는 배지만, isHiddenByDefault·groupCounts 안 건드림.
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
@@ -115,7 +123,7 @@
   공개 앨범은 기존 `/album?id=` 가 출고 준비 보고에 없으면 반출 보고에서 찾음.
 - **임대리스트 찾기** `POST /api/withdrawal/lookup`: works 실시간 → 실패면 `it_rental_list` 사본(주황 띠) → 둘 다 실패면 error(**none 으로 보지 않음**, 보내기 막음). 응답에 키맨 이름·전화 없음. 보낼 때 서버가 기록 id 로 다시 확인(needRecheck).
 - 표 `supabase/withdrawal_schema.sql`(it_withdrawal_reports·it_ocr_usage). 표 없음 판정은 42P01/PGRST205 만 → 화면 "SQL 먼저" 띠.
-- **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만).
+- **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`/api/withdrawal/ocr`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만).
 - 화면 `components/withdrawal/*`, CSS `.wd-*`(PC 는 핸드폰 블록 앞, 핸드폰은 블록 끝), 홈 맨 위 `📥 반출 보고 쓰기`, 설명서 `withdrawal`. 남은 단계: ② OCR·요청자(인사DB 키 필요) ③ IT재고 회수 입고 ④ 고치기 ⑤ 출고 준비 철수 줄 연결.
 - **영업 철수·교체 확인서 먼저**(2026-12-01, 설계 `docs/tasks/2026-12-01-withdrawal-pull-confirm.md` — 사용자 "응 진행해" = Q1~Q4 추천안 → P1~P28 우선):
   원인 = works 임대리스트는 **순번마다 지금 기기**만 적음 → 교체로 회수한 옛 기기 번호로 찾으면 예전 다른 업체의 끝난 임대만 나옴. 그래서 찾는 순서 = ① 우리 DB `it_sales_confirms`(type 철수 = 기기 줄 `payload.items`(asset·sn·leaseNo) → 없으면 `doc.units`, 교체 = `replace_info.before` → `doc.before`) → ② works.

@@ -8,13 +8,21 @@
  *   + units[] 의 confirmLine·lineAck·condition·accessories·note, head.note(특이사항).
  *   **v1 으로 저장된 기기에서 열어도 안 깨짐** — loadDraft 가 v1 을 읽어 빈 칸은 기본값(flow 'none' = 예전 흐름)으로 채움.
  * v2 선택 칸(2026-12-02 반출 ③): units[] 의 stockWant·stockLocation·locationTouched — 없으면(옛 기억) 화면이 상태로 기본값을 채움.
+ * v2 선택 칸(2026-12-02 사진으로 기기 채우기 — docs/tasks/2026-12-02-withdrawal-photo-autofill.md §3-4):
+ *   + photoReads(사진 경로 → 읽은 결과, 40장까지 — 새로 고쳐도 다시 읽지 않게: 비용) · readUploadBase(읽으며 올리는 중이던 때의 사진 경로 —
+ *     그 사이 닫히면 되살릴 때 결과를 못 받은 사진을 'lost'(다시 읽기)로)
+ *   + units[] 의 fromPhotos(사진 경로)·autoLinked·photoTyped·categoryGuessed. 없으면(옛 기억) 손으로 쓴 카드로 봄.
+ *   읽는 중(reading)이던 사진은 되살릴 때 'lost'.
  */
 import { readStoredConfirms, readStoredMissing } from '@/lib/withdrawal/confirmLines';
+import { WITHDRAWAL_OCR_DEVICES_MAX, WITHDRAWAL_PHOTO_FOLDER, WITHDRAWAL_PHOTO_MAX_COUNT } from '@/lib/withdrawal/config';
 import { cleanAccessories, isWithdrawalCondition } from '@/lib/withdrawal/confirmMatch';
 import { isWithdrawalCategory } from '@/lib/withdrawal/matchRules';
+import type { PhotoReadView } from '@/lib/withdrawal/photoPlace';
 import type {
   ConfirmLineRef,
   MissingUnit,
+  PhotoLabelDevice,
   RentalCandidate,
   ReturnConfirm,
   WithdrawalCategory,
@@ -46,6 +54,15 @@ export type StoredUnit = {
   stockLocation?: string;
   /** 사람이 위치를 직접 고름 — 켜져 있으면 상태를 바꿔도 위치가 안 따라감 */
   locationTouched?: boolean;
+  // ── 2026-12-02 사진으로 기기 채우기(선택 칸 — 옛 기억엔 없음 = 손으로 쓴 카드) ──
+  /** 이 카드를 만든·채운 사진 경로(사진으로 만든 카드만) */
+  fromPhotos?: string[];
+  /** 사진으로 저절로 이은 기록(chosen 이 있을 때만 뜻 있음) */
+  autoLinked?: boolean;
+  /** 사진 카드의 번호를 사람이 고침 → 저절로 잇기·묶음 찾기 제외(예전처럼 하나씩) */
+  photoTyped?: boolean;
+  /** 품목이 사진에서 짐작한 값(사람이 칩으로 안 고름) */
+  categoryGuessed?: boolean;
 };
 
 export type StoredHead = {
@@ -76,6 +93,11 @@ export type StoredDraft = {
   /** 불러온 확인서(고른 순서) — 열 때 서버에서 다시 읽어 바꿈(못 읽으면 이 사본으로 보여 줌) */
   confirms: ReturnConfirm[];
   missing: MissingUnit[];
+  // ── 2026-12-02 사진으로 기기 채우기(선택 칸) ──
+  /** 읽으려고 올린 사진의 읽은 결과(사진 경로 → 결과) */
+  photoReads?: Record<string, PhotoReadView>;
+  /** 읽으며 올리는 중일 때만 — 시작할 때 있던 사진 경로(끝나면 없음) */
+  readUploadBase?: string[];
 };
 
 function storage(): Storage | null {
@@ -138,7 +160,74 @@ function readUnit(v: unknown): StoredUnit | null {
     ...(typeof u.stockWant === 'boolean' ? { stockWant: u.stockWant } : {}),
     ...(typeof u.stockLocation === 'string' ? { stockLocation: u.stockLocation.slice(0, 60) } : {}),
     ...(u.locationTouched === true ? { locationTouched: true } : {}),
+    ...(Array.isArray(u.fromPhotos) ? { fromPhotos: readPaths(u.fromPhotos) } : {}),
+    ...(u.autoLinked === true ? { autoLinked: true } : {}),
+    ...(u.photoTyped === true ? { photoTyped: true } : {}),
+    ...(u.categoryGuessed === true ? { categoryGuessed: true } : {}),
   };
+}
+
+/** 사진 경로 — 이 앱 반출 폴더 모양의 글자만, 40개까지 */
+const isPhotoPathLike = (v: unknown): v is string => typeof v === 'string' && v.length <= 300 && v.startsWith(`${WITHDRAWAL_PHOTO_FOLDER}/`);
+function readPaths(v: readonly unknown[]): string[] {
+  return [...new Set(v.filter(isPhotoPathLike))].slice(0, WITHDRAWAL_PHOTO_MAX_COUNT);
+}
+
+function readDevice(v: unknown): PhotoLabelDevice | null {
+  if (!v || typeof v !== 'object') return null;
+  const d = v as Record<string, unknown>;
+  return {
+    assetId: str(d.assetId, 30),
+    serial: str(d.serial, 60),
+    model: str(d.model, 100),
+    maker: str(d.maker, 50),
+    category: isWithdrawalCategory(d.category) ? d.category : '',
+    assetSure: d.assetSure === true,
+    serialSure: d.serialSure === true,
+  };
+}
+
+/** 사진 읽은 결과 한 장 — 모양이 다르면 버림. 읽는 중(reading)이던 것은 결과를 못 받은 것 → lost(다시 읽기) */
+function readOneRead(v: unknown): PhotoReadView | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  const message = str(r.message, 200);
+  switch (r.state) {
+    case 'done': {
+      const kind = r.kind === 'label' || r.kind === 'paper' || r.kind === 'other' ? r.kind : 'other';
+      const devices = Array.isArray(r.devices)
+        ? r.devices
+            .slice(0, WITHDRAWAL_OCR_DEVICES_MAX)
+            .map(readDevice)
+            .filter((d): d is PhotoLabelDevice => d !== null)
+        : [];
+      return { state: 'done', kind, devices };
+    }
+    case 'limit':
+    case 'error':
+    case 'off':
+      return { state: r.state, message };
+    case 'lost':
+    case 'reading':
+      return message ? { state: 'lost', message } : { state: 'lost' };
+    default:
+      return null;
+  }
+}
+
+function readPhotoReads(v: unknown): Record<string, PhotoReadView> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out: Record<string, PhotoReadView> = {};
+  let n = 0;
+  for (const [path, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (n >= WITHDRAWAL_PHOTO_MAX_COUNT) break;
+    if (!isPhotoPathLike(path)) continue;
+    const r = readOneRead(raw);
+    if (!r) continue;
+    out[path] = r;
+    n++;
+  }
+  return out;
 }
 
 export function loadDraft(id: string): StoredDraft | null {
@@ -154,6 +243,8 @@ export function loadDraft(id: string): StoredDraft | null {
     const flow: StoredFlow = d.v === 2 && (d.flow === 'pick' || d.flow === 'confirm' || d.flow === 'none') ? d.flow : 'none';
     const confirms = d.v === 2 ? readStoredConfirms(d.confirms) : [];
     const missing = d.v === 2 ? readStoredMissing(d.missing) : [];
+    const photoReads = d.v === 2 ? readPhotoReads(d.photoReads) : {};
+    const readUploadBase = d.v === 2 && Array.isArray(d.readUploadBase) ? readPaths(d.readUploadBase) : null;
     return {
       v: 2,
       id,
@@ -164,6 +255,9 @@ export function loadDraft(id: string): StoredDraft | null {
       flow: flow === 'confirm' && !confirms.length ? 'none' : flow,
       confirms,
       missing,
+      // 선택 칸은 있을 때만 키를 둠(옛 기억과 같은 모양)
+      ...(Object.keys(photoReads).length ? { photoReads } : {}),
+      ...(readUploadBase ? { readUploadBase } : {}),
     };
   } catch {
     return null;

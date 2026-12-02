@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "f8fa04b742",
+    "date": "2026-12-02",
+    "time": "14:05",
+    "subject": "입고 대장 표 — PC 화면 폭에 맞춤(가로 이동 없음) + 긴 글은 마우스를 올리면 흘러서 다 보임 — 사용자 요청(\"입고에 컴퓨터 UI에 리스트에 옆으로 이동하는 버튼이있는데 최대한 UI에 맞춰서 이동되지 않도록 해줘 … 짤리거나 가려지는 부분이 있으면 글자가 움직여서 다 보이게\")",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "20b6e30d54",
     "date": "2026-12-02",
     "time": "12:15",

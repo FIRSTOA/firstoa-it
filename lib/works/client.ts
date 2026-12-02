@@ -110,6 +110,8 @@ export async function fetchWorksAssetsByItems<T>(
  *   - serialIlike   : device_sn ILIKE 패턴('%' 와일드카드 — lib/withdrawal/serialKey.ts serialLikePatterns)
  *   - ids           : id 목록(최대 1000개, 정수만)
  *   - seqs          : 순번(classification_number) 목록 — 숫자 토막(1~12자리)만, 최대 200개, 같음(in) — 반출 보고 확인서 줄 기기(2026-12-01 P13)
+ *   - assetCodesAnyIlike / serialsAnyIlike: 위 두 조건의 여러 값 or(…) 묶음 — 반출 보고 사진 묶어 찾기(2026-12-02 L12). 값 꼴을 여기서도 검사(자산번호 ^[A-Z0-9._-]{1,30}$ ·
+ *     S/N 패턴 ^%[A-Z0-9_%]{3,200}$ 가 아니면 throw — 따옴표·쉼표·괄호가 못 섞임), 각 최대 50개
  * 값은 여기서 encodeURIComponent. order=id.desc · limit(기본 50, 최대 1000) — 넘치면 앞 limit 줄만(부르는 쪽이 받은 줄 수로 판단).
  * 항상 새로 읽음(cache: 'no-store') + 시간 제한(기본 8초). 실패하면 throw — 일부만 돌려주지 않음.
  */
@@ -117,7 +119,9 @@ export type WorksAssetsFilter =
   | { assetCodeIlike: string }
   | { serialIlike: string }
   | { ids: readonly number[] }
-  | { seqs: readonly string[] };
+  | { seqs: readonly string[] }
+  | { assetCodesAnyIlike: readonly string[] }
+  | { serialsAnyIlike: readonly string[] };
 
 export async function fetchWorksAssetsWhere<T>(
   filter: WorksAssetsFilter,
@@ -139,6 +143,18 @@ export async function fetchWorksAssetsWhere<T>(
     if (!seqs.length) return [];
     if (seqs.length > 200) throw new Error('firstoa-works assets 순번 조건이 너무 많아요.');
     cond = `classification_number=${encodeURIComponent(`in.(${seqs.map((s) => `"${s}"`).join(',')})`)}`;
+  } else if ('assetCodesAnyIlike' in filter) {
+    const codes = [...new Set(filter.assetCodesAnyIlike)];
+    if (!codes.length) return [];
+    if (codes.length > 50) throw new Error('firstoa-works assets 자산번호 조건이 너무 많아요.');
+    if (!codes.every((c) => /^[A-Z0-9._-]{1,30}$/.test(c))) throw new Error('firstoa-works assets 자산번호 조건 값이 이상해요.');
+    cond = `or=${encodeURIComponent(`(${codes.map((c) => `asset_code.ilike."${c}"`).join(',')})`)}`;
+  } else if ('serialsAnyIlike' in filter) {
+    const pats = [...new Set(filter.serialsAnyIlike)];
+    if (!pats.length) return [];
+    if (pats.length > 50) throw new Error('firstoa-works assets S/N 조건이 너무 많아요.');
+    if (!pats.every((p) => /^%[A-Z0-9_%]{3,200}$/.test(p) && p.endsWith('%'))) throw new Error('firstoa-works assets S/N 조건 값이 이상해요.');
+    cond = `or=${encodeURIComponent(`(${pats.map((p) => `device_sn.ilike."${p}"`).join(',')})`)}`;
   } else if ('assetCodeIlike' in filter) {
     cond = `asset_code=${encodeURIComponent(`ilike.${filter.assetCodeIlike}`)}`;
   } else {

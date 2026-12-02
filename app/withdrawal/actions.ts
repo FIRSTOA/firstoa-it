@@ -278,6 +278,8 @@ type CleanUnit = {
   broken: boolean;
   /** 확인서 줄 기기면 늘 null(서버가 순번으로 붙임 — P13) */
   rentalRow: number | null;
+  /** 사진으로 저절로 이은 기록(L18 — 표시만 저장, 서버 재확인은 그대로) */
+  autoLinked: boolean;
   stockWant: boolean;
   /** ③ 재고 위치 — 서버가 checkStockLocation 으로 검사한 값(stockWant false 면 '') */
   stockLocation: string;
@@ -479,6 +481,7 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
       serial,
       broken: condition !== '정상',
       rentalRow,
+      autoLinked: u.autoLinked === true && rentalRow !== null,
       stockWant,
       stockLocation,
       confirmLine,
@@ -801,7 +804,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       }
       const snap = rec ? recordOnly(rec) : null;
       return snap
-        ? { ...base, match: { state: 'matched', source: lookup.source, checkedAt, via: 'direct', ...snap } }
+        ? { ...base, match: { state: 'matched', source: lookup.source, checkedAt, via: u.autoLinked ? 'photo_auto' : 'direct', ...snap } }
         : { ...base, match: { state: 'not_in_list', checkedAt } };
     });
     if (needRecheck.length) {

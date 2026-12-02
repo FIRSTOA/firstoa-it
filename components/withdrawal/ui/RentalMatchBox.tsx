@@ -72,7 +72,18 @@ export default function RentalMatchBox({
   onNotInList,
   onShowNoMatch,
   staleNotice,
+  autoHead,
+  skipReason,
+  fix,
+  onFix,
 }: {
+  /** 사진으로 저절로 이은 경우 머리 글(예: "✅ 사진으로 저절로 이었어요 · 자산번호 같음 · 임대중 1건"). 없으면 예전 글 */
+  autoHead?: string | null;
+  /** 저절로 안 이은 이유 한 줄(예: "임대 기록이 2건이라 골라 주세요") — 후보 위에 보임 */
+  skipReason?: string | null;
+  /** 오타 고치기 제안(L11) — 사진 글자 → 기록 글자. onFix 와 같이 줘야 단추가 보임 */
+  fix?: { from: string; to: string } | null;
+  onFix?: () => void;
   lookup: LookupView;
   chosen: RentalCandidate | null;
   /** 고른 뒤 자산번호·S/N 을 고쳐 기록과 안 맞을 때 이유 */
@@ -92,9 +103,9 @@ export default function RentalMatchBox({
   // 고른 기록이 지금 칸과 맞으면 그것만 보여 줌
   if (chosen && !chosenProblem) {
     return (
-      <div className="wd-match ok">
+      <div className={`wd-match ok${autoHead ? ' wd-auto' : ''}`}>
         <div className="wd-match-head">
-          <span>✅ 임대리스트 기록과 이었어요</span>
+          <span>{autoHead || '✅ 임대리스트 기록과 이었어요'}</span>
           <button type="button" className="wd-link" onClick={onUnchoose} disabled={disabled}>
             다시 고르기
           </button>
@@ -151,9 +162,15 @@ export default function RentalMatchBox({
 
       {r?.state === 'found' && (
         <div className="wd-cands">
+          {skipReason && <div className="wd-match-warn wd-skip-why">📷 {skipReason}</div>}
           <div className="wd-match-sub">
             임대리스트 기록 {r.candidates.length}건 — 맞는 기록의 <b>이 기록이 맞아요</b> 를 눌러 주세요.
           </div>
+          {fix && onFix && (
+            <button type="button" className="btn btn-ghost wd-btn wd-fix-btn" onClick={onFix} disabled={disabled}>
+              사진 글자 {fix.from} → 기록 {fix.to} 로 고치고 잇기
+            </button>
+          )}
           {r.candidates.map((c) => (
             <div key={`${c.rentalRow}`} className={`wd-cand${c.selectable ? '' : ' off'}`}>
               <RentalRecordLines rec={c} />

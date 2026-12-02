@@ -125,3 +125,12 @@ export const WITHDRAWAL_STOCK_LOCATION_MAX = 30;
 
 /** 재고 위치로 못 쓰는 값(S4 — 회수한 기기를 '임대중'으로 적지 않게). 띄어쓰기를 뺀 글자에 들어 있으면 거절 */
 export const WITHDRAWAL_STOCK_FORBIDDEN: readonly string[] = ['임대중'];
+
+// ── 2026-12-02 사진으로 기기 채우기(docs/tasks/2026-12-02-withdrawal-photo-autofill.md L13·L14·L12) ──
+
+/** 보고 하나에서 사진 읽기 최대 번 수(사진 40장 + 다시 읽기 20) */
+export const WITHDRAWAL_OCR_PER_REPORT_MAX = 60;
+/** 사진 한 장에서 읽는 기기 최대 대수 */
+export const WITHDRAWAL_OCR_DEVICES_MAX = 10;
+/** 임대리스트 묶어서 찾기 한 번에 묻는 칸 최대 */
+export const WITHDRAWAL_LOOKUP_MANY_MAX = 50;

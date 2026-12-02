@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readWithdrawalPhoto } from '@/lib/ocrGuard';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { WITHDRAWAL_PHOTO_MAX_BYTES, WITHDRAWAL_PHOTO_MAX_COUNT } from '@/lib/withdrawal/config';
 import {
@@ -24,12 +25,14 @@ import {
 import { isMissingTableError, readConfirmImageTarget, withdrawalReportExists } from '@/lib/withdrawal/store';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * 반출 보고 사진(설계 W12·W13·§3-4) — 저장소 prep-photos 의 withdrawal/<보고 id>/ 폴더만.
  *   GET    ?id=<보고 id>                      → { ok, photos, saved, maxCount, confirmImages }  (저장소 목록 — 새로 고침해도 이어 쓰기)
- *   POST   { id, base64, mediaType? }          → { ok, photo }                      (한 장 — 화면이 3장씩 동시에)
+ *   POST   { id, base64, mediaType?, read? }   → { ok, photo, read? }               (한 장 — 화면이 3장씩 동시에)
+ *     read:true 면(2026-12-02 사진으로 기기 채우기 L3) 저장한 바로 그 JPEG 를 판독해 read(PhotoReadResult)에 실음 — 한도·표 오류·판독 실패여도 사진은 저장됨(ok:true).
+ *     read 가 없으면 응답에도 read 칸이 없음(예전 모양 그대로).
  *   DELETE { id, paths: string[] }             → { ok, photos }                     (안 보낸 보고의 사진만)
  * + (2026-12-01 영업 확인서 그림 — docs/tasks/2026-12-01-withdrawal-confirm-image.md I10·I14·I17·I18·I24)
  *   POST   FormData { id, kind:'confirm', confirmId, batch(13자리 ms), page, total, file(JPEG) } → { ok, path }
@@ -197,7 +200,9 @@ export async function POST(req: Request) {
     const now = await listWithdrawalPhotos(id);
     if (now.length >= WITHDRAWAL_PHOTO_MAX_COUNT) return fail(`사진은 한 보고에 ${WITHDRAWAL_PHOTO_MAX_COUNT}장까지예요.`, 409);
     const photo = await storeWithdrawalPhoto(id, jpeg);
-    return json({ ok: true, photo });
+    if (body.read !== true) return json({ ok: true, photo });
+    // 사진은 이미 저장됨 — 판독은 예외를 던지지 않고(한도·표 오류·실패 = read.state) 응답에만 실림
+    return json({ ok: true, photo, read: await readWithdrawalPhoto(id, jpeg) });
   } catch (err) {
     console.warn('[withdrawal] 사진 올리기 실패', (err as { code?: string; statusCode?: string } | null)?.code ?? (err as { statusCode?: string } | null)?.statusCode ?? 'unknown');
     return fail('사진을 못 올렸어요 — 잠시 뒤 다시 올려 주세요.', 503);

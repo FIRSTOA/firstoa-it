@@ -13,6 +13,7 @@ import {
   WITHDRAWAL_FIELD_MAX,
   WITHDRAWAL_KAKAO_ENABLED,
   WITHDRAWAL_KAKAO_ROOM,
+  WITHDRAWAL_LOOKUP_MANY_MAX,
   WITHDRAWAL_MAX_UNITS,
   WITHDRAWAL_MISSING_BULK_REASON,
   WITHDRAWAL_MISSING_TEXT_MAX,
@@ -43,6 +44,24 @@ import { itLines } from '@/lib/withdrawal/confirmLines';
 import { entriesFromResponse, idsToLookup, specCellFor, type SpecEntry } from '@/lib/withdrawal/specView';
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
+import {
+  autoHeadFill,
+  autoLinkedLabel,
+  autoLinkSkipText,
+  mergeReads,
+  photoReadSummary,
+  photoSureFor,
+  placePhotoDevices,
+  planAutoLinks,
+  seenDeviceKeys,
+  type AutoLinkCard,
+  type AutoLinkContext,
+  type AutoLinkDecision,
+  type OcrFix,
+  type PhotoDevice,
+  type PhotoFill,
+  type PhotoReadView,
+} from '@/lib/withdrawal/photoPlace';
 import { sameSerialKey } from '@/lib/withdrawal/serialKey';
 import { defaultStockLocation, isPcCategory, STOCK_LOCATION_REQUIRED_MESSAGE } from '@/lib/withdrawal/stockRules';
 import type {
@@ -55,6 +74,7 @@ import type {
   MissingReason,
   MissingUnit,
   RentalCandidate,
+  RentalLookupManyResult,
   RentalLookupResult,
   ReturnConfirm,
   ReturnConfirmView,
@@ -74,11 +94,14 @@ import ConfirmMatchBox from './ui/ConfirmMatchBox';
 import ConfirmPicker from './ui/ConfirmPicker';
 import { useConfirmImages } from './useConfirmImages';
 import { ymdShort } from './ui/cfFormat';
+import PhotoReadBox from './ui/PhotoReadBox';
 import PhotoStrip from './ui/PhotoStrip';
 import { staleRentalNotice, type LookupView } from './ui/RentalMatchBox';
 import SendPreview, { TestModeBand } from './ui/SendPreview';
 import { StockPreviewRows } from './ui/StockBox';
 import UnitCard, { type UnitFields } from './ui/UnitCard';
+import VendorMixBox from './ui/VendorMixBox';
+import { photoNotesFor, readEntriesOf, toReadView, usePhotoReads } from './usePhotoReads';
 import { lineModel, lookupRequestKey, pickerFindRequest, reasonFromLabel, unitFindRequest } from './wdFormat';
 
 /** 입력 멈추고 이만큼 뒤에 찾기(임대리스트·확인서 — 설계 W5, 전송량) */
@@ -122,6 +145,15 @@ type Unit = UnitFields & {
   stockLocation: string;
   /** 사람이 위치를 직접 골랐음 — true 면 상태를 바꿔도 위치가 안 따라감 */
   locationTouched: boolean;
+  // ── 2026-12-02 사진으로 기기 채우기(확인서 없이 쓰기 — 없으면 손으로 쓴 카드) ──
+  /** 이 카드를 만든·채운 사진 경로(사진으로 만든 카드만 — 손으로 친 카드에 빈 칸만 채운 경우는 없음) */
+  fromPhotos?: string[];
+  /** 사진으로 저절로 이은 기록(L8·L18 — 보낼 때 via 'photo_auto') */
+  autoLinked?: boolean;
+  /** 사진 카드의 번호를 사람이 고침(또는 저절로/손으로 이은 기록을 `다시 고르기`) → 그 뒤로는 예전처럼 하나씩 찾기 */
+  photoTyped?: boolean;
+  /** 품목이 사진(또는 ＋ 때 앞 카드)에서 짐작한 값 — 사람이 칩으로 고르면 false */
+  categoryGuessed?: boolean;
 };
 
 type SectionKey = 'photos' | 'confirm' | 'units' | 'people' | 'preview';
@@ -134,8 +166,8 @@ const newUid = () => `u${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
 const LOCATION_LIST_ID = 'wd-stock-locations';
 /** 상태로 정해지는 기본 위치(정상 PC = 오버홀대기, 고장·파손 = 수리대기, 정상 모니터 = 빈 칸 — 사람이 적음) */
 const autoLocation = (category: UnitFields['category'], condition: WithdrawalCondition): string => (category ? defaultStockLocation(category, condition) : '');
-const blankUnit = (category: UnitFields['category'] = ''): Unit => ({
-  uid: newUid(),
+const blankUnit = (category: UnitFields['category'] = '', uid: string = newUid()): Unit => ({
+  uid,
   category,
   model: '',
   assetId: '',
@@ -297,6 +329,154 @@ function mergeEarlier(a: readonly ConfirmEarlierLine[], b: readonly ConfirmEarli
   return out;
 }
 
+// ── 2026-12-02 사진으로 기기 채우기(확인서 없이 쓰기) — docs/tasks/2026-12-02-withdrawal-photo-autofill.md ──
+// 아래 함수는 전부 순수(받은 카드를 바꾸지 않고 새 값) — setUnits(prev => …) 안에서 불러도 됨(StrictMode 두 번 = 같은 결과).
+
+const hasNumber = (u: Pick<UnitFields, 'assetId' | 'serial'>) => !!(u.assetId.trim() || u.serial.trim());
+/** 사진으로 만든 카드 */
+const isPhotoCard = (u: Unit) => !!u.fromPhotos?.length;
+
+/**
+ * 묶어서 찾을 사진 카드(L12) — 사람이 번호를 안 고친 사진 카드 중 아직 지금 번호로 안 찾은 것.
+ * 이 카드들은 칸마다 0.45초 단건 찾기·영업 확인서 찾기를 안 부름(L12·L20) — 대기열이 비면 묶어서 1번.
+ */
+function needsBatch(u: Unit): boolean {
+  return (
+    !u.confirmLine &&
+    isPhotoCard(u) &&
+    !u.photoTyped &&
+    !u.chosen &&
+    hasNumber(u) &&
+    u.lookup.status !== 'loading' &&
+    (u.lookup.status === 'idle' || u.lookupQ !== queryOf(u.assetId, u.serial))
+  );
+}
+
+/** 사진 경로 합치기(새 경로가 없으면 받은 배열 그대로) */
+function withPaths(a: readonly string[] | undefined, b: readonly string[]): string[] | undefined {
+  const add = b.filter((p) => !a?.includes(p));
+  return add.length ? [...(a ?? []), ...add] : a ? [...a] : undefined;
+}
+
+/** placePhotoDevices makeUnit — 사진 기기 → 새 카드(uid 는 부르는 쪽이 미리 만들어 줌) */
+function photoUnit(d: PhotoDevice, f: PhotoFill, uid: string): Unit {
+  return {
+    ...blankUnit(f.category ?? '', uid),
+    assetId: f.assetId ?? '',
+    serial: f.serial ?? '',
+    model: f.model ?? '',
+    fromPhotos: [...d.paths],
+    categoryGuessed: !!f.category,
+  };
+}
+
+/**
+ * placePhotoDevices fillBlank — 빈 카드(②) 또는 같은 기기 카드(①)의 빈 칸에 사진 값.
+ * 빈 카드·이미 사진 카드면 사진 카드가 됨(fromPhotos), 손으로 친 카드는 빈 칸만 채우고 사진 카드로 안 바꿈(B 메모 ②).
+ */
+function fillFromPhoto(u: Unit, d: PhotoDevice, f: PhotoFill): Unit {
+  const photoCard = isBlankUnit(u) || isPhotoCard(u);
+  const paths = photoCard ? withPaths(u.fromPhotos, d.paths) : u.fromPhotos;
+  const pathsChanged = (paths?.length ?? 0) !== (u.fromPhotos?.length ?? 0);
+  if (!pathsChanged && f.assetId === undefined && f.serial === undefined && f.model === undefined && f.category === undefined) return u;
+  const next: Unit = { ...u, fromPhotos: paths };
+  if (f.assetId !== undefined) next.assetId = f.assetId;
+  if (f.serial !== undefined) next.serial = f.serial;
+  if (f.model !== undefined) next.model = f.model;
+  if (!f.category) return next;
+  return relocate(u.category, { ...next, category: f.category, categoryGuessed: true, accessories: cleanAccessories(f.category, u.accessories) });
+}
+
+/** 저절로 잇기 판정용 카드(planAutoLinks) — 또렷함은 지금 카드 값과 같은 글자를 또렷하게 읽은 사진이 있을 때만 */
+function autoCardOf(u: Unit, devices: readonly PhotoDevice[]): AutoLinkCard {
+  return {
+    assetId: u.assetId,
+    serial: u.serial,
+    model: u.model,
+    category: u.category,
+    fromPhoto: isPhotoCard(u),
+    photoTyped: !!u.photoTyped,
+    categoryGuessed: !!u.categoryGuessed,
+    notInList: u.notInList,
+    linked: u.chosen ? { rentalRow: u.chosen.rentalRow, vendor: u.chosen.vendor } : null,
+    ...photoSureFor(u, devices),
+  };
+}
+
+function planFor(manual: readonly Unit[], devices: readonly PhotoDevice[], ctx: AutoLinkContext) {
+  return planAutoLinks(
+    manual.map((u) => autoCardOf(u, devices)),
+    manual.map((u) => (u.lookup.status === 'done' ? u.lookup.result : null)),
+    ctx,
+  );
+}
+
+type LinkDecision = Extract<AutoLinkDecision, { action: 'link' }>;
+
+/** 저절로 이음(L9) — 확인 창 없이 빈 칸만 기록 값으로, 사진 짐작 품목은 기록 품목으로 */
+function linkCard(u: Unit, d: LinkDecision): Unit {
+  const f = d.fills;
+  const assetId = f.assetId ?? u.assetId;
+  const serial = f.serial ?? u.serial;
+  const category = f.category ?? u.category;
+  return relocate(u.category, {
+    ...u,
+    assetId,
+    serial,
+    model: f.model ?? u.model,
+    category,
+    categoryGuessed: f.category ? false : u.categoryGuessed,
+    accessories: f.category ? cleanAccessories(category, u.accessories) : u.accessories,
+    chosen: d.candidate,
+    autoLinked: true,
+    notInList: false,
+    showNoMatch: false,
+    serverMsg: '',
+    // 채운 번호로 다시 찾지 않음(전송량 — 고른 기록은 지금 결과 안에 있음)
+    lookupQ: queryOf(assetId, serial),
+  });
+}
+
+/**
+ * 묶음 찾기 결과 넣기 + (확인서 없이 쓰기면) 저절로 잇기. 결과는 그 카드 lookupQ 가 요청 때와 같을 때만(늦은 응답 버림),
+ * 잇기는 이 묶음에 든 카드 중 번호가 요청 때와 그대로인 카드만(L8·§4 끝). 판정은 보고의 모든 카드로(⑤ 같은 기록·⑥ 기준 업체).
+ */
+function applyBatchResults(
+  prev: Unit[],
+  results: ReadonlyMap<string, RentalLookupResult>,
+  qOf: ReadonlyMap<string, string>,
+  auto: { ctx: AutoLinkContext; devices: readonly PhotoDevice[] } | null,
+): Unit[] {
+  let changed = false;
+  const next = prev.map((u) => {
+    const r = results.get(u.uid);
+    if (!r || u.lookupQ !== qOf.get(u.uid)) return u;
+    changed = true;
+    return { ...u, lookup: { status: 'done' as const, result: r } };
+  });
+  if (!changed) return prev;
+  if (!auto) return next;
+  const manual = next.filter((u) => !u.confirmLine);
+  const plan = planFor(manual, auto.devices, auto.ctx);
+  const links = new Map<string, LinkDecision>();
+  plan.decisions.forEach((d, i) => {
+    const u = manual[i];
+    const q = qOf.get(u.uid);
+    if (d.action === 'link' && q !== undefined && results.has(u.uid) && u.lookupQ === q && queryOf(u.assetId, u.serial) === q) links.set(u.uid, d);
+  });
+  return links.size ? next.map((u) => (links.has(u.uid) ? linkCard(u, links.get(u.uid)!) : u)) : next;
+}
+
+/** 사진 기기 카드의 `📷 n번 사진`(사진 줄 번호, 지운 사진은 뺌) */
+function photoNosOf(u: Unit, indexOf: ReadonlyMap<string, number>): number[] {
+  const out: number[] = [];
+  for (const p of u.fromPhotos ?? []) {
+    const i = indexOf.get(p);
+    if (i !== undefined && !out.includes(i + 1)) out.push(i + 1);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 /**
  * 새 반출 보고(/withdrawal/new?id=) — 어떤 회수인가요?(영업 철수·교체 확인서 고르기 / 확인서 없이 쓰기) → 사진 → 기기 → 업체·사람 → 확인 → 보내기 → 결과(상세 화면 그대로).
  * - id 는 서버가 정해 주소에 둠 → 새로 고쳐도 올린 사진은 저장소에서 다시 읽고, 칸은 이 기기 브라우저 기억에서 되살림.
@@ -330,7 +510,8 @@ export default function WithdrawalForm({
   const [photos, setPhotos] = useState<WithdrawalPhoto[]>([]);
   const [photosLoading, setPhotosLoading] = useState(true);
   const [photoErrors, setPhotoErrors] = useState<string[]>([]);
-  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  /** read = `🔢 사진으로 기기 채우기` 로 올리며 읽는 중(2026-12-02) */
+  const [uploading, setUploading] = useState<{ done: number; total: number; read?: true } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const [missingTable, setMissingTable] = useState(missingTableAtStart);
 
@@ -379,6 +560,23 @@ export default function WithdrawalForm({
     | { status: 'error'; message: string }
   >({ status: 'idle' });
 
+  // ── 사진으로 기기 채우기(2026-12-02 — 확인서 없이 쓰기만) ──
+  /** 읽으며 올리는 중일 때 시작 순간의 사진 경로(브라우저 기억에도 — 닫히면 되살릴 때 결과 못 받은 사진을 'lost'로) */
+  const [readUploadBase, setReadUploadBase] = useState<string[] | null>(null);
+  /** 진행 중인 임대리스트 묶음 찾기 수 */
+  const [batchCount, setBatchCount] = useState(0);
+  /** 마지막 묶음 찾기가 (일부라도) 실패 — 읽기 상자의 `🔁 다시 찾기` */
+  const [batchFailed, setBatchFailed] = useState(false);
+  /** 저절로 이은 뒤 머리 칸 채우기(L19)를 돌릴 때마다 +1 */
+  const [autoTick, setAutoTick] = useState(0);
+  /** 머리 칸을 사진으로 이은 기록에서 채웠음 */
+  const [headAutoNote, setHeadAutoNote] = useState(false);
+  /** 기기 카드가 다 차서 못 넣은 사진 기기 안내 */
+  const [placeNote, setPlaceNote] = useState('');
+  const batchCtrls = useRef(new Set<AbortController>());
+  /** 되살린 기억의 readUploadBase — 사진 목록을 처음 읽은 뒤 한 번 씀 */
+  const pendingLost = useRef<string[] | null>(null);
+
   const camRef = useRef<HTMLInputElement>(null);
   const albumRef = useRef<HTMLInputElement>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -407,6 +605,24 @@ export default function WithdrawalForm({
   blockedRef.current = confirmBlocked;
   const pickStateRef = useRef({ date: pickDate, query: pickQuery, result: pickResult });
   pickStateRef.current = { date: pickDate, query: pickQuery, result: pickResult };
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const headRef = useRef(head);
+  headRef.current = head;
+
+  // ── 사진으로 기기 채우기(2026-12-02) — 읽은 결과 상태·다시 읽기 대기열(결과는 acceptRead 로) ──
+  const photoReads = usePhotoReads({
+    reportId: id,
+    onResult: (path, view) => acceptRead(path, view),
+    onSaved: () => void loadPhotos(),
+  });
+  useEffect(() => {
+    const set = batchCtrls.current;
+    return () => {
+      set.forEach((c) => c.abort());
+      set.clear();
+    };
+  }, []);
 
   // ── 확인서 그림(2026-12-02) — 고른 확인서마다 영업 양식을 그림으로 만들어 이 보고 사진 폴더에 올려 둠 ──
   const confirmIdsKey = confirms.map((c) => c.id).join(',');
@@ -546,6 +762,115 @@ export default function WithdrawalForm({
     setUnits((prev) => prev.map((u) => (u.uid === uid && u.cfQ === key ? { ...u, cf: { status: 'done', result } } : u)));
   }, []);
 
+  // ── 임대리스트 묶어서 찾기(2026-12-02 L12 — 사진 카드·되살리기) ─────────────────
+  /**
+   * POST /api/withdrawal/lookup {items}(50개씩) — 결과는 카드마다 lookup 에(lookupQ 로 늦은 응답 버림).
+   * 확인서 없이 쓰기면 결과를 넣으면서 저절로 잇기(applyBatchResults). 묶음이 실패하면 그 카드들은 찾기 실패(error — none 아님)라
+   * 카드마다 `🔁 다시 찾기`(단건)·읽기 상자 `🔁 다시 찾기`(묶음).
+   * opts 없이 = 묶어서 찾을 사진 카드(needsBatch) / uids = 그 카드들(번호 있는 확인서 밖 기기만) / base = 아직 그려지지 않은 목록(되살리기).
+   */
+  async function runBatchLookup(opts?: { uids?: string[]; base?: Unit[] }) {
+    const list = opts?.base ?? unitsRef.current;
+    const want = opts?.uids ? new Set(opts.uids) : null;
+    const targets = list.filter((u) => (want ? want.has(u.uid) && !u.confirmLine && hasNumber(u) : needsBatch(u)));
+    if (!targets.length) return;
+    const qOf = new Map(targets.map((u) => [u.uid, queryOf(u.assetId, u.serial)] as const));
+    setUnits((prev) => prev.map((u) => (qOf.has(u.uid) ? { ...u, lookup: { status: 'loading' }, lookupQ: qOf.get(u.uid)! } : u)));
+    const ctrl = new AbortController();
+    batchCtrls.current.add(ctrl);
+    setBatchCount((n) => n + 1);
+    const results = new Map<string, RentalLookupResult>();
+    let failed = false;
+    try {
+      for (let i = 0; i < targets.length; i += WITHDRAWAL_LOOKUP_MANY_MAX) {
+        const chunk = targets.slice(i, i + WITHDRAWAL_LOOKUP_MANY_MAX);
+        let many: RentalLookupResult[] | null = null;
+        let error = '';
+        try {
+          const res = await fetch('/api/withdrawal/lookup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: chunk.map((u) => ({ assetId: u.assetId.trim(), serial: u.serial.trim() })) }),
+            signal: ctrl.signal,
+            cache: 'no-store',
+          });
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            body = null;
+          }
+          const b = body as RentalLookupManyResult | { state: 'input'; message: string } | null;
+          if (b && b.state === 'many' && Array.isArray(b.results) && b.results.length === chunk.length) many = b.results;
+          else if (b && b.state === 'error' && typeof b.error === 'string') error = b.error;
+          else if (b && b.state === 'input' && typeof b.message === 'string') error = b.message;
+          else error = `임대리스트 찾기 응답을 못 읽었어요(HTTP ${res.status}) — 다시 찾아 주세요.`;
+        } catch {
+          if (ctrl.signal.aborted) return;
+          error = '연결이 끊겨 임대리스트를 못 찾았어요 — 다시 찾아 주세요.';
+        }
+        if (!many) failed = true;
+        chunk.forEach((u, k) => results.set(u.uid, many ? many[k] : { state: 'error', error }));
+      }
+    } finally {
+      batchCtrls.current.delete(ctrl);
+      if (alive.current) setBatchCount((n) => Math.max(0, n - 1));
+    }
+    if (!alive.current) return;
+    setBatchFailed(failed);
+    const auto =
+      flowRef.current === 'none'
+        ? {
+            ctx: { headCompany: headRef.current.company, headCompanyFull: headRef.current.companyFull, today: kstToday() },
+            devices: devicesNow(),
+          }
+        : null;
+    setUnits((prev) => applyBatchResults(prev, results, qOf, auto));
+    if (auto) setAutoTick((t) => t + 1);
+  }
+
+  /** 읽기 상자의 `🔁 다시 찾기` — 찾기 실패한 확인서 밖 기기를 다시 묶어서 */
+  function retryBatchLookup() {
+    const uids = unitsRef.current
+      .filter((u) => !u.confirmLine && hasNumber(u) && u.lookup.status === 'done' && u.lookup.result.state === 'error')
+      .map((u) => u.uid);
+    if (uids.length) void runBatchLookup({ uids });
+    else setBatchFailed(false);
+  }
+
+  // 대기열(올리고 읽기·다시 읽기)이 비면 0.45초 뒤 아직 안 찾은 사진 카드만 묶어 1번(L12)
+  const batchPendingKey = units
+    .filter(needsBatch)
+    .map((u) => `${u.uid}|${queryOf(u.assetId, u.serial)}`)
+    .join(',');
+  const photoQueueBusy = !!uploading || photoReads.rereading > 0;
+  useEffect(() => {
+    if (!restored || result || !batchPendingKey || photoQueueBusy) return;
+    const t = setTimeout(() => void runBatchLookup(), LOOKUP_DELAY_MS);
+    return () => clearTimeout(t);
+    // runBatchLookup 은 ref 로 지금 값을 읽음
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, result, batchPendingKey, photoQueueBusy]);
+
+  // 저절로 이은 뒤 비어 있는 머리 칸(업체·상호 전체·지역·순번)만 기준 업체 기록 값으로(L19 — 사람이 적은 칸은 안 덮음)
+  useEffect(() => {
+    if (!autoTick || flowRef.current !== 'none') return;
+    const manual = unitsRef.current.filter((u) => !u.confirmLine);
+    if (!manual.some((u) => u.chosen && u.autoLinked)) return;
+    const plan = planFor(manual, devicesNow(), { headCompany: headRef.current.company, headCompanyFull: headRef.current.companyFull, today: kstToday() });
+    const linked = manual.flatMap((u) => (u.chosen ? [{ vendor: u.chosen.vendor, region: u.chosen.region, seq: u.chosen.seq }] : []));
+    const fill = autoHeadFill(headRef.current, linked, plan.anchorVendor);
+    const keys = (Object.keys(fill) as (keyof typeof fill)[]).filter((k) => !!fill[k]);
+    if (!keys.length) return;
+    setHead((h) => {
+      let next = h;
+      for (const k of keys) if (!h[k].trim()) next = { ...next, [k]: fill[k]! };
+      return next;
+    });
+    setHeadAutoNote(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoTick]);
+
   // ── 기기를 확인서 줄로 옮기기·떼기 ───────────────────────────
   function cancelUnitWork(uid: string) {
     const t = timers.current.get(uid);
@@ -635,6 +960,43 @@ export default function WithdrawalForm({
     for (const uid of uids) scheduleSettle(uid);
   }
 
+  // ── 사진으로 기기 채우기(2026-12-02) — 읽은 결과 받기 ──────────
+  /** 지금 읽은 사진 전부(사진 목록에 아직 없는 결과 포함) → 사진 기기 */
+  const devicesNow = () => mergeReads(readEntriesOf(photosRef.current, photoReads.readsRef.current, true));
+
+  /**
+   * 사진 한 장의 읽은 결과 받기(올리면서 읽기·다시 읽기 공통) — 넣기 **전** 목록으로 "처음 봄" 열쇠를 센 뒤 결과를 넣고,
+   * 확인서 없이 쓰기일 때만 카드에(placePhotoDevices — setUnits 안에서 순수 함수로만, L7).
+   */
+  function acceptRead(path: string, view: PhotoReadView) {
+    const before = readEntriesOf([], photoReads.readsRef.current, true).filter((e) => e.path !== path);
+    const seenKeys = seenDeviceKeys(before);
+    photoReads.put(path, view);
+    if (view.state !== 'done' || flowRef.current !== 'none') return;
+    const devices = devicesNow();
+    if (!devices.length) return;
+    const uids = devices.map(() => newUid());
+    const place = (list: Unit[]) =>
+      placePhotoDevices(list, devices, {
+        maxUnits: WITHDRAWAL_MAX_UNITS,
+        seenKeys,
+        isBlank: isBlankUnit,
+        makeUnit: (d, f) => photoUnit(d, f, uids[devices.indexOf(d)] ?? newUid()),
+        fillBlank: fillFromPhoto,
+      });
+    // 알림·손으로 친 카드 다시 찾기만 지금 값으로 미리 셈(같은 함수) — 화면 반영은 setUnits 안에서 prev 로
+    const preview = place(unitsRef.current);
+    setUnits((prev) => place(prev).units);
+    const noRoom = preview.outcomes.filter((o) => o.kind === 'noRoom').length;
+    if (noRoom) setPlaceNote(`기기 카드가 ${WITHDRAWAL_MAX_UNITS}대라 사진에서 읽은 기기 ${noRoom}대는 못 넣었어요 — 나머지는 다음 보고에 써 주세요.`);
+    // 손으로 친 카드의 빈 번호를 사진 값으로 채웠으면 그 카드는 예전처럼 다시 찾음(사진 카드는 묶음 찾기가 함)
+    for (const o of preview.outcomes) {
+      if (o.kind !== 'matched' || (o.fills.assetId === undefined && o.fills.serial === undefined)) continue;
+      const u = preview.units[o.unitIndex];
+      if (u && !isPhotoCard(u)) scheduleSettle(u.uid);
+    }
+  }
+
   // ── 처음: 브라우저 기억 되살리기 + 사진 목록 ──────────────────
   const loadPhotos = useCallback(async () => {
     setPhotosLoading(true);
@@ -656,6 +1018,15 @@ export default function WithdrawalForm({
         }
         setPhotos(body.photos);
         setPhotoErrors([]);
+        // 읽으며 올리던 중에 닫혔던 보고 — 그때 새로 생긴 사진 중 결과가 없는 것 = 결과를 못 받음('lost' → 다시 읽기)
+        const base = pendingLost.current;
+        if (base) {
+          pendingLost.current = null;
+          setReadUploadBase(null);
+          const had = new Set(base);
+          const reads = photoReads.readsRef.current;
+          for (const p of body.photos) if (!had.has(p.path) && !reads[p.path]) photoReads.put(p.path, { state: 'lost' });
+        }
       } else if (body.missingTable) {
         setMissingTable(true);
       } else {
@@ -669,7 +1040,16 @@ export default function WithdrawalForm({
   }, [id, router]);
 
   // ── 사진 ───────────────────────────────────────────────────
-  async function onFiles(files: File[]) {
+  /** 보통 올리기(`📷 찍기`·`🖼 앨범`·붙여넣기) — 판독 호출 없음(L2') */
+  function onFiles(files: File[]) {
+    return uploadFiles(files, false);
+  }
+
+  /**
+   * 사진 올리기 한 길(크기 조정·2MB·40장·동시 3장). read = `🔢 사진으로 기기 채우기` 로 고른 사진 — 올리는 요청 안에서 읽음(L3),
+   * 결과는 acceptRead 로. read 가 아니면 요청 본문·동작이 예전과 같음.
+   */
+  async function uploadFiles(files: File[], read: boolean) {
     if (!files.length || missingTable) return;
     const room = WITHDRAWAL_PHOTO_MAX_COUNT - photos.length;
     const errs: string[] = [];
@@ -684,7 +1064,11 @@ export default function WithdrawalForm({
     }
     let done = 0;
     let savedElsewhere = false;
-    setUploading({ done: 0, total: list.length });
+    if (read) {
+      setReadUploadBase(photosRef.current.map((p) => p.path));
+      setPlaceNote('');
+    }
+    setUploading({ done: 0, total: list.length, ...(read ? { read: true } : {}) });
     const one = async (file: File, n: number) => {
       try {
         let img = await resizeImageFile(file, WITHDRAWAL_PHOTO_MAX_DIM, WITHDRAWAL_PHOTO_QUALITY);
@@ -692,16 +1076,21 @@ export default function WithdrawalForm({
         const res = await fetch('/api/withdrawal/photo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, base64: img.base64, mediaType: 'image/jpeg' }),
+          body: JSON.stringify(
+            read ? { id, base64: img.base64, mediaType: 'image/jpeg', read: true } : { id, base64: img.base64, mediaType: 'image/jpeg' },
+          ),
         });
         const body = (await res.json().catch(() => null)) as
-          | { ok: true; photo: WithdrawalPhoto }
+          | { ok: true; photo: WithdrawalPhoto; read?: unknown }
           | { ok: false; error: string; missingTable?: true; saved?: true }
           | null;
         if (body?.ok) {
           setPhotos((prev) =>
             [...prev.filter((p) => p.path !== body.photo.path), body.photo].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
           );
+          if (read && alive.current) {
+            acceptRead(body.photo.path, toReadView(body.read) ?? { state: 'error', message: '글자 읽기 결과를 못 받았어요 — 다시 읽기를 눌러 주세요.' });
+          }
         } else if (body && !body.ok) {
           if (body.missingTable) setMissingTable(true);
           if (body.saved) savedElsewhere = true;
@@ -711,13 +1100,14 @@ export default function WithdrawalForm({
         errs.push(`${n}번째 사진을 못 올렸어요 — ${err instanceof Error ? err.message : '연결이 끊겼어요'}`);
       }
       done++;
-      if (alive.current) setUploading({ done, total: list.length });
+      if (alive.current) setUploading({ done, total: list.length, ...(read ? { read: true } : {}) });
     };
     for (let i = 0; i < list.length; i += PHOTO_PARALLEL) {
       await Promise.all(list.slice(i, i + PHOTO_PARALLEL).map((f, k) => one(f, i + k + 1)));
     }
     if (!alive.current) return;
     setUploading(null);
+    if (read) setReadUploadBase(null);
     setPhotoErrors(errs);
     if (savedElsewhere) void loadPhotos(); // 저장된 보고면 상세로 보냄
   }
@@ -737,6 +1127,8 @@ export default function WithdrawalForm({
       if (body?.ok) {
         setPhotos(body.photos);
         setPhotoErrors([]);
+        // 그 사진의 읽은 결과만 지움 — 카드는 그대로(L16)
+        photoReads.remove([path]);
       } else setPhotoErrors([body?.error ?? `사진을 못 지웠어요(HTTP ${res.status}).`]);
     } catch {
       setPhotoErrors(['연결이 끊겨 사진을 못 지웠어요 — 다시 해 주세요.']);
@@ -748,7 +1140,9 @@ export default function WithdrawalForm({
     const d = loadDraft(id);
     if (d) {
       setHead({ ...blankHead(), ...d.head, reportDate: isValidYmd(d.head.reportDate) ? d.head.reportDate : kstToday() });
-      const restoredUnits: Unit[] = d.units.slice(0, WITHDRAWAL_MAX_UNITS).map((s) => syncLoc({ ...blankUnit(), ...s, chosen: s.chosen ?? null }));
+      const restoredUnits: Unit[] = d.units
+        .slice(0, WITHDRAWAL_MAX_UNITS)
+        .map((s) => syncLoc({ ...blankUnit(), ...s, chosen: s.chosen ?? null, ...(s.autoLinked && !s.chosen ? { autoLinked: false } : {}) }));
       const flowNow: StoredFlow = d.flow === 'confirm' && d.confirms.length ? 'confirm' : d.flow === 'pick' ? 'pick' : 'none';
       const keepUnits = flowNow === 'none' && !restoredUnits.some((u) => !u.confirmLine) ? [...restoredUnits, blankUnit()] : restoredUnits;
       const finalUnits = flowNow === 'pick' && !keepUnits.length ? [blankUnit()] : keepUnits;
@@ -756,8 +1150,13 @@ export default function WithdrawalForm({
       setFlow(flowNow);
       setConfirms(flowNow === 'confirm' ? d.confirms : []);
       setMissing(flowNow === 'confirm' ? d.missing : []);
-      // 고른 기록은 그대로, 후보 목록은 다시 찾음(확인서 밖 기기만 — 확인서 찾기는 칸을 고칠 때만: 전송량)
-      for (const u of finalUnits) if (!u.confirmLine && (u.assetId.trim() || u.serial.trim())) void runLookup(u.uid, u.assetId, u.serial);
+      // 사진 읽은 결과(새로 고쳐도 다시 읽지 않음 — 비용). 읽으며 올리던 중에 닫혔으면 사진 목록을 읽은 뒤 'lost' 로
+      photoReads.replaceAll(d.photoReads ?? {});
+      pendingLost.current = d.readUploadBase ?? null;
+      setReadUploadBase(d.readUploadBase ?? null); // 사진 목록을 읽기 전에 또 닫혀도 기억이 남게
+      // 고른 기록은 그대로, 후보 목록은 다시 찾음(확인서 밖 기기만 — 확인서 찾기는 칸을 고칠 때만: 전송량).
+      // 2026-12-02 L12: 기기마다 1번 → 묶어서 1번(50대씩). 실패하면 카드마다 `🔁 다시 찾기`
+      void runBatchLookup({ base: finalUnits, uids: finalUnits.filter((u) => !u.confirmLine && hasNumber(u)).map((u) => u.uid) });
       if (flowNow === 'confirm') void reloadConfirms({ confirms: d.confirms, units: finalUnits, missing: d.missing });
       else if (flowNow === 'pick' && initialConfirmId) void loadInitialConfirm(initialConfirmId);
       setRestoredNote('이 기기에서 쓰던 내용을 되살렸어요.');
@@ -782,8 +1181,10 @@ export default function WithdrawalForm({
     if (!restored || result) return;
     const t = setTimeout(() => {
       saveAuthor(head.author);
+      const readsNow = photoReads.reads;
       const hasContent =
         photos.length > 0 ||
+        Object.keys(readsNow).length > 0 ||
         confirms.length > 0 ||
         [head.company, head.companyFull, head.region, head.leaseNo, head.requester, head.reasonChip, head.reasonText, head.note].some((v) => v.trim()) ||
         units.some((u) => u.assetId.trim() || u.serial.trim() || u.model.trim() || u.category || u.chosen || u.notInList || u.broken || u.note.trim());
@@ -816,11 +1217,18 @@ export default function WithdrawalForm({
           stockWant: u.stockWant,
           stockLocation: u.stockLocation,
           locationTouched: u.locationTouched,
+          // 사진 칸(선택 — 있을 때만)
+          ...(u.fromPhotos?.length ? { fromPhotos: u.fromPhotos } : {}),
+          ...(u.autoLinked && u.chosen ? { autoLinked: true } : {}),
+          ...(u.photoTyped ? { photoTyped: true } : {}),
+          ...(u.categoryGuessed ? { categoryGuessed: true } : {}),
         })),
+        ...(Object.keys(readsNow).length ? { photoReads: { ...readsNow } } : {}),
+        ...(readUploadBase ? { readUploadBase } : {}),
       });
     }, 400);
     return () => clearTimeout(t);
-  }, [restored, result, id, head, units, photos.length, flow, confirms, missing]);
+  }, [restored, result, id, head, units, photos.length, flow, confirms, missing, photoReads.reads, readUploadBase]);
 
   // ── 확인서 고르기(P8·P20·P21) ─────────────────────────────────
   // `?confirm=` 로 바로 불러오는 동안은 목록을 안 읽음(불러오면 고르기 단계를 안 거침 — 전송량)
@@ -1327,6 +1735,10 @@ export default function WithdrawalForm({
               info: idChanged ? '' : u.info,
               // 번호를 바꾸면 "맞는 기록이 없어요" 펼침은 접음
               showNoMatch: idChanged ? false : u.showNoMatch,
+              // 사진 카드 번호를 사람이 고침 → 그 뒤로는 예전처럼(단건 찾기·확인서 찾기·확인 창, 저절로 잇기 없음)
+              ...(idChanged && isPhotoCard(u) && !u.photoTyped ? { photoTyped: true } : {}),
+              // 품목 칩을 사람이 고름
+              ...(patch.category !== undefined && u.categoryGuessed ? { categoryGuessed: false } : {}),
             })
           : u,
       ),
@@ -1358,6 +1770,10 @@ export default function WithdrawalForm({
   function chooseRecord(uid: string, c: RentalCandidate) {
     const u = units.find((x) => x.uid === uid);
     if (!u) return;
+    // 사진 카드(확인서 없이 쓰기): 사진에서 짐작한 품목은 빈 것처럼(확인 창 '품목' 줄에 안 넣고 기록 품목으로), 번호를 채워도 단건 다시 찾기 안 함(L12·L20)
+    const photoFlow = flowRef.current === 'none' && isPhotoCard(u);
+    const guessed = photoFlow && !!u.categoryGuessed;
+    const quiet = photoFlow && !u.photoTyped;
     const fills: string[] = [];
     const patch: Partial<Unit> = {};
     if (!u.assetId.trim() && c.assetCode) {
@@ -1368,7 +1784,7 @@ export default function WithdrawalForm({
       fills.push(`· S/N: ${c.serial}`);
       patch.serial = c.serial.slice(0, WITHDRAWAL_FIELD_MAX.serial);
     }
-    if (u.category && c.category && u.category !== c.category) {
+    if (u.category && c.category && u.category !== c.category && !guessed) {
       fills.push(`· 품목: ${c.category} (지금 ${u.category})`);
       patch.category = c.category;
     }
@@ -1376,20 +1792,79 @@ export default function WithdrawalForm({
     const fill = fills.length === 0 || confirm(`이 기록의 값으로 칸을 채울까요?\n${fills.join('\n')}\n\n[취소]를 누르면 칸은 그대로 두고 기록만 이어요.`);
     const apply: Partial<Unit> = fill ? patch : {};
     if (!u.category && c.category) apply.category = c.category;
+    if (guessed && c.category && u.category !== c.category) {
+      apply.category = c.category;
+      apply.categoryGuessed = false;
+    }
     if (apply.category) apply.accessories = cleanAccessories(apply.category, u.accessories);
     if (!u.model.trim()) {
       const m = [c.maker, c.model].filter(Boolean).join(' ').trim();
       if (m) apply.model = m.slice(0, WITHDRAWAL_FIELD_MAX.model);
     }
     const next = { ...u, ...apply };
+    const nextQ = queryOf(next.assetId, next.serial);
+    if (quiet && nextQ !== u.lookupQ) apply.lookupQ = nextQ; // 고른 기록은 지금 결과 안에 있음 — 묶음 찾기가 다시 부르지 않게
     setUnits((prev) =>
-      prev.map((x) => (x.uid === uid ? relocate(x.category, { ...x, ...apply, chosen: c, notInList: false, showNoMatch: false, serverMsg: '' }) : x)),
+      prev.map((x) =>
+        x.uid === uid
+          ? relocate(x.category, {
+              ...x,
+              ...apply,
+              chosen: c,
+              notInList: false,
+              showNoMatch: false,
+              serverMsg: '',
+              ...(x.autoLinked ? { autoLinked: false } : {}),
+            })
+          : x,
+      ),
     );
-    if (queryOf(next.assetId, next.serial) !== u.lookupQ) scheduleSettle(uid);
+    if (!quiet && nextQ !== u.lookupQ) scheduleSettle(uid);
+  }
+
+  /** 사진 글자 오타 고치고 잇기(L11) — 누를 때만. 자산번호를 기록 글자로, 빈 칸은 기록 값으로(확인 창 없음 — 단추 글에 바뀌는 값이 보임) */
+  function fixAndLink(uid: string, fix: OcrFix, c: RentalCandidate) {
+    setUnits((prev) =>
+      prev.map((u) => {
+        if (u.uid !== uid || u.chosen || !sameAssetId(u.assetId, fix.from)) return u;
+        const assetId = fix.to.slice(0, WITHDRAWAL_FIELD_MAX.assetId);
+        const serial = u.serial.trim() ? u.serial : c.serial.slice(0, WITHDRAWAL_FIELD_MAX.serial);
+        const maker = [c.maker, c.model].filter(Boolean).join(' ').trim();
+        const model = u.model.trim() || !maker ? u.model : maker.slice(0, WITHDRAWAL_FIELD_MAX.model);
+        const category = c.category && (!u.category || u.categoryGuessed) ? c.category : u.category;
+        return relocate(u.category, {
+          ...u,
+          assetId,
+          serial,
+          model,
+          category,
+          ...(category !== u.category ? { categoryGuessed: false, accessories: cleanAccessories(category, u.accessories) } : {}),
+          chosen: c,
+          autoLinked: false,
+          notInList: false,
+          showNoMatch: false,
+          serverMsg: '',
+          lookupQ: queryOf(assetId, serial),
+        });
+      }),
+    );
   }
 
   function unchoose(uid: string) {
-    setUnits((prev) => prev.map((u) => (u.uid === uid ? { ...u, chosen: null, serverMsg: '' } : u)));
+    setUnits((prev) =>
+      prev.map((u) =>
+        u.uid === uid
+          ? {
+              ...u,
+              chosen: null,
+              serverMsg: '',
+              // 저절로 이은 것을 풀면 표시도 풂. 사진 카드는 사람이 손댄 카드로(다시 저절로 잇지 않게 — 되살리기 묶음 찾기 포함)
+              ...(u.autoLinked ? { autoLinked: false } : {}),
+              ...(flowRef.current === 'none' && isPhotoCard(u) && !u.photoTyped ? { photoTyped: true } : {}),
+            }
+          : u,
+      ),
+    );
   }
 
   function retryLookup(uid: string) {
@@ -1406,7 +1881,9 @@ export default function WithdrawalForm({
     if (units.length >= WITHDRAWAL_MAX_UNITS) return;
     const manualNow = units.filter((u) => !u.confirmLine);
     const last = manualNow[manualNow.length - 1];
-    setUnits((prev) => [...prev, blankUnit(last?.category ?? '')]);
+    const cat = last?.category ?? '';
+    // 확인서 없이 쓰기: 앞 카드에서 가져온 품목은 사람이 고른 게 아님(사진이 이 카드를 채우면 기록 품목으로 바뀔 수 있게 — B 메모 ③)
+    setUnits((prev) => [...prev, flow === 'none' && cat ? { ...blankUnit(cat), categoryGuessed: true } : blankUnit(cat)]);
     setTimeout(() => document.getElementById(`wd-unit-${manualNow.length}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
   }
 
@@ -1456,6 +1933,36 @@ export default function WithdrawalForm({
   const reason = composeReason(head);
   const reasonTextMax = Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (head.reasonChip ? head.reasonChip.length + 3 : 0));
   const companyMismatch = new Set(confirms.map((c) => c.company.replace(/\s+/g, '')).filter(Boolean)).size > 1;
+
+  // ── 사진으로 기기 채우기 — 화면에 보일 것(확인서 없이 쓰기만, 그릴 때마다 계산 — 저장 안 함) ──
+  const photoFlow = flow === 'none';
+  const todayYmd = kstToday();
+  /** 읽으려고 올린 사진(사진 줄에 있는 것만 — 숫자·딱지) */
+  const readEntries = useMemo(() => readEntriesOf(photos, photoReads.reads), [photos, photoReads.reads]);
+  /** 사진 기기(사진 목록에 아직 없는 결과 포함 — 또렷함·사진 값 다름) */
+  const photoDevices = useMemo(() => mergeReads(readEntriesOf(photos, photoReads.reads, true)), [photos, photoReads.reads]);
+  const photoIndex = useMemo(() => new Map(photos.map((p, i) => [p.path, i] as const)), [photos]);
+  const hasPhotoCards = manualUnits.some(isPhotoCard);
+  /** 지금 카드로 다시 판정 — 안 이은 이유·오타 고치기·업체 섞임 표시만(잇기는 묶음 찾기 결과가 올 때만 — 사람이 `다시 고르기`한 것을 다시 잇지 않게) */
+  const livePlan = useMemo(
+    () =>
+      photoFlow && hasPhotoCards
+        ? planFor(manualUnits, photoDevices, { headCompany: head.company, headCompanyFull: head.companyFull, today: todayYmd })
+        : null,
+    [photoFlow, hasPhotoCards, manualUnits, photoDevices, head.company, head.companyFull, todayYmd],
+  );
+  const readSummary = useMemo(
+    () => (photoFlow && readEntries.length ? photoReadSummary(readEntries, manualUnits) : null),
+    [photoFlow, readEntries, manualUnits],
+  );
+  /** 업체 섞임(L10) — 2곳 이상일 때만, 기준 업체가 아닌 카드에 업체 딱지(기준을 못 정했으면 가장 많은 곳 말고 전부) */
+  const vendorGroups = livePlan && livePlan.vendorGroups.length >= 2 ? livePlan.vendorGroups : [];
+  const vendorBadgeAt = new Map<number, string>();
+  vendorGroups.forEach((g, gi) => {
+    const odd = livePlan?.anchorVendor != null ? !g.anchor : gi > 0;
+    if (odd) for (const i of g.indexes) vendorBadgeAt.set(i, g.name || '(업체 없음)');
+  });
+  const autoLinkedCount = manualUnits.filter((u) => u.chosen && u.autoLinked).length;
 
   // ── 보낼 순서: 확인서(고른 순서)·줄 순서대로 들어온 기기 → 확인서 밖 기기 ─────────────
   const ordered = useMemo(() => {
@@ -1522,7 +2029,8 @@ export default function WithdrawalForm({
       const cp = chosenProblemOf(u);
       if (u.chosen && cp) p.push(cp);
       else if (!u.chosen && !u.notInList) {
-        if (u.lookup.status === 'loading' || timers.current.has(u.uid)) p.push('임대리스트에서 찾는 중이에요.');
+        // needsBatch = 사진 카드가 묶음 찾기를 기다림(대기열이 비면 0.45초 뒤 — L17)
+        if (u.lookup.status === 'loading' || timers.current.has(u.uid) || needsBatch(u)) p.push('임대리스트에서 찾는 중이에요.');
         else if (u.lookup.status === 'done' && u.lookup.result.state === 'error') p.push('임대리스트를 못 찾았어요 — 🔁 다시 찾기를 눌러 주세요.');
         else p.push("임대리스트 기록의 '이 기록이 맞아요'를 누르거나, 없는 기기면 '임대리스트에 없는 기기예요'를 체크해 주세요.");
       }
@@ -1549,8 +2057,16 @@ export default function WithdrawalForm({
   const problems: Problem[] = [];
   if (missingTable) problems.push({ sec: 'photos', text: '반출 보고 표(SQL)를 먼저 실행해야 해요.' });
   if (photosLoading) problems.push({ sec: 'photos', text: '사진 목록을 읽는 중이에요.' });
-  else if (uploading) problems.push({ sec: 'photos', text: `사진을 올리는 중이에요(${uploading.done}/${uploading.total}).` });
+  else if (uploading)
+    problems.push({
+      sec: 'photos',
+      text: uploading.read ? `사진을 올리고 읽는 중이에요(${uploading.done}/${uploading.total}).` : `사진을 올리는 중이에요(${uploading.done}/${uploading.total}).`,
+    });
   else if (!photos.length) problems.push({ sec: 'photos', text: '사진을 1장 이상 올려 주세요.' });
+  // 사진 읽는 중·묶어 찾는 중엔 보내지 않음(L17 — 반쯤 채워진 채 보내지 않게)
+  if (photoReads.rereading > 0) problems.push({ sec: 'photos', text: `사진 글자를 다시 읽는 중이에요(${photoReads.rereading}장).` });
+  // (확인서 흐름의 되살리기 묶음 찾기는 카드마다 "찾는 중" 줄로 막힘 — 예전 화면 그대로)
+  if (batchCount > 0 && flow === 'none') problems.push({ sec: 'units', text: '임대리스트에서 기기를 한 번에 찾는 중이에요.' });
   if (flow === 'confirm') {
     if (confirmBlocked && confirms.length) problems.push({ sec: 'confirm', text: "표(SQL 블록 C)를 먼저 실행해야 확인서로 보낼 수 있어요 — '확인서 빼고 쓰기'로 지금 보낼 수 있어요." });
     if (reloading) problems.push({ sec: 'confirm', text: '확인서를 다시 불러오는 중이에요.' });
@@ -1759,6 +2275,8 @@ export default function WithdrawalForm({
       ...imageLines,
       `기기 ${units.length}대 · 사진 ${photos.length}장${withConfirm && manualUnits.length ? ` · 확인서 밖 ${manualUnits.length}대` : ''}${notInListCount ? ` · 임대리스트 없음 ${notInListCount}대` : ''}`,
       empty.length ? `\n비어 있는 칸: ${empty.join(', ')} — 글에 "(미입력)"으로 가요.` : '',
+      // 사진으로 저절로 이은 기기(설계 §8-1 — 오독이 같은 업체의 다른 번호가 되는 남은 위험)
+      autoLinkedCount ? `\n사진으로 저절로 이은 기기 ${autoLinkedCount}대 — 카드의 📷 사진과 번호를 한 번 훑어 주세요.` : '',
       '\n보낸 뒤에는 사진을 지울 수 없어요.',
     ].join('\n');
     if (!confirm(ask)) return;
@@ -1780,6 +2298,8 @@ export default function WithdrawalForm({
         serial: u.serial,
         broken: u.condition !== '정상',
         rentalRow: !u.confirmLine && u.chosen ? u.chosen.rentalRow : null,
+        // L18 — 저절로 이은 것만(서버는 via 'photo_auto' 로 적기만, 재확인은 그대로). 아니면 칸 자체가 없음(예전 본문 그대로)
+        ...(!u.confirmLine && u.chosen && u.autoLinked ? { autoLinked: true } : {}),
         notInList: !u.confirmLine && !u.chosen && u.notInList,
         confirmLine: u.confirmLine,
         lineAck: u.confirmLine ? u.lineAck : false,
@@ -1955,9 +2475,29 @@ export default function WithdrawalForm({
     );
   }
 
+  /** 사진으로 기기 채우기 카드 props(확인서 없이 쓰기만 — 확인서 흐름 카드는 예전 모양 그대로) */
+  const photoPropsOf = (u: Unit, i: number) => {
+    if (!photoFlow) return {};
+    const d = livePlan?.decisions[i];
+    const skip = d && d.action === 'skip' ? d : null;
+    const fix = skip?.fix && skip.candidate ? skip.fix : null;
+    const cand = skip?.candidate;
+    return {
+      photoNos: photoNosOf(u, photoIndex),
+      onZoomPhoto: (no: number) => setZoom(no - 1),
+      photoNotes: photoNotesFor(u, photoDevices),
+      vendorBadge: vendorBadgeAt.get(i),
+      autoHead: u.chosen && u.autoLinked ? autoLinkedLabel(u, u.chosen) : null,
+      skipReason: autoLinkSkipText(d),
+      fix,
+      onFix: fix && cand ? () => fixAndLink(u.uid, fix, cand) : undefined,
+    };
+  };
+
   const unitCards = manualUnits.map((u, i) => (
     <UnitCard
       key={u.uid}
+      {...photoPropsOf(u, i)}
       index={i}
       unit={u}
       lookup={u.lookup}
@@ -2080,6 +2620,29 @@ export default function WithdrawalForm({
               }}
             />
           </div>
+          {photoFlow && (
+            <PhotoReadBox
+              onPick={(files) => void uploadFiles(files, true)}
+              disabled={!!uploading || missingTable || busy || photosLoading}
+              progress={uploading?.read ? uploading : null}
+              summary={
+                readSummary
+                  ? { photos: readSummary.photos, devices: readSummary.devices, auto: readSummary.auto, confirm: readSummary.confirm, notFound: readSummary.notFound }
+                  : null
+              }
+              failed={readSummary?.failed.filter((f) => f.canRetry).map((f) => ({ no: f.no, path: f.path, reason: f.reason }))}
+              onReread={photoReads.reread}
+              limitNote={readSummary?.failed.find((f) => !f.canRetry)?.reason ?? null}
+              lookupBusy={batchCount > 0}
+              lookupFailed={batchFailed && manualUnits.some((u) => u.lookup.status === 'done' && u.lookup.result.state === 'error')}
+              onRetryLookup={retryBatchLookup}
+            />
+          )}
+          {photoFlow && placeNote && (
+            <div className="wd-match-warn" role="status">
+              ⚠ {placeNote}
+            </div>
+          )}
           <div className="wd-paste">
             <PasteDropZone
               multiple
@@ -2088,9 +2651,15 @@ export default function WithdrawalForm({
               onFiles={(files) => void onFiles(files)}
             />
           </div>
-          {uploading && <div className="wd-uploading">사진 올리는 중… {uploading.done}/{uploading.total}</div>}
+          {uploading && !uploading.read && <div className="wd-uploading">사진 올리는 중… {uploading.done}/{uploading.total}</div>}
           {photosLoading && !photos.length && <div className="wd-match-note">사진 목록 읽는 중…</div>}
-          <PhotoStrip photos={photos} onZoom={setZoom} onRemove={busy ? undefined : removePhoto} disabled={!!uploading} />
+          <PhotoStrip
+            photos={photos}
+            onZoom={setZoom}
+            onRemove={busy ? undefined : removePhoto}
+            disabled={!!uploading}
+            marks={photoFlow && readSummary ? readSummary.marks : undefined}
+          />
           {!photosLoading && !photos.length && !uploading && (
             <div className="wd-match-note">회수한 기기·라벨(자산번호·S/N)·회수 확인서가 보이게 찍어 주세요. 1장 이상이어야 보내져요.</div>
           )}
@@ -2241,8 +2810,14 @@ export default function WithdrawalForm({
                   준비됨 {readyUnits}/{units.length}
                 </span>
               </h3>
+              <VendorMixBox vendors={vendorGroups.map((g) => ({ name: g.name, count: g.count }))} />
               <div className="wd-match-sub">
                 자산번호나 S/N 을 적으면 임대리스트에서 찾아요. 맞는 기록의 <b>이 기록이 맞아요</b> 를 눌러야 이어져요.{' '}
+                {hasPhotoCards && (
+                  <>
+                    사진으로 채운 기기는 <b>확실할 때만</b> 저절로 이어요.{' '}
+                  </>
+                )}
                 {!pickerOpen && !confirmBlocked && (
                   <button type="button" className="wd-link" onClick={() => setPickerOpen(true)} disabled={busy}>
                     📋 영업 확인서에서 고르기
@@ -2278,6 +2853,11 @@ export default function WithdrawalForm({
             {flow === 'confirm' && confirms.length > 0 && (
               <div className="wd-match-sub" style={{ marginBottom: 8 }}>
                 비어 있던 칸은 확인서 값으로 채웠어요. 고쳐도 돼요.
+              </div>
+            )}
+            {photoFlow && headAutoNote && (
+              <div className="wd-match-sub" style={{ marginBottom: 8 }}>
+                비어 있던 칸은 사진으로 이은 기록에서 채웠어요. 고쳐도 돼요.
               </div>
             )}
             {fillFromRecord && fillDiffers && (
