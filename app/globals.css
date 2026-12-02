@@ -1340,6 +1340,8 @@ tbody tr:hover{background:var(--indigo-50);}
 .wd-stock-item{display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; padding:9px 0; border-top:1px solid var(--ink-100); font-size:13px; color:var(--ink-700);}
 .wd-stock-item:first-child{border-top:0;}
 .wd-stock-main{flex:1 1 220px; min-width:0; display:flex; flex-direction:column; gap:2px;}
+/* 세로 묶음 안에선 글 높이만큼(위 .wd-stock-text 의 flex 160px 이 세로로 먹어 줄마다 160px 빈칸이 생겼음 — 2026-12-02 사용자 캡처) */
+.wd-stock-main > .wd-stock-text{flex:0 0 auto;}
 .wd-stock-acts{flex:0 0 auto; display:flex; align-items:center; gap:6px 8px; flex-wrap:wrap;}
 .wd-stock-item.applied .wd-stock-text{color:var(--green-600);}
 .wd-stock-item.not_wanted, .wd-stock-item.plan{color:var(--ink-500);}
