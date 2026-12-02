@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "2da7a096ad",
+    "date": "2026-12-02",
+    "time": "11:57",
+    "subject": "입고완료 창 사진 스캔 채우기 — 사진 한 장 실패면 뒤가 밀려 다른 줄에 들어가던 것 고침 + 실재고 조사 미확인 자산 접기 — 사용자 신고(\"입고대장에서 20개를 선택후 사진으로 스캔해서 채우기 하는데 잘 안 들어가는 경우\"), 요청(\"미확인 자산은 다 보이는 게 아니라 펴서 볼 수 있도록\")",
+    "crew": [
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "f6be1dcf6c",
     "date": "2026-12-02",
     "time": "11:00",

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listWithdrawalLocations, previewWithdrawalStock, submitWithdrawalReport } from '@/app/withdrawal/actions';
+import { listWithdrawalLocations, lookupWithdrawalSpecs, previewWithdrawalStock, submitWithdrawalReport } from '@/app/withdrawal/actions';
 import PasteDropZone from '@/components/PasteDropZone';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { resizeImageFile } from '@/lib/imageResize';
@@ -39,6 +39,8 @@ import {
   resolveLineRef,
   resolveMissing,
 } from '@/lib/withdrawal/confirmMatch';
+import { itLines } from '@/lib/withdrawal/confirmLines';
+import { entriesFromResponse, idsToLookup, specCellFor, type SpecEntry } from '@/lib/withdrawal/specView';
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
 import { sameSerialKey } from '@/lib/withdrawal/serialKey';
@@ -434,6 +436,48 @@ export default function WithdrawalForm({
       pickAbort.current?.abort();
     };
   }, []);
+
+  // ── IT재고 간단 사양(카드·체크표에 같이 — 매입할지 회수를 기다릴지 볼 때) ──
+  // 확인서 목록·고른 확인서의 IT 줄 자산번호를 모아 아직 모르는 것만 한 번에(IT재고 batchGet 1번). 이 화면 안에서만 기억(다시 열면 새로 읽음).
+  const [specInfo, setSpecInfo] = useState<Record<string, SpecEntry>>({});
+  const specInfoRef = useRef(specInfo);
+  specInfoRef.current = specInfo;
+  const specInflight = useRef(new Set<string>());
+  const specWanted = useMemo(() => {
+    const ids: string[] = [];
+    for (const c of confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
+    if (pickResult?.state === 'found') for (const c of pickResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
+    return Array.from(new Set(ids));
+  }, [confirms, pickResult]);
+  const specWantedKey = specWanted.join(',');
+  useEffect(() => {
+    if (idsToLookup(specWanted, specInfoRef.current, specInflight.current).length === 0) return;
+    const timer = setTimeout(async () => {
+      const ask = idsToLookup(specWanted, specInfoRef.current, specInflight.current);
+      if (ask.length === 0) return;
+      ask.forEach((id) => specInflight.current.add(id));
+      let next: Record<string, SpecEntry>;
+      try {
+        const r = await lookupWithdrawalSpecs(ask);
+        next = r.ok ? entriesFromResponse(ask, r.specs, r.failedTabs) : entriesFromResponse(ask, {}, ['*']);
+      } catch {
+        next = entriesFromResponse(ask, {}, ['*']);
+      }
+      ask.forEach((id) => specInflight.current.delete(id));
+      if (!alive.current) return;
+      setSpecInfo((prev) => ({ ...prev, ...next }));
+    }, LOOKUP_DELAY_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [specWantedKey, specInfo]);
+  const specUnread = specWanted.some((id) => specInfo[id]?.state === 'unread');
+  const specOf = useCallback((id: string) => specCellFor(id, specInfo), [specInfo]);
+  const retrySpecs = () =>
+    setSpecInfo((prev) => {
+      const keep: Record<string, SpecEntry> = {};
+      for (const [k, v] of Object.entries(prev)) if (v.state !== 'unread') keep[k] = v;
+      return keep;
+    });
 
   // ── 임대리스트 찾기 ────────────────────────────────────────
   const runLookup = useCallback(async (uid: string, assetId: string, serial: string) => {
@@ -1851,6 +1895,9 @@ export default function WithdrawalForm({
         }}
         onRefreshImport={() => void runImport(true)}
         skipLabel={skipLabel}
+        specOf={specOf}
+        specUnread={specUnread}
+        onSpecRetry={retrySpecs}
       />
       {found?.omitted ? (
         <div className="wd-match-note">확인서가 많아 {found.omitted}장은 안 보여요 — 검색칸에 업체·순번으로 좁혀 찾아 주세요.</div>
@@ -2108,6 +2155,14 @@ export default function WithdrawalForm({
                     ⚠ 고른 확인서들의 업체가 달라요 — 같은 회수가 맞는지 확인해 주세요.
                   </div>
                 )}
+                {specUnread && (
+                  <div className="wd-cf-spec-warn" role="status">
+                    IT재고 사양을 다 못 읽었어요(보내기·체크는 그대로 돼요){' '}
+                    <button type="button" className="wd-link" onClick={retrySpecs}>
+                      🔄 사양 다시 읽기
+                    </button>
+                  </div>
+                )}
                 <div className="wd-units">
                   {confirms.map((c) => (
                     <div key={c.id} id={`wd-cf-${c.id}`}>
@@ -2136,6 +2191,7 @@ export default function WithdrawalForm({
                         onBulkMissing={() => onBulkMissing(c.id)}
                         onRemoveConfirm={() => removeConfirm(c.id)}
                         locationListId={LOCATION_LIST_ID}
+                        specOf={specOf}
                       />
                     </div>
                   ))}

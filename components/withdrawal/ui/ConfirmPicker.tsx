@@ -7,7 +7,11 @@ import { itLines } from '@/lib/withdrawal/confirmLines';
 import { addDaysYmd, confirmWindow, earlierByLine } from '@/lib/withdrawal/confirmMatch';
 import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
+import type { SpecCell } from '@/lib/withdrawal/specView';
 import { ymdShort, ymdWithDow } from './cfFormat';
+import SpecText from './SpecText';
+
+const SPEC_LINES_MAX = 4;
 
 /**
  * "어떤 회수인가요?"(설계 P8·P20·P21) — 날짜 칩 · 지역 칩 · 검색칸 · 확인서 카드 · `확인서 없이 쓰기`. 보여 주기만.
@@ -29,6 +33,8 @@ import { ymdShort, ymdWithDow } from './cfFormat';
  * - onRetry()      : 에러일 때 `다시 찾기`
  * - onRefreshImport(): `🔄 영업 확인서 다시 받기`(부모가 POST /api/sales-confirms/import trigger 'page')
  * - skipLabel?     : 맨 아래 단추 글(기본 '확인서 없이 쓰기')
+ * - specOf?         : (자산번호) → IT재고 간단 사양 칸(카드 IT 줄마다 `노트북 A0001 · I5/12/16/500/2/1660S` — 최대 4줄, 넘으면 외 n대)
+ * - specUnread?     : 못 읽은 번호가 있음 → 주황 한 줄 + onSpecRetry(`🔄 사양 다시 읽기`)
  */
 export default function ConfirmPicker({
   today,
@@ -48,6 +54,9 @@ export default function ConfirmPicker({
   onRetry,
   onRefreshImport,
   skipLabel = '확인서 없이 쓰기',
+  specOf,
+  specUnread = false,
+  onSpecRetry,
 }: {
   today: string;
   date: string;
@@ -66,6 +75,9 @@ export default function ConfirmPicker({
   onRetry: () => void;
   onRefreshImport: () => void;
   skipLabel?: string;
+  specOf?: (assetId: string) => SpecCell;
+  specUnread?: boolean;
+  onSpecRetry?: () => void;
 }) {
   const yesterday = addDaysYmd(today, -1);
   const tomorrow = addDaysYmd(today, 1);
@@ -98,6 +110,7 @@ export default function ConfirmPicker({
     const blocked = pickDisabled || c.salesDeleted || picked || (full && !picked);
     const p = progress?.[c.id];
     const finished = p?.state === 'done';
+    const specLines = specOf ? it.filter((l) => l.assetId) : [];
     const inner = (
       <>
         <span className="wd-cf-card-top">
@@ -119,6 +132,17 @@ export default function ConfirmPicker({
           )}
           {c.otherLineCount > 0 && <span className="wd-cf-sub">복합기 등 {c.otherLineCount}</span>}
         </span>
+        {specOf && specLines.length > 0 && (
+          <span className="wd-cf-spec-list">
+            {specLines.slice(0, SPEC_LINES_MAX).map((l) => (
+              <span key={l.lineKey} className="wd-cf-spec-line">
+                <span className="wd-cf-spec-k">{l.category || l.item || '기기'} {l.assetId}</span>
+                <SpecText cell={specOf(l.assetId)} />
+              </span>
+            ))}
+            {specLines.length > SPEC_LINES_MAX && <span className="wd-cf-spec-m">외 {specLines.length - SPEC_LINES_MAX}대</span>}
+          </span>
+        )}
         {c.salesDeleted && <span className="wd-cf-card-flag bad">영업에서 지운 확인서예요</span>}
         {!c.salesDeleted && cancelled && <span className="wd-cf-card-flag">처리여부가 &lsquo;취소&rsquo;예요</span>}
         {c.headMatch === 'seq' && <span className="wd-cf-card-flag info">순번이 같아요</span>}
@@ -227,6 +251,15 @@ export default function ConfirmPicker({
         </div>
       )}
       {found?.earlierError && <div className="wd-match-warn">⚠ 이미 보고된 줄을 못 읽었어요. 목록의 &lsquo;이미 들어옴&rsquo; 숫자가 맞지 않을 수 있어요.</div>}
+
+      {specUnread && onSpecRetry && (
+        <div className="wd-cf-spec-warn" role="status">
+          IT재고 사양을 다 못 읽었어요(보내기·체크는 그대로 돼요){' '}
+          <button type="button" className="wd-link" onClick={onSpecRetry}>
+            🔄 사양 다시 읽기
+          </button>
+        </div>
+      )}
 
       {loading && <div className="wd-match-note wd-cf-loading">🔎 영업 확인서를 찾는 중…</div>}
 

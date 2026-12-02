@@ -11,7 +11,9 @@ import type {
 } from '@/lib/withdrawal/types';
 import MissingReasonChips from './MissingReasonChips';
 import ManualFields, { type ManualValue } from './ManualFields';
+import type { SpecCell } from '@/lib/withdrawal/specView';
 import { ymdShort } from './cfFormat';
+import SpecText from './SpecText';
 
 /** 줄에 대응하는 "실제" 값(이 보고의 기기 칸) — 들어오지 않은 줄은 빈 값 */
 export type ChecklistActual = ManualValue & {
@@ -50,6 +52,7 @@ export type ChecklistRow = {
  * - onMissingChange(lineKey, reason, text) : 안 들어온 이유(reason null = 풀기)
  * - onBulkMissing()     : `남은 것 전부: 다음에 회수`(안 정한 줄 전부 WITHDRAWAL_MISSING_BULK_REASON)
  * - onRemoveConfirm?    : 있으면 머리에 `이 확인서 빼기`
+ * - specOf?        : (자산번호) → IT재고 간단 사양 칸 — 확인서 줄 자산번호 아래에 `재고 사양 …`
  * - locationListId?     : 모니터 재고 위치 칸의 <datalist> id(부모가 한 번만 그림 — ManualFields 로 그대로 넘김)
  */
 export default function ConfirmChecklist({
@@ -64,6 +67,7 @@ export default function ConfirmChecklist({
   onBulkMissing,
   onRemoveConfirm,
   locationListId,
+  specOf,
 }: {
   confirm: Pick<ReturnConfirm, 'id' | 'docNo' | 'type' | 'company' | 'date' | 'region' | 'otherLineCount' | 'linesTruncated'>;
   rows: ChecklistRow[];
@@ -76,6 +80,7 @@ export default function ConfirmChecklist({
   onBulkMissing: () => void;
   onRemoveConfirm?: () => void;
   locationListId?: string;
+  specOf?: (assetId: string) => SpecCell;
 }) {
   const pct = progress.total ? Math.round(((progress.inNow + progress.inEarlier) / progress.total) * 100) : 0;
   const shown = rows.filter((r) => r.view.status.state !== 'not_target');
@@ -133,6 +138,7 @@ export default function ConfirmChecklist({
               onUndoIn={onUndoIn}
               onMissingChange={onMissingChange}
               locationListId={locationListId}
+              specOf={specOf}
             />
           ))}
         </div>
@@ -168,6 +174,7 @@ function ChecklistRowView({
   onUndoIn,
   onMissingChange,
   locationListId,
+  specOf,
 }: {
   row: ChecklistRow;
   disabled: boolean;
@@ -176,6 +183,7 @@ function ChecklistRowView({
   onUndoIn: (lineKey: string) => void;
   onMissingChange: (lineKey: string, reason: MissingReason | null, text: string) => void;
   locationListId?: string;
+  specOf?: (assetId: string) => SpecCell;
 }) {
   const { line, status } = row.view;
   const key = line.lineKey;
@@ -198,6 +206,11 @@ function ChecklistRowView({
         <b className="wd-cf-prod">{product || lineLabel(line)}</b>
         <span className="wd-cf-ids">{ids.length ? ids.join(' · ') : '번호 안 적혀 있음'}</span>
         {line.seq && <span className="wd-cf-seq">순번 {line.seq}</span>}
+        {specOf && line.assetId && (
+          <span className="wd-cf-spec-row">
+            <span className="wd-cf-spec-k">재고 사양</span> <SpecText cell={specOf(line.assetId)} />
+          </span>
+        )}
       </div>
 
       <div className="wd-cf-act">

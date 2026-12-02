@@ -20,6 +20,8 @@
  */
 import { headers } from 'next/headers';
 import { after } from 'next/server';
+import { findAssetsInSheets, isInventorySheetConfigured } from '@/lib/inventory/sheets';
+import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import {
   WITHDRAWAL_CONFIRM_MAX,
@@ -57,6 +59,7 @@ import {
 import { earlierReportsByConfirm, readReturnConfirmsByIds } from '@/lib/withdrawal/confirmSource';
 import { checkUnitAgainstRecord, duplicateUnitProblems, isWithdrawalCategory, normalizeAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
+import { cleanSpecIds, simpleSpecOf, type SpecFound } from '@/lib/withdrawal/specView';
 import { readRentalRecordsByIds, readRentalRecordsBySeq } from '@/lib/withdrawal/rentalLookup';
 import { parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
 import {
@@ -1230,5 +1233,36 @@ export async function listWithdrawalLocations(): Promise<string[]> {
   } catch (err) {
     console.warn('[withdrawal] 위치 목록 읽기 중단', (err as { code?: string } | null)?.code ?? 'unknown');
     return [];
+  }
+}
+
+/**
+ * 확인서 기기 줄의 IT재고 간단 사양(2026-12-02) — 번호 여러 개를 IT재고 5탭 batchGet **1번**(findAssetsInSheets)으로 찾음. 쓰기 0, revalidatePath 안 부름, 결과 보관 안 함.
+ * specs 에는 찾은 번호만. 못 읽은 탭이 있으면 failedTabs — 못 찾은 번호는 "없음"이 아니라 "모름"(화면이 구분). 전부 못 읽으면 쉬운 말 실패.
+ * 로그엔 code·개수만(자산번호 안 남김).
+ */
+export async function lookupWithdrawalSpecs(
+  assetIds: string[],
+): Promise<{ ok: true; specs: Record<string, SpecFound>; failedTabs: string[] } | WithdrawalFail> {
+  if (!Array.isArray(assetIds)) return { ok: false, error: '자산번호 목록이 이상해요.' };
+  const ids = cleanSpecIds(assetIds);
+  if (ids.length === 0) return { ok: true, specs: {}, failedTabs: [] };
+  if (!isInventorySheetConfigured()) return { ok: false, error: 'IT재고 시트 설정이 없어요(환경값) — 관리자에게 알려 주세요.' };
+  try {
+    const { found, failed } = await findAssetsInSheets(ids);
+    if (failedEveryTab(failed)) {
+      return {
+        ok: false,
+        error: failed.some(isQuotaFailure)
+          ? 'IT재고 시트를 못 읽었어요(구글시트 읽기 한도) — 1분쯤 뒤 다시 읽어 주세요.'
+          : 'IT재고 시트를 못 읽었어요 — 잠시 뒤 다시 읽어 주세요.',
+      };
+    }
+    const specs: Record<string, SpecFound> = {};
+    for (const [id, a] of found) specs[id] = { category: a.category, spec: simpleSpecOf(a), model: a.model };
+    return { ok: true, specs, failedTabs: Array.from(new Set(failed.map((f) => f.tab))) };
+  } catch (err) {
+    console.warn('[withdrawal] 재고 사양 읽기 실패', (err as { code?: string; status?: number } | null)?.code ?? 'unknown', ids.length);
+    return { ok: false, error: 'IT재고 시트를 못 읽었어요 — 잠시 뒤 다시 읽어 주세요.' };
   }
 }

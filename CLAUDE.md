@@ -105,6 +105,7 @@
   - 저장 = 같은 사진 폴더 `cf-<확인서id>-<batch>-p<k>of<n>-<hex>.jpg`(`confirmImageRules.ts` — 현장 사진 이름과 안 겹쳐 사진 수·"사진 1장 이상"·photos 칸 그대로). 보낼 때 서버가 확인서마다 가장 새 **다 갖춘** batch 를 `confirms[i].image` 에(jsonb, SQL 없음), 그림 없으면 막지 않고 경고.
     저장된 보고는 **그림 없는 확인서만** cf- 올리기 허용(좁은 예외) → `attachWithdrawalConfirmImage`(updated_at 조건부). 저장된 보고 cf- 지우기는 거절. 카톡 사진 줄 `· 확인서 m장` 은 그림 붙은 보고만(0장이면 예전 글 그대로).
   - 앨범: 반출 보고면 📄 영업 확인서 → 📷 현장사진(AlbumGallery 두 번, 그 파일은 안 고침), `robots noindex`. 영업이 토끼 말고 새 그림을 쓰면 캡처에서 빠짐 → `public/confirm/` 사본 + data URL 대상에 더할 것.
+- **들어올 장비 IT재고 사양**(2026-12-02 사용자 "어떤 스펙이 들어오는지 미리 — 매입할지 반출된 걸 기다릴지"): 확인서 카드·체크표 IT 줄마다 시트 B열 사양(`specLabel`, 모니터는 비면 인치+모델). 액션 `lookupWithdrawalSpecs` = `findAssetsInSheets`(batchGet 1회), 화면은 목록 도착 때 **새 번호만** 0.45초 뒤 한 번(이 화면 안에서만 기억 — 서버 캐시 없음), 실패는 자동 재시도 없이 `🔄 사양 다시 읽기`. 못 읽은 탭이 있으면 못 찾은 번호는 "사양 못 읽음"(재고에 없음 아님). 순수 `lib/withdrawal/specView.ts`.
 - **반출 끝 표시**(영업 확인서 목록, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` R1~R10, R4 = 시험 보고 안 셈): `lib/withdrawal/returnProgress.ts`(순수)·`returnProgressSource.ts`(읽기만, `is_test=false`) · `app/confirm-form/withdrawalBadgeActions.ts`. `/confirm-form` 은 열 때·🔄·날짜 받기·열 때 가져온 게 바뀐 뒤에만 읽음 — **1분 자동 새로 고침에 붙이지 말 것**(전송량). 철수·이전·판매의 철수 줄만 접고 교체는 배지만, isHiddenByDefault·groupCounts 안 건드림.
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
