@@ -134,6 +134,9 @@
 - 글 `message.ts`(순수): 요청자 = `manager`(구매입고 줄만, `cleanRequester` — 전화·URL·긴 숫자 지움·20자), 요청일 = created_at 한국 날짜(`Intl` Asia/Seoul — 로컬 Date 금지), 한 쌍이면 머리 `구매요청 :` 한 줄·둘 이상이면 줄 끝. 업체·모델·특이사항은 URL·전화 꼴만 지움(날짜·수량·모델 숫자는 살림).
 - 입고완료 흐름(`completeReceiving`·시트 쓰기)은 그대로 — `createAndCompleteReceivingBatch` 가 `successIds` 만 더 돌려줌. 새 액션·라우트는 revalidatePath 안 부름, 보고 목록은 화면 열 때 1번 + 보낸 뒤만.
 - **로그인 붙일 때 같이 막을 곳**: `/api/receiving/photo`, `app/receiving/reportActions.ts`(+ 반출 쪽 `lookupWithdrawalSpecs`·`app/confirm-form/withdrawalBadgeActions.ts`).
+- **입고 대장 표(PC) = 화면 폭에 맞춤**(2026-12-02 사용자 "옆으로 이동되지 않도록, 잘리면 글자가 움직여서 다 보이게"): `table-layout:fixed`, 칸 폭은 globals.css `.rcv-w-*`(이름 없는 칸 = 모델명·시리얼·발주처·비고가 남는 폭을 나눔),
+  컨테이너 쿼리 `rcvtable` 로 좁으면 `rcv-g1`(순번·등록일·🔗·수량) → `rcv-g2`(발주처·매입가·담당자) → `rcv-g3`(브랜드) 숨김 + 안내 줄, 표 900px 미만만 가로 스크롤.
+  긴 글은 `ReceivingTable` `useFlowingText`(표에 한 번 다는 위임 — 마우스 올리면 그 칸 scrollLeft 만 왕복, 포커스·움직임 줄이기면 안 함). 핸드폰(≤640)은 @media 로 빠짐(m-cards 그대로). **칸을 더하면 1920(표 1578px)·1280(938px)에서 폭 합계를 다시 잴 것.**
 - 그대로 남은 위험(안 고침): `/receiving` page 가 IT재고 5탭을 읽는데 같은 화면 액션이 revalidatePath 를 부름(「속도」 절 금지 모양) · page `select('*')` 1000줄 잘림 · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20

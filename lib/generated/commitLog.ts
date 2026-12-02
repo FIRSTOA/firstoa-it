@@ -3,6 +3,30 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "20b6e30d54",
+    "date": "2026-12-02",
+    "time": "12:15",
+    "subject": "입고 보고 카톡 — 입고완료 창 [확인] 한 번에 \"! IT 입고\" 방으로 사진·기기·구매 요청자와 함께 — 사용자 요청(\"입고대장에서 사진 올리고 자산번호 올리면 ! IT 입고 카톡방에 들어가게\", 답: 입고완료 한 번에 카톡 한 번·사진 있을 때만 저절로·봇 초대됨·\"누가 언제 구매요청한 거까지는 보이게\")",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "fb59d6b816",
+    "date": "2026-12-02",
+    "time": "12:15",
+    "subject": "반출 보고 · 들어올 장비 사양 — 확인서 줄 품목과 IT재고 품목이 다르면 \"재고엔 모니터\" 표시",
+    "crew": [
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "de101d67eb",
     "date": "2026-12-02",
     "time": "12:08",

@@ -529,10 +529,57 @@ tbody tr:hover{background:var(--indigo-50);}
   .hide-mobile{display:none;}
 }
 
-/* 입고 대장 표 — 칸이 좁아 글자가 잘리지 않게 최소 폭 확보, 넘치면 가로 스크롤 */
-.receiving-table{min-width:2130px;}
+/* 입고 대장 표(PC) — 화면 폭에 맞춤(가로 이동 없음, 2026-12-02 사용자 요청 — 예전엔 min-width 2130px + 가로 스크롤).
+   칸보다 긴 글은 "…" 로 줄이고, 마우스를 올리면 흘러서 다 보임(ReceivingTable useFlowingText).
+   폭이 모자라면 덜 쓰는 칸부터 숨김: rcv-g1(순번·등록일·🔗·수량) → rcv-g2(발주처·매입가·담당자) → rcv-g3(브랜드). 값은 ✎ 수정 창에 다 있음.
+   핸드폰(≤640)은 m-cards 카드라 아래 규칙을 안 씀(@media 로 막음). 아주 좁은 PC 창(표 < 900px)만 예전처럼 가로 스크롤. */
+.rcv-hidden-note{display:none;}
 .receiving-table th{white-space:nowrap;}
 .receiving-table select.inline-cell-input{min-width:0; text-overflow:clip;}
+@media (min-width:641px){
+  .rcv-panel{container-type:inline-size; container-name:rcvtable;}
+  .receiving-table{table-layout:fixed; width:100%; min-width:900px;}
+  .receiving-table th, .receiving-table td{padding-left:5px; padding-right:5px;}
+  .receiving-table th{overflow:hidden; text-overflow:ellipsis;}
+  .receiving-table td{padding-top:8px; padding-bottom:8px;}
+  .receiving-table .inline-cell-input{min-width:0; padding-left:4px; padding-right:4px; text-overflow:ellipsis;}
+  .receiving-table .inline-cell-input.is-flowing{text-overflow:clip;}
+  .receiving-table select.inline-cell-input{padding-left:2px; padding-right:0;}
+  .receiving-table td .badge{padding:4px 7px;}
+  .receiving-table td.rcv-status{white-space:nowrap;}
+  .receiving-table .rr-mark{margin-left:2px;}
+  .receiving-table .rcv-date{display:flex; flex-wrap:wrap; align-items:center; gap:2px 4px;}
+  .receiving-table .rcv-date > .inline-cell-input{flex:1 1 110px;}
+  .receiving-table .row-actions{gap:4px;}
+  .receiving-table .row-actions .chip{padding:5px 9px;}
+  /* 칸 폭(border-box) — 이름 없는 칸(모델명·시리얼번호·발주처·비고)이 남는 폭을 똑같이 나눠 가짐 */
+  .rcv-w-check{width:30px;}
+  .rcv-w-seq{width:44px;}
+  .rcv-w-created{width:80px;}
+  .rcv-w-kind{width:116px;}
+  .rcv-w-status{width:96px;}
+  .rcv-w-cat{width:108px;}
+  .rcv-w-brand{width:80px;}
+  .rcv-w-asset{width:84px;}
+  .rcv-w-price{width:100px;}
+  .rcv-w-link{width:32px;}
+  .rcv-w-qty{width:54px;}
+  .rcv-w-date{width:140px;}
+  .rcv-w-manager{width:76px;}
+  .rcv-w-act{width:150px;}
+  @container rcvtable (max-width:1539px){
+    .receiving-table :is(th,td).rcv-g1{display:none;}
+    .rcv-hidden-note{display:block; font-size:12px; color:var(--ink-500); padding:6px 2px 2px;}
+  }
+  @container rcvtable (max-width:1299px){
+    .receiving-table :is(th,td).rcv-g2{display:none;}
+  }
+  @container rcvtable (max-width:1059px){
+    .receiving-table :is(th,td).rcv-g3{display:none;}
+    .rcv-w-cat{width:96px;}
+    .rcv-w-date{width:126px;}
+  }
+}
 
 /* =====================================================================================
    계약 관리(/contracts) — components/contracts/*  (핸드폰 덮어쓰기는 아래 "핸드폰 화면" 블록 안)

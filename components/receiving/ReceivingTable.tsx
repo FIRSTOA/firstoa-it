@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react';
 import { normalizeWonInput } from '@/lib/currency';
 import { RECEIVING_KINDS, type ReceivingEntry, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES } from '@/lib/types';
@@ -106,11 +106,12 @@ function ReceivingRow({
           aria-label={`${entry.assetId || entry.seq} 선택`}
         />
       </td>
-      <td>{entry.seq}</td>
-      <td style={{ fontSize: '12px', color: 'var(--ink-500)' }}>{formatKstDate(entry.createdAt)}</td>
+      <td className="rcv-g1">{entry.seq}</td>
+      <td className="rcv-g1" style={{ fontSize: '12px', color: 'var(--ink-500)' }}>{formatKstDate(entry.createdAt)}</td>
       <td>
         <select
           className="inline-cell-input"
+          title={form.kind}
           value={form.kind}
           onChange={(e) => handleSelectChange('kind', e.target.value)}
           disabled={disabled}
@@ -122,7 +123,7 @@ function ReceivingRow({
           ))}
         </select>
       </td>
-      <td>
+      <td className="rcv-status">
         <span className={`badge ${STATUS_BADGE_CLASS[entry.status] ?? 'badge-기타'}`} style={{ whiteSpace: 'nowrap' }}>{entry.status}</span>
         {reported && (
           <span className="rr-mark" title="입고 보고(카톡)에 들어간 줄이에요">
@@ -133,6 +134,7 @@ function ReceivingRow({
       <td>
         <select
           className="inline-cell-input"
+          title={form.category}
           value={form.category}
           onChange={(e) => handleSelectChange('category', e.target.value)}
           disabled={disabled}
@@ -144,7 +146,7 @@ function ReceivingRow({
           ))}
         </select>
       </td>
-      <td>
+      <td className="rcv-g3">
         <input
           className="inline-cell-input"
           value={form.brand}
@@ -184,7 +186,7 @@ function ReceivingRow({
           placeholder="시리얼번호"
         />
       </td>
-      <td>
+      <td className="rcv-g2">
         <input
           className="inline-cell-input"
           value={form.vendor}
@@ -194,7 +196,7 @@ function ReceivingRow({
           placeholder="발주처"
         />
       </td>
-      <td>
+      <td className="rcv-g2">
         <input
           className="inline-cell-input"
           value={form.purchasePrice}
@@ -208,7 +210,7 @@ function ReceivingRow({
           placeholder="매입가"
         />
       </td>
-      <td style={{ width: '36px', textAlign: 'center' }}>
+      <td className="rcv-g1" style={{ textAlign: 'center' }}>
         {entry.purchaseUrl ? (
           <a href={entry.purchaseUrl} target="_blank" rel="noreferrer" title="구매 링크 열기">
             🔗
@@ -217,7 +219,7 @@ function ReceivingRow({
           '-'
         )}
       </td>
-      <td style={{ width: '70px' }}>
+      <td className="rcv-g1">
         {entry.category === '기타주변기기' ? (
           <input
             className="inline-cell-input"
@@ -233,7 +235,8 @@ function ReceivingRow({
         )}
       </td>
       <td style={{ fontSize: '12px', color: 'var(--ink-500)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+        {/* 칸이 좁으면 '지연' 딱지는 날짜 아래 줄로(옆으로 밀리지 않게) */}
+        <div className="rcv-date">
           <input
             className="inline-cell-input"
             type="date"
@@ -248,7 +251,7 @@ function ReceivingRow({
           )}
         </div>
       </td>
-      <td>
+      <td className="rcv-g2">
         <input
           className="inline-cell-input"
           value={form.manager}
@@ -271,8 +274,8 @@ function ReceivingRow({
       <td>
         <div className="row-actions">
           {entry.status === '입고대기' && (
-            <button type="button" className="chip" disabled={disabled} onClick={() => onComplete(entry)}>
-              입고완료 처리
+            <button type="button" className="chip" title="입고완료 처리" disabled={disabled} onClick={() => onComplete(entry)}>
+              입고완료
             </button>
           )}
           <button type="button" className="icon-btn" title="수정" disabled={disabled} onClick={() => onEdit(entry)}>
@@ -291,6 +294,84 @@ function ReceivingRow({
       </td>
     </tr>
   );
+}
+
+/** 흐르는 글 대상 — 글자 칸(날짜·숫자 칸 빼고) */
+const FLOW_SELECTOR = 'input.inline-cell-input:not([type=date]):not([type=number]):not([type=checkbox])';
+/** 흐르는 빠르기(px/초)·양 끝에서 멈추는 시간(ms) */
+const FLOW_SPEED = 45;
+const FLOW_HOLD_START = 600;
+const FLOW_HOLD_END = 1000;
+
+/**
+ * 칸보다 긴 글 — 마우스를 올리면 글자가 옆으로 흘러 끝까지 보였다가 처음으로 돌아옴(표를 옆으로 밀지 않고 다 보이게, 2026-12-02 사용자 요청).
+ * 표에 한 번만 다는 위임 처리(칸마다 훅 없음). 입력 중(포커스)인 칸·움직임 줄이기 설정이면 안 흐름. 글은 바꾸지 않고 칸의 scrollLeft 만 움직임.
+ */
+function useFlowingText() {
+  const cur = useRef<{ el: HTMLElement; raf: number } | null>(null);
+
+  const stop = useCallback((reset: boolean) => {
+    const c = cur.current;
+    if (!c) return;
+    cancelAnimationFrame(c.raf);
+    c.el.classList.remove('is-flowing');
+    if (reset) c.el.scrollLeft = 0;
+    cur.current = null;
+  }, []);
+
+  useEffect(() => () => stop(true), [stop]);
+
+  const onMouseOver = useCallback(
+    (e: MouseEvent<HTMLElement>) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>(FLOW_SELECTOR);
+      if (!el || cur.current?.el === el) return;
+      stop(true);
+      if (document.activeElement === el) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 2) return;
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      const go = (max / FLOW_SPEED) * 1000;
+      const back = go / 3;
+      const cycle = FLOW_HOLD_START + go + FLOW_HOLD_END + back;
+      const t0 = performance.now();
+      el.classList.add('is-flowing');
+      const state = { el, raf: 0 };
+      const tick = (now: number) => {
+        const t = (now - t0) % cycle;
+        let x = 0;
+        if (t < FLOW_HOLD_START) x = 0;
+        else if (t < FLOW_HOLD_START + go) x = ((t - FLOW_HOLD_START) / go) * max;
+        else if (t < FLOW_HOLD_START + go + FLOW_HOLD_END) x = max;
+        else x = max * (1 - (t - FLOW_HOLD_START - go - FLOW_HOLD_END) / back);
+        el.scrollLeft = x;
+        state.raf = requestAnimationFrame(tick);
+      };
+      state.raf = requestAnimationFrame(tick);
+      cur.current = state;
+    },
+    [stop],
+  );
+
+  const onMouseOut = useCallback(
+    (e: MouseEvent<HTMLElement>) => {
+      const c = cur.current;
+      if (!c) return;
+      const to = e.relatedTarget as Node | null;
+      if (to && c.el.contains(to)) return;
+      if (e.target === c.el || c.el.contains(e.target as Node)) stop(true);
+    },
+    [stop],
+  );
+
+  // 칸을 눌러 고치기 시작하면 흐름을 멈추고 브라우저에 맡김(글자 위치를 되돌리지 않음 — 커서가 튀지 않게)
+  const onFocus = useCallback(
+    (e: FocusEvent<HTMLElement>) => {
+      if (cur.current && cur.current.el === e.target) stop(false);
+    },
+    [stop],
+  );
+
+  return { onMouseOver, onMouseOut, onFocus };
 }
 
 type Props = {
@@ -320,32 +401,35 @@ export default function ReceivingTable({
 }: Props) {
   const today = todayStr();
   const allSelected = entries.length > 0 && entries.every((e) => selectedIds.has(e.id));
+  const flow = useFlowingText();
   return (
-    <div className="panel" style={{ paddingTop: '6px', overflowX: 'auto' }}>
-      {/* 핸드폰에선 카드(m-cards) — 자주 보는 칸만 남기고 나머지(발주처·매입가·담당자·비고 등)는 ✎ 수정 창에서 */}
+    <div className="panel rcv-panel" style={{ paddingTop: '6px', overflowX: 'auto' }} {...flow}>
+      {/* PC: 화면 폭에 맞춤(가로 이동 없음) — 좁으면 덜 쓰는 칸부터 숨김(globals.css .rcv-g1~3), 칸보다 긴 글은 마우스를 올리면 흘러서 다 보임.
+          핸드폰에선 카드(m-cards) — 자주 보는 칸만 남기고 나머지(발주처·매입가·담당자·비고 등)는 ✎ 수정 창에서 */}
+      <div className="rcv-hidden-note">화면이 좁아 일부 칸(순번·등록일·수량·발주처·매입가·담당자 등)은 숨겼어요 — 화면을 넓히면 다시 보이고, 값은 줄의 ✎ 수정에서 고칠 수 있어요.</div>
       <table className="receiving-table m-cards">
         <thead>
           <tr>
-            <th style={{ width: '32px' }} data-m="check">
+            <th className="rcv-w-check" data-m="check">
               <input type="checkbox" checked={allSelected} onChange={onToggleSelectAll} aria-label="전체 선택" />
             </th>
-            <th style={{ width: '50px' }} data-m="hide">순번</th>
-            <th style={{ width: '85px' }} data-m="hide">등록일</th>
-            <th style={{ width: '150px' }}>유형</th>
-            <th style={{ width: '86px' }} data-m="badge">상태</th>
-            <th style={{ width: '145px' }}>품목</th>
-            <th style={{ width: '110px' }}>브랜드</th>
-            <th style={{ width: '160px' }} data-m="title">모델명</th>
-            <th style={{ width: '100px' }}>자산번호</th>
-            <th style={{ width: '160px' }}>시리얼번호</th>
-            <th style={{ width: '140px' }} data-m="hide">발주처</th>
-            <th style={{ width: '180px' }} data-m="hide">매입가</th>
-            <th style={{ width: '36px' }} data-m="hide">🔗</th>
-            <th style={{ width: '70px' }} data-m="hide">수량</th>
-            <th style={{ width: '145px' }} data-m="full">예상입고일</th>
-            <th style={{ width: '95px' }} data-m="hide">담당자</th>
-            <th style={{ width: '220px' }} data-m="hide">비고</th>
-            <th style={{ width: '150px' }} data-m="actions" />
+            <th className="rcv-g1 rcv-w-seq" data-m="hide">순번</th>
+            <th className="rcv-g1 rcv-w-created" data-m="hide">등록일</th>
+            <th className="rcv-w-kind">유형</th>
+            <th className="rcv-w-status" data-m="badge">상태</th>
+            <th className="rcv-w-cat">품목</th>
+            <th className="rcv-g3 rcv-w-brand">브랜드</th>
+            <th data-m="title">모델명</th>
+            <th className="rcv-w-asset">자산번호</th>
+            <th>시리얼번호</th>
+            <th className="rcv-g2" data-m="hide">발주처</th>
+            <th className="rcv-g2 rcv-w-price" data-m="hide">매입가</th>
+            <th className="rcv-g1 rcv-w-link" data-m="hide">🔗</th>
+            <th className="rcv-g1 rcv-w-qty" data-m="hide">수량</th>
+            <th className="rcv-w-date" data-m="full">예상입고일</th>
+            <th className="rcv-g2 rcv-w-manager" data-m="hide">담당자</th>
+            <th data-m="hide">비고</th>
+            <th className="rcv-w-act" data-m="actions" />
           </tr>
         </thead>
         <tbody>
