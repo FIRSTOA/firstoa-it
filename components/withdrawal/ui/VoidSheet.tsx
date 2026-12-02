@@ -8,9 +8,9 @@ export type VoidReasonChip = (typeof VOID_REASON_CHIPS)[number];
 export const VOID_TEXT_MAX = 100;
 export const VOID_BY_MAX = 20;
 
-/** 업체명 똑같이 입력했는지 — 공백·대소문자 무시, 업체명이 비면 '취소' 를 입력 */
-export function voidConfirmWord(company: string): string {
-  return company.trim() || '취소';
+/** 확인 칸에 적을 글 — 늘 '취소'(긴 현장 이름을 핸드폰에서 똑같이 치기 힘들어서 — 서버 voidRules 와 같음). company 는 호환용 */
+export function voidConfirmWord(_company?: string): string {
+  return '취소';
 }
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
@@ -20,7 +20,7 @@ export function checkVoidForm(v: { company: string; chip: VoidReasonChip | null;
   if (!v.chip) missing.push('이유');
   else if (v.chip === '기타' && !v.text.trim()) missing.push('기타 이유 글');
   if (!v.by.trim()) missing.push('취소하는 사람');
-  if (!v.confirm.trim() || norm(v.confirm) !== norm(voidConfirmWord(v.company))) missing.push('업체명 확인');
+  if (!v.confirm.trim() || norm(v.confirm) !== norm(voidConfirmWord(v.company))) missing.push("확인 칸 '취소'");
   return { ok: missing.length === 0, missing };
 }
 
@@ -29,7 +29,7 @@ export function checkVoidForm(v: { company: string; chip: VoidReasonChip | null;
  *
  * props
  * - open     : 열림 여부(false 면 아무것도 안 그림)
- * - company  : 이 보고의 업체명(확인 칸에 똑같이 적어야 함. 비면 '취소' 를 적게 함)
+ * - company  : 이 보고의 업체명(어떤 보고인지 보여 주기만 — 확인 칸엔 '취소' 를 적음)
  * - people   : 취소하는 사람 후보 이름들(담당자 명단 — 칩으로 보여 줌, 직접 적기도 됨). 없으면 []
  * - busy     : 취소 요청 중(모든 칸·단추 잠금, 단추 글 "취소하는 중…")
  * - error    : 서버가 돌려준 실패 문구(빨간 줄, 없으면 null)
@@ -146,11 +146,11 @@ export default function VoidSheet({
           <span className="wd-void-label">
             {company.trim() ? (
               <>
-                업체명 <b className="wd-void-word">{word}</b> 를 똑같이 적어 주세요
+                <b className="wd-void-word">{company.trim()}</b> 보고를 취소하려면 <b className="wd-void-word">{word}</b> 라고 적어 주세요
               </>
             ) : (
               <>
-                업체명이 비어 있어요 — <b className="wd-void-word">취소</b> 라고 적어 주세요
+                이 보고를 취소하려면 <b className="wd-void-word">{word}</b> 라고 적어 주세요
               </>
             )}
           </span>

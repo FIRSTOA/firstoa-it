@@ -116,7 +116,7 @@
   - draft v2 선택 칸: photoReads(≤40, 읽는 중이던 것은 'lost' → 다시 읽기)·units[].fromPhotos·autoLinked·photoTyped·categoryGuessed. 판독 품질은 실제 라벨로만 확인 가능(배포 뒤 사용자 시험).
 - **보낸 보고 취소·같은 사진으로 다시 쓰기**(2026-12-02, 설계 `docs/tasks/2026-12-02-withdrawal-edit-sent.md` — 맨 위 사용자 답·§7-연동 C1~C8 우선. 사용자 "확인서 없는 다른 현장을 착각해 다른 확인서로 보냄 — 수정할 수 있게", "삭제하고 다시 올리게도"):
   - **진짜 삭제 없음 = 취소(숨김)**: SQL 블록 D(voided_at·voided_by·void_reason·replaces_id, check 보낸·시험 아님만, 자기 FK set null — 사용자 실행함). 취소 = updated_at 조건부 update + **confirm_ids 비움**(그래서 확인서 잠금·반출 끝 표시가 코드 변경 없이 풀림, 어느 확인서였는지는 confirms 사본), 기록·사진·앨범 링크는 남김, `↩ 취소 되돌리기`.
-    막는 장치(로그인 전): 이유 칩 필수 + 이름 + 보고 업체명 똑같이 입력. 취소된 보고는 재고 🔁·위치 넣기·입고 대장 넘기기·claimStock 전부 서버 거절. 블록 D 전 판정 `isMissingVoidColumns`(store.ts — 42703/PGRST204 + 칸 이름).
+    막는 장치(로그인 전): 이유 칩 필수 + 이름 + 확인 칸 `취소`(처음엔 업체명 똑같이였는데 긴 현장 이름을 핸드폰에서 못 침 — 배포 직후 바꿈). 취소된 보고는 재고 🔁·위치 넣기·입고 대장 넘기기·claimStock 전부 서버 거절. 블록 D 전 판정 `isMissingVoidColumns`(store.ts — 42703/PGRST204 + 칸 이름).
   - **다시 쓰기**(`startWithdrawalRewrite`): 현장 사진만 storage.copy(원본·cf- 그림 안 옮김) + 기기 칸 미리 채움(임대리스트 기록·확인서는 안 옮김 — flow 'pick' 부터), 업체 잘못 취소면 업체·지역·순번·**요청자·회수사유도 비움**. 보낼 때 draft.replacesId → 서버가 옛 보고(취소됨·보냄·시험 아님·대신 보고 없음)를 다시 읽어 replaces_id.
   - **카톡 = 다시 쓴 보고 글 맨 위 정정 줄**(`[IT 반출 보고 · 정정]` + "※ 정정 — 앞서 보낸 …보고(n대)는 잘못 올려 취소했어요") — 값은 서버가 옛 보고에서(C1), 보내는 길·보고당 1번 그대로. replaces 없으면 글이 예전과 글자까지 같아야(C4 — 고치면 Node 비교).
   - **IT재고 비고 꼬리 교체**: 다시 쓴 보고가 재고에 넣을 때 옛 보고 stock_applied 기기와 **자산번호·S/N 이 같은 기기만**(기기 열쇠는 보고마다 새로라 열쇠로 못 찾음) 비고의 옛 꼬리 토막 하나를 새 꼬리로 정확히 치환(`replaceTailInHistory` — 재조립 금지, 2개 이상이면 안 씀). 위치 skipped 면 꼬리도 그대로 + "옛 꼬리 남음" 안내. 안 들어온 기기는 VoidStockBox 목록만 → 사람이(예전 위치 기록 없음).

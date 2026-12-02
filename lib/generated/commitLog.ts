@@ -3,6 +3,22 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "eb86b9eb78",
+    "date": "2026-12-02",
+    "time": "16:04",
+    "subject": "반출 보고 · 보낸 보고 취소 + 같은 사진으로 다시 쓰기(정정 카톡 한 줄·IT재고 비고 꼬리 바로잡기) — 사용자 요청(\"실무자가 확인서없는 다른현장인데 착각하고 저거에 올려버렸어 그런데 수정을 못하다보니 수정할수있게 해줘야해\", \"반출보고도 실수할수있으니 삭제하고 다시 올리게도 해줘야하고\", 답: \"추천안대로 진행해\" — Q1 취소(숨김)·Q2 다시 쓴 보고 글 맨 위 정정 줄·Q3 같은 기기는 앱이 비고 꼬리 바꿈·Q4 오늘은 취소+다시 쓰기만)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "e003bb9ff2",
     "date": "2026-12-02",
     "time": "15:00",

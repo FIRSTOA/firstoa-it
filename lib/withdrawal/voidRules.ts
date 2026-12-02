@@ -40,15 +40,18 @@ export function isVoidReasonChip(v: unknown): v is VoidReasonChip {
 /** 한 줄로(줄바꿈·여러 칸 공백 → 한 칸) */
 const oneLine = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 
-/** 업체명 확인 칸에 적을 글 — 업체명(앞뒤 공백 뺌), 비면 '취소' */
-export function voidConfirmWord(company: string): string {
-  return String(company ?? '').trim() || '취소';
+/**
+ * 확인 칸에 적을 글 — 늘 '취소'(2026-12-02 팀장 결정: 처음엔 업체명을 똑같이 적게 했는데, 현장 이름이 긴 보고는
+ * 핸드폰에서 정확히 치기가 너무 힘듦 → 두 글자 '취소'. 어떤 보고인지는 창에 업체명으로 보여 줌). company 인자는 부르는 곳 호환용.
+ */
+export function voidConfirmWord(_company?: string): string {
+  return '취소';
 }
 
 /** 확인 칸 비교 — 공백 전부 빼고 소문자(화면 VoidSheet 와 같은 규칙) */
 const confirmNorm = (s: string) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 
-/** 확인 칸에 업체명을 똑같이 적었는지(공백·대소문자 무시, 업체명이 비면 '취소') */
+/** 확인 칸에 '취소'를 적었는지(공백 무시) */
 export function confirmWordMatches(input: unknown, company: string): boolean {
   if (typeof input !== 'string' || !input.trim()) return false;
   return confirmNorm(input) === confirmNorm(voidConfirmWord(company));
@@ -69,7 +72,7 @@ export function voidChipOf(reason: string | null | undefined): VoidReasonChip | 
 
 /**
  * 취소 입력 서버 검사(V4) — 화면 값을 그대로 믿지 않음.
- * 이유 칩 필수(목록 안) · 글 100자(기타면 필수) · 취소하는 사람 1~20자 · 확인 칸 = 보고 업체명(비면 '취소').
+ * 이유 칩 필수(목록 안) · 글 100자(기타면 필수) · 취소하는 사람 1~20자 · 확인 칸 = '취소'.
  * 통과하면 저장할 값(reason = '칩 — 글', by = 한 줄로).
  */
 export function checkVoidInput(input: {
@@ -90,11 +93,7 @@ export function checkVoidInput(input: {
   if (!by) errors.push('취소하는 사람 이름을 적어 주세요.');
   else if (by.length > VOID_BY_MAX) errors.push(`취소하는 사람 이름은 ${VOID_BY_MAX}자까지예요.`);
   if (!confirmWordMatches(input.confirm, input.company)) {
-    errors.push(
-      String(input.company ?? '').trim()
-        ? '확인 칸에 업체명을 똑같이 적어 주세요.'
-        : "업체명이 비어 있어요 — 확인 칸에 '취소'라고 적어 주세요.",
-    );
+    errors.push("확인 칸에 '취소'라고 적어 주세요.");
   }
   if (errors.length || !chip) return { ok: false, error: errors.join('\n') };
   const reason = composeVoidReason(chip, text);
