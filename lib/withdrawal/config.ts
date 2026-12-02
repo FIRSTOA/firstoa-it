@@ -15,7 +15,7 @@ export const WITHDRAWAL_KAKAO_ROOM = '! IT 반출';
  * 카톡이 꺼져 있을 때 만든 보고는 서버가 is_test = true 로 저장(카톡·IT재고 안 씀). 스위치는 INSERT 때만 읽음 —
  * 이미 저장된 보고는 줄의 is_test 만 봄(나중에 켜도 시험 보고가 카톡으로 가지 않음).
  */
-export const WITHDRAWAL_KAKAO_ENABLED = false;
+export const WITHDRAWAL_KAKAO_ENABLED = true; // 2026-12-01 사용자 승인("시험모드로 하지마") + 봇 초대 확인
 /** ③ IT재고 회수 입고(①에는 재고 코드 없음 — 스위치만 미리) */
 export const WITHDRAWAL_STOCK_ENABLED = false;
 

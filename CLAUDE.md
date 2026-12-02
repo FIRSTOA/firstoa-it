@@ -93,6 +93,7 @@
 사용자 결정: 기기 = 데스크탑·노트북·모니터만, 한 번 회수 = 보고 하나(기기 여러 대·카톡 1번), **임대리스트(works) 매칭 필수**(예외는 "임대리스트에 없는 기기" 체크),
 카톡방 **`'! IT 반출'`**(느낌표 뒤 띄어쓰기 있음), IT재고 정상 `오버홀대기`·고장 `수리대기`(③), 철수 일정도 반출 보고 하나로(⑤), 고장 시트 기록 없음.
 - **시험 모드**: `lib/withdrawal/config.ts` `WITHDRAWAL_KAKAO_ENABLED`·`WITHDRAWAL_STOCK_ENABLED` = false → 서버가 `is_test=true` 로 저장, outbox·시트 안 부름. **켜는 커밋은 사용자 승인 뒤**(카톡 = 화면 확인 + 봇 초대 + 시험 글 1번 허락 뒤).
+  **2026-12-02 카톡 켬**(사용자 "시험모드로 하지마 이제 직접" + 봇 초대 확인). 옛 시험 보고는 줄의 is_test 그대로(카톡·재고 영영 안 감 — 실제 회수였으면 지우고 새로). 재고 스위치는 ③(설계 `docs/tasks/2026-12-01-withdrawal-go-live-stock.md`) 배포 + integration-rules 뒤.
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
   → 확실한 거절(408 뺀 4xx·키 없음)만 내가 차지한 값일 때 되돌림, 시간 초과·끊김·5xx 는 안 되돌리고 "발송 여부 확인"(uncertain) → 사람이 카톡방 보고 [확인함](`confirmWithdrawalKakao`, outbox 안 부름).

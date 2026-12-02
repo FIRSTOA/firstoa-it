@@ -3,6 +3,22 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "0229d37ed3",
+    "date": "2026-12-01",
+    "time": "14:44",
+    "subject": "반출 보고 · 영업 철수·교체 확인서를 먼저 불러와 체크표로 + 직접 적는 칸(상태·부속품·메모·특이사항) — 사용자 신고(\"p1362 넣으면 다른 업체가 나옴, 철수확인서에서 먼저 조회되고 그 확인서에 맞춰 들어온 자산이 찍혀야\", \"수기 기입 부분도 필요\") 설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "developer",
+      "ui-designer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "d62ece2a2f",
     "date": "2026-12-01",
     "time": "14:11",
