@@ -137,7 +137,7 @@ export default function ConfirmPicker({
             {specLines.slice(0, SPEC_LINES_MAX).map((l) => (
               <span key={l.lineKey} className="wd-cf-spec-line">
                 <span className="wd-cf-spec-k">{l.category || l.item || '기기'} {l.assetId}</span>
-                <SpecText cell={specOf(l.assetId)} />
+                <SpecText cell={specOf(l.assetId)} lineCategory={l.category} />
               </span>
             ))}
             {specLines.length > SPEC_LINES_MAX && <span className="wd-cf-spec-m">외 {specLines.length - SPEC_LINES_MAX}대</span>}

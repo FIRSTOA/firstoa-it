@@ -10,7 +10,12 @@ export type SpecFound = { category: string; spec: string; model: string };
 export type SpecEntry = ({ state: 'found' } & SpecFound) | { state: 'none' } | { state: 'unread' };
 
 /** 카드·체크표가 그리는 한 칸 */
-export type SpecCell = { kind: 'loading' } | { kind: 'blank' } | { kind: 'none' } | { kind: 'unread' } | { kind: 'found'; spec: string };
+export type SpecCell =
+  | { kind: 'loading' }
+  | { kind: 'blank'; category: string }
+  | { kind: 'none' }
+  | { kind: 'unread' }
+  | { kind: 'found'; spec: string; category: string };
 
 /** 한 번 부름에 보낼 번호 수 상한(서버도 같은 값으로 자름) */
 export const SPEC_LOOKUP_MAX = 200;
@@ -72,6 +77,6 @@ export function specCellFor(
   if (!cleanSpecIds([id]).length) return { kind: 'none' };
   const e = known[id];
   if (!e) return { kind: 'loading' };
-  if (e.state === 'found') return e.spec ? { kind: 'found', spec: e.spec } : { kind: 'blank' };
+  if (e.state === 'found') return e.spec ? { kind: 'found', spec: e.spec, category: e.category } : { kind: 'blank', category: e.category };
   return { kind: e.state };
 }

@@ -208,7 +208,7 @@ function ChecklistRowView({
         {line.seq && <span className="wd-cf-seq">순번 {line.seq}</span>}
         {specOf && line.assetId && (
           <span className="wd-cf-spec-row">
-            <span className="wd-cf-spec-k">재고 사양</span> <SpecText cell={specOf(line.assetId)} />
+            <span className="wd-cf-spec-k">재고 사양</span> <SpecText cell={specOf(line.assetId)} lineCategory={line.category} />
           </span>
         )}
       </div>
