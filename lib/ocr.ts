@@ -76,7 +76,12 @@ export async function extractSaleInfoFromImage(base64Image: string, mediaType: s
   const data = await res.json();
   const text = (data.content ?? []).map((block: { type: string; text?: string }) => block.text ?? '').join('');
   const jsonMatch = text.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) return EMPTY_RESULT;
+  // JSON 이 아니면(설명 글만 옴·길이 한도 max_tokens 에서 잘림) 화면엔 "못 읽음"으로 감 — 원인을 가릴 수 있게
+  // 이유만 남김(읽은 글자·자산번호는 안 남김). 2026-12-02 입고 사진 스캔 신고 때 로그에 단서가 없었음.
+  if (!jsonMatch) {
+    console.warn('[ocr] 라벨 응답에 JSON 없음', { stopReason: data.stop_reason ?? null, chars: text.length });
+    return EMPTY_RESULT;
+  }
 
   try {
     const parsed = JSON.parse(jsonMatch[0]);
@@ -87,6 +92,7 @@ export async function extractSaleInfoFromImage(base64Image: string, mediaType: s
       serialNumber: String(parsed.serialNumber ?? '').trim(),
     };
   } catch {
+    console.warn('[ocr] 라벨 응답 JSON 해석 실패', { stopReason: data.stop_reason ?? null, chars: text.length });
     return EMPTY_RESULT;
   }
 }

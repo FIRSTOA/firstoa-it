@@ -1337,6 +1337,18 @@ tbody tr:hover{background:var(--indigo-50);}
 .st-dates-month{display:flex; align-items:flex-start; gap:10px;}
 .st-dates-month-label{flex:0 0 auto; min-width:52px; padding-top:6px; font-size:12px; font-weight:700; color:var(--ink-500); white-space:nowrap;}
 .st-dates-month > .chip-group{flex:1 1 auto; min-width:0;}
+/* 실재고 조사 목록 — 미확인 자산(기본 접힘, 눌러서 펴기) */
+.st-missing{margin-bottom:12px; border-color:var(--red-100);}
+.st-missing-summary{display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; list-style:none; font-weight:700; color:var(--red-600); min-height:24px;}
+.st-missing-summary::-webkit-details-marker{display:none;}
+.st-missing-hint::after{content:'▾ 펴서 보기'; font-size:12px; font-weight:600; color:var(--ink-500); white-space:nowrap;}
+.st-missing[open] .st-missing-hint::after{content:'▴ 접기';}
+.st-missing[open] .st-missing-summary{margin-bottom:8px;}
+.st-missing-list{display:flex; flex-direction:column; gap:4px;}
+/* 입고완료 창 — 기기 줄(모델 / 자산번호 / 시리얼) */
+.rcv-scan-row{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; align-items:center;}
+.rcv-scan-row > input{min-width:0; width:100%;}
+.rcv-scan-label{font-size:12.5px; color:var(--ink-600); min-width:0; overflow-wrap:anywhere;}
 .st-shelf-chip{color:var(--indigo-700); border-color:var(--indigo-100);}
 .st-shelf-chip:hover{background:var(--indigo-50); border-color:var(--indigo-600);}
 
@@ -1618,6 +1630,9 @@ tbody tr:hover{background:var(--indigo-50);}
   .st-shelf-chip{min-height:40px; padding:8px 14px; font-size:14px;}
   .st-dates-month{gap:8px;}
   .st-dates-month-label{min-width:40px;}
+  /* 입고완료 창 기기 줄 — 모델은 위 한 줄, 자산번호·시리얼은 아래 두 칸 */
+  .rcv-scan-row{grid-template-columns:1fr 1fr; gap:6px 8px; padding-bottom:8px; border-bottom:1px solid var(--ink-100);}
+  .rcv-scan-label{grid-column:1 / -1;}
   .wd-cand-foot .wd-btn, .wd-fill .wd-btn{flex:1 1 100%;}
   .wd-match-head .wd-link, .wd-cands > .wd-link{min-height:40px; display:inline-flex; align-items:center;}
   .wd-problems .wd-link{min-height:32px;}

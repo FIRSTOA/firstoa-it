@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "f6be1dcf6c",
+    "date": "2026-12-02",
+    "time": "11:00",
+    "subject": "반출 보고 · 영업 확인서를 그림으로 떠서 사진 모아보기 맨 위에 + 확인서 고르기 목록 반출 끝 접기 — 사용자 요청(\"반출보고에서도 확인서도 같이 보여져야 하는데 현장사진과 함께 사진 url에 있어야\", 가리기 없이 \"그대로 올릴꺼야\")",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "a3d821fa06",
     "date": "2026-12-02",
     "time": "10:39",

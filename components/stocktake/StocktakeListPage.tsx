@@ -251,12 +251,16 @@ export default function StocktakeListPage({
         </div>
       )}
 
+      {/* 미확인 자산 — 기본은 접어 두고 숫자만(2026-12-02 사용자: "다 보이는 게 아니라 펴서 볼 수 있게") */}
       {missingItems.length > 0 && (
-        <div className="panel" style={{ marginBottom: '12px', borderColor: 'var(--red-100)' }}>
-          <div style={{ fontWeight: 700, color: 'var(--red-600)', marginBottom: '8px' }}>
-            ⚠️ {dateFilter ? formatDateTabLabel(dateFilter) : '전체 기간'} 미확인 자산 {missingItems.length}건
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <details className="panel st-missing">
+          <summary className="st-missing-summary">
+            <span>
+              ⚠️ {dateFilter ? formatDateTabLabel(dateFilter) : '전체 기간'} 미확인 자산 {missingItems.length}건
+            </span>
+            <span className="st-missing-hint" aria-hidden="true" />
+          </summary>
+          <div className="st-missing-list">
             {missingItems.map((item) => (
               <MissingAssetRow
                 key={`${item.sessionId}-${item.assetId}`}
@@ -267,7 +271,7 @@ export default function StocktakeListPage({
               />
             ))}
           </div>
-        </div>
+        </details>
       )}
 
       <div className="panel" style={{ paddingTop: '6px' }}>

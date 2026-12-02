@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { resizeImageFile } from '@/lib/imageResize';
 import { scanLabelImage } from '@/lib/ocrClient';
 import type { ReceivingEntry } from '@/lib/receiving';
+import { applyPhotoScans, assetKey, type PhotoOutcome, type PhotoScan } from '@/lib/receivingScan';
 import { isLikelyAssetId } from '@/lib/stocktake';
 
 type Row = {
@@ -28,6 +29,33 @@ type Props = {
   onSubmit: (updates: CompleteUpdate[]) => void;
 };
 
+/** 마지막 사진 스캔 결과 — 사진마다 어디에 들어갔는지·왜 못 넣었는지(lib/receivingScan.ts) */
+type ScanReport = { outcomes: PhotoOutcome[]; names: string[]; multiModel: boolean };
+
+const SCAN_OPTIONS = {
+  isAssetId: isLikelyAssetId,
+  needsAsset: (r: Row) => r.category !== '기타주변기기',
+};
+
+/** 화면에 보일 "못 넣은 이유" — 줄에 들어간 사진(filled·already)은 null */
+function outcomeProblem(o: PhotoOutcome): string | null {
+  switch (o.kind) {
+    case 'filled':
+    case 'already':
+      return null;
+    case 'error':
+      return `읽기 실패 — ${o.error.slice(0, 120)}`;
+    case 'unreadable':
+      return o.raw
+        ? `자산번호 꼴이 아니에요(읽은 글자 "${o.raw.slice(0, 30)}") — 직접 입력하거나 다시 찍어 주세요.`
+        : '자산번호 스티커를 못 읽었어요 — 직접 입력하거나 다시 찍어 주세요.';
+    case 'duplicate':
+      return `${o.samePhoto}번째 사진과 같은 번호(${o.assetId})라 한 번만 넣었어요.`;
+    case 'noRoom':
+      return `${o.assetId} — 넣을 빈 줄이 없어요(고른 건보다 사진이 많아요).`;
+  }
+}
+
 function rowsFromEntries(entries: ReceivingEntry[]): Row[] {
   return entries.map((e) => ({
     id: e.id,
@@ -45,14 +73,17 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const [location, setLocation] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
-  const [scanNote, setScanNote] = useState('');
+  const [scanReport, setScanReport] = useState<ScanReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 스캔 한 번마다 번호 — 창을 닫거나 다시 열면 바뀌어, 돌던 스캔이 새 창의 줄을 덮어쓰지 않고 멈춤
+  const scanRunRef = useRef(0);
 
   useEffect(() => {
+    scanRunRef.current++;
     if (open) {
       setRows(rowsFromEntries(entries));
       setLocation(entries.find((e) => e.location.trim())?.location ?? '');
-      setScanNote('');
+      setScanReport(null);
       setScanProgress(null);
     }
     // entries는 매 렌더 새 배열이라 open에만 반응 — 모달이 열릴 때 한 번만 초기화합니다.
@@ -68,54 +99,75 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   }
 
+  /**
+   * 사진을 한 장씩 읽고, 읽을 때마다 "시작 때 줄 + 지금까지 읽은 사진 전부"로 자리를 처음부터 다시 정함
+   * (lib/receivingScan.ts applyPhotoScans — 규칙·예전 문제는 그 파일 맨 위). 스캔 중엔 줄 입력칸·확인을 잠가
+   * 시작 때 줄(base)이 그대로임. 못 넣은 사진은 번호·이유를 남김(예전엔 숫자만 → 어느 기기가 빠졌는지 몰랐음).
+   */
   async function handleScanFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
 
+    const run = ++scanRunRef.current;
+    const base = rows;
+    const names = files.map((f) => f.name);
+    const scans: PhotoScan[] = [];
     setScanProgress({ done: 0, total: files.length });
-    setScanNote('');
-    let cursor = 0; // 빈 자산번호 행을 순서대로 채웁니다.
-    let skipped = 0;
+    setScanReport(null);
 
-    for (let i = 0; i < files.length; i++) {
-      try {
-        const { base64, mediaType } = await resizeImageFile(files[i]);
-        const result = await scanLabelImage(base64, mediaType);
-        const assetId = result.ok && isLikelyAssetId(result.fields.assetId) ? result.fields.assetId : '';
-        const serialNumber = result.ok ? result.fields.serialNumber : '';
-
-        if (!assetId) {
-          skipped++;
-        } else {
-          setRows((prev) => {
-            const next = [...prev];
-            while (cursor < next.length && (next[cursor].category === '기타주변기기' || next[cursor].assetId.trim())) {
-              cursor++;
-            }
-            if (cursor >= next.length) {
-              skipped++;
-              return prev;
-            }
-            next[cursor] = { ...next[cursor], assetId, serialNumber: serialNumber || next[cursor].serialNumber };
-            cursor++;
-            return next;
-          });
+    try {
+      for (let i = 0; i < files.length; i++) {
+        let scan: PhotoScan;
+        try {
+          const { base64, mediaType } = await resizeImageFile(files[i]);
+          const result = await scanLabelImage(base64, mediaType);
+          scan = result.ok
+            ? {
+                photo: i + 1,
+                ok: true,
+                assetId: result.fields.assetId,
+                serialNumber: result.fields.serialNumber,
+                model: result.fields.model,
+              }
+            : { photo: i + 1, ok: false, error: result.error };
+        } catch (err) {
+          scan = { photo: i + 1, ok: false, error: err instanceof Error ? err.message : '사진을 처리하지 못했어요.' };
         }
-      } catch {
-        skipped++;
+        if (scanRunRef.current !== run) return; // 창을 닫았거나 다시 열었음 — 남은 사진은 안 읽음
+        scans.push(scan);
+        const applied = applyPhotoScans(base, scans, SCAN_OPTIONS);
+        setRows(applied.rows);
+        setScanReport({ outcomes: applied.outcomes, names, multiModel: applied.multiModel });
+        setScanProgress({ done: i + 1, total: files.length });
       }
-      setScanProgress({ done: i + 1, total: files.length });
+    } finally {
+      if (scanRunRef.current === run) setScanProgress(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-
-    setScanProgress(null);
-    if (skipped > 0) setScanNote(`${skipped}장은 자산번호를 못 읽었어요 — 직접 입력해주세요.`);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
   const filledCount = neededRows.filter((r) => r.assetId.trim()).length;
   const missingCount = neededRows.length - filledCount;
   const locationReady = allConsumable || location.trim() !== '';
-  const canSubmit = !pending && locationReady && missingCount === 0;
+  const scanning = scanProgress !== null;
+  const canSubmit = !pending && !scanning && locationReady && missingCount === 0;
+
+  // 줄마다 "몇 번째 사진으로 채웠나" — 사람이 그 뒤 번호를 고쳤으면(번호가 달라지면) 표시 안 함
+  const photoByRow = new Map<string, { photo: number; checkModel: boolean }>();
+  for (const o of scanReport?.outcomes ?? []) {
+    if (o.kind !== 'filled' && o.kind !== 'already') continue;
+    const row = rows.find((r) => r.id === o.rowId);
+    if (!row || assetKey(row.assetId) !== assetKey(o.assetId)) continue;
+    photoByRow.set(o.rowId, {
+      photo: o.photo,
+      checkModel: o.kind === 'filled' && o.by === 'order' && !!scanReport?.multiModel,
+    });
+  }
+  const scanProblems = (scanReport?.outcomes ?? []).flatMap((o) => {
+    const reason = outcomeProblem(o);
+    return reason ? [{ photo: o.photo, name: scanReport?.names[o.photo - 1] ?? '', reason }] : [];
+  });
+  const scanPlaced = (scanReport?.outcomes.length ?? 0) - scanProblems.length;
 
   function buildUpdates(): CompleteUpdate[] {
     return rows.map((r) =>
@@ -190,16 +242,37 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
               <button
                 type="button"
                 className="btn btn-ghost"
-                disabled={!!scanProgress}
+                disabled={scanning}
                 onClick={() => fileInputRef.current?.click()}
               >
                 {scanProgress ? `인식 중… (${scanProgress.done}/${scanProgress.total})` : '📷 사진으로 스캔해서 채우기'}
               </button>
               <span style={{ fontSize: '11.5px', color: 'var(--ink-400)' }}>
-                자산번호 스티커 사진을 여러 장 올리면 순서대로 자동으로 채워요
+                스티커 사진 한 장에 기기 하나씩 — 빈 칸에 위에서부터 채우고, 못 넣은 사진은 번호로 알려 드려요
               </span>
             </div>
-            {scanNote && <div className="setup-alert" style={{ marginBottom: '10px' }}>{scanNote}</div>}
+            {scanReport && scanReport.outcomes.length > 0 && (
+              <div
+                className={scanProblems.length > 0 ? 'setup-alert' : undefined}
+                style={
+                  scanProblems.length > 0
+                    ? { marginBottom: '10px' }
+                    : { marginBottom: '10px', fontSize: '12.5px', color: 'var(--ink-500)' }
+                }
+              >
+                사진 {scanReport.outcomes.length}장 중 {scanPlaced}장을 넣었어요
+                {scanProblems.length > 0 ? ` · 못 넣은 사진 ${scanProblems.length}장:` : '.'}
+                {scanProblems.length > 0 && (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: '18px', fontWeight: 500 }}>
+                    {scanProblems.map((p) => (
+                      <li key={p.photo}>
+                        {p.photo}번째 사진{p.name ? ` (${p.name.slice(0, 40)})` : ''} — {p.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {missingCount > 0 && (
               <div className="setup-alert" style={{ marginBottom: '10px' }}>
                 ⚠️ {neededRows.length}대 중 {filledCount}대만 입력됐어요. {missingCount}대 더 입력해주세요.
@@ -213,22 +286,30 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
                     {r.brand} {r.model} — 소모성 재고라 자산번호/위치 입력 없이 완료돼요.
                   </div>
                 ) : (
-                  <div
-                    key={r.id}
-                    style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', alignItems: 'center' }}
-                  >
-                    <span style={{ fontSize: '12.5px', color: 'var(--ink-600)' }}>
+                  // 핸드폰(≤640px)에선 모델이 위 한 줄, 자산번호·시리얼이 아래 두 칸(.rcv-scan-row — globals.css)
+                  <div key={r.id} className="rcv-scan-row">
+                    <span className="rcv-scan-label">
                       {r.brand} {r.model}
+                      {photoByRow.has(r.id) && (
+                        <span style={{ display: 'block', fontSize: '11px', color: 'var(--ink-400)' }}>
+                          📷 {photoByRow.get(r.id)?.photo}번째 사진
+                          {photoByRow.get(r.id)?.checkModel && (
+                            <span style={{ color: 'var(--red-600)' }}> · 모델 확인</span>
+                          )}
+                        </span>
+                      )}
                     </span>
                     <input
                       value={r.assetId}
                       onChange={(e) => setRowField(r.id, 'assetId', e.target.value)}
                       placeholder="자산번호 *"
+                      disabled={scanning}
                     />
                     <input
                       value={r.serialNumber}
                       onChange={(e) => setRowField(r.id, 'serialNumber', e.target.value)}
                       placeholder="시리얼번호"
+                      disabled={scanning}
                     />
                   </div>
                 ),
