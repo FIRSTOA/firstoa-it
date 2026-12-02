@@ -16,7 +16,10 @@ export const WITHDRAWAL_KAKAO_ROOM = '! IT 반출';
  * 이미 저장된 보고는 줄의 is_test 만 봄(나중에 켜도 시험 보고가 카톡으로 가지 않음).
  */
 export const WITHDRAWAL_KAKAO_ENABLED = true; // 2026-12-01 사용자 승인("시험모드로 하지마") + 봇 초대 확인
-/** ③ IT재고 회수 입고(①에는 재고 코드 없음 — 스위치만 미리) */
+/**
+ * ③ IT재고 회수 입고(lib/withdrawal/stock.ts). false 면 보내기·🔁 재고 다시 넣기가 시트를 부르지 않음(코드로 — 차지도 안 함).
+ * 켜는 커밋은 팀장이 integration-rules 후 검사 통과 뒤 따로(이 줄만).
+ */
 export const WITHDRAWAL_STOCK_ENABLED = false;
 
 /** 기기 품목(W3) — IT재고 탭 이름 그대로 */
@@ -101,3 +104,24 @@ export const WITHDRAWAL_MISSING_TEXT_MAX = 100;
 
 /** 영업 확인서 가져오기(⑤ 'main' 마지막 성공)가 이보다 오래되면 주황 띠 + `🔄 영업 확인서 다시 받기`(P20) */
 export const SALES_IMPORT_STALE_MS = 30 * 60_000;
+
+// ── 2026-12-01 ③ IT재고 회수 입고 + 기기마다 재고 위치(docs/tasks/2026-12-01-withdrawal-go-live-stock.md 맨 위 사용자 답 → S1~S16) ──
+// WITHDRAWAL_FIELD_MAX 에 넣지 말 것(FIELD_LABEL 이 그 키 전부를 요구). 규칙 함수는 lib/withdrawal/stockRules.ts(순수).
+
+/**
+ * 데스크탑·노트북 재고 위치 칩(사용자 답 — 칩만, 직접 적기 없음). 서버는 PC 에 이 둘 밖의 값이 오면 거절.
+ * 기본값: 정상 → 오버홀대기, 고장·파손 → 수리대기(모니터 고장·파손도 기본 수리대기 — 모니터 정상은 기본값 없음, 선반 위치 필수).
+ */
+export const WITHDRAWAL_STOCK_LOCATION_CHIPS = ['오버홀대기', '수리대기'] as const;
+
+/**
+ * IT재고 줄의 **지금 위치**가 이 넷(빈 칸 포함) 중 하나일 때만 바꿈(W21·S8) — 그 밖(선반 J2·판매·폐기·사람 이름 등)은 skipped.
+ * 늦게 쓴 보고가 이미 선반에 올린 기기를 되돌리지 않게. 비교는 앞뒤 공백을 뗀 글자 그대로.
+ */
+export const WITHDRAWAL_STOCK_REPLACEABLE: readonly string[] = ['임대중', '', '오버홀대기', '수리대기'];
+
+/** 재고 위치 글자 상한(S4) */
+export const WITHDRAWAL_STOCK_LOCATION_MAX = 30;
+
+/** 재고 위치로 못 쓰는 값(S4 — 회수한 기기를 '임대중'으로 적지 않게). 띄어쓰기를 뺀 글자에 들어 있으면 거절 */
+export const WITHDRAWAL_STOCK_FORBIDDEN: readonly string[] = ['임대중'];

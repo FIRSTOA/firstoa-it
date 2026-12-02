@@ -93,7 +93,13 @@
 사용자 결정: 기기 = 데스크탑·노트북·모니터만, 한 번 회수 = 보고 하나(기기 여러 대·카톡 1번), **임대리스트(works) 매칭 필수**(예외는 "임대리스트에 없는 기기" 체크),
 카톡방 **`'! IT 반출'`**(느낌표 뒤 띄어쓰기 있음), IT재고 정상 `오버홀대기`·고장 `수리대기`(③), 철수 일정도 반출 보고 하나로(⑤), 고장 시트 기록 없음.
 - **시험 모드**: `lib/withdrawal/config.ts` `WITHDRAWAL_KAKAO_ENABLED`·`WITHDRAWAL_STOCK_ENABLED` = false → 서버가 `is_test=true` 로 저장, outbox·시트 안 부름. **켜는 커밋은 사용자 승인 뒤**(카톡 = 화면 확인 + 봇 초대 + 시험 글 1번 허락 뒤).
-  **2026-12-02 카톡 켬**(사용자 "시험모드로 하지마 이제 직접" + 봇 초대 확인). 옛 시험 보고는 줄의 is_test 그대로(카톡·재고 영영 안 감 — 실제 회수였으면 지우고 새로). 재고 스위치는 ③(설계 `docs/tasks/2026-12-01-withdrawal-go-live-stock.md`) 배포 + integration-rules 뒤.
+  **2026-12-02 카톡 켬**(사용자 "시험모드로 하지마 이제 직접" + 봇 초대 확인). 옛 시험 보고는 줄의 is_test 그대로(카톡·재고 영영 안 감 — 실제 회수였으면 지우고 새로).
+- **③ IT재고 회수 입고**(2026-12-02, 설계 `docs/tasks/2026-12-01-withdrawal-go-live-stock.md` — 맨 위 사용자 답 우선, integration-rules 전후 통과 뒤 재고 스위치 켬):
+  - 재고 위치 = 기기마다 `units[].stock.location`(jsonb, SQL 없음). **데스크탑·노트북 = 오버홀대기(정상)/수리대기(고장·파손) 칩만, 모니터 정상 = 선반 위치 필수**(비면 보내기 거절, `재고 안 바꿈`이면 통과), 고장·파손 모니터 = 수리대기. 검사는 서버 `stockRules.checkStockLocation` 한 곳(화면 값 그대로 안 씀, `임대중` 금지, 30자).
+  - 실행 `lib/withdrawal/stock.ts`(server-only): 보내기 응답 뒤 `after()`·🔁 — `stock_started_at` 조건부 차지(시트 쓰기 전, 한 번에 한 실행) → `listAllAssets` 1번 → 기기마다 `updateAssetInSheet(번호, {...방금 읽은 줄, location, history}, 줄)` **위치·비고 두 칸만** → 결과를 기기마다 stock_applied / stock_issues(차지 값 조건). 지금 위치가 임대중·빈칸·오버홀대기·수리대기일 때만 바꿈(사람이 적은 목표여도), 비고 꼬리 `yy.mm.dd 업체명 회수`(회수일, 상태 글자 없음), 12대 넘으면 3초씩 쉼·429 면 남은 기기 멈춤.
+  - 위치 없이 저장된 모니터 = issue `need_location` → 상세 StockBox 에서 위치 넣고 🔁(units 원문 stock.location 만 updated_at 조건부). IT재고에 없음 → `📦 입고 대장으로 넘기기`(it_receiving_log 렌탈입고예정, receiving_links 로 한 줄). 결과 화면 갱신은 보낸·🔁 직후 3초×최대 90초만(무기한 금지).
+  - 모니터 위치 제안 = `it_location_floor_map.code`(선반 코드 — it_zone_locations 는 층 이름이라 안 씀). 미리 보기 `📦 IT재고 미리 보기`는 누를 때만 batchGet 1번.
+- **반출 끝 표시**(영업 확인서 목록, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` R1~R10, R4 = 시험 보고 안 셈): `lib/withdrawal/returnProgress.ts`(순수)·`returnProgressSource.ts`(읽기만, `is_test=false`) · `app/confirm-form/withdrawalBadgeActions.ts`. `/confirm-form` 은 열 때·🔄·날짜 받기·열 때 가져온 게 바뀐 뒤에만 읽음 — **1분 자동 새로 고침에 붙이지 말 것**(전송량). 철수·이전·판매의 철수 줄만 접고 교체는 배지만, isHiddenByDefault·groupCounts 안 건드림.
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
   → 확실한 거절(408 뺀 4xx·키 없음)만 내가 차지한 값일 때 되돌림, 시간 초과·끊김·5xx 는 안 되돌리고 "발송 여부 확인"(uncertain) → 사람이 카톡방 보고 [확인함](`confirmWithdrawalKakao`, outbox 안 부름).

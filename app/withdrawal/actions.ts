@@ -9,8 +9,13 @@
  *   줄을 지문으로 다시 맞추고(confirm_changed), 다른데 ☑ 확인 없음·남은 줄 이유 없음은 거절, 확인서 줄 기기는 순번으로 임대리스트 기록을 붙임(P13).
  *   블록 C(SQL) 전이면 확인서를 고른 보고는 거절("SQL 블록 C 먼저"), 확인서 없는 보고는 옛 칸으로 INSERT(지금처럼).
  *   반출 코드는 it_sales_* 표에 쓰지 않음(읽기만 — confirmSource.ts).
+ * + 2026-12-01 ③ IT재고 회수 입고 + 재고 위치(docs/tasks/2026-12-01-withdrawal-go-live-stock.md 사용자 답 → S1~S16):
+ *   기기마다 위치를 서버가 다시 검사(stockRules.checkStockLocation — 화면 값을 그대로 안 씀) → units[].stock = { want, location },
+ *   시험 아님 + WITHDRAWAL_STOCK_ENABLED + 대상 있음이면 응답 뒤 after() 로 lib/withdrawal/stock.ts(시트 쓰기는 그 파일만).
+ *   새 재고 액션(get·retry·preview·handoff·위치 목록)은 revalidatePath 를 부르지 않음(page 가 다시 그려지지 않게 — CLAUDE.md 속도 절).
  */
 import { headers } from 'next/headers';
+import { after } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import {
   WITHDRAWAL_CONFIRM_MAX,
@@ -20,6 +25,7 @@ import {
   WITHDRAWAL_MISSING_TEXT_MAX,
   WITHDRAWAL_NOTE_MAX,
   WITHDRAWAL_PHOTO_MAX_COUNT,
+  WITHDRAWAL_STOCK_ENABLED,
   WITHDRAWAL_UNIT_NOTE_MAX,
 } from '@/lib/withdrawal/config';
 import { confirmSnapshot, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
@@ -43,6 +49,18 @@ import { checkUnitAgainstRecord, duplicateUnitProblems, isWithdrawalCategory, no
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
 import { readRentalRecordsByIds, readRentalRecordsBySeq } from '@/lib/withdrawal/rentalLookup';
 import { parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
+import {
+  applyWithdrawalStock,
+  handoffStockToReceiving,
+  previewStock,
+  readZoneLocationNames,
+  saveStockLocations,
+  startWithdrawalStock,
+  stockRunInProgress,
+  stockStopAt,
+  type StockPreviewUnit,
+} from '@/lib/withdrawal/stock';
+import { checkStockLocation } from '@/lib/withdrawal/stockRules';
 import { listWithdrawalPhotos } from '@/lib/withdrawal/storage';
 import {
   confirmWithdrawalKakaoManually,
@@ -54,6 +72,8 @@ import {
   newUnitKeys,
   readWithdrawalList,
   readWithdrawalReport,
+  readWithdrawalStockSource,
+  readWithdrawalStockView,
   type KakaoDelivery,
   type WithdrawalInsertRow,
 } from '@/lib/withdrawal/store';
@@ -75,6 +95,8 @@ import type {
   WithdrawalPhoto,
   WithdrawalRecheck,
   WithdrawalReport,
+  WithdrawalStockPreviewRow,
+  WithdrawalStockView,
   WithdrawalSubmitFail,
   WithdrawalSubmitOk,
   WithdrawalUnit,
@@ -165,6 +187,23 @@ async function afterDelivery(
   };
 }
 
+/**
+ * ③ 보내기 뒤 IT재고 넣기 예약(S12) — 시험 아님 + WITHDRAWAL_STOCK_ENABLED + stock.want 기기 1대 이상일 때만 after() 한 덩어리.
+ * 돌려주는 값 = 넣을 대수(stockPending). 차지·시트 일은 lib/withdrawal/stock.ts(응답 뒤라 실패는 기기마다 stock_issues 로 — 화면이 읽음).
+ * (나중 단계 "확인서 그림 붙이기"는 이 함수가 아니라 따로 — 설계 §3-2)
+ */
+function scheduleStock(report: WithdrawalReport, requestStartMs: number): number {
+  if (report.isTest || !WITHDRAWAL_STOCK_ENABLED) return 0;
+  const pending = report.units.filter((u) => u.stock.want && !report.stockApplied.includes(u.key)).length;
+  if (!pending) return 0;
+  const id = report.id;
+  after(async () => {
+    const r = await applyWithdrawalStock(id, { stopAtMs: stockStopAt(requestStartMs) });
+    if (!r.started && r.reason !== 'none') console.warn('[withdrawal] 보낸 뒤 재고 넣기 시작 안 함', r.reason);
+  });
+  return pending;
+}
+
 // ── 입력 검사 ────────────────────────────────────────────────
 
 type CleanUnit = {
@@ -177,6 +216,8 @@ type CleanUnit = {
   /** 확인서 줄 기기면 늘 null(서버가 순번으로 붙임 — P13) */
   rentalRow: number | null;
   stockWant: boolean;
+  /** ③ 재고 위치 — 서버가 checkStockLocation 으로 검사한 값(stockWant false 면 '') */
+  stockLocation: string;
   /** (2026-12-01) 확인서 줄(draft.confirmIds 안) — 없으면 null */
   confirmLine: ConfirmLineRef | null;
   lineAck: boolean;
@@ -345,6 +386,15 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
     const unitNote = typeof u.note === 'string' ? u.note.trim() : '';
     if (unitNote.length > WITHDRAWAL_UNIT_NOTE_MAX) msgs.push(`메모는 ${WITHDRAWAL_UNIT_NOTE_MAX}자까지예요`);
 
+    // ③ 재고 위치(사용자 답) — 화면 값을 그대로 쓰지 않고 서버가 검사한 값만. 품목이 이상하면 위 문구로 충분(검사 안 함)
+    const stockWant = u.stockWant !== false;
+    let stockLocation = '';
+    if (category) {
+      const loc = checkStockLocation(category, condition, u.stockLocation, stockWant);
+      if (loc.ok) stockLocation = loc.location;
+      else msgs.push(loc.error);
+    }
+
     // 근거(P12) — 확인서 줄 / 임대리스트 기록 / 어디에도 없음 체크
     const rr = u.rentalRow;
     let rentalRow = typeof rr === 'number' && Number.isSafeInteger(rr) && rr > 0 ? rr : null;
@@ -366,7 +416,8 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
       serial,
       broken: condition !== '정상',
       rentalRow,
-      stockWant: u.stockWant !== false,
+      stockWant,
+      stockLocation,
       confirmLine,
       lineAck: u.lineAck === true,
       condition,
@@ -563,6 +614,7 @@ async function checkConfirms(d: CleanDraft): Promise<{ ok: true; ctx: ConfirmCon
  * 화면이 보낸 isTest 같은 칸은 읽지 않음.
  */
 export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft): Promise<WithdrawalSubmitOk | WithdrawalSubmitFail> {
+  const requestStartMs = Date.now();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -636,7 +688,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         assetId: u.assetId,
         serial: u.serial,
         broken: u.broken,
-        stock: { want: u.stockWant },
+        stock: u.stockWant ? { want: true, ...(u.stockLocation ? { location: u.stockLocation } : {}) } : { want: false },
         condition: u.condition,
         accessories: u.accessories,
         note: u.note,
@@ -758,7 +810,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       return { ok: true, saved: true, alreadySaved: true, kakao: saved.kakao, ...(msg ? { kakaoMessage: msg } : {}), message: saved.message, stockPending: 0, report: saved };
     }
 
-    // 7) 시험이 아니면 카톡(한 길). ③ 재고는 ①에 없음(stockPending 0)
+    // 7) 시험이 아니면 카톡(한 길) → ③ 재고(응답 뒤 after() — 카톡 결과와 상관없이, 시험 보고·스위치 끔이면 안 함)
     if (ins.report.isTest) {
       return {
         ok: true,
@@ -774,18 +826,19 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
       };
     }
     const delivery = await deliver(rid);
-    const after = await afterDelivery(rid, ins.report, delivery);
+    const delivered = await afterDelivery(rid, ins.report, delivery);
+    const stockPending = scheduleStock(ins.report, requestStartMs);
     return {
       ok: true,
       saved: true,
       alreadySaved: false,
-      kakao: after.kakao,
-      ...(after.kakaoMessage ? { kakaoMessage: after.kakaoMessage } : {}),
-      message: after.report.message,
-      stockPending: 0,
+      kakao: delivered.kakao,
+      ...(delivered.kakaoMessage ? { kakaoMessage: delivered.kakaoMessage } : {}),
+      message: delivered.report.message,
+      stockPending,
       ...(warning ? { warning } : {}),
       ...(confirmWarnings.length ? { confirmWarnings } : {}),
-      report: after.report,
+      report: delivered.report,
     };
   } catch (err) {
     return failFrom(err, '보고를 저장하지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
@@ -810,8 +863,13 @@ export async function retryWithdrawalKakao(id: string): Promise<WithdrawalKakaoR
     }
     const delivery = await deliver(rid);
     if (delivery.kakao === 'test') return { ok: false, error: '시험 보고는 카톡으로 보내지 않아요.' };
-    const after = await afterDelivery(rid, cur, delivery);
-    return { ok: true, kakao: after.kakao, ...(after.kakaoMessage ? { kakaoMessage: after.kakaoMessage } : {}), report: after.report };
+    const delivered = await afterDelivery(rid, cur, delivery);
+    return {
+      ok: true,
+      kakao: delivered.kakao,
+      ...(delivered.kakaoMessage ? { kakaoMessage: delivered.kakaoMessage } : {}),
+      report: delivered.report,
+    };
   } catch (err) {
     return failFrom(err, '카톡을 다시 보내지 못했어요.');
   }
@@ -892,5 +950,140 @@ export async function deleteWithdrawalReport(
     return { ok: true, photosRemoved: r.photosRemoved, ...(r.photoError ? { warning: r.photoError } : {}) };
   } catch (err) {
     return failFrom(err, '보고를 지우지 못했어요.');
+  }
+}
+
+// ── ③ IT재고 회수 입고(2026-12-01 go-live-stock S12~S16) — revalidatePath 안 부름(page 가 다시 그려지지 않게) ──
+
+/** 상세 "📦 IT재고 반영" 상자 — 재고 4칸 + updated_at 만 작게(보낸 직후·🔁 직후 3초마다 90초 동안만 화면이 부름) */
+export async function getWithdrawalStock(id: string): Promise<{ ok: true; stock: WithdrawalStockView } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
+  try {
+    const stock = await readWithdrawalStockView(rid);
+    return stock ? { ok: true, stock } : { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+  } catch (err) {
+    return failFrom(err, '재고 결과를 못 읽었어요.');
+  }
+}
+
+/**
+ * 🔁 재고 다시 넣기 — 아직 결과가 없거나 못 넣은(issue) 기기만(넣은 기기·재고 안 바꿈·입고 대장으로 넘긴 기기는 안 건드림). 카톡(outbox) 안 부름.
+ * opts.locations = 기기 열쇠 → 위치(need_location 기기에 사람이 적은 위치 — 서버가 같은 규칙으로 검사해 units[].stock.location 에 조건부 update).
+ * 차지(한 번에 한 실행)까지 여기서 하고 시트 일은 응답 뒤 after(). 스위치 끔·시험 보고는 거절. started=false 면 message 가 이유(넣는 중·넣을 기기 없음 등).
+ */
+export async function retryWithdrawalStock(
+  id: string,
+  opts?: { locations?: Record<string, string> },
+): Promise<{ ok: true; started: boolean; message: string } | WithdrawalFail> {
+  const requestStartMs = Date.now();
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  if (!WITHDRAWAL_STOCK_ENABLED) return { ok: false, error: 'IT재고 반영이 아직 꺼져 있어요 — 켜진 뒤 다시 눌러 주세요.' };
+  if (opts !== undefined && opts !== null && (typeof opts !== 'object' || Array.isArray(opts))) {
+    return { ok: false, error: '요청 모양이 이상해요 — 화면을 새로 고쳐 주세요.' };
+  }
+  try {
+    let src = await readWithdrawalStockSource(rid);
+    if (!src) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (src.isTest) return { ok: false, error: '시험 보고는 IT재고에 넣지 않아요.' };
+    if (stockRunInProgress(src)) return { ok: true, started: false, message: '지금 IT재고에 넣는 중이에요 — 잠시 뒤 결과를 봐 주세요.' };
+
+    const locations = (opts as { locations?: unknown } | undefined)?.locations;
+    if (locations !== undefined && locations !== null) {
+      const saved = await saveStockLocations(src, locations);
+      if (!saved.ok) return { ok: false, error: saved.error };
+      if (saved.changed) {
+        src = await readWithdrawalStockSource(rid);
+        if (!src) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+      }
+    }
+
+    const s = await startWithdrawalStock(rid, { stopAtMs: stockStopAt(requestStartMs), retry: true, src });
+    if (!s.started) {
+      if (s.reason === 'busy' || s.reason === 'raced' || s.reason === 'none') return { ok: true, started: false, message: s.message };
+      return { ok: false, ...(s.reason === 'missing' ? { notFound: true as const } : {}), error: s.message };
+    }
+    after(s.run);
+    return { ok: true, started: true, message: `${s.count}대를 IT재고에 넣고 있어요 — 몇 초~1분 걸려요(카톡은 다시 안 가요).` };
+  } catch (err) {
+    return failFrom(err, '재고에 다시 넣지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/**
+ * 보내기 전 `📦 IT재고 미리 보기`(S16) — 누를 때만 IT재고 batchGet 1번, 쓰기 0. 위치는 서버가 같은 규칙으로 검사(화면 값 그대로 안 씀).
+ * 스위치 끔이면 거절(시트 안 읽음). 안 눌러도 보내짐.
+ */
+export async function previewWithdrawalStock(
+  units: {
+    category: WithdrawalCategory;
+    assetId: string;
+    serial: string;
+    condition?: WithdrawalCondition;
+    stockWant?: boolean;
+    stockLocation?: string;
+  }[],
+): Promise<{ ok: true; rows: WithdrawalStockPreviewRow[]; failedTabs: string[] } | WithdrawalFail> {
+  if (!Array.isArray(units) || units.length === 0) return { ok: false, error: '기기를 한 대 이상 넣어 주세요.' };
+  if (units.length > WITHDRAWAL_MAX_UNITS) return { ok: false, error: `기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요.` };
+  const clean: StockPreviewUnit[] = [];
+  for (let i = 0; i < units.length; i++) {
+    const u = (units[i] && typeof units[i] === 'object' ? units[i] : {}) as Record<string, unknown>;
+    const label = `${i + 1}번 기기`;
+    if (!isWithdrawalCategory(u.category)) return { ok: false, error: `${label}: 품목(데스크탑·노트북·모니터)을 골라 주세요.` };
+    const str = (v: unknown, max: number): string | null => {
+      if (v === undefined || v === null) return '';
+      if (typeof v !== 'string' || v.trim().length > max) return null;
+      return v.trim();
+    };
+    const assetId = str(u.assetId, WITHDRAWAL_FIELD_MAX.assetId);
+    const serial = str(u.serial, WITHDRAWAL_FIELD_MAX.serial);
+    const stockLocation = typeof u.stockLocation === 'string' || u.stockLocation === undefined || u.stockLocation === null ? String(u.stockLocation ?? '') : null;
+    if (assetId === null || serial === null || stockLocation === null) return { ok: false, error: `${label}: 자산번호·S/N·위치 칸이 이상해요 — 확인해 주세요.` };
+    let condition: WithdrawalCondition = '정상';
+    if (u.condition !== undefined && u.condition !== null) {
+      if (!isWithdrawalCondition(u.condition)) return { ok: false, error: `${label}: 상태(정상·고장·파손)를 골라 주세요.` };
+      condition = u.condition;
+    }
+    clean.push({ category: u.category, assetId: normalizeAssetId(assetId), serial, condition, stockWant: u.stockWant !== false, stockLocation });
+  }
+  try {
+    const r = await previewStock(clean);
+    return r.ok ? r : { ok: false, error: r.error };
+  } catch (err) {
+    console.warn('[withdrawal] 재고 미리 보기 실패', (err as { code?: string } | null)?.code ?? 'unknown');
+    return { ok: false, error: 'IT재고 미리 보기를 못 했어요 — 잠시 뒤 다시 눌러 주세요(미리 보기는 안 봐도 보낼 수 있어요).' };
+  }
+}
+
+/** IT재고에 없는 기기(재고 결과 not_found) → 입고 대장 렌탈입고예정 한 줄(S15 — 앱 표만, 시트 0). 두 번 눌러도 한 줄(already) */
+export async function handoffWithdrawalToReceiving(
+  id: string,
+  unitKey: string,
+): Promise<{ ok: true; receivingId: string; already: boolean } | WithdrawalFail> {
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  if (typeof unitKey !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(unitKey)) return { ok: false, error: '기기 열쇠가 이상해요 — 화면을 새로 고쳐 주세요.' };
+  try {
+    const r = await handoffStockToReceiving(rid, unitKey);
+    if (r.ok) return r;
+    return { ok: false, ...(r.notFound ? { notFound: true as const } : {}), error: r.error };
+  } catch (err) {
+    return failFrom(err, '입고 대장으로 넘기지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/** 재고 위치 제안 목록(S3 — 재고 현황판 선반 코드 표 it_location_floor_map 의 code 만, 시트 안 읽음). 못 읽으면 [](제안일 뿐 — 글로 적을 수 있음) */
+export async function listWithdrawalLocations(): Promise<string[]> {
+  if (!isSupabaseConfigured()) return [];
+  try {
+    return await readZoneLocationNames();
+  } catch (err) {
+    console.warn('[withdrawal] 위치 목록 읽기 중단', (err as { code?: string } | null)?.code ?? 'unknown');
+    return [];
   }
 }

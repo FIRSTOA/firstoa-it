@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { submitWithdrawalReport } from '@/app/withdrawal/actions';
+import { listWithdrawalLocations, previewWithdrawalStock, submitWithdrawalReport } from '@/app/withdrawal/actions';
 import PasteDropZone from '@/components/PasteDropZone';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { resizeImageFile } from '@/lib/imageResize';
@@ -22,6 +22,8 @@ import {
   WITHDRAWAL_PHOTO_MAX_DIM,
   WITHDRAWAL_PHOTO_QUALITY,
   WITHDRAWAL_REASON_CHIPS,
+  WITHDRAWAL_STOCK_ENABLED,
+  WITHDRAWAL_STOCK_LOCATION_MAX,
   WITHDRAWAL_UNIT_NOTE_MAX,
 } from '@/lib/withdrawal/config';
 import {
@@ -40,6 +42,7 @@ import {
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, isValidYmd, kstToday } from '@/lib/withdrawal/message';
 import { sameSerialKey } from '@/lib/withdrawal/serialKey';
+import { defaultStockLocation, isPcCategory, STOCK_LOCATION_REQUIRED_MESSAGE } from '@/lib/withdrawal/stockRules';
 import type {
   ConfirmEarlierLine,
   ConfirmLine,
@@ -53,10 +56,12 @@ import type {
   RentalLookupResult,
   ReturnConfirm,
   ReturnConfirmView,
+  WithdrawalCategory,
   WithdrawalCondition,
   WithdrawalDraft,
   WithdrawalPhoto,
   WithdrawalReport,
+  WithdrawalStockPreviewRow,
   WithdrawalSubmitFail,
 } from '@/lib/withdrawal/types';
 import { loadAuthor, loadDraft, removeDraft, saveAuthor, saveDraft, type StoredFlow, type StoredHead } from './draftStorage';
@@ -68,6 +73,7 @@ import { ymdShort } from './ui/cfFormat';
 import PhotoStrip from './ui/PhotoStrip';
 import { staleRentalNotice, type LookupView } from './ui/RentalMatchBox';
 import SendPreview, { TestModeBand } from './ui/SendPreview';
+import { StockPreviewRows } from './ui/StockBox';
 import UnitCard, { type UnitFields } from './ui/UnitCard';
 import { lineModel, lookupRequestKey, pickerFindRequest, reasonFromLabel, unitFindRequest } from './wdFormat';
 
@@ -105,6 +111,13 @@ type Unit = UnitFields & {
   cfQ: string;
   /** 칸 위 안내 한 줄(확인서에서 옮겨 옴 등) */
   info: string;
+  // ── 2026-12-02 ③ IT재고 위치 ──
+  /** IT재고에 넣을지(false = `재고 안 바꿈`) */
+  stockWant: boolean;
+  /** 넣을 위치 — 데스크탑·노트북은 칩 값, 모니터는 사람이 적은 선반 위치(정상이면 빈 칸으로 시작) */
+  stockLocation: string;
+  /** 사람이 위치를 직접 골랐음 — true 면 상태를 바꿔도 위치가 안 따라감 */
+  locationTouched: boolean;
 };
 
 type SectionKey = 'photos' | 'confirm' | 'units' | 'people' | 'preview';
@@ -113,6 +126,10 @@ type Flash = { tone: 'info' | 'warn'; text: string };
 
 let uidSeq = 0;
 const newUid = () => `u${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
+/** 모니터 위치 칸의 <datalist> id — Form 이 한 번만 그림 */
+const LOCATION_LIST_ID = 'wd-stock-locations';
+/** 상태로 정해지는 기본 위치(정상 PC = 오버홀대기, 고장·파손 = 수리대기, 정상 모니터 = 빈 칸 — 사람이 적음) */
+const autoLocation = (category: UnitFields['category'], condition: WithdrawalCondition): string => (category ? defaultStockLocation(category, condition) : '');
 const blankUnit = (category: UnitFields['category'] = ''): Unit => ({
   uid: newUid(),
   category,
@@ -134,7 +151,32 @@ const blankUnit = (category: UnitFields['category'] = ''): Unit => ({
   cf: { status: 'idle' },
   cfQ: '',
   info: '',
+  stockWant: true,
+  stockLocation: autoLocation(category, '정상'),
+  locationTouched: false,
 });
+
+/** 사람이 위치를 안 골랐으면 상태·품목에 맞는 기본값으로(고른 뒤엔 그대로) */
+function syncLoc(u: Unit): Unit {
+  if (u.locationTouched) return u;
+  const loc = autoLocation(u.category, u.condition);
+  return u.stockWant && u.stockLocation === loc ? u : { ...u, stockWant: true, stockLocation: loc };
+}
+/** 품목이 PC ↔ 모니터로 바뀌면 직접 고른 위치는 의미가 없으니 기본값부터 다시 */
+function relocate(prevCategory: UnitFields['category'], u: Unit): Unit {
+  const groupChanged = prevCategory !== u.category && (!prevCategory || !u.category || isPcCategory(prevCategory) !== isPcCategory(u.category));
+  return syncLoc(groupChanged ? { ...u, locationTouched: false } : u);
+}
+/** 사람이 위치 칸을 눌렀을 때 — 직접 고침 표시 */
+function applyStockPatch(u: Unit, patch: { stockWant?: boolean; stockLocation?: string }): Unit {
+  if (patch.stockWant === undefined && patch.stockLocation === undefined) return u;
+  return {
+    ...u,
+    stockWant: patch.stockWant ?? u.stockWant,
+    stockLocation: (patch.stockLocation ?? u.stockLocation).slice(0, WITHDRAWAL_STOCK_LOCATION_MAX),
+    locationTouched: true,
+  };
+}
 const isBlankUnit = (u: Unit) =>
   !u.confirmLine && !u.assetId.trim() && !u.serial.trim() && !u.model.trim() && !u.chosen && !u.notInList && !u.note.trim() && !u.accessories.length;
 const queryOf = (assetId: string, serial: string) => `${assetId.trim().toUpperCase()}|${serial.trim()}`;
@@ -193,7 +235,7 @@ function retarget(u: Unit, old: ConfirmLine | null, confirmId: string, line: Con
   const serial = !u.serial.trim() || (old && sameSerialKey(u.serial, old.serial)) ? lineSerial : u.serial;
   const model = !u.model.trim() || (old && u.model === lineModel(old)) ? lineModel(line) || u.model : u.model;
   const category = line.category || u.category;
-  return {
+  return relocate(u.category, {
     ...u,
     category,
     model,
@@ -210,7 +252,7 @@ function retarget(u: Unit, old: ConfirmLine | null, confirmId: string, line: Con
     cf: { status: 'idle' },
     cfQ: '',
     serverMsg: '',
-  };
+  });
 }
 
 /** 확인서 줄 → 새 기기(확인서 값으로 미리 채움 — P14) */
@@ -319,6 +361,17 @@ export default function WithdrawalForm({
   const [importNote, setImportNote] = useState<Flash | null>(null);
   const [initLoading, setInitLoading] = useState(false);
   const [initError, setInitError] = useState('');
+
+  // ── ③ IT재고 위치 ──
+  /** 모니터 위치 칸의 제안 목록(재고 현황판 위치 — 화면 열 때 1번, 시트 안 읽음) */
+  const [locations, setLocations] = useState<string[]>([]);
+  /** 📦 IT재고 미리 보기(누를 때만) */
+  const [stockPrev, setStockPrev] = useState<
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'done'; key: string; labels: string[]; rows: WithdrawalStockPreviewRow[]; failedTabs: number }
+    | { status: 'error'; message: string }
+  >({ status: 'idle' });
 
   const camRef = useRef<HTMLInputElement>(null);
   const albumRef = useRef<HTMLInputElement>(null);
@@ -632,7 +685,7 @@ export default function WithdrawalForm({
     const d = loadDraft(id);
     if (d) {
       setHead({ ...blankHead(), ...d.head, reportDate: isValidYmd(d.head.reportDate) ? d.head.reportDate : kstToday() });
-      const restoredUnits: Unit[] = d.units.slice(0, WITHDRAWAL_MAX_UNITS).map((s) => ({ ...blankUnit(), ...s, chosen: s.chosen ?? null }));
+      const restoredUnits: Unit[] = d.units.slice(0, WITHDRAWAL_MAX_UNITS).map((s) => syncLoc({ ...blankUnit(), ...s, chosen: s.chosen ?? null }));
       const flowNow: StoredFlow = d.flow === 'confirm' && d.confirms.length ? 'confirm' : d.flow === 'pick' ? 'pick' : 'none';
       const keepUnits = flowNow === 'none' && !restoredUnits.some((u) => !u.confirmLine) ? [...restoredUnits, blankUnit()] : restoredUnits;
       const finalUnits = flowNow === 'pick' && !keepUnits.length ? [blankUnit()] : keepUnits;
@@ -652,6 +705,12 @@ export default function WithdrawalForm({
     }
     setRestored(true);
     void loadPhotos();
+    // 제안 목록일 뿐 — 못 읽어도 직접 적을 수 있으니 조용히 빈 목록(보내기를 막지 않음)
+    void listWithdrawalLocations()
+      .then((l) => {
+        if (alive.current && Array.isArray(l)) setLocations(l.filter((x): x is string => typeof x === 'string'));
+      })
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -691,6 +750,9 @@ export default function WithdrawalForm({
           condition: u.condition,
           accessories: u.accessories,
           note: u.note,
+          stockWant: u.stockWant,
+          stockLocation: u.stockLocation,
+          locationTouched: u.locationTouched,
         })),
       });
     }, 400);
@@ -1111,7 +1173,7 @@ export default function WithdrawalForm({
       }
       if (patch.accessories !== undefined) p.accessories = cleanAccessories(u.category, patch.accessories);
       if (patch.note !== undefined) p.note = patch.note.slice(0, WITHDRAWAL_UNIT_NOTE_MAX);
-      setUnits((prev) => prev.map((x) => (x.uid === u.uid ? { ...x, ...p } : x)));
+      setUnits((prev) => prev.map((x) => (x.uid === u.uid ? syncLoc(applyStockPatch({ ...x, ...p }, patch)) : x)));
       if (numbers) scheduleSettle(u.uid);
       return;
     }
@@ -1189,7 +1251,7 @@ export default function WithdrawalForm({
     setUnits((prev) =>
       prev.map((u) =>
         u.uid === uid
-          ? {
+          ? relocate(u.category, {
               ...u,
               ...patch,
               ...extra,
@@ -1197,7 +1259,7 @@ export default function WithdrawalForm({
               info: idChanged ? '' : u.info,
               // 번호를 바꾸면 "맞는 기록이 없어요" 펼침은 접음
               showNoMatch: idChanged ? false : u.showNoMatch,
-            }
+            })
           : u,
       ),
     );
@@ -1205,7 +1267,10 @@ export default function WithdrawalForm({
     if (idChanged) scheduleSettle(uid);
   }
 
-  function patchManual(uid: string, patch: Partial<{ condition: WithdrawalCondition; accessories: string[]; note: string }>) {
+  function patchManual(
+    uid: string,
+    patch: Partial<{ condition: WithdrawalCondition; accessories: string[]; note: string; stockWant: boolean; stockLocation: string }>,
+  ) {
     setUnits((prev) =>
       prev.map((u) => {
         if (u.uid !== uid) return u;
@@ -1216,7 +1281,8 @@ export default function WithdrawalForm({
         }
         if (patch.accessories !== undefined) next.accessories = cleanAccessories(u.category, patch.accessories);
         if (patch.note !== undefined) next.note = patch.note.slice(0, WITHDRAWAL_UNIT_NOTE_MAX);
-        return next;
+        // 상태가 바뀌면(직접 안 골랐을 때만) 위치가 따라감, 위치 칸을 눌렀으면 그 값이 우선
+        return syncLoc(applyStockPatch(next, patch));
       }),
     );
   }
@@ -1249,7 +1315,7 @@ export default function WithdrawalForm({
     }
     const next = { ...u, ...apply };
     setUnits((prev) =>
-      prev.map((x) => (x.uid === uid ? { ...x, ...apply, chosen: c, notInList: false, showNoMatch: false, serverMsg: '' } : x)),
+      prev.map((x) => (x.uid === uid ? relocate(x.category, { ...x, ...apply, chosen: c, notInList: false, showNoMatch: false, serverMsg: '' }) : x)),
     );
     if (queryOf(next.assetId, next.serial) !== u.lookupQ) scheduleSettle(uid);
   }
@@ -1371,6 +1437,11 @@ export default function WithdrawalForm({
       const p = byUid.get(u.uid)!;
       if (u.serverMsg) p.push(u.serverMsg);
       if (!u.category) p.push('품목(데스크탑·노트북·모니터)을 골라 주세요.');
+      if (u.category && u.stockWant) {
+        const loc = u.stockLocation.trim();
+        if (!isPcCategory(u.category) && !loc) p.push(STOCK_LOCATION_REQUIRED_MESSAGE);
+        else if (loc === '임대중') p.push('재고 위치에 "임대중"은 쓸 수 없어요.');
+      }
       if (!u.assetId.trim() && !u.serial.trim()) {
         p.push(u.confirmLine ? '실제 자산번호나 S/N 을 적어 주세요(라벨을 보고).' : '자산번호나 S/N 을 적어 주세요.');
         return;
@@ -1485,6 +1556,35 @@ export default function WithdrawalForm({
       note: head.note,
     });
   }, [flow, confirms, units, missing, earlier, head, reason, ordered, photos.length, origin, id]);
+  // 📦 IT재고 미리 보기 — 누를 때만 시트를 읽음(안 눌러도 보내짐). 누른 뒤 칸이 바뀌면 "다시 눌러 주세요"
+  const stockPreviewKey = useMemo(
+    () => JSON.stringify(ordered.map((u) => [u.category, u.assetId.trim().toUpperCase(), u.serial.trim(), u.condition, u.stockWant, u.stockLocation.trim()])),
+    [ordered],
+  );
+  const stockPreviewList = useMemo(() => ordered.filter((u) => u.category && (u.assetId.trim() || u.serial.trim())), [ordered]);
+  async function runStockPreview() {
+    if (!stockPreviewList.length || stockPrev.status === 'loading') return;
+    const key = stockPreviewKey;
+    const labels = stockPreviewList.map(unitLabel);
+    setStockPrev({ status: 'loading' });
+    try {
+      const res = await previewWithdrawalStock(
+        stockPreviewList.map((u) => ({
+          category: u.category as WithdrawalCategory,
+          assetId: u.assetId.trim().toUpperCase(),
+          serial: u.serial.trim(),
+          condition: u.condition,
+          stockWant: u.stockWant,
+          stockLocation: u.stockLocation.trim(),
+        })),
+      );
+      if (!alive.current) return;
+      if (res.ok) setStockPrev({ status: 'done', key, labels, rows: res.rows, failedTabs: res.failedTabs.length });
+      else setStockPrev({ status: 'error', message: (res as { error?: string }).error || 'IT재고를 읽지 못했어요 — 잠시 뒤 다시 눌러 주세요.' });
+    } catch {
+      if (alive.current) setStockPrev({ status: 'error', message: '연결이 끊겨 IT재고를 읽지 못했어요 — 다시 눌러 주세요.' });
+    }
+  }
   const notInListCount = manualUnits.filter((u) => !u.chosen && u.notInList).length;
   const confirmUnitCount = units.length - manualUnits.length;
 
@@ -1597,6 +1697,8 @@ export default function WithdrawalForm({
         condition: u.condition,
         accessories: cleanAccessories(u.category, u.accessories),
         note: u.note.trim(),
+        stockWant: u.stockWant,
+        ...(u.stockWant && u.stockLocation.trim() ? { stockLocation: u.stockLocation.trim() } : {}),
       })),
       photoPaths: photos.map((p) => p.path),
       ...(withConfirm ? { confirmIds: confirms.map((c) => c.id), missing: draftMissing } : {}),
@@ -1779,7 +1881,11 @@ export default function WithdrawalForm({
       onUnchoose={() => unchoose(u.uid)}
       onRetry={() => retryLookup(u.uid)}
       onShowNoMatch={() => setUnits((prev) => prev.map((x) => (x.uid === u.uid ? { ...x, showNoMatch: true } : x)))}
-      manual={{ value: { condition: u.condition, accessories: u.accessories, note: u.note }, onChange: (p) => patchManual(u.uid, p) }}
+      manual={{
+        value: { condition: u.condition, accessories: u.accessories, note: u.note, stockWant: u.stockWant, stockLocation: u.stockLocation },
+        onChange: (p) => patchManual(u.uid, p),
+      }}
+      locationListId={LOCATION_LIST_ID}
       staleNotice={u.lookup.status === 'done' ? staleRentalNotice(u.lookup.result, today) : null}
       confirmNote={flow === 'confirm' ? '확인서에 없는 기기' : undefined}
       aboveSlot={
@@ -1809,7 +1915,16 @@ export default function WithdrawalForm({
         return {
           view,
           actual: u
-            ? { assetId: u.assetId, serial: u.serial, lineAck: u.lineAck, condition: u.condition, accessories: u.accessories, note: u.note }
+            ? {
+                assetId: u.assetId,
+                serial: u.serial,
+                lineAck: u.lineAck,
+                condition: u.condition,
+                accessories: u.accessories,
+                note: u.note,
+                stockWant: u.stockWant,
+                stockLocation: u.stockLocation,
+              }
             : undefined,
           problem: shown.length ? shown.join(' · ') : undefined,
         };
@@ -1826,6 +1941,12 @@ export default function WithdrawalForm({
 
   return (
     <div className="app wd-page wd-form">
+      {/* 모니터 재고 위치 칸의 제안 목록 — 기기마다 그리지 않고 한 번만 */}
+      <datalist id={LOCATION_LIST_ID}>
+        {locations.map((l) => (
+          <option key={l} value={l} />
+        ))}
+      </datalist>
       {topBands}
 
       <div className="wd-form-grid">
@@ -1958,6 +2079,7 @@ export default function WithdrawalForm({
                         onMissingChange={(lineKey, r, text) => onMissingChange(c.id, lineKey, r, text)}
                         onBulkMissing={() => onBulkMissing(c.id)}
                         onRemoveConfirm={() => removeConfirm(c.id)}
+                        locationListId={LOCATION_LIST_ID}
                       />
                     </div>
                   ))}
@@ -2201,6 +2323,31 @@ export default function WithdrawalForm({
                 '사진 모아보기 주소는 보낼 때 서버가 붙여요.',
               ]}
             />
+            <div className="wd-stock-preview">
+              <div className="wd-stock-preview-bar">
+                <button
+                  type="button"
+                  className="btn btn-ghost wd-btn"
+                  onClick={() => void runStockPreview()}
+                  disabled={busy || stockPrev.status === 'loading' || stockPreviewList.length === 0}
+                >
+                  {stockPrev.status === 'loading' ? '읽는 중…' : '📦 IT재고 미리 보기'}
+                </button>
+                <span className="wd-cf-hint">
+                  누를 때만 IT재고를 읽어요 — 안 눌러도 보내져요.
+                  {!WITHDRAWAL_STOCK_ENABLED && ' 지금은 IT재고에 쓰지 않고 위치만 저장해 둬요(IT재고 반영은 곧 켜져요).'}
+                </span>
+              </div>
+              {stockPrev.status === 'error' && <div className="wd-match-warn">⚠ {stockPrev.message}</div>}
+              {stockPrev.status === 'done' && (
+                <StockPreviewRows
+                  labels={stockPrev.labels}
+                  rows={stockPrev.rows}
+                  failedTabs={stockPrev.failedTabs}
+                  stale={stockPrev.key !== stockPreviewKey}
+                />
+              )}
+            </div>
             {problems.length > 0 && (
               <div className="wd-problems" role="status">
                 <b>보내기 전에 고칠 것 {problems.length}가지</b>

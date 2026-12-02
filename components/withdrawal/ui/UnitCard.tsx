@@ -24,6 +24,7 @@ export type UnitFields = {
  * - aboveSlot   : 칸들 위에 끼울 것(예: <ConfirmMatchBox/> "이 기기가 든 확인서")
  * - staleNotice : 임대리스트 찾기 결과 아래 P22 노란 안내(staleRentalNotice 결과)
  * - confirmNote : 확인서 밖 기기 꼬리표 글(예: "확인서에 없는 기기") — 헤드 오른쪽에 작게
+ * - locationListId : 모니터 재고 위치 칸의 <datalist> id(ManualFields 로 그대로 넘김)
  */
 export default function UnitCard({
   index,
@@ -45,11 +46,13 @@ export default function UnitCard({
   aboveSlot,
   staleNotice,
   confirmNote,
+  locationListId,
 }: {
   manual?: { value: ManualValue; onChange: (patch: Partial<ManualValue>) => void };
   aboveSlot?: ReactNode;
   staleNotice?: string | null;
   confirmNote?: string;
+  locationListId?: string;
   index: number;
   unit: UnitFields;
   lookup: LookupView;
@@ -146,7 +149,7 @@ export default function UnitCard({
 
       {manual && (
         <div className="wd-field-block">
-          <ManualFields category={unit.category} value={manual.value} disabled={disabled} onChange={manual.onChange} />
+          <ManualFields category={unit.category} value={manual.value} disabled={disabled} onChange={manual.onChange} locationListId={locationListId} />
         </div>
       )}
 

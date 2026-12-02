@@ -777,6 +777,14 @@ tbody tr:hover{background:var(--indigo-50);}
 .sc-sheet-warn{color:var(--amber-600); font-weight:700; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;}
 .sc-sheet-only{padding:12px 16px;}
 .sc-sheet-only summary{cursor:pointer; font-weight:800; font-size:13px; margin-bottom:8px;}
+/* 반출 보고 끝 — 표 줄 배지(누르면 그 반출 보고)와 표 아래 접힌 "✅ 반출 보고 끝 n장" */
+.sc-wd-badge{text-decoration:none; cursor:pointer;}
+.sc-wd-badge.done{background:var(--green-50); color:var(--green-600);}
+.sc-wd-badge.part{background:var(--amber-100); color:var(--amber-600);}
+.sc-wd-badge:hover{text-decoration:underline;}
+.sc-wd-fold{margin-top:10px; border-top:1px solid var(--ink-200); padding:10px 0 0;}
+.sc-wd-fold > summary{cursor:pointer; font-weight:800; font-size:13px; color:var(--green-600); padding:4px 2px; margin-bottom:6px;}
+.sc-wd-fold-note{font-size:12px; color:var(--ink-400); margin:0 2px 8px;}
 /* 빈 상태·오류 */
 .sc-error-why{margin:8px auto 14px; max-width:520px; color:var(--red-600); font-size:12.5px; word-break:break-word;}
 .sc-empty-sub{margin-top:6px; font-size:12.5px; color:var(--ink-400);}
@@ -1258,6 +1266,36 @@ tbody tr:hover{background:var(--indigo-50);}
 .wd-field textarea{width:100%; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:9px 10px; font-size:13.5px; font-family:inherit; color:var(--ink-900); background:#fff; outline:none; resize:vertical; line-height:1.5;}
 .wd-field textarea:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
 
+/* 반출 보고 ③ IT재고 — 재고 위치 줄(ManualFields) · 미리 보기 · 상세 "📦 IT재고 반영" 상자(StockBox) */
+.wd-stock-ctl{flex:1 1 220px; min-width:0; display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap;}
+.wd-cf-manual input.wd-stock-loc{flex:0 1 180px; width:180px; min-width:0;}
+.wd-stock-preview{margin:12px 0 0; padding:10px 12px; border:1px dashed var(--ink-200); border-radius:12px; background:#fcfcfd;}
+.wd-stock-preview-bar{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap;}
+.wd-stock-prows{margin-top:8px; display:flex; flex-direction:column; gap:6px;}
+.wd-stock-prows.stale .wd-stock-plist{opacity:.55;}
+.wd-stock-plist, .wd-stock-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column;}
+.wd-stock-prow{display:flex; align-items:flex-start; gap:4px 8px; padding:6px 0; border-top:1px solid var(--ink-100); font-size:13px; color:var(--ink-700); flex-wrap:wrap;}
+.wd-stock-prow:first-child{border-top:0;}
+.wd-stock-prow.skipped, .wd-stock-prow.need_location{color:#9a3412;}
+.wd-stock-prow.not_found, .wd-stock-prow.no_asset_id, .wd-stock-prow.conflict, .wd-stock-prow.error{color:var(--red-600);}
+.wd-stock-ico{flex:0 0 auto; width:20px; text-align:center;}
+.wd-stock-who{flex:0 0 auto; color:var(--ink-900);}
+.wd-stock-text{min-width:0; flex:1 1 160px; word-break:break-word;}
+.wd-stock-box .wd-stock-note{font-size:13px; color:var(--ink-500); line-height:1.55; margin:0 0 6px;}
+.wd-stock-live{margin-left:8px; font-size:12px; font-weight:700; color:var(--indigo-600);}
+.wd-stock-item{display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; padding:9px 0; border-top:1px solid var(--ink-100); font-size:13px; color:var(--ink-700);}
+.wd-stock-item:first-child{border-top:0;}
+.wd-stock-main{flex:1 1 220px; min-width:0; display:flex; flex-direction:column; gap:2px;}
+.wd-stock-acts{flex:0 0 auto; display:flex; align-items:center; gap:6px 8px; flex-wrap:wrap;}
+.wd-stock-item.applied .wd-stock-text{color:var(--green-600);}
+.wd-stock-item.not_wanted, .wd-stock-item.plan{color:var(--ink-500);}
+.wd-stock-item.pending .wd-stock-text{color:var(--ink-500);}
+.wd-stock-item.dropped .wd-stock-text, .wd-stock-item.issue-skipped .wd-stock-text, .wd-stock-item.issue-need_location .wd-stock-text{color:#9a3412;}
+.wd-stock-item.issue-not_found .wd-stock-text, .wd-stock-item.issue-no_asset_id .wd-stock-text, .wd-stock-item.issue-conflict .wd-stock-text, .wd-stock-item.issue-error .wd-stock-text{color:var(--red-600);}
+.wd-stock-loc-input{width:140px; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:8px 10px; font-size:13.5px; font-family:inherit; color:var(--ink-900); background:#fff; outline:none;}
+.wd-stock-loc-input:focus, .wd-cf-manual input.wd-stock-loc:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.wd-stock-foot{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--ink-100);}
+
 @media (max-width:900px){
   .wd-form-grid{grid-template-columns:minmax(0,1fr); gap:0;}
   .wd-dl{grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -1476,6 +1514,8 @@ tbody tr:hover{background:var(--indigo-50);}
   .sc-table.m-cards .sc-serial, .sc-table.m-cards .sc-memo-note{display:none;}
   .sc-table.m-cards td.sc-memo-note-only{display:none;}
   .sc-table.m-cards .sc-dr-region{display:inline-block; margin:0 0 0 6px;}
+  .sc-wd-badge{font-size:12px; padding:4px 9px;}
+  .sc-wd-fold > summary{font-size:14px; padding:8px 2px;}
   .sc-tel-name{font-size:13.5px; display:inline; margin-right:6px;}
   .sc-pv-head h2{font-size:17px;}
   .sc-pv-grid{grid-template-columns:1fr 1fr;}
@@ -1608,6 +1648,18 @@ tbody tr:hover{background:var(--indigo-50);}
   .wd-cf-sum{padding:12px;}
   .wd-cf-sum-mark{min-width:0;}
   .wd-cf-sum-row{flex-direction:column; gap:4px;}
+  /* 반출 ③ IT재고: 재고 위치 칩은 줄바꿈, 입력은 16px(아이폰 확대 방지)·한 줄 통째 */
+  .wd-stock-ctl{flex:1 1 100%;}
+  .wd-cf-manual input.wd-stock-loc{flex:1 1 100%; width:100%; min-height:44px; font-size:16px;}
+  .wd-stock-preview{padding:10px;}
+  .wd-stock-preview-bar .wd-btn, .wd-stock-foot .wd-btn{width:100%; min-height:46px;}
+  .wd-stock-item{align-items:flex-start; padding:10px 0;}
+  .wd-stock-acts{flex:1 1 100%; margin-left:30px;}
+  .wd-stock-acts .wd-btn{width:100%; min-height:46px;}
+  .wd-stock-locform{flex-wrap:nowrap; margin-left:30px;}
+  .wd-stock-locform .wd-btn{width:auto; flex:0 0 auto; min-width:72px;}
+  .wd-stock-loc-input{flex:1 1 auto; width:auto; min-height:44px; font-size:16px;}
+  .wd-stock-prow .wd-stock-who{flex:1 1 100%;}
 }
 
 /* =====================================================================================

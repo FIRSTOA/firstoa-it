@@ -3,9 +3,18 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { confirmWithdrawalKakao, deleteWithdrawalReport, getWithdrawalReport, retryWithdrawalKakao } from '@/app/withdrawal/actions';
+import {
+  confirmWithdrawalKakao,
+  deleteWithdrawalReport,
+  getWithdrawalReport,
+  getWithdrawalStock,
+  handoffWithdrawalToReceiving,
+  listWithdrawalLocations,
+  retryWithdrawalKakao,
+  retryWithdrawalStock,
+} from '@/app/withdrawal/actions';
 import PhotoLightbox from '@/components/PhotoLightbox';
-import { WITHDRAWAL_KAKAO_ROOM } from '@/lib/withdrawal/config';
+import { WITHDRAWAL_KAKAO_ROOM, WITHDRAWAL_STOCK_ENABLED } from '@/lib/withdrawal/config';
 import { confirmLineStatuses, confirmProgress, lineLabel, resolveLineRef, unitCondition } from '@/lib/withdrawal/confirmMatch';
 import { reportDateLabel } from '@/lib/withdrawal/message';
 import type {
@@ -14,11 +23,13 @@ import type {
   ConfirmLookupResult,
   ReturnConfirm,
   WithdrawalReport,
+  WithdrawalStockView,
   WithdrawalUnit,
 } from '@/lib/withdrawal/types';
 import ConfirmSummaryBox, { type SummaryRow } from './ui/ConfirmSummaryBox';
 import KakaoBox from './ui/KakaoBox';
 import PhotoStrip from './ui/PhotoStrip';
+import StockBox from './ui/StockBox';
 import { RentalRecordLines } from './ui/RentalMatchBox';
 import { copyText, kstStamp } from './wdFormat';
 
@@ -35,6 +46,25 @@ export type WithdrawalNotice = {
 type EarlierView =
   | { status: 'idle' | 'loading' | 'error' }
   | { status: 'done'; earlier: ConfirmEarlierLine[]; fresh: Map<string, ReturnConfirm>; gone: Set<string> };
+
+/** 재고 갱신 — 보낸 직후·🔁 직후 3초마다 최대 90초 */
+const STOCK_POLL_MS = 3000;
+const STOCK_POLL_MAX_MS = 90_000;
+
+/** 저장된 보고 줄에서 재고 결과 모양 만들기(getWithdrawalStock 결과와 같은 모양) */
+const stockViewOf = (r: WithdrawalReport): WithdrawalStockView => ({
+  applied: r.stockApplied,
+  issues: r.stockIssues,
+  startedAt: r.stockStartedAt,
+  receivingLinks: r.receivingLinks,
+  updatedAt: r.updatedAt,
+});
+
+/** 서버 액션 결과에서 사람이 읽을 글(실패 모양이 액션마다 조금 달라 둘 다 봄) */
+const failText = (res: unknown, fallback: string): string => {
+  const r = res as { error?: unknown; message?: unknown } | null;
+  return (typeof r?.error === 'string' && r.error) || (typeof r?.message === 'string' && r.message) || fallback;
+};
 
 const CONDITION_TONE: Record<string, string> = { 고장: 'tone-warn', 파손: 'tone-bad' };
 
@@ -66,6 +96,13 @@ export default function WithdrawalDetail({
   const [kakaoNote, setKakaoNote] = useState(notice?.kakaoMessage ?? '');
   const [zoom, setZoom] = useState<number | null>(null);
   const [earlierView, setEarlierView] = useState<EarlierView>({ status: 'idle' });
+  // ── ③ IT재고 반영 상자 ──
+  const [stock, setStock] = useState<WithdrawalStockView>(() => stockViewOf(initial));
+  const [locations, setLocations] = useState<string[]>([]);
+  /** 갱신 시작 신호 — 올라갈 때마다 90초 읽기를 새로 시작(0 = 안 읽음) */
+  const stockEligible = !initial.isTest && WITHDRAWAL_STOCK_ENABLED && initial.units.some((u) => u.stock.want);
+  const [watchToken, setWatchToken] = useState(justSaved && stockEligible ? 1 : 0);
+  const [watching, setWatching] = useState(watchToken > 0);
   const room = `"${WITHDRAWAL_KAKAO_ROOM}"`;
 
   // ── 확인서 상자(설계 §8-2) — 저장된 사본 + 이 보고의 기기·안 들어옴 ──
@@ -122,6 +159,60 @@ export default function WithdrawalDetail({
     };
   }, [needsEarlier, savedConfirms, report.id, report.confirmColumnsMissing]);
 
+  /**
+   * 재고 결과 읽기 — **사람이 보낸·🔁 누른 직후에만** 3초마다 최대 90초(그 뒤엔 멈춤).
+   * 켜 둔 화면이 계속 서버를 부르는 자동 새로 고침이 아니라, 사람이 한 일이 끝나기를 잠깐 기다리는 읽기라
+   * useAttentivePolling(CLAUDE.md 전송량 규칙)의 예외다. 무기한으로 바꾸지 말 것. 탭이 안 보이면 건너뜀.
+   * 처음 보냄 = 기기마다 결과가 오면 일찍 끝, 🔁 = 옛 결과가 남아 있어 구별이 안 되니 90초 채우되 전부 들어가면 일찍 끝.
+   */
+  useEffect(() => {
+    if (!watchToken) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const endAt = Date.now() + STOCK_POLL_MAX_MS;
+    const wanted = initial.units.filter((u) => u.stock.want);
+    setWatching(true);
+    const finish = () => {
+      if (!stop) setWatching(false);
+    };
+    const tick = async () => {
+      if (stop) return;
+      if (document.visibilityState === 'visible') {
+        const res = await getWithdrawalStock(initial.id).catch(() => null);
+        if (stop) return;
+        if (res && res.ok) {
+          setStock(res.stock);
+          const done = new Set(res.stock.applied);
+          const allApplied = wanted.every((u) => done.has(u.key));
+          const allAnswered = wanted.every((u) => done.has(u.key) || !!res.stock.issues[u.key]);
+          if (allApplied || (watchToken === 1 && allAnswered)) return finish();
+        }
+      }
+      if (Date.now() >= endAt) return finish();
+      timer = setTimeout(() => void tick(), STOCK_POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), STOCK_POLL_MS);
+    return () => {
+      stop = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [watchToken, initial.id, initial.units]);
+
+  // 위치가 필요한 모니터가 있을 때만 제안 목록을 1번 읽음(재고 현황판 위치 — 시트 아님)
+  const needsLocationList = Object.values(stock.issues).some((i) => i.reason === 'need_location');
+  useEffect(() => {
+    if (!needsLocationList || locations.length) return;
+    let gone = false;
+    void listWithdrawalLocations()
+      .then((l) => {
+        if (!gone && Array.isArray(l)) setLocations(l.filter((x): x is string => typeof x === 'string'));
+      })
+      .catch(() => undefined); // 제안 목록일 뿐 — 못 읽어도 직접 적을 수 있음
+    return () => {
+      gone = true;
+    };
+  }, [needsLocationList, locations.length]);
+
   const confirmBoxes = useMemo(() => {
     const earlier = earlierView.status === 'done' ? earlierView.earlier : [];
     return savedConfirms.map((c) => {
@@ -171,8 +262,32 @@ export default function WithdrawalDetail({
     if (!res) return;
     if (res.ok) {
       setReport(res.report);
+      setStock(stockViewOf(res.report));
       setInfo('다시 읽었어요.');
     } else setError(res.error);
+  }
+
+  async function onStockRetry(locs?: Record<string, string>) {
+    const res = await run(() => retryWithdrawalStock(report.id, locs ? { locations: locs } : undefined));
+    if (!res) return;
+    if (!res.ok) {
+      setError(failText(res, 'IT재고에 다시 넣지 못했어요 — 잠시 뒤 다시 눌러 주세요.'));
+      return;
+    }
+    setInfo(res.started ? 'IT재고에 다시 넣는 중이에요 — 아래 상자에서 결과가 바뀌어요.' : failText(res, '이미 넣는 중이에요 — 잠시 뒤 결과를 확인해 주세요.'));
+    setWatchToken((t) => t + 1);
+  }
+
+  async function onHandoff(unitKey: string) {
+    if (!confirm('IT재고에 없는 기기예요. 입고 대장에 ‘렌탈입고예정’ 한 줄로 넘길까요?')) return;
+    const res = await run(() => handoffWithdrawalToReceiving(report.id, unitKey));
+    if (!res) return;
+    if (!res.ok) {
+      setError(failText(res, '입고 대장으로 넘기지 못했어요 — 다시 해 주세요.'));
+      return;
+    }
+    setStock((s) => ({ ...s, receivingLinks: { ...s.receivingLinks, [unitKey]: { receivingId: res.receivingId, at: new Date().toISOString() } } }));
+    setInfo(res.already ? '이미 입고 대장에 넘긴 기기예요.' : '입고 대장에 넘겼어요(렌탈입고예정).');
   }
 
   async function onCopy() {
@@ -423,6 +538,21 @@ export default function WithdrawalDetail({
           })}
         </ol>
       </section>
+
+      {!r.isTest && (
+        <StockBox
+          units={r.units}
+          stock={stock}
+          enabled={WITHDRAWAL_STOCK_ENABLED}
+          watching={watching}
+          busy={busy}
+          sentAt={r.sentAt}
+          createdAt={r.createdAt}
+          locations={locations}
+          onRetry={(locs) => void onStockRetry(locs)}
+          onHandoff={(key) => void onHandoff(key)}
+        />
+      )}
 
       <section className="panel wd-sec">
         <h3 className="wd-sec-title">

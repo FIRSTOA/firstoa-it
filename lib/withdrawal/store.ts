@@ -11,6 +11,8 @@ import 'server-only';
  * - (2026-12-01 블록 C — 설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md §5-1) 칸 confirm_ids·confirms·missing_units·note.
  *   칸이 아직 없으면(42703/PGRST204 + 그 칸 이름 — isMissingConfirmColumns) 읽기는 옛 칸으로 한 번 더 읽고 confirmColumnsMissing 표시,
  *   쓰기는 confirmColumnsMissing 오류(부르는 쪽이 "SQL 블록 C 먼저"). 옛 보고는 새 칸 기본값([]·'')으로 읽음.
+ * - (2026-12-01 ③ go-live-stock) units[].stock = { want, location? }(toStock), 재고 칸만 작게 읽기 readWithdrawalStockView·readWithdrawalStockSource.
+ *   재고 차지·결과 기록·위치 넣기·입고 대장 연결 쓰기는 lib/withdrawal/stock.ts 한 곳.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { enqueueOutbox } from '@/lib/messengerOutbox';
@@ -31,6 +33,7 @@ import type {
   WithdrawalPhoto,
   WithdrawalReport,
   WithdrawalStockIssue,
+  WithdrawalStockView,
   WithdrawalUnit,
 } from './types';
 
@@ -128,9 +131,19 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /**
+ * 저장된 stock → { want, location? }(2026-12-01 ③ S5). want 는 true 일 때만 true(모양이 다르면 재고에 안 넣음),
+ * location 은 글자이고 비어 있지 않을 때만(옛 보고·카톡만 켜진 사이 보고는 없음 — 넣을 때 상태로 기본값).
+ */
+function toStock(v: unknown): WithdrawalUnit['stock'] {
+  const s = obj(v);
+  const location = typeof s.location === 'string' ? s.location.trim() : '';
+  return { want: s.want === true, ...(location ? { location } : {}) };
+}
+
+/**
  * 저장된 units → 화면 모양. 모양이 다른 항목은 버림(예전 그대로).
  * 블록 C 칸(2026-12-01)은 옛 보고에 없으므로 기본값: condition = unitCondition(broken 으로), accessories [], note ''.
- * confirmLine 은 모양이 맞을 때만, lineAck 는 true 일 때만 남김.
+ * confirmLine 은 모양이 맞을 때만, lineAck 는 true 일 때만 남김. stock 은 toStock(위치 칸 — ③).
  */
 function toUnits(v: unknown): WithdrawalUnit[] {
   return arr(v)
@@ -147,6 +160,7 @@ function toUnits(v: unknown): WithdrawalUnit[] {
       const confirmLine = typeof cl.confirmId === 'string' && typeof cl.lineKey === 'string' ? { confirmId: cl.confirmId, lineKey: cl.lineKey } : null;
       return {
         ...rest,
+        stock: toStock(o.stock),
         ...(confirmLine ? { confirmLine } : {}),
         ...(o.lineAck === true ? { lineAck: true } : {}),
         condition: unitCondition({ condition: o.condition as WithdrawalCondition | undefined, broken: u.broken === true }),
@@ -305,6 +319,63 @@ export async function readWithdrawalReport(id: string): Promise<WithdrawalReport
     throw storeError('보고를 못 읽었어요', old.error);
   }
   return old.data ? toReport(old.data as unknown as Row, true) : null;
+}
+
+// ── ③ 재고 칸만 작게 읽기(2026-12-01 go-live-stock S12·S14) ──────────────
+
+const STOCK_VIEW_COLS = 'stock_applied,stock_issues,stock_started_at,receiving_links,updated_at';
+const STOCK_SOURCE_COLS = `id,is_test,report_date,company,units,${STOCK_VIEW_COLS}`;
+
+type StockRow = Pick<Row, 'stock_applied' | 'stock_issues' | 'stock_started_at' | 'receiving_links' | 'updated_at'>;
+
+function toStockView(r: StockRow): WithdrawalStockView {
+  return {
+    applied: arr(r.stock_applied).filter((k): k is string => typeof k === 'string'),
+    issues: obj(r.stock_issues) as Record<string, WithdrawalStockIssue>,
+    startedAt: r.stock_started_at,
+    receivingLinks: obj(r.receiving_links) as Record<string, { receivingId: string; at: string }>,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** 상세 "📦 IT재고 반영" 상자 갱신용 — 재고 4칸 + updated_at 만(전송량). 없으면 null, 실패는 throw(storeError) */
+export async function readWithdrawalStockView(id: string): Promise<WithdrawalStockView | null> {
+  const { data, error } = await createAdminClient().from(T).select(STOCK_VIEW_COLS).eq('id', id).maybeSingle();
+  if (error) {
+    logCode('재고 칸 읽기 실패', error);
+    throw storeError('재고 결과를 못 읽었어요', error);
+  }
+  return data ? toStockView(data as unknown as StockRow) : null;
+}
+
+/** ③ 재고 실행·🔁·입고 대장 넘기기가 읽는 줄(카톡 글·사진·확인서 칸 없음). rawUnits = 저장된 units 원문(위치만 고쳐 다시 쓸 때 — 다른 칸 모양을 안 바꾸게) */
+export type WithdrawalStockSource = WithdrawalStockView & {
+  id: string;
+  isTest: boolean;
+  reportDate: string;
+  company: string;
+  units: WithdrawalUnit[];
+  rawUnits: unknown[];
+};
+
+/** 재고 실행용 줄 읽기(블록 C 칸을 안 읽으므로 블록 C 전에도 됨). 없으면 null, 실패는 throw(storeError) */
+export async function readWithdrawalStockSource(id: string): Promise<WithdrawalStockSource | null> {
+  const { data, error } = await createAdminClient().from(T).select(STOCK_SOURCE_COLS).eq('id', id).maybeSingle();
+  if (error) {
+    logCode('재고용 보고 읽기 실패', error);
+    throw storeError('보고를 못 읽었어요', error);
+  }
+  if (!data) return null;
+  const r = data as unknown as Pick<Row, 'id' | 'is_test' | 'report_date' | 'company' | 'units'> & StockRow;
+  return {
+    ...toStockView(r),
+    id: r.id,
+    isTest: r.is_test,
+    reportDate: r.report_date,
+    company: r.company,
+    units: toUnits(r.units),
+    rawUnits: arr(r.units),
+  };
 }
 
 /** 그 id 의 보고 줄이 있는지(사진 올리기·지우기 — 저장된 보고는 사진을 안 바꿈). 실패는 throw */

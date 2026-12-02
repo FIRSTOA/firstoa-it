@@ -7,6 +7,7 @@
  *   + flow(고르기 단계·확인서·확인서 없이) · confirms(불러온 확인서 사본 — 머리 + 줄, 연락처·임대료·주소 칸은 원래 없음) · missing(안 들어온 줄 이유)
  *   + units[] 의 confirmLine·lineAck·condition·accessories·note, head.note(특이사항).
  *   **v1 으로 저장된 기기에서 열어도 안 깨짐** — loadDraft 가 v1 을 읽어 빈 칸은 기본값(flow 'none' = 예전 흐름)으로 채움.
+ * v2 선택 칸(2026-12-02 반출 ③): units[] 의 stockWant·stockLocation·locationTouched — 없으면(옛 기억) 화면이 상태로 기본값을 채움.
  */
 import { readStoredConfirms, readStoredMissing } from '@/lib/withdrawal/confirmLines';
 import { cleanAccessories, isWithdrawalCondition } from '@/lib/withdrawal/confirmMatch';
@@ -40,6 +41,11 @@ export type StoredUnit = {
   condition: WithdrawalCondition;
   accessories: string[];
   note: string;
+  // ── 2026-12-02 ③ IT재고 위치(선택 칸 — 옛 기억엔 없음 → 화면이 상태로 기본값을 채움) ──
+  stockWant?: boolean;
+  stockLocation?: string;
+  /** 사람이 위치를 직접 고름 — 켜져 있으면 상태를 바꿔도 위치가 안 따라감 */
+  locationTouched?: boolean;
 };
 
 export type StoredHead = {
@@ -128,6 +134,10 @@ function readUnit(v: unknown): StoredUnit | null {
     condition: isWithdrawalCondition(u.condition) ? u.condition : broken ? '고장' : '정상',
     accessories: cleanAccessories(category, u.accessories),
     note: str(u.note, 400),
+    // 선택 칸은 있을 때만 키를 둠(undefined 키가 화면 기본값을 덮어쓰지 않게)
+    ...(typeof u.stockWant === 'boolean' ? { stockWant: u.stockWant } : {}),
+    ...(typeof u.stockLocation === 'string' ? { stockLocation: u.stockLocation.slice(0, 60) } : {}),
+    ...(u.locationTouched === true ? { locationTouched: true } : {}),
   };
 }
 

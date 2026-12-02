@@ -13,6 +13,7 @@ import {
   type SalesConfirmStatus,
   type SheetCompareEntry,
 } from '@/lib/salesConfirms/types';
+import { returnBadgeLabel, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import { addDays, fmtDate, fmtDateTime, headAndMore, statusClass } from './format';
 
 /** "시트" 칸 상태 — 부모(SalesConfirmListPage)가 들고 있음 */
@@ -37,6 +38,8 @@ interface Props {
   direct?: boolean;
   /** 출고 일정 연결 표시(확인서 id → 상태). 처음 읽을 때·새로고침 때만 채움. 없으면 표시 없음 */
   prepBadges?: Record<string, PrepLinkState>;
+  /** 반출 보고 끝 표시(확인서 id → 진행, 시험 보고 제외). 목록을 열 때·새로고침 때만 채움. 없으면 표시 없음 */
+  wdProgress?: Record<string, ReturnDone>;
   /** 📄 시트와 비교 를 켰는지(PC 만 — 핸드폰에선 칸이 숨음) */
   showSheet: boolean;
   sheet: SheetColumnState;
@@ -80,7 +83,7 @@ function prepChip(st: PrepLinkState | undefined) {
   }
 }
 
-export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, showSheet, sheet, busyIds, onOpen, onStatus, onProcessors }: Props) {
+export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, wdProgress, showSheet, sheet, busyIds, onOpen, onStatus, onProcessors }: Props) {
   const tomorrow = addDays(today, 1);
   const widths = other ? OTHER_COL_WIDTHS : COL_WIDTHS;
   return (
@@ -126,6 +129,7 @@ export default function SalesConfirmTable({ rows, people, today, other = false, 
               tomorrow={tomorrow}
               other={other}
               prep={other ? undefined : (prepBadges?.[row.id] ?? row.prepBadge)}
+              wd={wdProgress?.[row.id]}
               showSheet={showSheet}
               sheet={sheet}
               busy={busyIds.has(row.id)}
@@ -147,6 +151,7 @@ function Row({
   tomorrow,
   other,
   prep,
+  wd,
   showSheet,
   sheet,
   busy,
@@ -160,6 +165,7 @@ function Row({
   tomorrow: string;
   other: boolean;
   prep: PrepLinkState | undefined;
+  wd: ReturnDone | undefined;
   showSheet: boolean;
   sheet: SheetColumnState;
   busy: boolean;
@@ -240,9 +246,20 @@ function Row({
             직송 · 매입처 {row.consignName || '(이름 없음)'}
           </div>
         )}
-        {(isNew || row.salesChanged || row.salesState || printed || recheck > 0 || prepChip(prep)) && (
+        {(isNew || row.salesChanged || row.salesState || printed || recheck > 0 || prepChip(prep) || wd) && (
           <div className="sc-flags">
             {prepChip(prep)}
+            {wd && (
+              // 배지만 링크 — 줄 누르기(확인서 상세)와 안 겹치게 stop
+              <Link
+                href={`/withdrawal/${encodeURIComponent(wd.reportId)}`}
+                className={`sc-pill sc-wd-badge ${wd.state === 'done' ? 'done' : 'part'}`}
+                title={`${wd.state === 'done' ? '반출 보고가 끝났어요' : `반출 보고 ${wd.done}/${wd.total}대 처리`}${wd.later > 0 ? ` · 다음에 회수 ${wd.later}` : ''} — 누르면 그 반출 보고로 가요`}
+                onClick={stop}
+              >
+                {returnBadgeLabel(wd)}
+              </Link>
+            )}
             {isNew && <span className="sc-pill sc-pill-new">새로</span>}
             {deleted && (
               <span className="sc-del-flag">

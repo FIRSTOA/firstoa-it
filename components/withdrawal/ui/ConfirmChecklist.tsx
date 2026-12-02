@@ -50,6 +50,7 @@ export type ChecklistRow = {
  * - onMissingChange(lineKey, reason, text) : 안 들어온 이유(reason null = 풀기)
  * - onBulkMissing()     : `남은 것 전부: 다음에 회수`(안 정한 줄 전부 WITHDRAWAL_MISSING_BULK_REASON)
  * - onRemoveConfirm?    : 있으면 머리에 `이 확인서 빼기`
+ * - locationListId?     : 모니터 재고 위치 칸의 <datalist> id(부모가 한 번만 그림 — ManualFields 로 그대로 넘김)
  */
 export default function ConfirmChecklist({
   confirm,
@@ -62,6 +63,7 @@ export default function ConfirmChecklist({
   onMissingChange,
   onBulkMissing,
   onRemoveConfirm,
+  locationListId,
 }: {
   confirm: Pick<ReturnConfirm, 'id' | 'docNo' | 'type' | 'company' | 'date' | 'region' | 'otherLineCount' | 'linesTruncated'>;
   rows: ChecklistRow[];
@@ -73,6 +75,7 @@ export default function ConfirmChecklist({
   onMissingChange: (lineKey: string, reason: MissingReason | null, text: string) => void;
   onBulkMissing: () => void;
   onRemoveConfirm?: () => void;
+  locationListId?: string;
 }) {
   const pct = progress.total ? Math.round(((progress.inNow + progress.inEarlier) / progress.total) * 100) : 0;
   const shown = rows.filter((r) => r.view.status.state !== 'not_target');
@@ -129,6 +132,7 @@ export default function ConfirmChecklist({
               onMarkIn={onMarkIn}
               onUndoIn={onUndoIn}
               onMissingChange={onMissingChange}
+              locationListId={locationListId}
             />
           ))}
         </div>
@@ -163,6 +167,7 @@ function ChecklistRowView({
   onMarkIn,
   onUndoIn,
   onMissingChange,
+  locationListId,
 }: {
   row: ChecklistRow;
   disabled: boolean;
@@ -170,6 +175,7 @@ function ChecklistRowView({
   onMarkIn: (lineKey: string) => void;
   onUndoIn: (lineKey: string) => void;
   onMissingChange: (lineKey: string, reason: MissingReason | null, text: string) => void;
+  locationListId?: string;
 }) {
   const { line, status } = row.view;
   const key = line.lineKey;
@@ -243,9 +249,16 @@ function ChecklistRowView({
             {isIn ? (
               <ManualFields
                 category={line.category}
-                value={{ condition: actual.condition, accessories: actual.accessories, note: actual.note }}
+                value={{
+                  condition: actual.condition,
+                  accessories: actual.accessories,
+                  note: actual.note,
+                  stockWant: actual.stockWant,
+                  stockLocation: actual.stockLocation,
+                }}
                 disabled={disabled}
                 onChange={(patch) => onActualChange(key, patch)}
+                locationListId={locationListId}
               />
             ) : (
               <MissingReasonChips

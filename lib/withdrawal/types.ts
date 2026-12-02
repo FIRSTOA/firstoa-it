@@ -111,8 +111,12 @@ export type WithdrawalUnit = {
   /** = condition 이 '정상'이 아님(옛 보고·③ 재고·목록 숫자가 이 칸을 읽음 — 지우지 않음) */
   broken: boolean;
   match: WithdrawalUnitMatch;
-  /** ③ IT재고 회수 입고 대상인지(①에선 저장만 — IT재고 코드 없음) */
-  stock: { want: boolean };
+  /**
+   * ③ IT재고 회수 입고 — want = 재고에 넣을지, location = 넣을 위치(서버가 stockRules.checkStockLocation 으로 검사한 값).
+   * location 이 없으면(옛 보고·카톡만 켜진 사이 보고) 넣을 때 그 순간 상태로 기본값(defaultStockLocation) — 모니터 정상은 기본값이 없어 issue need_location.
+   * (2026-12-01 docs/tasks/2026-12-01-withdrawal-go-live-stock.md S5 — SQL 없음, units jsonb 안)
+   */
+  stock: { want: boolean; location?: string };
   /** 이 기기가 들어온 확인서 줄(확인서 밖 기기·옛 보고는 없음) */
   confirmLine?: ConfirmLineRef;
   /** 실제 자산번호·S/N 이 그 줄 값과 다른데 사람이 ☑ 확인함(P11) */
@@ -141,8 +145,15 @@ export type WithdrawalUnitDraft = {
   rentalRow: number | null;
   /** ☐ 임대리스트(·확인서) 어디에도 없는 기기 — confirmLine·rentalRow 가 둘 다 없을 때만 봄 */
   notInList: boolean;
-  /** ③ 재고에 넣기(빼면 true) */
+  /** ③ 재고에 넣기(빼면 true) — false = `재고 안 바꿈` */
   stockWant?: boolean;
+  /**
+   * ③ 재고 위치(2026-12-01 S1·사용자 답) — 데스크탑·노트북은 '오버홀대기'·'수리대기' 칩만, 모니터는 정상이면 선반 위치 필수(예 A1)·고장/파손은 기본 '수리대기'.
+   * 비면 서버가 상태로 기본값(모니터 정상은 기본값 없음 → stockWant 가 false 가 아니면 거절). 서버는 화면 값을 그대로 쓰지 않고 다시 검사함.
+   */
+  stockLocation?: string;
+  /** 화면 전용 — 사람이 위치를 직접 고름(그 뒤엔 상태를 바꿔도 위치가 안 따라감). 서버는 안 읽음 */
+  locationTouched?: boolean;
   // ── 2026-12-01 확인서 칸(§5-3) — 옛 화면은 안 보냄(서버 기본값: 줄 없음·확인 안 함·broken 으로 상태·부속품 없음·메모 '') ──
   /** 이 기기가 들어온 확인서 줄(draft.confirmIds 안의 확인서여야 함) */
   confirmLine?: ConfirmLineRef | null;
@@ -190,13 +201,52 @@ export type WithdrawalDraft = {
  */
 export type WithdrawalKakaoState = 'test' | 'sent' | 'uncertain' | 'failed' | 'pending';
 
-/** ③ 재고 결과(①은 읽기만 — 늘 빈 값) */
+/**
+ * ③ 재고 결과 — 기기 열쇠마다 하나(stock_issues 칸). 넣으면 이 칸에서 빠지고 stock_applied 로 감.
+ * - not_found  : IT재고에 없음(→ 📦 입고 대장으로 넘기기)
+ * - no_asset_id: S/N 으로 찾은 IT재고 줄의 자산번호가 빔(앱은 자산번호 칸을 못 씀)
+ * - conflict   : 찾은 줄의 자산번호가 보고 자산번호와 다름(sheetAssetId)
+ * - skipped    : 지금 위치가 임대중·빈 칸·오버홀대기·수리대기가 아님(currentLocation — 이미 선반·판매 등)
+ * - need_location: 모니터 정상인데 위치가 없음(옛 보고) → 상세에서 위치를 적고 🔁
+ * - error      : 못 읽음·못 씀·시간 모자람(message 에 쉬운 말)
+ */
 export type WithdrawalStockIssue = {
-  reason: 'not_found' | 'no_asset_id' | 'conflict' | 'skipped' | 'error';
+  reason: 'not_found' | 'no_asset_id' | 'conflict' | 'skipped' | 'need_location' | 'error';
   message: string;
   at: string;
   currentLocation?: string;
   sheetAssetId?: string;
+};
+
+/** ③ getWithdrawalStock 응답 — 상세 "📦 IT재고 반영" 상자가 3초마다(보낸 직후·🔁 직후 90초만) 읽는 작은 값 */
+export type WithdrawalStockView = {
+  /** 넣은 기기 열쇠 */
+  applied: string[];
+  /** 기기 열쇠 → 못 넣은 이유 */
+  issues: Record<string, WithdrawalStockIssue>;
+  /** 마지막으로 재고 넣기를 시작한 때(결과 없는 기기가 5분 지나면 "끊김") */
+  startedAt: string | null;
+  /** 입고 대장으로 넘긴 기기(열쇠 → 입고 대장 줄 id) */
+  receivingLinks: Record<string, { receivingId: string; at: string }>;
+  /** DB 가 준 문자열 그대로 */
+  updatedAt: string;
+};
+
+/**
+ * ③ previewWithdrawalStock 한 줄(보내기 전 `📦 IT재고 미리 보기` — 쓰기 없음)
+ * - will_apply : 넣을 수 있음(currentLocation → target)
+ * - no_change  : 이미 그 위치·같은 비고(또는 `재고 안 바꿈`)
+ * - skipped    : 지금 위치가 다른 곳이라 안 바꿀 것(currentLocation)
+ * - not_found / no_asset_id / conflict / need_location / error : WithdrawalStockIssue 와 같은 뜻
+ * index = 보낸 units 순서(0부터), assetId = 찾은 IT재고 줄의 자산번호(못 찾으면 화면 값), target = 넣을 위치(검사한 값, 없으면 '')
+ */
+export type WithdrawalStockPreviewRow = {
+  index: number;
+  assetId: string;
+  target: string;
+  result: 'will_apply' | 'no_change' | 'skipped' | 'not_found' | 'no_asset_id' | 'conflict' | 'need_location' | 'error';
+  currentLocation?: string;
+  message: string;
 };
 
 /** ④ 고친 기록(값 없음) */
@@ -367,7 +417,7 @@ export type WithdrawalSubmitOk = {
   kakaoMessage?: string;
   /** 저장된 카톡 글(📋 글 복사) */
   message: string;
-  /** ③ 응답 뒤 재고에 넣을 대수(①은 늘 0) */
+  /** ③ 응답 뒤 재고에 넣을 대수(시험 보고·재고 스위치 끔·이미 저장됨이면 0) */
   stockPending: number;
   /** 매칭을 사본 기준으로 다시 확인했을 때 주황 띠 문구 */
   warning?: string;

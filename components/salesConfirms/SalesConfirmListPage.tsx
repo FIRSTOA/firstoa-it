@@ -11,6 +11,8 @@ import {
   setSalesConfirmStatus,
 } from '@/app/confirm-form/salesActions';
 import { listConfirmPrepBadges } from '@/app/confirm-form/prepLinkActions';
+import { getWithdrawalProgress } from '@/app/confirm-form/withdrawalBadgeActions';
+import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import {
   SALES_CONFIRM_ACTOR_KEY,
   SALES_CONFIRM_STATUSES,
@@ -207,6 +209,9 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   // 출고 일정 연결 표시 — 처음 읽을 때·새로고침 때만(1분 가져오기 고리엔 안 넣음)
   const [prepBadges, setPrepBadges] = useState<Record<string, PrepLinkState>>({});
   const [badgeFail, setBadgeFail] = useState('');
+  // 반출 보고 끝 표시(시험 보고 제외) — 열 때·🔄·날짜 받기·다시 읽은 뒤에만 읽음(1분 가져오기 고리엔 절대 안 넣음 — 전송량)
+  const [wdProgress, setWdProgress] = useState<Record<string, ReturnDone>>({});
+  const [wdFail, setWdFail] = useState('');
 
   // 가져오기
   const [importing, setImporting] = useState(false);
@@ -239,6 +244,45 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const badgeBusyRef = useRef(false);
+  const wdBusyRef = useRef(false);
+  const wdAgainRef = useRef(false);
+
+  // ───────── 반출 보고 끝 표시 읽기(읽기만 — 아무것도 안 씀) ─────────
+  const loadWithdrawalProgress = useCallback(async () => {
+    // 읽는 중에 또 부르면 끝난 뒤 한 번만 더(목록이 그 사이 바뀌었을 수 있음)
+    if (wdBusyRef.current) {
+      wdAgainRef.current = true;
+      return;
+    }
+    wdBusyRef.current = true;
+    try {
+      do {
+        wdAgainRef.current = false;
+        // 철수·교체 줄만(영업에서 지운 건 제외), 최대 500
+        const ids = rowsRef.current
+          .filter((r) => (r.type === '철수' || r.type === '교체') && !isSalesDeletedRow(r))
+          .map((r) => r.id)
+          .slice(0, 500);
+        if (ids.length === 0) {
+          setWdProgress({});
+          break;
+        }
+        try {
+          const res = await getWithdrawalProgress(ids);
+          if (res.ok) {
+            setWdProgress(res.data);
+            setWdFail('');
+          } else {
+            setWdFail(res.error);
+          }
+        } catch (e) {
+          setWdFail(e instanceof Error ? e.message : '알 수 없는 오류');
+        }
+      } while (wdAgainRef.current);
+    } finally {
+      wdBusyRef.current = false;
+    }
+  }, []);
 
   // ───────── 출고 일정 연결 표시 읽기(읽기만 — 아무것도 안 씀) ─────────
   const loadBadges = useCallback(async () => {
@@ -341,6 +385,10 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
         if (st) setMeta((m) => ({ ...m, importState: st }));
         if (json.changed > 0 || loadErrorRef.current) await reload();
         if (body.trigger === 'manual' || body.trigger === 'pick-date') window.setTimeout(() => void loadBadges(), 0); // 새로 읽은 줄이 그려진 뒤
+        // 반출 끝 표시: 🔄·날짜 받기, 그리고 열 때 가져온 게 목록을 바꿨을 때만(자동 1분 'interval' 은 안 읽음)
+        if (body.trigger === 'manual' || body.trigger === 'pick-date' || (body.trigger === 'page' && json.changed > 0)) {
+          window.setTimeout(() => void loadWithdrawalProgress(), 0);
+        }
         if ((body.trigger === 'manual' || body.trigger === 'pick-date') && json.ok && !json.errorCode && !json.skippedRecent) {
           showToast(json.changed > 0 ? `새로 가져왔어요 (${json.changed}건 새로·바뀜)` : '새로 가져왔어요. 바뀐 건 없어요.');
         }
@@ -351,7 +399,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
         setImporting(false);
       }
     },
-    [reload, showToast, loadBadges],
+    [reload, showToast, loadBadges, loadWithdrawalProgress],
   );
 
   // ───────── 시트와 비교(켰을 때만, 화면 열 때·켤 때 1번) ─────────
@@ -433,6 +481,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
     if (wantCompare && !phone) void doCompare();
 
     void loadBadges();
+    void loadWithdrawalProgress();
     void runImport({ trigger: 'page' });
     // 1분마다 가져오기·탭 복귀는 아래 useAttentivePolling(보이고 15분 안에 손댔을 때만)
     const tick = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -540,6 +589,17 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
 
   // 화면을 그릴 때마다 맞춰 둠 — 열 때 비교(effect)가 첫 줄 목록을 바로 쓰게
   visibleIdsRef.current = visible.map((r) => r.id);
+
+  // 반출 보고가 끝난 철수 확인서 접기(R6·R7) — 철수·이전·판매 항목의 철수 줄만, 처리여부 기본 + 검색 없음일 때만.
+  // 교체(출고 준비 확인서 항목)는 안 접고 배지만. isHiddenByDefault·groupCounts·홈 숫자는 그대로.
+  const foldWithdrawn = group === 'other' && statusF === 'default' && q.trim() === '';
+  const { mainRows, foldedRows } = useMemo(() => {
+    if (!foldWithdrawn) return { mainRows: visible, foldedRows: [] as SalesConfirmListRow[] };
+    const main: SalesConfirmListRow[] = [];
+    const folded: SalesConfirmListRow[] = [];
+    for (const r of visible) (r.type === '철수' && wdProgress[r.id]?.state === 'done' ? folded : main).push(r);
+    return { mainRows: main, foldedRows: folded };
+  }, [foldWithdrawn, visible, wdProgress]);
 
   const filtersChanged =
     statusF !== 'default' ||
@@ -986,6 +1046,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                   ? ` (${groupLabel} ${groupRows.length}건 중)`
                   : ''}
               {meta.rangeLabel ? <span className="sc-range"> · {meta.rangeLabel}</span> : null}
+              {foldedRows.length > 0 ? <span className="sc-range"> · 반출 끝 {foldedRows.length}장은 아래에 접어 뒀어요</span> : null}
               {reloading ? <span className="sc-range"> · 새로 읽는 중…</span> : null}
             </span>
             {filtersChanged && (
@@ -1019,6 +1080,12 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
             </span>
           </div>
 
+          {wdFail && (group === 'other' || isShipGroup) && (
+            <div className="ct-band warn" role="status">
+              <span>{wdFail} (반출 끝 표시만 빠져요 — 목록은 그대로 보여요.)</span>
+            </div>
+          )}
+
           {badgeFail && isShipGroup && (
             <div className="ct-band warn" role="status">
               <span>출고 일정과 이어진 표시를 못 읽었어요 — 목록은 그대로 보여요. [🔄 새로고침]을 눌러 다시 읽어 보세요.</span>
@@ -1032,14 +1099,15 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
           )}
 
           <div className={`panel sc-listpanel${reloading ? ' ct-refreshing' : ''}`}>
-            {visible.length > 0 && (
+            {mainRows.length > 0 && (
               <SalesConfirmTable
-                rows={visible}
+                rows={mainRows}
                 people={meta.people}
                 today={today}
                 other={isOtherGroup}
                 direct={isDirectGroup}
                 prepBadges={prepBadges}
+                wdProgress={wdProgress}
                 showSheet={showSheet}
                 sheet={sheet}
                 busyIds={busyIds}
@@ -1047,6 +1115,27 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                 onStatus={(r, s) => void onStatus(r, s)}
                 onProcessors={(r, list) => void onProcessors(r, list)}
               />
+            )}
+            {foldedRows.length > 0 && (
+              <details className="sc-wd-fold">
+                <summary>✅ 반출 보고 끝 {foldedRows.length}장</summary>
+                <div className="sc-wd-fold-note">반출 보고(시험 아닌 것)로 IT 기기가 전부 처리된 철수 확인서예요. 번호·업체로 찾으면 위 표에 그대로 나와요.</div>
+                <SalesConfirmTable
+                  rows={foldedRows}
+                  people={meta.people}
+                  today={today}
+                  other={isOtherGroup}
+                  direct={isDirectGroup}
+                  prepBadges={prepBadges}
+                  wdProgress={wdProgress}
+                  showSheet={false}
+                  sheet={sheet}
+                  busyIds={busyIds}
+                  onOpen={(r) => router.push(salesConfirmHref(r.id))}
+                  onStatus={(r, s) => void onStatus(r, s)}
+                  onProcessors={(r, list) => void onProcessors(r, list)}
+                />
+              </details>
             )}
             {groupRows.length === 0 && isOtherGroup && (
               <div className="empty-state">
