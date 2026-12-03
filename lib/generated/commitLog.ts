@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "40139be1cc",
+    "date": "2026-12-03",
+    "time": "16:20",
+    "subject": "영업 확인서 출력 · IT 값 때문에 넘친 장만 글자를 조금 줄여 한 장에 맞춤(확인란·서명 칸 잘림) — 사용자 신고(\"우리쪽에서 인쇄 누를 경우 아래쪽이 짤리는 버그\", 답: 넘칠 때만 글자 줄이기)",
+    "crew": [
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "ceebca460b",
     "date": "2026-12-03",
     "time": "16:17",

@@ -520,7 +520,9 @@ tbody tr:hover{background:var(--indigo-50);}
   .filter-row{align-items:flex-start;}
   .filter-label{width:100%;}
   table{font-size:12px;}
-  .form-grid{grid-template-columns:1fr;}
+  /* minmax(0,1fr) — 1fr 은 칸이 안 내용(긴 고르기 문구·위치 이름)보다 안 줄어 창이 옆으로 넘쳤음(입고 등록 창 390 에서 7px, 2026-12-03) */
+  .form-grid{grid-template-columns:minmax(0,1fr);}
+  .form-grid > .form-field{min-width:0;}
   .active-filters-top{flex-direction:column; align-items:flex-start;}
   .actions{flex-wrap:wrap;}
   .topbar{gap:10px;}
