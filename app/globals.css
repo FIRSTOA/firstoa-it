@@ -1640,7 +1640,12 @@ div.sf-plain{padding-left:0;}
 .sf-ln-left.bad{color:var(--red-600);}
 .sf-rest-btn{margin-top:6px; align-self:flex-start; border:0; background:transparent; padding:2px 0; font-family:inherit; font-size:12.5px; font-weight:700; color:var(--indigo-600); cursor:pointer;}
 .sf-unsure{margin-top:6px; font-size:12px; color:var(--ink-500); line-height:1.45;}
-@media (max-width:900px){ .sf-cards{grid-template-columns:1fr;} }
+.sf-views{display:flex; gap:6px; flex-wrap:wrap; min-width:0;}
+.sf-views .chip{flex:0 0 auto;}
+.sf-cards.one{grid-template-columns:minmax(0,1fr);}
+.sf-lines.cols{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:28px;}
+.sf-lines.cols > .sf-unsure, .sf-lines.cols > .sf-empty{grid-column:1 / -1;}
+@media (max-width:900px){ .sf-cards{grid-template-columns:1fr;} .sf-lines.cols{grid-template-columns:minmax(0,1fr);} .sf-line-head.sf-head2{display:none;} }
 
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
@@ -2059,6 +2064,8 @@ div.sf-plain{padding-left:0;}
   .sf-head{min-height:48px; padding:10px 12px;}
   .sf-body{padding:0 12px 12px;}
   .sf-card-name{min-height:40px; font-size:14px;}
+  .sf-views{flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; max-width:100%;}
+  .sf-views .chip{min-height:40px; padding:8px 14px;}
   .sf-flow-btn, .sf-num, .sf-code{min-height:40px; display:inline-flex; align-items:center;}
   .sf-chip-bad{min-height:40px; padding:8px 14px;}
   .sf-line{font-size:14px; padding:6px 0;}
