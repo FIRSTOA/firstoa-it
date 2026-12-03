@@ -290,6 +290,7 @@ export async function setSafetyStock(category: string, detailCode: string, count
     console.error('[inventoryStatus] setSafetyStock 실패:', error);
     return { ok: false, error: `저장에 실패했어요: ${error.message}` };
   }
-  revalidatePath('/inventory-status');
+  // revalidatePath 안 부름(2026-12-03, 설계 Y12) — 화면이 이미 낙관적으로 바꿔 두고(InventoryStatusPage setSafety),
+  // 다시 그리면 page 가 IT재고 5탭을 또 읽음(CLAUDE.md 「속도」 금지 모양).
   return { ok: true };
 }

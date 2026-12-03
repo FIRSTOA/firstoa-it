@@ -27,6 +27,7 @@ import PrintLabelsArea from './PrintLabelsArea';
 import SpecBreakdownPanels from './SpecBreakdownPanels';
 import SpreadsheetLinkButton from './SpreadsheetLinkButton';
 import StatsRow from './StatsRow';
+import StockForecastBox from './StockForecastBox';
 import StockInquiryModal from './StockInquiryModal';
 
 const CPU_COUNT_ORDER = ['I7', 'I5', 'U7', 'U5', '미상'];
@@ -45,14 +46,18 @@ type Props = {
   spreadsheetUrl: string | null;
   stocktakeConfirmations: Record<string, StocktakeConfirmation>;
   initialAssetId: string | null;
+  /** 못 읽은 탭(품목) — 출고 예정 상자가 빈 재고를 모자람으로 보이지 않게 */
+  failedCategories?: string[];
 };
+
+const NO_FAILED: string[] = [];
 
 /**
  * `items` 는 서버 컴포넌트가 Supabase 에서 읽어 넘겨줍니다.
  * 쓰기 작업은 Server Action → revalidatePath('/') 로 이 prop 이 갱신되므로
  * 목록을 별도 state 로 복제하지 않습니다.
  */
-export default function InventoryPage({ items, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId }: Props) {
+export default function InventoryPage({ items, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId, failedCategories = NO_FAILED }: Props) {
   const { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, resetAll } =
     useFilterState();
   const [modalOpen, setModalOpen] = useState(false);
@@ -386,6 +391,16 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
           </span>
         ))}
       </div>
+
+      {/* 출고 예정 빼고 남는 재고(영업이 보는 상자) — 구분코드 패널 바로 위 */}
+      <StockForecastBox
+        items={items}
+        failedCategories={failedCategories}
+        filters={filters}
+        onSetFilter={(key, value) => setFilter(key, value)}
+        onSetScreen={(value) => setFilter('screenGroup', value)}
+        onSetCategory={setCategory}
+      />
 
       {/* 세부리스트 바로 위 — 사양그룹별/CPU종류별/세부 구분코드 집계 */}
       <SpecBreakdownPanels

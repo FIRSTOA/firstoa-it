@@ -99,6 +99,8 @@ async function InventoryContent({ initialAssetId }: { initialAssetId: string | n
         spreadsheetUrl={getInventorySpreadsheetUrl()}
         stocktakeConfirmations={stocktakeConfirmations}
         initialAssetId={initialAssetId}
+        // 못 읽은 탭의 품목 — 출고 예정 상자가 그 품목은 예측 안 함(설계 Y8). 영업 확인서는 page 에서 안 읽음(상자가 따로)
+        failedCategories={Array.from(new Set(loaded.failed.map((f) => f.tab)))}
       />
     </>
   );

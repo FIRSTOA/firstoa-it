@@ -1,0 +1,515 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getStockForecastData } from '@/app/forecastActions';
+import type { Filters } from '@/lib/filters';
+import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
+import { salesConfirmHref } from '@/lib/salesConfirms/types';
+import { buildStockForecast } from '@/lib/stockForecast/forecast';
+import type { ForecastData } from '@/lib/stockForecast/types';
+import type { Asset } from '@/lib/types';
+
+/*
+ * 📦 출고 예정 빼고 남는 재고 (IT 재고 리스트 상자, 설계 Y14~Y16).
+ * 쓰기 0 · 자동 새로 고침 없음 · 펼쳐 있을 때만 읽음.
+ *
+ * 개발실 계약에 기대는 칸(아래 View 타입 = buildStockForecast 반환값에서 화면이 읽는 칸 — 이름이 다르면 adapt() 한 곳만 고칠 것).
+ */
+type Cat = '데스크탑' | '노트북' | '모니터';
+const CATS: Cat[] = ['데스크탑', '노트북', '모니터'];
+
+type ConfirmRef = {
+  id: string;
+  company: string;
+  deliveryDate: string | null;
+  type: string;
+  count: number;
+  how: 'assigned' | 'guess' | 'new'; // 배정 / 짐작 / 새기기
+};
+type View = {
+  categories: {
+    category: Cat;
+    stock: number; // 내부재고
+    sure: number; // 확실 예정(구분 못 함 포함해 품목 합계에서 빠지는 수)
+    remaining: number; // 남음
+    newPending: number; // 새기기 미정
+    unknown: number; // 구분 못 함
+    unreadable?: boolean; // 그 탭을 못 읽음
+  }[];
+  rows: {
+    category: Cat;
+    code: string; // 구분
+    stock: number;
+    today: number;
+    next: number;
+    later: number;
+    remaining: number;
+    newPending: number;
+    confirms: ConfirmRef[];
+  }[];
+  unsure: { category: Cat; label: string; count: number; remaining: number; confirms: ConfirmRef[] }[];
+  excluded: { label: string; count: number; unit?: '건' | '대' }[];
+  confirms: { id: string; deliveryDate: string | null }[]; // 숫자에 넣은 확인서
+  selfCheck: string;
+};
+
+function adapt(raw: unknown): View {
+  return raw as View;
+}
+
+const CACHE_KEY = 'sf-forecast-v1';
+const OPEN_KEY = 'sf-open';
+const CACHE_MS = 3 * 60 * 1000;
+const STALE_MS = 10 * 60 * 1000;
+
+type Load =
+  | { s: 'idle' | 'loading' }
+  | { s: 'ok'; data: ForecastData; importFailed: boolean }
+  | { s: 'error'; error: string }
+  | { s: 'notable' };
+
+function hhmm(iso: string | null): string {
+  if (!iso) return '아직 못 받음';
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return '알 수 없음';
+  return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(t);
+}
+
+function readCache(): ForecastData | null {
+  try {
+    const raw = sessionStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { at: number; data: ForecastData };
+    if (!v || typeof v.at !== 'number' || Date.now() - v.at > CACHE_MS) return null;
+    return v.data;
+  } catch {
+    return null;
+  }
+}
+function writeCache(data: ForecastData) {
+  try {
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data }));
+  } catch {
+    // 저장 못 해도 화면은 그대로
+  }
+}
+
+const HOW_LABEL: Record<ConfirmRef['how'], string> = { assigned: '배정', guess: '짐작', new: '새기기' };
+
+type Props = {
+  items: Asset[];
+  failedCategories: string[];
+  filters: Filters;
+  onSetFilter: (key: 'status' | 'gubunCode', value: string[]) => void;
+  /** 모니터 구분(화면크기)으로 좁히기 — 모니터는 gubunCode 가 비어 있어 화면크기 필터를 씀. null = 풀기 */
+  onSetScreen: (value: string | null) => void;
+  onSetCategory: (value: string[]) => void;
+};
+
+export default function StockForecastBox({ items, failedCategories, filters, onSetFilter, onSetScreen, onSetCategory }: Props) {
+  const [open, setOpen] = useState(true);
+  // 기억해 둔 접힘을 읽기 전엔 아무것도 안 읽음 — 접어 둔 사람이 화면을 열 때 영업 확인서를 한 번 읽던 것(QA)
+  const [openKnown, setOpenKnown] = useState(false);
+  const [load, setLoad] = useState<Load>({ s: 'idle' });
+  const [list, setList] = useState<{ title: string; refs: ConfirmRef[] } | null>(null);
+  const startedRef = useRef(false);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(OPEN_KEY) === '0') setOpen(false);
+    } catch {
+      // 기억 못 해도 기본 펼침
+    }
+    setOpenKnown(true);
+  }, []);
+
+  const fetchData = useCallback(async (askImport: boolean) => {
+    const seq = ++seqRef.current;
+    setLoad({ s: 'loading' });
+    let importFailed = false;
+    try {
+      let first = await getStockForecastData();
+      if (seq !== seqRef.current) return;
+      if (!first.ok) {
+        setLoad(first.missingTable ? { s: 'notable' } : { s: 'error', error: first.error });
+        return;
+      }
+      const importedMs = first.data.importedAt ? new Date(first.data.importedAt).getTime() : 0;
+      const stale = !importedMs || Date.now() - importedMs > STALE_MS;
+      if (askImport || stale) {
+        try {
+          const res = await fetch('/api/sales-confirms/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trigger: 'page' }),
+          });
+          const body = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+          importFailed = !res.ok || body?.ok === false;
+        } catch {
+          importFailed = true;
+        }
+        if (seq !== seqRef.current) return;
+        const second = await getStockForecastData();
+        if (seq !== seqRef.current) return;
+        if (second.ok) first = second;
+        else {
+          setLoad({ s: 'error', error: second.error });
+          return;
+        }
+      }
+      writeCache(first.data);
+      setLoad({ s: 'ok', data: first.data, importFailed });
+    } catch {
+      if (seq === seqRef.current) setLoad({ s: 'error', error: '영업 확인서를 읽다가 끊겼어요. 잠시 뒤 다시 시도해 주세요.' });
+    }
+  }, []);
+
+  // 펼쳐 있을 때만, 처음 한 번 읽음(3분 안에 돌아왔으면 기억해 둔 자료를 다시 씀)
+  useEffect(() => {
+    if (!openKnown || !open || startedRef.current) return;
+    startedRef.current = true;
+    const cached = readCache();
+    if (cached) setLoad({ s: 'ok', data: cached, importFailed: false });
+    else void fetchData(false);
+  }, [openKnown, open, fetchData]);
+
+  function toggleOpen() {
+    const next = !open;
+    setOpen(next);
+    try {
+      localStorage.setItem(OPEN_KEY, next ? '1' : '0');
+    } catch {
+      // 무시
+    }
+  }
+
+  const data = load.s === 'ok' ? load.data : null;
+  const failedKey = failedCategories.join('|');
+  // items 가 바뀌어도(예약·수정 뒤) 확인서는 다시 안 읽고 계산만 다시
+  const view = useMemo<View | null>(() => {
+    if (!data) return null;
+    try {
+      return adapt(buildStockForecast({ assets: items, failedCategories, data }));
+    } catch {
+      return null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, failedKey, data]);
+
+  const band = useMemo(() => {
+    if (!data || !view) return null;
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    for (const f of view.confirms) {
+      if (f.deliveryDate && f.deliveryDate <= data.today) a++;
+      else if (f.deliveryDate && f.deliveryDate <= data.nextBusinessDay) b++;
+      else c++;
+    }
+    return { total: view.confirms.length, a, b, c };
+  }, [data, view]);
+
+  const singleCat = filters.category.length === 1 && (CATS as string[]).includes(filters.category[0]) ? (filters.category[0] as Cat) : null;
+  const shortages = view
+    ? view.rows.filter((r) => r.remaining < 0).sort((x, y) => x.remaining - y.remaining)
+    : [];
+
+  // 좁힐 수 있는 구분인가 — 목록에 그 구분(PC = 구분코드, 모니터 = 화면크기) 기기가 있어야 함.
+  // '24인치(재고 0)'·구분이 빈 PC(모델명 묶음) 줄은 필터로 못 좁혀서 누를 수 없게 함(누르면 0건이 되던 것)
+  const narrowable = useMemo(() => {
+    const keys = new Set<string>();
+    for (const a of items) {
+      if (a.category === '모니터') {
+        if (a.screen.trim()) keys.add(`모니터/${a.screen.trim()}`);
+      } else if (a.gubunCode.trim()) keys.add(`${a.category}/${a.gubunCode.trim()}`);
+    }
+    return keys;
+  }, [items]);
+  const canNarrow = (cat: Cat, code: string) => narrowable.has(`${cat}/${code.trim()}`);
+
+  function narrowTo(cat: Cat, code: string) {
+    if (!canNarrow(cat, code)) return;
+    onSetCategory([cat]);
+    onSetFilter('status', [...INTERNAL_STOCK_STATUSES]);
+    if (cat === '모니터') {
+      onSetFilter('gubunCode', []);
+      onSetScreen(code.trim());
+    } else {
+      onSetScreen(null);
+      onSetFilter('gubunCode', [code.trim()]);
+    }
+  }
+
+  const refsOfCategory = (cat: Cat): ConfirmRef[] => (view ? view.rows.filter((r) => r.category === cat).flatMap((r) => r.confirms) : []);
+
+  return (
+    <section className="panel sf-box" aria-label="출고 예정 빼고 남는 재고">
+      <button type="button" className="sf-head" aria-expanded={open} onClick={toggleOpen}>
+        <span className="sf-title">📦 출고 예정 빼고 남는 재고 · 내부재고 기준</span>
+        <span className="sf-caret" aria-hidden>
+          {open ? '▾' : '▸'}
+        </span>
+      </button>
+
+      {open && (
+        <div className="sf-body">
+          <div className="ct-band sf-band">
+            {load.s === 'ok' && band ? (
+              <span>
+                영업 확인서 <b>{band.total}건</b>(오늘 {band.a} · 다음 영업일 {band.b} · 그 뒤 {band.c})대로 다 나가면 · 마지막으로 받은 때 {hhmm(load.data.importedAt)}
+              </span>
+            ) : load.s === 'loading' || load.s === 'idle' ? (
+              <span>영업 확인서를 불러오는 중이에요…</span>
+            ) : load.s === 'notable' ? (
+              <span>영업 확인서 표가 아직 없어요 — 만든 뒤에 보여요.</span>
+            ) : load.s === 'error' ? (
+              <span>{load.error}</span>
+            ) : (
+              <span>영업 확인서를 읽는 중이에요…</span>
+            )}
+            <button type="button" className="btn btn-ghost sf-refresh" disabled={load.s === 'loading'} onClick={() => void fetchData(true)}>
+              {load.s === 'error' ? '다시 시도' : '🔄 다시 받기'}
+            </button>
+          </div>
+
+          {load.s === 'ok' && load.importFailed && (
+            <div className="ct-band warn sf-band">
+              <span>영업 확인서를 새로 받지 못했어요 — 마지막으로 받아 둔 것 기준이에요.</span>
+            </div>
+          )}
+          {load.s === 'ok' && load.data.modesFailed && (
+            <div className="ct-band warn sf-band">
+              <span>직송 여부를 못 읽었어요 — 직송 건이 숫자에 섞였을 수 있어요.</span>
+            </div>
+          )}
+          {load.s === 'ok' && !load.data.unitsReady && (
+            <div className="ct-band warn sf-band">
+              <span>기기 칸(자산번호) 정보를 못 읽어서, 이미 배정한 기기도 확인서 글로 짐작해 셌어요.</span>
+            </div>
+          )}
+
+          {load.s === 'loading' && !view && <div className="sf-skeleton" aria-hidden />}
+
+          {view && (
+            <>
+              <div className="sf-cards">
+                {CATS.map((cat) => {
+                  const c = view.categories.find((x) => x.category === cat);
+                  if (!c) return null;
+                  const failed = c.unreadable || failedCategories.includes(cat);
+                  const out = c.stock - c.remaining;
+                  const short = c.remaining < 0;
+                  const afterNew = c.remaining - c.newPending;
+                  return (
+                    <div key={cat} className={`sf-card${short && !failed ? ' short' : ''}${singleCat === cat ? ' on' : ''}`}>
+                      <button
+                        type="button"
+                        className="sf-card-name"
+                        aria-pressed={singleCat === cat}
+                        onClick={() => onSetCategory(singleCat === cat ? [] : [cat])}
+                        title="누르면 아래 목록과 구분별 표가 이 품목으로 좁혀져요"
+                      >
+                        {cat}
+                      </button>
+                      {failed ? (
+                        <div className="sf-failed">{cat} 탭을 못 읽어 계산 못 해요. 위 [다시 읽기]를 눌러 보세요.</div>
+                      ) : (
+                        <>
+                          <div className="sf-flow">
+                            <span className="sf-flow-item">
+                              <small>내부재고</small>
+                              <b>{c.stock}</b>
+                            </span>
+                            <span className="sf-arrow" aria-hidden>→</span>
+                            <button
+                              type="button"
+                              className="sf-flow-item sf-flow-btn"
+                              disabled={out <= 0}
+                              onClick={() => setList({ title: `${cat} 출고 예정 확인서`, refs: refsOfCategory(cat) })}
+                            >
+                              <small>출고 예정</small>
+                              <b>−{out}</b>
+                            </button>
+                            <span className="sf-arrow" aria-hidden>→</span>
+                            <span className={`sf-flow-item sf-left${short ? ' bad' : ''}`}>
+                              <small>{short ? '모자람' : '남음'}</small>
+                              <b>{short ? -c.remaining : c.remaining}</b>
+                            </span>
+                          </div>
+                          {c.newPending > 0 && (
+                            <div className="sf-sub">
+                              새기기 요청 {c.newPending}대(창고/구매 미정) — 새기기까지 나가면 {afterNew < 0 ? `${-afterNew}대 모자람` : `${afterNew}대 남음`}
+                            </div>
+                          )}
+                          {c.unknown > 0 && <div className="sf-sub">구분 못 함 {c.unknown}대 — 아래 접힌 곳에서 봐요</div>}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {shortages.length > 0 && (
+                <div className="sf-short">
+                  <span className="sf-short-label">모자라는 구분</span>
+                  <div className="sf-short-chips">
+                    {shortages.map((r) => (
+                      <button
+                        key={`${r.category}-${r.code}`}
+                        type="button"
+                        className="chip sf-chip-bad"
+                        onClick={() => narrowTo(r.category, r.code)}
+                        disabled={!canNarrow(r.category, r.code)}
+                        title={canNarrow(r.category, r.code) ? '누르면 목록이 이 구분의 내부재고로 좁혀져요' : '지금 재고에 이 구분 기기가 없어요'}
+                      >
+                        {r.code} {r.remaining}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {shortages.length === 0 && band && band.total > 0 && <div className="sf-ok">모자라는 구분은 없어요.</div>}
+
+              {singleCat && (
+                <div className="sf-table-wrap">
+                  <div className="sf-table-title">{singleCat} 구분별</div>
+                  <table className="m-cards sf-table">
+                    <thead>
+                      <tr>
+                        <th data-m="title">구분</th>
+                        <th data-m="inline">내부재고</th>
+                        <th data-m="inline">오늘</th>
+                        <th data-m="inline">다음 영업일</th>
+                        <th data-m="inline">그 뒤</th>
+                        <th data-m="badge">남음</th>
+                        <th data-m="sub">새기기 미정</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {view.rows
+                        .filter((r) => r.category === singleCat)
+                        .map((r) => {
+                          const show = (n: number) =>
+                            n > 0 ? (
+                              <button type="button" className="sf-num" onClick={() => setList({ title: `${r.code} 출고 예정 확인서`, refs: r.confirms })}>
+                                {n}
+                              </button>
+                            ) : (
+                              '-'
+                            );
+                          return (
+                            <tr key={r.code}>
+                              <td>
+                                {canNarrow(r.category, r.code) ? (
+                                  <button type="button" className="sf-code" onClick={() => narrowTo(r.category, r.code)}>
+                                    {r.code}
+                                  </button>
+                                ) : (
+                                  r.code
+                                )}
+                              </td>
+                              <td>{r.stock}</td>
+                              <td>{show(r.today)}</td>
+                              <td>{show(r.next)}</td>
+                              <td>{show(r.later)}</td>
+                              <td className={r.remaining < 0 ? 'sf-left bad' : 'sf-left'}>{r.remaining < 0 ? `모자람 ${-r.remaining}` : r.remaining}</td>
+                              <td>{r.newPending > 0 ? r.newPending : '-'}</td>
+                            </tr>
+                          );
+                        })}
+                      {view.rows.filter((r) => r.category === singleCat).length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="sf-empty">
+                            이 품목은 보여 줄 구분이 없어요.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {list && (
+                <div className="sf-list" role="region" aria-label={list.title}>
+                  <div className="sf-list-head">
+                    <b>{list.title}</b>
+                    <button type="button" className="btn btn-ghost sf-list-close" onClick={() => setList(null)}>
+                      닫기
+                    </button>
+                  </div>
+                  {list.refs.length === 0 ? (
+                    <div className="sf-empty">해당하는 확인서가 없어요.</div>
+                  ) : (
+                    <ul>
+                      {list.refs.map((r, i) => (
+                        <li key={`${r.id}-${r.how}-${i}`}>
+                          <span className="sf-list-date">{r.deliveryDate ?? '납품일 없음'}</span>
+                          <Link href={salesConfirmHref(r.id)} className="sf-list-co">
+                            {r.company || '(업체 없음)'}
+                          </Link>
+                          <span className="sf-list-meta">
+                            {r.type || '납품'} · {r.count}대 · {HOW_LABEL[r.how]}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <p className="sf-note">목록 필터와 상관없이 전체 내부재고(상품화준비중 + 상품화완료) 기준이에요.</p>
+
+              <details className="sf-more">
+                <summary>
+                  구분 못 함 {view.unsure.reduce((s, u) => s + u.count, 0)}대 · 숫자에 안 넣은 것 {view.excluded.length}가지 · 맞춤 검사
+                </summary>
+                <div className="sf-more-body">
+                  <div className="sf-more-h">구분 못 함 (영업 글만으로 구분을 하나로 못 정한 것)</div>
+                  {view.unsure.length === 0 ? (
+                    <div className="sf-empty">없어요.</div>
+                  ) : (
+                    <ul className="sf-plain">
+                      {view.unsure.map((u, i) => (
+                        <li key={`${u.category}-${u.label}-${i}`}>
+                          {u.category} · {u.label} — {u.count}대 (후보 구분 남는 수 {u.remaining < 0 ? `모자람 ${-u.remaining}` : u.remaining})
+                          {u.confirms.length > 0 && (
+                            <button type="button" className="sf-num" onClick={() => setList({ title: `${u.label} 확인서`, refs: u.confirms })}>
+                              확인서 보기
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="sf-more-h">숫자에 안 넣은 것</div>
+                  {view.excluded.length === 0 ? (
+                    <div className="sf-empty">없어요.</div>
+                  ) : (
+                    <ul className="sf-plain">
+                      {view.excluded.map((e, i) => (
+                        <li key={`${e.label}-${i}`}>
+                          {e.label} — {e.count}
+                          {e.unit ?? '건'}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="sf-more-h">맞춤 검사</div>
+                  <div className="sf-plain">{view.selfCheck || '검사할 배정 기기가 아직 없어요.'}</div>
+                </div>
+              </details>
+            </>
+          )}
+
+          {load.s === 'ok' && !view && (
+            <div className="ct-band warn sf-band">
+              <span>계산 중 문제가 생겼어요. 위 [다시 받기]를 눌러 보세요.</span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

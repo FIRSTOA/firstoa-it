@@ -1534,6 +1534,61 @@ textarea.rr-input{resize:vertical;}
 .wd-void-stock-foot{display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin-top:12px; padding-top:10px; border-top:1px solid var(--ink-100);}
 .wd-void-stock-hint{font-size:12px; color:var(--ink-500);}
 
+/* 출고 예정 빼고 남는 재고 상자(IT 재고 리스트) — StockForecastBox */
+.sf-box{margin-bottom:14px; padding:0;}
+.sf-head{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:12px 16px; border:0; background:transparent; font-family:inherit; cursor:pointer; text-align:left;}
+.sf-title{font-size:15px; font-weight:800; color:var(--ink-900); min-width:0; overflow-wrap:anywhere;}
+.sf-caret{color:var(--ink-500); flex:0 0 auto;}
+.sf-body{padding:0 16px 14px; display:flex; flex-direction:column; gap:10px;}
+.sf-band{margin:0;}
+.sf-skeleton{height:96px; border-radius:12px; background:var(--ink-100);}
+.sf-cards{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;}
+.sf-card{border:1px solid var(--ink-200); border-radius:12px; padding:10px 12px; background:#fff; min-width:0;}
+.sf-card.on{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.sf-card.short{border-color:var(--red-100); background:var(--red-50);}
+.sf-card-name{border:0; background:transparent; padding:0; font-family:inherit; font-size:13.5px; font-weight:800; color:var(--ink-700); cursor:pointer;}
+.sf-flow{display:flex; align-items:center; gap:6px; margin-top:6px; flex-wrap:wrap;}
+.sf-flow-item{display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; min-width:0;}
+.sf-flow-item small{font-size:11.5px; color:var(--ink-500); font-weight:600;}
+.sf-flow-item b{font-size:22px; font-weight:800; color:var(--ink-900);}
+.sf-flow-btn{border:0; background:transparent; padding:0; font-family:inherit; cursor:pointer; text-align:left;}
+.sf-flow-btn:not(:disabled) b{text-decoration:underline; text-decoration-style:dotted;}
+.sf-flow-btn:disabled{cursor:default;}
+.sf-arrow{color:var(--ink-500); font-weight:700;}
+.sf-left b, .sf-left.bad{color:var(--green-600);}
+.sf-left.bad b, .sf-left.bad{color:var(--red-600);}
+.sf-sub{margin-top:6px; font-size:12px; color:var(--ink-500); line-height:1.45;}
+.sf-failed{margin-top:6px; font-size:12.5px; color:var(--ink-500); line-height:1.5;}
+.sf-short{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+.sf-short-label{font-size:12.5px; font-weight:800; color:var(--red-600);}
+.sf-short-chips{display:flex; gap:6px; flex-wrap:wrap; min-width:0;}
+.sf-chip-bad{border-color:var(--red-100); background:var(--red-50); color:var(--red-600); font-weight:700;}
+.sf-ok{font-size:12.5px; color:var(--green-600); font-weight:700;}
+.sf-table-wrap{overflow-x:auto;}
+.sf-table-title{font-size:13px; font-weight:800; color:var(--ink-700); margin-bottom:6px;}
+.sf-table{width:100%; border-collapse:collapse; font-size:13px;}
+.sf-table th{text-align:left; font-size:12px; color:var(--ink-500); font-weight:700; padding:6px 8px; border-bottom:1px solid var(--ink-200);}
+.sf-table td{padding:6px 8px; border-bottom:1px solid var(--ink-100);}
+.sf-code{border:0; background:transparent; padding:0; font-family:inherit; font-size:13px; font-weight:700; color:var(--indigo-600); cursor:pointer; text-decoration:underline;}
+.sf-num{border:0; background:transparent; padding:0 2px; font-family:inherit; font-size:13px; font-weight:700; color:var(--indigo-600); cursor:pointer; text-decoration:underline;}
+.sf-empty{font-size:12.5px; color:var(--ink-500);}
+.sf-list{border:1px solid var(--ink-200); border-radius:12px; padding:10px 12px; background:#fafafa;}
+.sf-list-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; font-size:13px;}
+.sf-list-close{padding:4px 10px; font-size:12px;}
+.sf-list ul{list-style:none; margin:0; padding:0;}
+.sf-list li{display:flex; gap:4px 12px; align-items:baseline; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--ink-100); font-size:13px;}
+.sf-list li:first-child{border-top:0;}
+.sf-list-date{color:var(--ink-500); flex:0 0 auto;}
+.sf-list-co{font-weight:700; color:var(--indigo-600); overflow-wrap:anywhere; min-width:0;}
+.sf-list-meta{color:var(--ink-500); font-size:12px;}
+.sf-note{margin:0; font-size:12px; color:var(--ink-500);}
+.sf-more summary{cursor:pointer; font-size:12.5px; font-weight:700; color:var(--ink-700);}
+.sf-more-body{margin-top:8px; display:flex; flex-direction:column; gap:6px;}
+.sf-more-h{font-size:12px; font-weight:800; color:var(--ink-500); margin-top:4px;}
+.sf-plain{margin:0; padding-left:18px; font-size:12.5px; color:var(--ink-700); line-height:1.6; overflow-wrap:anywhere;}
+div.sf-plain{padding-left:0;}
+@media (max-width:900px){ .sf-cards{grid-template-columns:1fr;} }
+
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
@@ -1929,6 +1984,20 @@ textarea.rr-input{resize:vertical;}
   .wd-void-stock{padding:12px;}
   .wd-void-stock-foot .wd-btn{width:100%; min-height:46px;}
   .wd-void-link{display:inline-flex; align-items:center; min-height:36px;}
+
+  /* 출고 예정 빼고 남는 재고 상자: 카드 1열 · 손가락 크기 · 구분 표는 m-cards(제목 = 구분, 배지 = 남음) */
+  .sf-head{min-height:48px; padding:10px 12px;}
+  .sf-body{padding:0 12px 12px;}
+  .sf-card-name{min-height:40px; font-size:14px;}
+  .sf-flow-btn, .sf-num, .sf-code{min-height:40px; display:inline-flex; align-items:center;}
+  .sf-chip-bad{min-height:40px; padding:8px 14px;}
+  .sf-short-chips{flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; max-width:100%;}
+  .sf-short-chips .chip{flex:0 0 auto;}
+  .sf-table-wrap{overflow-x:visible;}
+  .sf-table .sf-left{font-weight:800;}
+  .sf-list li{min-height:40px; align-items:center;}
+  .sf-list-close, .sf-refresh{min-height:40px;}
+  .sf-more summary{min-height:40px; display:flex; align-items:center;}
 }
 
 /* =====================================================================================

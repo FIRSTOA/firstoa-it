@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "ea04c391c3",
+    "date": "2026-12-03",
+    "time": "11:06",
+    "subject": "반출 보고 · 아직 안 들어온 기기는 \"미회수\"로 계속 남김 — 사용자 요청(\"새 반출보고에서 반출로 아직 안들어온거는 계속 남겨해줘야해 그래야지 미회수인지 아닌지 알지\", 답: 이유 전부 남김 · 다 들어올 때까지 · 목록 미회수 보기 같이)",
+    "crew": [
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "cd0e01d513",
     "date": "2026-12-03",
     "time": "11:00",

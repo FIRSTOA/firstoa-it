@@ -428,6 +428,11 @@
   **출고 준비 메모 글자는 `prepStockMemo` 한 곳**(`출고 준비 완료 보고 — 업체 (YYYY-MM-DD 납품|교체)`) — 집계가 `parsePrepStockMemo` 로 옛 줄(11-17~)까지 읽으므로 **글자를 바꾸지 말 것**(바꾸면 옛·새 둘 다 읽게).
   기간 최대 92일, moved_at [from−7일, to+1일) 두 번 읽기(readPages 끝까지, jsonb 없음), 빈 what 은 그 요청에서 listAllAssets 최대 1회. 화면 `components/assetHistory/OutboundSummary.tsx` 는 열 때 '이번 달' 1번·본 기간 기억·🔄 만 다시 — 자동 새로 고침 없음.
   시트 직접 수정·IT재고에 없는 번호로 보낸 완료 보고 기기는 안 셈(화면 안내). 판매·폐기는 나감 아님.
+- **출고 예정 빼고 남는 재고**(C — IT 재고 리스트 `components/StockForecastBox.tsx`, 사용자: 영업이 이 앱 IT 재고 리스트를 보고 오늘 나갈 것을 생각 못 하고 다음 날 납품을 잡음): 남음 = 내부재고(INTERNAL_STOCK_STATUSES) − 확실 예정(구분 못 함 포함), 새기기 미정은 따로.
+  확인서 읽기 = `app/forecastActions.ts`(revalidatePath 없음, `lib/stockForecast/load.ts` — ①은 items·`replace_info->after` 만, ④ `extra->added` 만, 연락처·payload 안 읽음, 쓰기 0) · 계산은 화면(`buildStockForecast` 순수 — InventoryPage 가 가진 assets, **시트 추가 읽기 0**).
+  `/` page 에서 확인서를 읽지 말 것(app/actions.ts 가 revalidatePath('/') 를 많이 부름). 상자가 펼쳐 있을 때만 읽고 3분 sessionStorage, importedAt 10분 넘으면 import 1번 — 자동 새로 고침 없음.
+  **`lib/inventory/gubunRule.ts` = IT재고 시트 A칸 `구분` 수식 사본**(9세대부터 고사 등 — 사용자 결정 "시트 수식대로"). 시트 수식이 바뀌면 같이 고칠 것 — 맞는지 = 서비스계정 읽기 전용으로 두 탭 A칸 값과 gubunFromLabel 전부 비교(2026-12-03 1169/1169, 스크래치 verify-gubun.cjs 방식).
+  모니터 줄 좁히기는 `screenGroup` 필터(gubunCode 아님), 재고에 없는 구분은 누를 수 없음. `/forecastActions` 는 로그인 붙일 때 같이 막을 곳(업체명이 나감).
 
 ## 홈 화면 앱 (PWA) — 2026-11-18
 
