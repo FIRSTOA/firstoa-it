@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "4b8477ff27",
+    "date": "2026-12-02",
+    "time": "16:10",
+    "subject": "반출 보고 취소 창 · 확인 칸을 업체명 대신 '취소' 두 글자로 — 배포 화면에서 긴 현장 이름을 핸드폰으로 똑같이 치기 너무 힘든 것 확인",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "eb86b9eb78",
     "date": "2026-12-02",
     "time": "16:04",

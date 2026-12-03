@@ -414,6 +414,18 @@
   출고 RAM·SSD·HDD·그래픽이 IT재고와 다를 때만 "IT재고도 바꾸기", 누를 때만). `SpecChangeDialog` 는 `createPortal(document.body)` — `.modal` 의 열림 transform 안에서 fixed 가 갇히므로 빼지 말 것.
   사양 글자 규칙은 `specLabel.ts` 한 곳(화면은 조각마다 normalizeSlot 결과로 after 를 만들어야 서버가 안 거절). 종이 사양표 인쇄는 4단계(사용자에게 지금 사양표 모양을 받는 중).
 
+## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
+
+설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.
+- **이력 줄의 "무엇"** = `lib/inventory/assetWhat.ts`(순수) `whatOf` — PC 구분(A)+사양(B), 모니터 화면크기+사양(비면 모델). `bucketOf` = 재고 현황판 세부구분 식 **한 곳**(zoneStatus 도 이것 — 결과 글자까지 같게).
+  `asset_movements` 칸 detail_code·spec_label·model(SQL `asset_lifecycle_schema.sql` 맨 끝 블록 A). `logAssetMovement({..., what?})` — what 은 선택, 칸 없음(42703/PGRST204 + 칸 이름 `isMissingWhatColumns`)이면 옛 칸으로 1번 다시.
+  **what 은 이미 손에 있는 값(쓰기 직전 읽은 snap·방금 읽은 asset)으로만 — 이력 때문에 시트를 더 읽지 말 것**(검사실 기준). 삭제는 deleteRowAt 전에 snap 에서 뽑아 둠. 반출 stock.ts·logAssetNote 는 what 안 넘김.
+  옛 줄(값 없음) = 같은 기기 10분 안 '위치 수정' 짝 줄 값 → 없으면 화면이 IT재고 지금 값(흐리게 "지금 값", 빈 줄 있을 때만 listAllAssets 1회 Promise). DB 에 되써 넣지 않음.
+- **나간 기기 집계**(`lib/assetOutbound.ts` 순수 + `app/asset-history/outboundActions.ts` 읽기만): 나감 = 위치가 임대중으로 바뀐 기기 — 출고 준비 메모 줄(보고, 날짜 = 메모 안 **납품일**) + `to_location='임대중'` 줄(손, 날짜 = 기록한 한국 날짜). 10분 짝·같은 날 1대·3일 안 손+보고 = 보고 하나·같은 날 되돌림 안 셈.
+  **출고 준비 메모 글자는 `prepStockMemo` 한 곳**(`출고 준비 완료 보고 — 업체 (YYYY-MM-DD 납품|교체)`) — 집계가 `parsePrepStockMemo` 로 옛 줄(11-17~)까지 읽으므로 **글자를 바꾸지 말 것**(바꾸면 옛·새 둘 다 읽게).
+  기간 최대 92일, moved_at [from−7일, to+1일) 두 번 읽기(readPages 끝까지, jsonb 없음), 빈 what 은 그 요청에서 listAllAssets 최대 1회. 화면 `components/assetHistory/OutboundSummary.tsx` 는 열 때 '이번 달' 1번·본 기간 기억·🔄 만 다시 — 자동 새로 고침 없음.
+  시트 직접 수정·IT재고에 없는 번호로 보낸 완료 보고 기기는 안 셈(화면 안내). 판매·폐기는 나감 아님.
+
 ## 홈 화면 앱 (PWA) — 2026-11-18
 
 핸드폰 홈 화면에 설치해 앱처럼 씀(주소창 없이). 앱 이름 "퍼스트전산 IT ERP" / 홈 화면 이름 "퍼스트IT" / 색 #4f46e5 /

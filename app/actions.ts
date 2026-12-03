@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
 import { logAssetMovement } from '@/lib/inventory/movements';
+import { whatOf } from '@/lib/inventory/assetWhat';
 import {
   cancelReservationInSheet,
   createAssetInSheet,
@@ -133,6 +134,7 @@ export async function updateAsset(originalAssetId: string, asset: Asset, before?
         fromStatus: null,
         toStatus: null,
         memo: specChangeMemo(out.specChange, 'IT 재고 리스트'),
+        what: whatOf({ ...asset, specLabel: out.specChange.after }),
       });
       if (!logged) warnings.push('시트는 바뀌었는데 자산 이력(사양 변경)에 못 남겼어요.');
     }
@@ -378,6 +380,7 @@ export async function updateAssetSpec(input: {
       fromStatus: null,
       toStatus: null,
       memo: specChangeMemo({ before: out.before, after: out.label, change: out.change, mode: out.mode }, tail),
+      what: whatOf({ category, specLabel: out.label, gubunCode: out.gubun }),
     });
     if (!logged) warnings.push('시트는 바뀌었는데 자산 이력에 못 남겼어요.');
     forgetAssetBriefs();

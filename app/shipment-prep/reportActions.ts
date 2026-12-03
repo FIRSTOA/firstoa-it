@@ -6,6 +6,8 @@ import { syncPrepToConfirm } from '@/lib/confirmLink';
 import { findAssetBriefs } from '@/lib/inventory/assetIndex';
 import { getAssetFromSheets, updateAssetInSheet } from '@/lib/inventory/sheets';
 import { logAssetMovement } from '@/lib/inventory/movements';
+import { whatOf } from '@/lib/inventory/assetWhat';
+import { prepStockMemo } from '@/lib/assetOutbound';
 import { extractSaleInfoFromImage, isOcrConfigured } from '@/lib/ocr';
 import { isMissingSalesTable } from '@/lib/salesConfirms/listQuery';
 import { linkedReportSource, saveComputedAutoLink, type LinkedReportSourceOptions } from '@/lib/salesConfirms/prepLink';
@@ -611,7 +613,8 @@ async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutco
         toLocation: null,
         fromStatus: null,
         toStatus: null,
-        memo: `출고 준비 완료 보고 — ${ctx.company} (${ctx.date} ${ctx.kind})`,
+        memo: prepStockMemo({ company: ctx.company, date: ctx.date, kind: ctx.kind }),
+        what: whatOf(asset),
       });
     return { id, result: 'applied', message: '' };
   } catch (err) {

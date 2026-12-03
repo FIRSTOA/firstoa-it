@@ -5,6 +5,7 @@
  */
 import type { StocktakeConfirmation } from './stocktake';
 import { STATUSES, type Asset } from './types';
+import { bucketOf, whatOf } from './inventory/assetWhat';
 
 export const CONDITION_STATUSES = ['수리대기', '수리완료', '단순오버홀', '가용'] as const;
 export type ConditionStatus = (typeof CONDITION_STATUSES)[number];
@@ -422,13 +423,7 @@ export function buildCategoryBreakdown(assets: Asset[]): CategoryBreakdownGroup[
     // 판매된 자산은 더 이상 회사 재고가 아니라서(매입/수리 판단용 현황판이라 "지금 있는
     // 것"만 보여야 함) 아예 집계에서 뺍니다 — 임대중과 달리 총재고에도 안 들어갑니다.
     if (asset.status === '판매') continue;
-    const screen = asset.screen.trim();
-    const detailCode =
-      asset.category === '모니터'
-        ? screen && screen !== '-'
-          ? screen
-          : '(미상)'
-        : asset.gubunCode.trim() || asset.subItem.trim() || asset.model.trim() || '(미상)';
+    const detailCode = bucketOf(asset.category, whatOf(asset));
 
     const byDetail = byCategory.get(asset.category) ?? new Map<string, Bucket>();
     byCategory.set(asset.category, byDetail);

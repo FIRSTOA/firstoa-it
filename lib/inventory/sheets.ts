@@ -4,6 +4,7 @@ import { columnLetter, getSheetsClient, isGoogleServiceAccountConfigured } from 
 import { describeSheetReadError, mergeTabReads, type TabReadFailure } from '@/lib/stocktake';
 import { sheetFailReason } from '@/lib/syncFailure';
 import { CATEGORIES, type Asset } from '@/lib/types';
+import { whatOf, type AssetWhat } from './assetWhat';
 import { logAssetMovement } from './movements';
 import {
   ROLE_LABELS,
@@ -472,6 +473,7 @@ export async function createAssetInSheet(
     fromStatus: movementContext?.fromStatus ?? null,
     toStatus,
     memo: movementContext?.memo ?? (movementContext ? '품목 변경(다른 시트로 이동)' : '신규 등록'),
+    what: whatOf(asset),
   });
 }
 
@@ -563,6 +565,22 @@ function gridCells(grid: sheets_v4.Schema$GridData | undefined): RowCell[] {
 
 function snapText(snap: RowSnapshot, col: number): string {
   return col >= 0 ? (snap.cells[col]?.text ?? '').trim() : '';
+}
+
+/**
+ * 이력 줄에 같이 남길 "무엇인지"(구분·사양·모델) — 이미 읽어 둔 snap 에서만 계산(새 시트 읽기 0).
+ * override = 방금 쓴 값(snap 은 쓰기 전 줄이라 쓴 칸은 새 값으로).
+ */
+function whatFromSnap(snap: RowSnapshot, category: string, override?: { specLabel?: string; model?: string }): AssetWhat {
+  const h = snap.header;
+  return whatOf({
+    category,
+    gubunCode: SPEC_CLASSIFIED_CATEGORIES.has(category) ? snapText(snap, h.gubunCol) : '',
+    specLabel: override?.specLabel ?? snapText(snap, h.specCodeCol),
+    model: override?.model?.trim() || snapText(snap, h.modelCol),
+    screen: snapText(snap, h.screenCol),
+    subItem: SUB_ITEM_CATEGORIES.has(category) ? snapText(snap, h.itemCol) : '',
+  });
 }
 
 /**
@@ -935,6 +953,10 @@ async function updateRowInPlace(
       fromStatus: oldStatus,
       toStatus: newStatus,
       memo: '위치 수정',
+      what: whatFromSnap(snap, found.category, {
+        specLabel: wroteSpec && specEdit ? specEdit.label : undefined,
+        model: asset.model,
+      }),
     });
     if (!logged) warnings.push('시트는 바뀌었는데 자산 이력(위치 수정)에 못 남겼어요.');
   }
@@ -1009,6 +1031,7 @@ export async function deleteAssetFromSheet(assetId: string, category?: string): 
   const oldLocation = snapText(snap, snap.header.locationCol);
   const oldRemark = snapText(snap, snap.header.remarkCol);
   const oldStatus = parseLocationStatus_(oldLocation, found.category, oldRemark).status;
+  const deletedWhat = whatFromSnap(snap, found.category); // 지우기 전 줄 값(이력용)
 
   await deleteRowAt(snap);
 
@@ -1020,6 +1043,7 @@ export async function deleteAssetFromSheet(assetId: string, category?: string): 
     fromStatus: oldStatus,
     toStatus: '삭제됨',
     memo: '앱에서 삭제됨',
+    what: deletedWhat,
   });
 }
 
@@ -1097,6 +1121,8 @@ export type SheetSpecSaveOutcome = {
   wrote: boolean;
   /** 쓰기 성공 뒤 안내(굳은 줄) */
   warnings: string[];
+  /** 그 줄 구분(A) 글자 — 이력에 같이 남김(이미 읽은 snap 값) */
+  gubun: string;
 };
 
 /**
@@ -1140,13 +1166,13 @@ export async function updateAssetSpecInSheet(input: {
   const beforeText = snap.cells[col]?.text ?? '';
   if (plan.writes.length === 0) {
     // 시트가 이미 새 값(그 사이 같은 값으로 고쳤거나, 앞서 쓴 저장이 응답만 못 받음) — 쓰지 않고 성공
-    return { label: beforeText, before: beforeText, change: edit.change, mode: edit.mode, wrote: false, warnings: [] };
+    return { label: beforeText, before: beforeText, change: edit.change, mode: edit.mode, wrote: false, warnings: [], gubun: snapText(snap, snap.header.gubunCol) };
   }
   await writeCells(snap, plan.writes);
 
   const warnings: string[] = [];
   if (edit.touchesGrade && rowIsFrozen(snap)) warnings.push(FROZEN_ROW_WARNING);
-  return { label: edit.label, before: beforeText, change: edit.change, mode: edit.mode, wrote: true, warnings };
+  return { label: edit.label, before: beforeText, change: edit.change, mode: edit.mode, wrote: true, warnings, gubun: snapText(snap, snap.header.gubunCol) };
 }
 
 async function writeReservationCells(
