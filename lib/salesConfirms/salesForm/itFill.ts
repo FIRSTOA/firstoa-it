@@ -22,7 +22,8 @@
  *
  * 인쇄 신호(우리 스크립트 — 지금 이름 그대로, 값 없음):
  *   부모 → 문서 { source:'sales-confirm', type:'sales-confirm:print' }            → window.print()   (e.source === window.parent 인 것만)
- *   문서 → 부모 { source, type:'sales-confirm:overflow', pages:[넘친 장 1부터] }  → 늘 한 번(없으면 []), 다시 그리기 없음 — 알림만
+ *   문서 → 부모 { source, type:'sales-confirm:overflow', pages:[넘친 장 1부터], fitted:[{page, zoom}] }  → 늘 한 번(없으면 []), 부모는 다시 그리지 않음 — 알림만
+ *     (값을 넣은 문서는 보내기 전에 문서 안에서 넘친 장만 줄여 한 장에 맞춤 — fillJs. pages = 맞춘 뒤에도 넘친 장, fitted = 줄인 장·배율)
  *   문서 → 부모 { source, type:'sales-confirm:size', height:문서 전체 높이 px }    → 미리보기 높이 맞춤
  *   sandbox 문서 출처는 'null' 이라 보낼 때 targetOrigin '*'. 받는 쪽은 e.source === iframe.contentWindow 인 것만.
  */
@@ -192,15 +193,32 @@ const FILL_CSS = `
 `;
 
 /**
- * 우리 스크립트(sandbox iframe 안에서 돎 — 같은 출처 권한 없음, 부모 DOM 은 안 만짐).
- * ⓐ 부모 창의 인쇄 신호 → window.print() ⓑ 글꼴 준비 + 영업 양식 줄이기 스크립트 뒤에 장마다 꼬리가 종이 밖으로 밀렸는지 재서 알림 ⓒ 높이 알림.
- * 이 글자 안에 '</' 를 넣지 말 것(<script> 가 끝남).
+ * 한 장 맞추기 바닥 — 영업 납품 양식 스스로 줄이는 마지막 단계(tight5 `zoom:.8`)와 같은 값. 이보다 작게 줄이지 않음(그래도 넘치면 넘침 알림).
+ * 맞출 때 꼬리 위에 남기는 여유(px, 화면 기준 ≈1.6mm) — 화면에서 잰 높이와 인쇄 배치가 1mm 남짓 다를 수 있어서(실측 2026-12-03).
  */
-const FILL_JS = `(function(){var S='${SALES_PRINT_MSG_SOURCE}',P='${SALES_PRINT_MSG_PRINT}',O='${SALES_PRINT_MSG_OVERFLOW}',Z='${SALES_PRINT_MSG_SIZE}';
+export const FIT_MIN_ZOOM = 0.8;
+const FIT_ROOM_PX = 6;
+
+/**
+ * 우리 스크립트(sandbox iframe 안에서 돎 — 같은 출처 권한 없음, 부모 DOM 은 안 만짐).
+ * ⓐ 부모 창의 인쇄 신호 → window.print()
+ * ⓑ 글꼴 준비 + 영업 양식 줄이기 스크립트(납품만 있음) 뒤에, fit 이면 꼬리가 종이 밖으로 밀린 장만 그 장 내용(꼬리 빼고)을 1%씩 줄여 한 장에 맞춤
+ *    (영업 `.page` 는 높이 고정 + overflow:hidden 이라 넘친 아래가 **잘려서** 인쇄됨 — 교체·유지보수 양식과 우리 'IT 기재 명세'·'추가 출고 기기' 장엔
+ *    영업의 줄이기 장치가 없음. 줄이는 방법은 영업 tight2~5 와 같은 `.page > :not(.foot)` zoom, 바닥 FIT_MIN_ZOOM)
+ *    → 그래도 넘친 장은 알림, 줄인 장은 fitted 로 알림 ⓒ 높이 알림.
+ * fit = 우리가 값을 넣은 문서만(원본 모드는 영업 종이 그대로 — E22). 이 글자 안에 '</' 를 넣지 말 것(<script> 가 끝남).
+ */
+const fillJs = (fit: boolean) => `(function(){var S='${SALES_PRINT_MSG_SOURCE}',P='${SALES_PRINT_MSG_PRINT}',O='${SALES_PRINT_MSG_OVERFLOW}',Z='${SALES_PRINT_MSG_SIZE}',FIT=${fit ? 1 : 0},MIN=${FIT_MIN_ZOOM},ROOM=${FIT_ROOM_PX};
 window.addEventListener('message',function(e){if(e.source!==window.parent)return;var m=e.data;if(m&&m.type===P)window.print();});
 function send(o){o.source=S;try{window.parent.postMessage(o,'*');}catch(_){}}
-function check(){var pages=[],list=document.querySelectorAll('.page');for(var i=0;i!==list.length;i++){var pg=list[i],r=pg.getBoundingClientRect(),f=pg.querySelector('.foot');var over=f?f.getBoundingClientRect().bottom>r.bottom+1:pg.scrollHeight>pg.clientHeight+1;if(over)pages.push(i+1);}
-send({type:O,pages:pages});var b=document.body;send({type:Z,height:Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))});}
+function footOf(pg){for(var c=pg.firstElementChild;c;c=c.nextElementSibling)if(c.classList.contains('foot'))return c;return pg.querySelector('.foot');}
+function over(pg,f){return f?f.getBoundingClientRect().bottom>pg.getBoundingClientRect().bottom+1:pg.scrollHeight>pg.clientHeight+1;}
+function room(pg,f,last){var cs=getComputedStyle(pg);return pg.getBoundingClientRect().bottom-(parseFloat(cs.paddingBottom)||0)-(parseFloat(cs.borderBottomWidth)||0)-last.getBoundingClientRect().bottom-(parseFloat(cs.rowGap)||0)-f.getBoundingClientRect().height;}
+var ZOK=!!(window.CSS&&CSS.supports&&CSS.supports('zoom','0.9'));
+function fit(pg){var f=footOf(pg);if(!ZOK||!f||f.parentNode!==pg||!over(pg,f))return 0;var last=f.previousElementSibling,kids=[];for(var c=pg.firstElementChild;c;c=c.nextElementSibling)if(c!==f)kids.push(c);if(!last||!kids.length)return 0;
+var z0=parseFloat(getComputedStyle(kids[0]).zoom)||1,z=z0;while(z>MIN+0.001){z=Math.max(MIN,Math.round(z*100-1)/100);for(var i=0;i!==kids.length;i++)kids[i].style.zoom=String(z);if(room(pg,f,last)>=ROOM)break;}return z<z0?z:0;}
+function check(){var pages=[],fitted=[],list=document.querySelectorAll('.page');for(var i=0;i!==list.length;i++){var pg=list[i];if(FIT){var z=fit(pg);if(z)fitted.push({page:i+1,zoom:z});}if(over(pg,footOf(pg)))pages.push(i+1);}
+send({type:O,pages:pages,fitted:fitted});var b=document.body;send({type:Z,height:Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))});}
 function later(){setTimeout(check,80);}
 function go(){var f=document.fonts&&document.fonts.ready;if(f)f.then(later,later);else later();}
 if(document.readyState==='complete')go();else window.addEventListener('load',go);})();`;
@@ -583,9 +601,10 @@ export function applyFillPlan(doc: Document, plan: SalesFillPlan, renderer: Sale
     }
   }
 
-  if (plan.svcSheet && renderer === 'svc') appendSvcSheet(doc, plan.svcSheet, stamp.trim() ? stamp : '');
+  let sheets = 0;
+  if (plan.svcSheet && renderer === 'svc') sheets += appendSvcSheet(doc, plan.svcSheet, stamp.trim() ? stamp : '');
   // 납품 `＋ 줄 추가` 기기 — 표시 칸이 아니라 새 장이라 missing 으로 안 셈(영업 HTML 에 그 줄이 없는 게 정상)
-  if (plan.extraSheet && plan.extraSheet.rows.length) appendExtraSheet(doc, plan.extraSheet, stamp.trim() ? stamp : '');
+  if (plan.extraSheet && plan.extraSheet.rows.length) sheets += appendExtraSheet(doc, plan.extraSheet, stamp.trim() ? stamp : '');
 
   // 우리 CSS·스크립트 — <head> 끝(영업 <style> 뒤라 같은 강도면 우리 것이 이김)
   const head = doc.head ?? doc.documentElement;
@@ -595,7 +614,8 @@ export function applyFillPlan(doc: Document, plan: SalesFillPlan, renderer: Sale
   head.appendChild(style);
   const script = doc.createElement('script');
   script.setAttribute(OWN_ATTR, '1');
-  script.textContent = FILL_JS;
+  // 한 장 맞추기는 우리가 무언가 넣은 문서만(원본 모드 = 빈 plan → 영업 종이 그대로)
+  script.textContent = fillJs(filled > 0 || sheets > 0);
   head.appendChild(script);
 
   return { missing, filled };

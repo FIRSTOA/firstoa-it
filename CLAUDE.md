@@ -312,6 +312,8 @@
     **조각조각 말고 14개 파일 주석 전체를 한 번에 읽고 가릴 것**(b33a4c3 때 세 번 나눠 하다 검사실에 계속 걸림). 코드(문자열·정규식) 안이면 바꾸지 말고 멈춤.
     "코드 0 변경" 확인 = TypeScript scanner 로 주석 뺀 토큰 열이 원본과 같은지(스크립트 예: 스크래치패드 redact/verify.cjs 방식). 커밋 전 deploy-check 에 "주석 속 실제 상호·이름·번호" 검사를 꼭 시킬 것.
   - 신호는 그대로 `{source:'sales-confirm', type:'sales-confirm:print|overflow|size'}` postMessage(넘침은 알림만).
+    **한 장 맞추기(2026-12-03 교체 확인서 확인란 잘림 신고)**: 영업 `.page` = 높이 284.5mm 고정 + overflow:hidden → 넘친 아래는 **잘려서** 인쇄됨. 영업 줄이기 장치(tight)는 납품에만, 일반 교체는 원래 빈 자리 ≈1mm.
+    그래서 값을 넣은 문서는 `itFill.fillJs` 가 넘친 장만 `.page > :not(.foot)` zoom 1%씩(바닥 .8 = 영업 tight5) 줄여 맞추고 overflow 신호에 `fitted` 로 알림(원본 모드는 안 함). 칸에 줄을 더하는 표시를 만들면 일반 교체·소프트웨어 명세 장으로 다시 잴 것.
   - 영업 실시간 HTML 의 그림(토끼 로고 `https://<영업>/confirm/rabbit.png`)은 **영업 로그인이 있어야 열림**(없으면 307 → /login, 우리 출력에선 X) →
     `itFill.applyFillPlan` 이 영업 주소의 `/confirm/…` 그림을 우리 `public/confirm/` 사본으로 바꿔 끼움(모든 출력·원본 보기 경로가 이 함수를 거침). 영업이 새 그림을 쓰면 우리 public 에도 사본.
   - **핸드폰에서도 출력·인쇄**(2026-11-27 사용자 결정 — 예전 설계는 "출력은 PC에서"): 같은 출력 창·같은 인쇄 신호(iframe 안 window.print()). 아이폰이 앱 화면째 찍는다는 신고가 오면

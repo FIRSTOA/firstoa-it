@@ -3,6 +3,21 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "ceebca460b",
+    "date": "2026-12-03",
+    "time": "16:17",
+    "subject": "입고 ② · 사양을 적으면 세부구분코드 자동 + 앱이 만든 IT재고 새 줄에 시트 자동 계산 수식 붙이기 — 사용자 요청(\"입고 자체에서 세부구분코드를 쓸수있게 해줘야할꺼 같아 자산수정이나 이런거에도 세부구분코드 수정하는 부분이 없네\", 답: 구분은 사양으로 자동 · 새 줄 수식 넣기 예 · 사양 없이 입고완료 막지 않음)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "1566a6de5e",
     "date": "2026-12-03",
     "time": "15:03",

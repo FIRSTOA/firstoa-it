@@ -931,6 +931,12 @@ export interface SalesPrintNote {
   text: string;
 }
 
+/** 미리보기 문서가 넘친 장을 줄여 한 장에 맞춘 결과(itFill fillJs → 넘침 신호의 fitted) — page 1부터, zoom 0~1 */
+export interface SalesPrintFitted {
+  page: number;
+  zoom: number;
+}
+
 /** buildFillPlan 입력 — 화면(상세 데이터)에서 바로 만듦, 서버 안 부름(키만 따로) */
 export interface SalesPrintInput {
   detail: SalesConfirmDetailData;

@@ -39,6 +39,7 @@ import type {
   SalesFillCell,
   SalesFillPart,
   SalesFillPlan,
+  SalesPrintFitted,
   SalesPrintInput,
   SalesPrintNote,
   SalesRenderer,
@@ -501,13 +502,27 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
   return plan;
 }
 
-/** 넘침 신호(itFill 스크립트의 pages)를 받았을 때 출력 창 알림 — 다시 그리는 길은 없음(알림만) */
+/**
+ * 넘침 신호(itFill 스크립트의 pages)를 받았을 때 출력 창 알림 — 부모는 다시 그리지 않음(알림만).
+ * pages = 문서 안에서 줄여 맞춘(fitted) 뒤에도 넘친 장 — 바닥(FIT_MIN_ZOOM)까지 줄여도 안 들어가는 경우.
+ */
 export function overflowNote(pages: readonly number[]): SalesPrintNote | null {
   const list = pages.filter((p) => Number.isInteger(p) && p > 0);
   if (!list.length) return null;
   return {
     tone: 'warn',
     text: `${list.join('·')}쪽 아래가 종이 밖으로 넘쳐요 — 확인란·서명 칸이 잘릴 수 있어요. 인쇄 미리보기에서 꼭 확인해 주세요(한 품목이 9대쯤 넘거나 소모품·특이사항이 길면 영업 종이도 같아요)`,
+  };
+}
+
+/** 넘침 신호의 fitted(IT 값이 들어가 길어진 장을 문서 안에서 줄여 한 장에 맞춤) → 출력 창 알림(알림만) */
+export function fitNote(fitted: readonly SalesPrintFitted[]): SalesPrintNote | null {
+  const list = fitted.filter((f) => Number.isInteger(f.page) && f.page > 0 && f.zoom > 0 && f.zoom < 1);
+  if (!list.length) return null;
+  const minPct = Math.round(Math.min(...list.map((f) => f.zoom)) * 100);
+  return {
+    tone: 'info',
+    text: `${list.map((f) => f.page).join('·')}쪽은 IT 값이 들어가 길어져서 확인란·서명 칸이 잘리지 않게 글자를 조금 줄여(${minPct}%) 한 장에 맞췄어요`,
   };
 }
 

@@ -13,6 +13,7 @@ import type {
   SalesImportRouteResult,
   SalesImportTrigger,
   SalesPrintBuild,
+  SalesPrintFitted,
   SalesPrintMode,
   SalesPrintNote,
   SalesRenderer,
@@ -33,9 +34,9 @@ import PrintDiffConfirmDialog, { type PrintDiffGroup } from './PrintDiffConfirmD
  *        영업 HTML 을 우리 화면 DOM 에 직접 넣지 않음(dangerouslySetInnerHTML 금지) — 오직 sandbox iframe 안.
  * 옵션(2면·키·모드)을 바꿀 땐 받아 둔 HTML 로 다시 그림(영업을 다시 부르지 않음).
  *
- * 미리보기(iframe) 신호 — 이름은 itFill 의 SALES_PRINT_MSG_*(printFill 도 같은 값을 다시 내보냄, 우리 스크립트 FILL_JS 도 같은 값). iframe 은 같은 출처 권한이 없어 postMessage 로만:
+ * 미리보기(iframe) 신호 — 이름은 itFill 의 SALES_PRINT_MSG_*(printFill 도 같은 값을 다시 내보냄, 우리 스크립트 fillJs 도 같은 값). iframe 은 같은 출처 권한이 없어 postMessage 로만:
  *   부모 → iframe : { source, type: PRINT }                    → window.print()
- *   iframe → 부모 : { source, type: OVERFLOW, pages: number[] } → 넘친 장(알림만 — 다시 그리지 않음)
+ *   iframe → 부모 : { source, type: OVERFLOW, pages: number[], fitted: {page, zoom}[] } → 넘친 장·문서 안에서 줄여 맞춘 장(알림만 — 다시 그리지 않음)
  *   iframe → 부모 : { source, type: SIZE, height: number }      → 문서 전체 높이(px)
  */
 
@@ -397,6 +398,7 @@ export default function SalesPrintDialog({
   const [liveChoice, setLiveChoice] = useState<LiveChoice>('ask');
   const [choiceMissing, setChoiceMissing] = useState(0);
   const [overflowPages, setOverflowPages] = useState<number[] | null>(null);
+  const [fittedPages, setFittedPages] = useState<SalesPrintFitted[] | null>(null);
   const [docHeight, setDocHeight] = useState<number | null>(null);
   const [printing, setPrinting] = useState(false);
   /** [인쇄] 전 "영업 요청과 다른 칸" 확인 창(null = 닫힘) — 2026-11-27 사용자 결정(저장 때 대신 인쇄 때 한 번에) */
@@ -567,6 +569,7 @@ export default function SalesPrintDialog({
   // 종이가 바뀌면 넘침 알림은 새 종이의 신호를 기다림
   useEffect(() => {
     setOverflowPages(null);
+    setFittedPages(null);
   }, [html]);
 
   // 미리보기 안(우리 스크립트)이 보내는 신호
@@ -584,6 +587,16 @@ export default function SalesPrintDialog({
           ? msg.pages.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 1000)
           : [];
         setOverflowPages([...new Set(pages)].sort((x, y) => x - y));
+        const fitted = Array.isArray(msg.fitted)
+          ? msg.fitted.flatMap((v): SalesPrintFitted[] => {
+              if (!v || typeof v !== 'object') return [];
+              const { page, zoom } = v as Record<string, unknown>;
+              return typeof page === 'number' && Number.isInteger(page) && page > 0 && page < 1000 && typeof zoom === 'number' && zoom > 0 && zoom < 1
+                ? [{ page, zoom }]
+                : [];
+            })
+          : [];
+        setFittedPages(fitted);
       } else if (type === mm.it.SALES_PRINT_MSG_SIZE) {
         const h = Number(msg.height);
         if (Number.isFinite(h) && h > 200 && h < 40000) setDocHeight(Math.ceil(h));
@@ -706,9 +719,11 @@ export default function SalesPrintDialog({
 
   // 넘침 알림 문구는 printFill.overflowNote 한 곳(알림만 — 다시 그리지 않음)
   const overflowMsg = mods && overflowPages ? mods.pf.overflowNote(overflowPages) : null;
+  const fitMsg = mods && fittedPages ? mods.pf.fitNote(fittedPages) : null;
   const notes: SalesPrintNote[] = [
     ...(acq?.syncNote ? [acq.syncNote] : []),
     ...(b?.notes ?? []),
+    ...(fitMsg ? [fitMsg] : []),
     ...(overflowMsg ? [overflowMsg] : []),
   ];
   const frameH = docHeight ?? PAGE_H * 3;
