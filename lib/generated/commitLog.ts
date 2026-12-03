@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "7856ee2785",
+    "date": "2026-12-03",
+    "time": "13:43",
+    "subject": "입고 · 품목 카드·세부 칩(27인치 모니터 몇 대) + 📊 구매·나감 통계 + page 에서 시트 읽기 빼기 — 사용자 요청(\"입고에서도 IT 재고리스트처럼 카드 형식처럼 보이게 해줘 예를들어 27인치 모니터 하면 그게 필터링 되게 해서 보여주고 그게 몇대 들어온건지 보이게 … 몇대를 구매했고 몇대가 나갔고 … 세분구분코드로 통계가 나오게\", 답: 구매·나감·지금 재고 / 구분은 사양으로 자동 / 새 줄 수식 넣기 · 사양 없이 입고완료는 안내만 — 이 셋은 ② 배포)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "5421f60471",
     "date": "2026-12-03",
     "time": "13:39",

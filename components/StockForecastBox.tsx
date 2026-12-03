@@ -216,11 +216,13 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
     ? view.rows.filter((r) => r.remaining < 0).sort((x, y) => x.remaining - y.remaining)
     : [];
 
-  // 좁힐 수 있는 구분인가 — 목록에 그 구분(PC = 구분코드, 모니터 = 화면크기) 기기가 있어야 함.
-  // '24인치(재고 0)'·구분이 빈 PC(모델명 묶음) 줄은 필터로 못 좁혀서 누를 수 없게 함(누르면 0건이 되던 것)
+  // 좁힐 수 있는 구분인가 — 좁히면 내부재고만 보이므로, **내부재고에** 그 구분(PC = 구분코드, 모니터 = 화면크기) 기기가 있어야 함.
+  // '24인치(재고 0)'·구분이 빈 PC(모델명 묶음)·내부재고 0대(전부 임대중 등) 줄은 누르면 빈 목록이라 누를 수 없게 함
   const narrowable = useMemo(() => {
     const keys = new Set<string>();
+    const internal = new Set<string>(INTERNAL_STOCK_STATUSES);
     for (const a of items) {
+      if (!internal.has(a.status)) continue;
       if (a.category === '모니터') {
         if (a.screen.trim()) keys.add(`모니터/${a.screen.trim()}`);
       } else if (a.gubunCode.trim()) keys.add(`${a.category}/${a.gubunCode.trim()}`);
@@ -362,9 +364,10 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                         className="chip sf-chip-bad"
                         onClick={() => narrowTo(r.category, r.code)}
                         disabled={!canNarrow(r.category, r.code)}
-                        title={canNarrow(r.category, r.code) ? '누르면 목록이 이 구분의 내부재고로 좁혀져요' : '지금 재고에 이 구분 기기가 없어요'}
+                        title={canNarrow(r.category, r.code) ? '누르면 목록이 이 구분의 내부재고로 좁혀져요' : '내부재고에 이 구분 기기가 0대예요(보여 줄 목록 없음)'}
                       >
                         {r.code} {r.remaining}
+                        {!canNarrow(r.category, r.code) && ' · 재고 0'}
                       </button>
                     ))}
                   </div>
