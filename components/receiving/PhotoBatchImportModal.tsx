@@ -221,7 +221,13 @@ export default function PhotoBatchImportModal({
       } else {
         rr.discardFolder(); // 카톡 보고를 안 하거나 입고완료가 하나도 안 됨 — 쓸 곳 없는 사진 폴더 정리
       }
-      onDone(reportText ? `${base} ${reportText}` : base, reportWarn);
+      // 새 줄 자동 계산 수식을 못 넣음·사양 SQL 전 등 서버 안내(warnings) — 입고완료는 됐으니 주황으로만 덧붙임
+      const serverWarns = [...new Set(result.warnings ?? [])];
+      const warnText = serverWarns.length
+        ? ` ⚠ ${serverWarns.slice(0, 3).join(' / ')}${serverWarns.length > 3 ? ` 외 ${serverWarns.length - 3}건` : ''}`
+        : '';
+      const doneText = `${base}${warnText}`;
+      onDone(reportText ? `${doneText} ${reportText}` : doneText, reportWarn || serverWarns.length > 0);
       handleClose();
     } finally {
       setSubmitting(false);

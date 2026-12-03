@@ -3,9 +3,12 @@
 import { revalidatePath } from 'next/cache';
 import { createAsset, updateAsset } from '@/app/actions';
 import { DATA_SOURCE } from '@/lib/dataSource';
-import { getAssetFromSheets } from '@/lib/inventory/sheets';
+import { isFormulaCategory } from '@/lib/inventory/formulaFill';
+import { fillAutoFormulas, getAssetFromSheets } from '@/lib/inventory/sheets';
+import { checkSpecLabel } from '@/lib/inventory/specLabel';
 import { isKakaoBotConfigured, KAKAO_ROOM_PURCHASE_APPROVAL, queueKakaoBotMessage } from '@/lib/kakaoBot';
 import {
+  isMissingSpecLabelColumn,
   missingRequiredFields,
   receivingInputToRow,
   rowToReceiving,
@@ -15,9 +18,68 @@ import {
 } from '@/lib/receiving';
 import { markRepairCalendarEventComplete, scheduleRepairCalendarEvent } from '@/lib/repairCalendar';
 import { rowToAsset, type Asset, type AssetRow } from '@/lib/types';
-import { ASSETS_TABLE, createAdminClient, RECEIVING_TABLE } from '@/lib/supabase/server';
+import { ASSET_MOVEMENTS_TABLE, ASSETS_TABLE, createAdminClient, RECEIVING_TABLE } from '@/lib/supabase/server';
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+/**
+ * warnings = 저장은 됐고 사람이 알면 좋은 것(화면 주황). created = 입고완료가 IT재고 시트에 새 줄을 만든 때(탭·줄 번호) —
+ * 화면은 created 가 있는 입고 줄 id 만 모아 끝에 fillReceivedFormulas 를 한 번 부름(설계 receiving-gubun-stats F8).
+ */
+export type ActionResult =
+  | { ok: true; warnings?: string[]; created?: { category: string; rowNumber: number | null } }
+  | { ok: false; error: string };
+
+// ── 사양(PC라벨) 칸 spec_label (설계 receiving-gubun-stats G4) ──
+const PC_CATEGORIES = new Set(['노트북', '데스크탑']);
+const SPEC_SQL_WARNING = '사양은 표 준비(SQL) 전이라 입고 대장에 저장하지 못했어요 — 나머지는 저장했어요(관리자에게 알려 주세요).';
+
+/**
+ * 화면이 보낸 사양 → 저장할 값. undefined = 칸을 안 보냄. 문자열이면 노트북·데스크탑만 checkSpecLabel(앞뒤 공백 정리, 빈 글자는 그대로 ''),
+ * 그 밖 품목은 '' 로(모니터 등에 PC 사양이 남지 않게).
+ */
+function specLabelFor(category: string, specLabel: unknown): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (specLabel === undefined || specLabel === null) return { ok: true, value: undefined };
+  if (typeof specLabel !== 'string') return { ok: false, error: '사양 글자가 올바르지 않아요.' };
+  if (!PC_CATEGORIES.has(category)) return { ok: true, value: '' };
+  const t = specLabel.trim();
+  if (!t) return { ok: true, value: '' };
+  const problem = checkSpecLabel(t);
+  if (problem) return { ok: false, error: `사양(PC라벨): ${problem}` };
+  return { ok: true, value: t };
+}
+
+/** 입고 줄 입력의 사양을 정리한 사본 — 오류면 문구 */
+function withCheckedSpec(entry: ReceivingInput): { ok: true; entry: ReceivingInput } | { ok: false; error: string } {
+  const spec = specLabelFor(entry.category, (entry as { specLabel?: unknown }).specLabel);
+  if (!spec.ok) return spec;
+  return { ok: true, entry: { ...entry, specLabel: spec.value } };
+}
+
+type DbErr = { code?: string; message: string };
+
+/**
+ * spec_label 칸을 넣어 한 번 → SQL 전(칸 없음 — 42703/PGRST204 + 칸 이름)이면 그 칸만 빼고 한 번 더(G4).
+ * lostSpec = 빼고 저장했는데 빈 글자가 아닌 사양이 있었음(화면 주황 안내용).
+ */
+async function runWithSpecFallback<R extends { error: DbErr | null }>(
+  rows: Record<string, unknown>[],
+  run: (rows: Record<string, unknown>[]) => PromiseLike<R>,
+): Promise<{ res: R; lostSpec: boolean }> {
+  const res = await run(rows);
+  if (res.error && isMissingSpecLabelColumn(res.error) && rows.some((r) => 'spec_label' in r)) {
+    const lostSpec = rows.some((r) => typeof r.spec_label === 'string' && r.spec_label !== '');
+    const stripped = rows.map((r) => {
+      const copy = { ...r };
+      delete copy.spec_label;
+      return copy;
+    });
+    return { res: await run(stripped), lostSpec };
+  }
+  return { res, lostSpec: false };
+}
+
+function okWith(warnings: string[]): ActionResult {
+  return warnings.length > 0 ? { ok: true, warnings } : { ok: true };
+}
 
 function validate(entry: ReceivingInput): string | null {
   if ((entry.kind === '렌탈입고예정' || entry.kind === '수리입고예정') && !entry.assetId.trim()) {
@@ -52,35 +114,40 @@ function buildPurchaseMemo(entry: ReceivingEntry): string {
  * 자산번호로 관리하지 않음) — 행을 늘리지 않고 1행에 quantity로 수량을 담습니다.
  * 나머지 품목은 기존대로 1행 = 1대 기준으로 수량만큼 행을 복제합니다.
  */
-export async function createReceiving(entry: ReceivingInput, quantity: number): Promise<ActionResult> {
-  const invalid = validate(entry);
+export async function createReceiving(input: ReceivingInput, quantity: number): Promise<ActionResult> {
+  const invalid = validate(input);
   if (invalid) return { ok: false, error: invalid };
+  const checked = withCheckedSpec(input);
+  if (!checked.ok) return checked;
+  const entry = checked.entry;
 
   const supabase = createAdminClient();
 
   if (entry.category === '기타주변기기') {
     const qty = Math.min(Math.max(Math.trunc(quantity) || 1, 1), 999999);
-    const { data, error } = await supabase
-      .from(RECEIVING_TABLE)
-      .insert({ ...receivingInputToRow(entry), quantity: qty })
-      .select('id')
-      .single();
+    const { res, lostSpec } = await runWithSpecFallback([{ ...receivingInputToRow(entry), quantity: qty }], (rows) =>
+      supabase.from(RECEIVING_TABLE).insert(rows[0]).select('id').single(),
+    );
+    const { data, error } = res;
     if (error) {
-      console.error('[receiving] createReceiving(소모성) 실패:', error);
+      console.error('[receiving] createReceiving(소모성) 실패:', error.code ?? '', error.message);
       return { ok: false, error: toMessage(error) };
     }
     if (entry.kind === '수리입고예정' && data) {
       await scheduleRepairCalendarEvent((data as { id: string }).id, entry);
     }
     revalidatePath('/receiving');
-    return { ok: true };
+    return okWith(lostSpec ? [SPEC_SQL_WARNING] : []);
   }
 
   const count = Math.min(Math.max(Math.trunc(quantity) || 1, 1), 50);
-  const rows = Array.from({ length: count }, () => receivingInputToRow(entry));
-  const { data, error } = await supabase.from(RECEIVING_TABLE).insert(rows).select('id');
+  const { res, lostSpec } = await runWithSpecFallback(
+    Array.from({ length: count }, () => receivingInputToRow(entry)),
+    (rows) => supabase.from(RECEIVING_TABLE).insert(rows).select('id'),
+  );
+  const { data, error } = res;
   if (error) {
-    console.error('[receiving] createReceiving 실패:', error);
+    console.error('[receiving] createReceiving 실패:', error.code ?? '', error.message);
     return { ok: false, error: toMessage(error) };
   }
   if (entry.kind === '수리입고예정' && data) {
@@ -90,7 +157,7 @@ export async function createReceiving(entry: ReceivingInput, quantity: number): 
   }
 
   revalidatePath('/receiving');
-  return { ok: true };
+  return okWith(lostSpec ? [SPEC_SQL_WARNING] : []);
 }
 
 /**
@@ -100,16 +167,27 @@ export async function createReceiving(entry: ReceivingInput, quantity: number): 
 export async function createReceivingBatch(entries: ReceivingInput[]): Promise<ActionResult> {
   if (entries.length === 0) return { ok: false, error: '등록할 내용이 없어요.' };
 
+  const checkedRows: Record<string, unknown>[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const checked = withCheckedSpec(entries[i]);
+    if (!checked.ok) return { ok: false, error: `${i + 1}번째 줄 — ${checked.error}` };
+    checkedRows.push(receivingInputToRow(checked.entry));
+  }
+  // 여러 줄 insert 는 칸이 줄마다 같아야 함(빠진 칸은 null 로 들어가 not null 칸이 실패) — 사양을 준 줄이 있으면 나머지는 ''(기본값과 같음)
+  if (checkedRows.some((r) => 'spec_label' in r)) {
+    for (const r of checkedRows) if (!('spec_label' in r)) r.spec_label = '';
+  }
+
   const supabase = createAdminClient();
-  const rows = entries.map(receivingInputToRow);
-  const { error } = await supabase.from(RECEIVING_TABLE).insert(rows);
+  const { res, lostSpec } = await runWithSpecFallback(checkedRows, (rows) => supabase.from(RECEIVING_TABLE).insert(rows));
+  const { error } = res;
   if (error) {
-    console.error('[receiving] createReceivingBatch 실패:', error);
+    console.error('[receiving] createReceivingBatch 실패:', error.code ?? '', error.message);
     return { ok: false, error: toMessage(error) };
   }
 
   revalidatePath('/receiving');
-  return { ok: true };
+  return okWith(lostSpec ? [SPEC_SQL_WARNING] : []);
 }
 
 export type BatchCompleteResult = {
@@ -118,6 +196,8 @@ export type BatchCompleteResult = {
   failures: string[];
   /** 입고완료까지 성공한 입고 대장 줄 id(입고 보고 카톡용 — 시트·완료 동작과 무관) */
   successIds: string[];
+  /** 입고완료는 됐고 사람이 알면 좋은 것(IT재고 새 줄 자동 계산 칸을 못 채움·사양 SQL 전 등) */
+  warnings?: string[];
 } | { ok: false; error: string };
 
 /**
@@ -125,6 +205,7 @@ export type BatchCompleteResult = {
  * 바로 입고완료까지 처리합니다(위치를 이미 입력받았으므로). 각 건을 insert 후 그 id로
  * completeReceiving을 그대로 재사용해서, 자산번호 자동생성/귀환자산 처리 등 기존 로직을
  * 중복 구현하지 않습니다. 건별로 실패해도 나머지는 계속 진행하고, 실패 목록을 모아 반환합니다.
+ * 2026-12-03(설계 receiving-gubun-stats F8): IT재고 새 줄의 자동 계산 칸(시트 수식)은 줄마다 붙이지 않고(defer) 끝에 탭마다 한 번(fillAutoFormulas).
  */
 export async function createAndCompleteReceivingBatch(entries: ReceivingInput[]): Promise<BatchCompleteResult> {
   if (entries.length === 0) return { ok: false, error: '등록할 내용이 없어요.' };
@@ -133,46 +214,79 @@ export async function createAndCompleteReceivingBatch(entries: ReceivingInput[])
   let successCount = 0;
   const failures: string[] = [];
   const successIds: string[] = [];
+  const warnings: string[] = [];
+  const addWarning = (w: string) => {
+    if (!warnings.includes(w)) warnings.push(w);
+  };
+  const createdByCategory = new Map<string, { assetId: string; rowHint?: number }[]>();
 
-  for (const entry of entries) {
-    const invalid = validate(entry);
+  for (const input of entries) {
+    const invalid = validate(input);
     if (invalid) {
-      failures.push(`${entry.assetId || entry.model}: ${invalid}`);
+      failures.push(`${input.assetId || input.model}: ${invalid}`);
       continue;
     }
-    const { data, error } = await supabase
-      .from(RECEIVING_TABLE)
-      .insert(receivingInputToRow(entry))
-      .select('id')
-      .single();
+    const checked = withCheckedSpec(input);
+    if (!checked.ok) {
+      failures.push(`${input.assetId || input.model}: ${checked.error}`);
+      continue;
+    }
+    const entry = checked.entry;
+    const { res, lostSpec } = await runWithSpecFallback([receivingInputToRow(entry)], (rows) =>
+      supabase.from(RECEIVING_TABLE).insert(rows[0]).select('id').single(),
+    );
+    const { data, error } = res;
     if (error || !data) {
       failures.push(`${entry.assetId || entry.model}: ${toMessage(error ?? { message: '알 수 없는 오류' })}`);
       continue;
     }
-    const result = await completeReceiving((data as { id: string }).id);
+    if (lostSpec) addWarning(SPEC_SQL_WARNING);
+    const result = await completeReceivingCore((data as { id: string }).id, {
+      formulaFill: 'defer',
+      specLabelOverride: lostSpec ? entry.specLabel : undefined,
+    });
     if (result.ok) {
       successCount++;
       successIds.push((data as { id: string }).id);
+      for (const w of result.warnings ?? []) addWarning(w);
+      if (result.created && isFormulaCategory(result.created.category)) {
+        const list = createdByCategory.get(result.created.category) ?? [];
+        list.push({ assetId: result.created.assetId, rowHint: result.created.rowNumber ?? undefined });
+        createdByCategory.set(result.created.category, list);
+      }
     } else failures.push(`${entry.assetId || entry.model}: ${result.error}`);
   }
 
+  // 새 줄 자동 계산 칸 — 탭마다 읽기 1·쓰기 1. 실패해도 입고완료는 그대로(경고만)
+  for (const [category, targets] of createdByCategory) {
+    const fill = await fillAutoFormulas(category, targets);
+    for (const w of fill.warnings) addWarning(w);
+  }
+
   revalidatePath('/receiving');
-  return { ok: true, successCount, failures, successIds };
+  return warnings.length > 0
+    ? { ok: true, successCount, failures, successIds, warnings }
+    : { ok: true, successCount, failures, successIds };
 }
 
-export async function updateReceiving(id: string, entry: ReceivingInput): Promise<ActionResult> {
-  const invalid = validate(entry);
+export async function updateReceiving(id: string, input: ReceivingInput): Promise<ActionResult> {
+  const invalid = validate(input);
   if (invalid) return { ok: false, error: invalid };
+  const checked = withCheckedSpec(input);
+  if (!checked.ok) return checked;
 
   const supabase = createAdminClient();
-  const { error } = await supabase.from(RECEIVING_TABLE).update(receivingInputToRow(entry)).eq('id', id);
+  const { res, lostSpec } = await runWithSpecFallback([receivingInputToRow(checked.entry)], (rows) =>
+    supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id),
+  );
+  const { error } = res;
   if (error) {
-    console.error('[receiving] updateReceiving 실패:', error);
+    console.error('[receiving] updateReceiving 실패:', error.code ?? '', error.message);
     return { ok: false, error: toMessage(error) };
   }
 
   revalidatePath('/receiving');
-  return { ok: true };
+  return okWith(lostSpec ? [SPEC_SQL_WARNING] : []);
 }
 
 /**
@@ -180,25 +294,56 @@ export async function updateReceiving(id: string, entry: ReceivingInput): Promis
  * 그 값들을 행에 먼저 반영하고 바로 completeReceiving을 재사용합니다. 기타주변기기는
  * 팝업에서 아예 입력을 안 받으므로 details가 빈 문자열이어도(기존 값 그대로) 괜찮습니다 —
  * missingRequiredFields가 기타주변기기는 자산번호/위치를 요구하지 않습니다.
+ *
+ * 2026-12-03(설계 receiving-gubun-stats G6·G7·F8):
+ * - specLabel = 이 창에서 적은 PC 사양(빈 노트북·데스크탑 줄만). 빈 글자·undefined 면 줄에 저장된 사양 그대로(지우지 않음).
+ *   노트북·데스크탑만 checkSpecLabel, 그 밖 품목은 무시. SQL 전이면 줄엔 못 남겨도 IT재고 새 줄 B칸엔 씀 + 경고.
+ * - IT재고 새 줄의 자동 계산 칸은 여기서 안 붙임(defer) → created(탭·줄 번호)를 돌려주면 화면이 다 끝난 뒤 fillReceivedFormulas 한 번.
  */
 export async function completeReceivingWithDetails(
   id: string,
-  details: { location: string; assetId: string; serialNumber: string },
+  details: { location: string; assetId: string; serialNumber: string; specLabel?: string },
 ): Promise<ActionResult> {
-  const supabase = createAdminClient();
-  const { error } = await supabase
-    .from(RECEIVING_TABLE)
-    .update({
-      location: details.location.trim(),
-      asset_id: details.assetId.trim(),
-      serial_number: details.serialNumber.trim(),
-    })
-    .eq('id', id);
-  if (error) {
-    console.error('[receiving] completeReceivingWithDetails 업데이트 실패:', error);
-    return { ok: false, error: toMessage(error) };
+  if (typeof id !== 'string' || !id.trim() || !details || typeof details !== 'object') {
+    return { ok: false, error: '입고 건을 찾지 못했어요.' };
   }
-  return completeReceiving(id);
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const supabase = createAdminClient();
+
+  // 사양 — 적었을 때만(그 줄 품목을 읽어 노트북·데스크탑일 때만 검사·저장)
+  let specLabel: string | undefined;
+  const typedSpec = text((details as { specLabel?: unknown }).specLabel);
+  if (typedSpec) {
+    const { data: row, error: readError } = await supabase.from(RECEIVING_TABLE).select('category').eq('id', id).maybeSingle();
+    if (readError || !row) {
+      if (readError) console.error('[receiving] completeReceivingWithDetails 품목 읽기 실패:', readError.code ?? '');
+      return { ok: false, error: '입고 건을 찾지 못했어요.' };
+    }
+    const spec = specLabelFor(String((row as { category?: unknown }).category ?? ''), typedSpec);
+    if (!spec.ok) return spec;
+    if (spec.value) specLabel = spec.value;
+  }
+
+  const patch: Record<string, unknown> = {
+    location: text(details.location),
+    asset_id: text(details.assetId),
+    serial_number: text(details.serialNumber),
+    ...(specLabel !== undefined ? { spec_label: specLabel } : {}),
+  };
+  const { res, lostSpec } = await runWithSpecFallback([patch], (rows) => supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id));
+  if (res.error) {
+    console.error('[receiving] completeReceivingWithDetails 업데이트 실패:', res.error.code ?? '', res.error.message);
+    return { ok: false, error: toMessage(res.error) };
+  }
+  const result = await completeReceivingCore(id, {
+    formulaFill: 'defer',
+    specLabelOverride: lostSpec ? specLabel : undefined,
+  });
+  if (!result.ok) return result;
+  const warnings = [...(lostSpec ? [SPEC_SQL_WARNING] : []), ...(result.warnings ?? [])];
+  const out: ActionResult = okWith(warnings);
+  if (out.ok && result.created) out.created = { category: result.created.category, rowNumber: result.created.rowNumber };
+  return out;
 }
 
 export async function deleteReceiving(id: string): Promise<ActionResult> {
@@ -250,8 +395,28 @@ async function findExistingAsset(assetId: string): Promise<Asset | null> {
  * 기존 createAsset/updateAsset(app/actions.ts)을 그대로 호출합니다 — DATA_SOURCE에 따른
  * 시트/Supabase 분기, 검증, 재고 화면 revalidate가 이미 다 처리돼 있습니다. 재고 쪽이
  * 실패하면(예: 검증 오류) 입고 행은 '입고대기' 그대로 남겨서 입고 기록이 깨지지 않게 합니다.
+ * 이 단독 액션은 새 줄 자동 계산 칸(시트 수식)을 바로 붙임(inline). 입고완료 창·사진 일괄은 completeReceivingCore(defer).
  */
 export async function completeReceiving(id: string): Promise<ActionResult> {
+  const result = await completeReceivingCore(id, { formulaFill: 'inline' });
+  if (!result.ok) return result;
+  return okWith(result.warnings ?? []);
+}
+
+type CoreResult =
+  | { ok: true; warnings?: string[]; created?: { category: string; rowNumber: number | null; assetId: string } }
+  | { ok: false; error: string };
+
+/**
+ * 입고완료 본체(export 안 함 — 화면이 직접 못 부름). completeReceiving 설명 그대로 + 2026-12-03(설계 receiving-gubun-stats G7·F8):
+ * - 새 자산이면 노트북·데스크탑은 줄 사양(spec_label — SQL 전이면 specLabelOverride)을 IT재고 B칸에도(createAsset → createAssetInSheet 의 검사 그대로).
+ *   형식이 안 맞는 사양은 빼고 입고완료 + 경고(Q4 — 사양 때문에 입고완료를 막지 않음). 귀환자산은 사양 안 씀(위치만 — 예전 그대로).
+ * - formulaFill 'defer' 면 새 줄 자동 계산 칸을 안 붙이고 created(탭·줄 번호·자산번호)를 돌려줌 → 부른 쪽이 모아서 fillAutoFormulas.
+ */
+async function completeReceivingCore(
+  id: string,
+  opts: { formulaFill: 'inline' | 'defer'; specLabelOverride?: string },
+): Promise<CoreResult> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.from(RECEIVING_TABLE).select('*').eq('id', id).single();
   if (error || !data) {
@@ -274,6 +439,17 @@ export async function completeReceiving(id: string): Promise<ActionResult> {
   // 번호가 없던 건은 (신규 생성이니) 기존 자산을 찾아볼 필요가 없습니다.
   const existing = isAutoGenerated ? null : await findExistingAsset(trimmedAssetId);
 
+  // 새 줄에 넣을 사양(PC라벨) — 노트북·데스크탑만, 형식이 안 맞으면 빼고 경고(입고완료는 막지 않음)
+  const warnings: string[] = [];
+  let newSpecLabel = '';
+  if (!existing && PC_CATEGORIES.has(entry.category)) {
+    const raw = (opts.specLabelOverride ?? entry.specLabel ?? '').trim();
+    if (raw) {
+      if (checkSpecLabel(raw)) warnings.push('입고 대장의 사양 글자 형식이 맞지 않아 IT재고에 사양은 안 넣었어요 — IT 재고 수정에서 적어 주세요.');
+      else newSpecLabel = raw;
+    }
+  }
+
   const result = existing
     ? await updateAsset(trimmedAssetId, { ...existing, location: entry.location }, existing)
     : await createAsset(
@@ -284,7 +460,7 @@ export async function completeReceiving(id: string): Promise<ActionResult> {
           model: entry.model,
           cpu: entry.cpu,
           spec: entry.spec || '확인필요',
-          specLabel: '',
+          specLabel: newSpecLabel,
           cpuType: '',
           gubunCode: '',
           subItem: '',
@@ -299,11 +475,15 @@ export async function completeReceiving(id: string): Promise<ActionResult> {
           serialNo: entry.serialNumber,
         },
         buildPurchaseMemo(entry),
+        { formulaFill: opts.formulaFill },
       );
   if (!result.ok) {
     console.error('[receiving] completeReceiving 자산 반영 실패:', trimmedAssetId, result.error);
     return result;
   }
+  for (const w of result.warnings ?? []) warnings.push(w);
+  const created =
+    !existing && result.created ? { category: result.created.category, rowNumber: result.created.rowNumber, assetId: trimmedAssetId } : undefined;
 
   const { error: updateError } = await supabase
     .from(RECEIVING_TABLE)
@@ -315,7 +495,13 @@ export async function completeReceiving(id: string): Promise<ActionResult> {
     .eq('id', id);
   if (updateError) {
     console.error('[receiving] completeReceiving 상태 업데이트 실패:', updateError);
-    return { ok: false, error: toMessage(updateError) };
+    let fillNote = '';
+    if (created && opts.formulaFill === 'defer') {
+      // 시트 새 줄은 생겼는데 입고 줄이 입고대기로 남음 → 화면이 모아 채우기를 안 부르므로 여기서 바로 채움(실패는 문구에 덧붙임)
+      const fill = await fillAutoFormulas(created.category, [{ assetId: created.assetId, rowHint: created.rowNumber ?? undefined }]);
+      if (fill.warnings.length > 0) fillNote = ` / ${fill.warnings.join(' / ')}`;
+    }
+    return { ok: false, error: `${toMessage(updateError)}${fillNote}` };
   }
 
   if (entry.calendarEventId) {
@@ -323,7 +509,106 @@ export async function completeReceiving(id: string): Promise<ActionResult> {
   }
 
   revalidatePath('/receiving');
-  return { ok: true };
+  return { ok: true, ...(warnings.length > 0 ? { warnings } : {}), ...(created ? { created } : {}) };
+}
+
+/** fillReceivedFormulas 가 받는 입고 줄 — 입고완료한 지 이만큼 안 된 것만(설계 F9) */
+const FILL_RECENT_MS = 10 * 60 * 1000;
+const FILL_MAX_IDS = 200;
+
+/**
+ * 입고완료 창이 줄마다 입고완료(defer)를 끝낸 뒤 **한 번** 부름 — IT재고 새 줄의 자동 계산 칸(구분·업체명 등 시트 수식)을 탭마다 모아서 붙임.
+ * 누구나 부를 수 있는 액션이라 **입고 줄 id 만** 받음: 서버가 그 줄을 다시 읽어 입고완료 · completed_at 10분 안 · 자산번호 있음 ·
+ * 노트북·데스크탑·모니터인 것만. 시트 쪽은 fillAutoFormulas 가 그 자산번호 줄을 다시 읽어 자산번호·새 줄 모양(자동 칸에 수식 0)을 확인함.
+ * revalidatePath 없음(설계 F9·연동 규칙 — 시트 읽기를 다시 부르지 않게). 시트 실패는 warnings(던지지 않음).
+ */
+export async function fillReceivedFormulas(
+  receivingIds: string[],
+): Promise<{ ok: true; warnings: string[] } | { ok: false; error: string }> {
+  if (!Array.isArray(receivingIds)) return { ok: false, error: '채울 입고 줄이 올바르지 않아요.' };
+  const ids = [
+    ...new Set(
+      receivingIds.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter((v) => /^[0-9a-f-]{8,64}$/i.test(v)),
+    ),
+  ];
+  if (ids.length === 0) return { ok: true, warnings: [] };
+  if (ids.length > FILL_MAX_IDS) return { ok: false, error: `한 번에 ${FILL_MAX_IDS}줄까지만 채울 수 있어요.` };
+  if (DATA_SOURCE !== 'sheets') return { ok: true, warnings: [] };
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from(RECEIVING_TABLE)
+    .select('id,status,category,asset_id,completed_at')
+    .in('id', ids);
+  if (error) {
+    console.error('[receiving] fillReceivedFormulas 입고 대장 읽기 실패:', error.code ?? '');
+    return { ok: false, error: '입고 대장을 읽지 못해 IT재고 자동 계산 칸을 못 채웠어요 — 시트에서 위 줄 수식을 끌어 내려 주세요.' };
+  }
+
+  const now = Date.now();
+  const recent: { category: string; assetId: string }[] = [];
+  const tooOld: string[] = [];
+  for (const row of (data ?? []) as { status: string; category: string; asset_id: string | null; completed_at: string | null }[]) {
+    const assetId = (row.asset_id ?? '').trim();
+    if (row.status !== '입고완료' || !assetId || !isFormulaCategory(row.category)) continue;
+    const doneAt = row.completed_at ? Date.parse(row.completed_at) : NaN;
+    if (!Number.isFinite(doneAt) || now - doneAt > FILL_RECENT_MS || doneAt - now > 60_000) {
+      tooOld.push(assetId);
+      continue;
+    }
+    recent.push({ category: row.category, assetId });
+  }
+
+  const warnings: string[] = [];
+  const idsText = (list: string[]) => (list.length <= 5 ? list.join(', ') : `${list.slice(0, 5).join(', ')} 외 ${list.length - 5}대`);
+  if (tooOld.length > 0) {
+    warnings.push(`입고완료한 지 10분이 지난 줄(${idsText(tooOld)})은 IT재고 자동 계산 칸을 안 채웠어요 — 시트에서 위 줄 수식을 끌어 내려 주세요.`);
+  }
+  if (recent.length === 0) return { ok: true, warnings };
+
+  // 이 입고완료가 IT재고에 **새 줄을 만든** 자산만(귀환자산 = 이미 있던 줄은 안 건드림 — 설계 §7).
+  // 표시 = 새 줄을 만들 때 남는 자산 이력 '신규 등록' 줄(createAssetInSheet — 메모가 구매입고/렌탈입고로 시작, 이전 위치 없음).
+  const { data: moves, error: moveError } = await supabase
+    .from(ASSET_MOVEMENTS_TABLE)
+    .select('asset_number,memo,from_location,from_status')
+    .in(
+      'asset_number',
+      recent.map((r) => r.assetId),
+    )
+    .gte('moved_at', new Date(now - FILL_RECENT_MS - 5 * 60_000).toISOString());
+  if (moveError) {
+    console.error('[receiving] fillReceivedFormulas 자산 이력 읽기 실패:', moveError.code ?? '');
+    return {
+      ok: true,
+      warnings: [...warnings, `새로 만든 IT재고 줄인지 확인하지 못해 자동 계산 칸을 안 채웠어요(${idsText(recent.map((r) => r.assetId))}) — 시트에서 위 줄 수식을 끌어 내려 주세요.`],
+    };
+  }
+  const createdNow = new Set(
+    ((moves ?? []) as { asset_number: string | null; memo: string | null; from_location: string | null; from_status: string | null }[])
+      .filter((m) => m.from_location === null && m.from_status === null && /^(구매입고|렌탈입고)/.test(m.memo ?? ''))
+      .map((m) => String(m.asset_number ?? '').trim()),
+  );
+  const byCategory = new Map<string, { assetId: string }[]>();
+  const unconfirmed: string[] = [];
+  for (const r of recent) {
+    if (!createdNow.has(r.assetId)) {
+      unconfirmed.push(r.assetId);
+      continue;
+    }
+    const list = byCategory.get(r.category) ?? [];
+    list.push({ assetId: r.assetId });
+    byCategory.set(r.category, list);
+  }
+  if (unconfirmed.length > 0) {
+    console.warn('[receiving] fillReceivedFormulas — 새 줄 기록이 없어 안 채움:', unconfirmed.join(','));
+    warnings.push(`새로 만든 IT재고 줄인지 확인하지 못해 자동 계산 칸을 안 채웠어요(${idsText(unconfirmed)}) — 새 줄이면 시트에서 위 줄 수식을 끌어 내려 주세요.`);
+  }
+  // 탭마다 읽기 1·쓰기 1(줄이 밀렸으면 그 탭 색인 1번 더)
+  for (const [category, targets] of byCategory) {
+    const fill = await fillAutoFormulas(category, targets);
+    for (const w of fill.warnings) if (!warnings.includes(w)) warnings.push(w);
+  }
+  return { ok: true, warnings };
 }
 
 /** 구매입력 "매입승인요청" 문구를 "신)매입 승인방"에 자동으로 올립니다(이미지는 지원 안 함 — 텍스트만). */

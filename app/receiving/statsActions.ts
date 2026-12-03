@@ -3,6 +3,7 @@
 import { listAllAssetsUnified } from '@/app/stocktake/actions';
 import { loadOutboundSummary } from '@/lib/assetOutboundSource';
 import { DATA_SOURCE } from '@/lib/dataSource';
+import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failAllTabs, type InventoryRead } from '@/lib/inventory/tabRead';
 import { isMissingSpecLabelColumn } from '@/lib/receiving';
@@ -116,7 +117,8 @@ export async function getReceivingInOutStats(range: {
     }
   }
 
-  const stats = buildInOutStats({ range, receiving, outboundEvents: out.events, inventory });
+  // 구매 줄 구분 = 입고 때 적은 사양 → 시트 A 수식 사본(② 배포 — 사양 없는 줄은 IT재고·모델명 순서 그대로)
+  const stats = buildInOutStats({ range, receiving, outboundEvents: out.events, inventory, gubunOf: gubunFromLabel });
   return { ok: true, stats, failed };
 }
 

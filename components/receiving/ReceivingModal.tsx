@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { lookupKnownAsset, searchRentalAssets } from '@/app/actions';
 import type { RentalAssetHit } from '@/lib/rentals/spec';
+import SpecSlotsEditor, { type SpecEditorResult } from '@/components/inventory/SpecSlotsEditor';
 import { normalizeWonInput } from '@/lib/currency';
+import { splitSpecLabel, SPEC_SLOTS, type SpecPatch } from '@/lib/inventory/specLabel';
+import { inchLabel } from '@/lib/receivingDetail';
 import { RECEIVING_KINDS, type ReceivingEntry, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES, SPECS } from '@/lib/types';
 
@@ -30,6 +33,25 @@ const BLANK: ReceivingInput = {
   quantity: 1,
 };
 
+const MONITOR_INCH_CHIPS = ['24인치', '27인치', '32인치'];
+
+/** lookupKnownAsset 결과의 사양 라벨(IT재고 B칸) — 서버가 안 주면 '' */
+function specLabelOf(r: object): string {
+  const v = (r as { specLabel?: unknown }).specLabel;
+  return typeof v === 'string' ? v : '';
+}
+
+/** 사양 라벨 → 여섯 칸 제안 값(6조각일 때만, 비면 undefined) */
+function patchFromLabel(label: string): SpecPatch | undefined {
+  const parts = label.trim() ? splitSpecLabel(label) : null;
+  if (!parts) return undefined;
+  const patch: SpecPatch = {};
+  SPEC_SLOTS.forEach((slot, i) => {
+    if (parts[i].trim()) patch[slot] = parts[i];
+  });
+  return Object.keys(patch).length ? patch : undefined;
+}
+
 type KnownAssetLookupState =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -50,13 +72,36 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
   const [quantity, setQuantity] = useState(1);
   const [knownLookup, setKnownLookup] = useState<KnownAssetLookupState>({ status: 'idle' });
 
+  // 노트북·데스크탑 사양 여섯 칸(G2) — 빈 칸에서 시작. specSeed 가 바뀌면 편집기를 새로 만들어 제안 값(G3)을 넣음
+  const [specEdit, setSpecEdit] = useState<SpecEditorResult | null>(null);
+  const [specPatch, setSpecPatch] = useState<SpecPatch | undefined>(undefined);
+  const [specSeed, setSpecSeed] = useState(0);
+  const [specError, setSpecError] = useState('');
+
   useEffect(() => {
     if (open) {
       setForm(editing ?? BLANK);
       setQuantity(editing?.quantity ?? 1);
       setKnownLookup({ status: 'idle' });
+      setSpecEdit(null);
+      setSpecPatch(undefined);
+      setSpecError('');
     }
   }, [open, editing]);
+
+  const isPc = form.category === '노트북' || form.category === '데스크탑';
+  const isMonitor = form.category === '모니터';
+  const modelInch = isMonitor ? inchLabel(form.model) : '';
+
+  // 자산번호로 찾은 IT재고 사양 라벨 → 사양 칸이 아직 비어 있을 때만 채움(사람이 적은 값은 안 덮음)
+  function offerSpecLabel(label: string, category: string) {
+    if (category !== '노트북' && category !== '데스크탑') return;
+    const patch = patchFromLabel(label);
+    if (!patch) return;
+    if (specEdit && (specEdit.label !== '' || specEdit.error)) return;
+    setSpecPatch(patch);
+    setSpecSeed((n) => n + 1);
+  }
 
   const set = <K extends keyof ReceivingInput>(key: K, value: ReceivingInput[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -90,6 +135,7 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
       screen: prev.screen || result.screen,
       serialNumber: prev.serialNumber || result.serialNo,
     }));
+    offerSpecLabel(specLabelOf(result), result.category || form.category);
     setKnownLookup({ status: 'found', source: result.source });
   }
 
@@ -158,6 +204,7 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
         screen: prev.screen || known.screen,
         serialNumber: prev.serialNumber || known.serialNo,
       }));
+      offerSpecLabel(specLabelOf(known), known.category || form.category);
       setKnownLookup({ status: 'found', source: 'inventory' });
     } else {
       setKnownLookup({ status: 'found', source: 'rental' });
@@ -169,9 +216,21 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
   const showQuantityField = isConsumable || (!editing && !requiresAssetId);
 
   function handleSave() {
+    // 노트북·데스크탑 사양 칸 오류가 있으면 저장 안 함(서버도 같은 검사로 한 번 더)
+    if (isPc && specEdit?.error) {
+      setSpecError(specEdit.error);
+      return;
+    }
+    setSpecError('');
+    // 사양 라벨: PC 는 여섯 칸 결과, 그 밖 품목은 비움. 처음부터 사양이 없던 줄은 undefined(칸을 아예 안 보냄 — SQL 전에도 저장됨)
+    const hadLabel = !!editing?.specLabel;
+    let specLabel: string | undefined;
+    if (isPc) specLabel = specEdit && (specEdit.label !== '' || hadLabel) ? specEdit.label : undefined;
+    else specLabel = hadLabel ? '' : undefined;
     onSave(
       {
         ...form,
+        specLabel,
         brand: form.brand.trim(),
         model: form.model.trim(),
         cpu: form.cpu.trim(),
@@ -322,32 +381,96 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
               placeholder="예: EliteBook 840 G7"
             />
           </div>
-          <div className="form-field">
-            <label>CPU종류</label>
-            <input value={form.cpu} onChange={(e) => set('cpu', e.target.value)} placeholder="예: i7-1165G7" />
-          </div>
-          <div className="form-field">
-            <label>사양분류</label>
-            <select value={form.spec} onChange={(e) => set('spec', e.target.value)}>
-              <option value="">(미정)</option>
-              {SPECS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-field">
-            <label>RAM(GB)</label>
-            <input value={form.ram} onChange={(e) => set('ram', e.target.value)} placeholder="예: 16" />
-          </div>
-          <div className="form-field">
-            <label>저장용량(GB)</label>
-            <input value={form.storage} onChange={(e) => set('storage', e.target.value)} placeholder="예: 256" />
-          </div>
+          {isPc ? (
+            <div className="form-field full">
+              <label>사양(PC라벨) — CPU / 세대 / RAM / SSD / HDD / 그래픽</label>
+              <SpecSlotsEditor
+                key={`${editing?.id ?? 'new'}-${open ? 'open' : 'closed'}-${specSeed}`}
+                before={editing?.specLabel ?? ''}
+                initialPatch={specPatch}
+                category={form.category}
+                allowBlank
+                disabled={pending}
+                onChange={setSpecEdit}
+              />
+              {specError && <div style={{ color: 'var(--red-600)', fontSize: '12px', marginTop: '4px' }}>{specError}</div>}
+              {(form.cpu || form.spec || form.ram || form.storage) && (
+                <div className="rcv-oldspec" style={{ fontSize: '11.5px', color: 'var(--ink-400)' }}>
+                  예전에 적은 값:{' '}
+                  {[
+                    form.cpu && `CPU ${form.cpu}`,
+                    form.spec && `사양분류 ${form.spec}`,
+                    form.ram && `RAM ${form.ram}`,
+                    form.storage && `저장 ${form.storage}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}{' '}
+                  (새 사양 칸으로 옮기지는 않아요)
+                </div>
+              )}
+              <div style={{ fontSize: '11.5px', color: 'var(--ink-400)' }}>
+                사양을 안 적어도 저장·입고완료는 돼요 — 다만 IT재고 구분이 비어요(노트북) / &apos;확인필요&apos;(데스크탑).
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="form-field">
+                <label>CPU종류</label>
+                <input value={form.cpu} onChange={(e) => set('cpu', e.target.value)} placeholder="예: i7-1165G7" />
+              </div>
+              <div className="form-field">
+                <label>사양분류</label>
+                <select value={form.spec} onChange={(e) => set('spec', e.target.value)}>
+                  <option value="">(미정)</option>
+                  {SPECS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label>RAM(GB)</label>
+                <input value={form.ram} onChange={(e) => set('ram', e.target.value)} placeholder="예: 16" />
+              </div>
+              <div className="form-field">
+                <label>저장용량(GB)</label>
+                <input value={form.storage} onChange={(e) => set('storage', e.target.value)} placeholder="예: 256" />
+              </div>
+            </>
+          )}
           <div className="form-field">
             <label>화면크기</label>
-            <input value={form.screen} onChange={(e) => set('screen', e.target.value)} placeholder="예: 15.6인치" />
+            <input
+              value={form.screen}
+              onChange={(e) => set('screen', e.target.value)}
+              placeholder="예: 15.6인치"
+            />
+            {isMonitor && (
+              <div className="rcv-inch-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                {MONITOR_INCH_CHIPS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`chip${inchLabel(form.screen) === c ? ' active' : ''}`}
+                    style={{ minHeight: '40px' }}
+                    onClick={() => set('screen', c)}
+                  >
+                    {c}
+                  </button>
+                ))}
+                {modelInch && inchLabel(form.screen) !== modelInch && (
+                  <button type="button" className="chip" style={{ minHeight: '40px' }} onClick={() => set('screen', modelInch)}>
+                    모델명에서 {modelInch}로 보여요 — 적용
+                  </button>
+                )}
+              </div>
+            )}
+            {form.category === '노트북' && (
+              <div style={{ fontSize: '11px', color: 'var(--ink-400)', marginTop: '4px' }}>
+                IT재고에서는 시트가 모델명으로 화면크기를 찾아 넣어요(&apos;품목항목&apos; 탭).
+              </div>
+            )}
           </div>
           <div className="form-field">
             <label>시리얼번호</label>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useState } from 'react';
+import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import {
   SPEC_SLOTS,
   SPEC_TEXT_MAX,
@@ -30,6 +31,15 @@ type Props = {
   /** 처음부터 넣어 둘 제안 값(확인서 출고 값 등) — before 와 다른 칸만 "제안"으로 표시 */
   initialPatch?: SpecPatch;
   disabled?: boolean;
+  /**
+   * 품목(노트북·데스크탑)을 넘기면 여섯 칸 아래에 "구분: U5고사노 (사양으로 자동 계산)"을 보여 줌 — 보여 주기만, 구분을 적는 칸은 없음.
+   * 안 넘기면(확인서 쪽 등) 지금과 같음.
+   */
+  category?: string;
+  /** 시트가 지금 가진 구분(A칸). 지금 사양으로 계산한 값과 다르면 흐린 안내 */
+  sheetGubun?: string;
+  /** true 면 여섯 칸을 하나도 안 적은 것은 오류가 아님(label '' · changed false) — 입고 창처럼 사양 없이도 저장되는 곳 */
+  allowBlank?: boolean;
   onChange: (r: SpecEditorResult) => void;
 };
 
@@ -51,7 +61,7 @@ const SLOT_PLACEHOLDER: Record<SpecSlot, string> = {
 };
 const GPU_CHOICES = ['내장', 'ARC', '3060', '1660S', '4060'];
 
-export default function SpecSlotsEditor({ before, initialPatch, disabled, onChange }: Props) {
+export default function SpecSlotsEditor({ before, initialPatch, disabled, category, sheetGubun, allowBlank, onChange }: Props) {
   const listId = useId();
   const beforeParts = useMemo(() => splitSpecLabel(before), [before]);
   const slotMode = beforeParts !== null;
@@ -114,6 +124,9 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, onChan
   }, [slotMode, beforeParts, raw, text]);
 
   const result = useMemo<SpecEditorResult>(() => {
+    if (allowBlank && slotMode && !before.trim() && (computed.parts ?? []).every((p) => p.trim() === '')) {
+      return { label: '', error: null, changed: false, change: '', touchesGrade: false };
+    }
     if (computed.slotError) {
       return { label: computed.label, error: computed.slotError, changed: true, change: '', touchesGrade: false };
     }
@@ -128,7 +141,7 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, onChan
       change: plan.change,
       touchesGrade: plan.touchesGrade,
     };
-  }, [computed, before]);
+  }, [computed, before, allowBlank, slotMode]);
 
   useEffect(() => {
     onChange(result);
@@ -150,6 +163,13 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, onChan
     }
     return <b>{computed.label}</b>;
   })();
+
+  // 구분 미리보기 — gubunFromLabel(시트 A 수식 사본)로 계산만 함
+  const gubunCat = category === '노트북' || category === '데스크탑' ? category : null;
+  const gubunAfter = gubunCat && !result.error ? gubunFromLabel(gubunCat, result.label) : null;
+  const gubunBefore = gubunCat ? gubunFromLabel(gubunCat, before) : '';
+  const sheetGubunText = String(sheetGubun ?? '').trim();
+  const sheetDiffers = gubunCat !== null && sheetGubun !== undefined && sheetGubunText !== gubunBefore;
 
   return (
     <div className="spec-editor">
@@ -209,6 +229,26 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, onChan
       <div className="spec-preview" aria-live="polite">
         {before.trim() ? before : '(비어 있음)'} → {previewAfter ?? <span>바뀐 곳 없음</span>}
       </div>
+      {gubunCat && (
+        <div className="rcv-gubun" aria-live="polite" style={{ fontSize: '12.5px', color: 'var(--ink-700, #334155)' }}>
+          구분:{' '}
+          {gubunAfter === null ? (
+            <span style={{ color: 'var(--ink-400)' }}>(사양 칸을 확인해 주세요)</span>
+          ) : result.changed && gubunBefore !== gubunAfter ? (
+            <>
+              {gubunBefore || '(비어 있음)'} → <b>{gubunAfter || '(비어 있음)'}</b>
+            </>
+          ) : (
+            <b>{gubunAfter || '(비어 있음)'}</b>
+          )}{' '}
+          <span style={{ color: 'var(--ink-400)' }}>(사양으로 자동 계산)</span>
+        </div>
+      )}
+      {sheetDiffers && (
+        <div className="rcv-gubun-note" style={{ fontSize: '11.5px', color: 'var(--ink-400)' }}>
+          시트 지금 구분 {sheetGubunText || '(비어 있음)'} — 계산이 멈춘 줄일 수 있어요
+        </div>
+      )}
       {result.error && <div className="spec-error" style={{ color: 'var(--red-600)', fontSize: '12px', marginTop: '4px' }}>{result.error}</div>}
       {slotMode && !before.trim() && (
         <div className="sub">비워 두면 사양 칸은 시트에 안 써요. 적을 때는 여섯 칸을 모두(없으면 X) 적어 주세요.</div>

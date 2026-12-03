@@ -159,7 +159,9 @@
   IT재고는 화면이 `app/receiving/inventoryActions.ts loadReceivingInventory` 를 열 때 1번 + 다시 읽기 때만(입고 대장이 바뀌어도 다시 안 부름). **이 page 에 시트 읽기를 다시 넣지 말 것.**
   세부 구분 = 순수 `lib/receivingDetail.ts receivingDetailOf`(PC = IT재고 같은 자산번호 구분 → 모델명, 모니터 = 줄 screen → 모델 글 인치 → IT재고 화면크기 → 같은 모델 inchByModel), 인치 글자 `NN인치`. 카드·칩 숫자 = countReceivingExcluding(기타 수량 합).
   📊 = `app/receiving/statsActions.ts`(쓰기 0·revalidatePath 없음·요청당 listAllAssets 최대 1번) — 나감은 `lib/assetOutboundSource.ts loadOutboundSummary`(자산 이력 나간 기기 집계와 **같은 함수** — 숫자가 같아야), 구매 = 구매입고예정 입고완료(completed_at 한국 날짜), 렌탈입고 따로.
-  ② 남음: 입고·자산 수정에서 사양 여섯 칸 → 구분 자동(gubunFromLabel), 앱이 만든 새 줄에 시트 수식 넣기(PASTE_FORMULA — integration-rules 전후), 수식 빠진 약 19줄 되살리기(목록 승인 뒤).
+- **②(2026-12-03) 사양 → 구분 자동 + 새 줄 시트 수식**: 입고 등록·입고완료 창·자산 수정 창의 노트북·데스크탑 사양 여섯 칸(`SpecSlotsEditor` category → `gubunFromLabel` 미리보기). **구분코드를 사람이 적는 칸은 만들지 말 것**(사용자 Q1 — 시트 A 는 수식). 입고 줄 `spec_label`(SQL 블록 S, 사용자 실행함 — 없으면 42703/PGRST204+칸 이름일 때만 빼고 저장).
+  사양 없이 입고완료 막지 않음(Q4). 귀환자산(IT재고에 이미 있음)은 사양·수식 안 건드림(위치만).
+  수식 빠진 예전 앱 줄 약 19줄 되살리기는 아직(팀장 일회 스크립트, 목록 승인 뒤).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
@@ -414,6 +416,10 @@
   **수식 칸은 절대 안 씀** → `values.batchUpdate` 한 칸씩 **RAW**. 금지 칸(자산번호·구분·VGA·품목·업체명·종료일·오버홀 펼침 11칸·P~Y 상세·용도구분·예약)은 `assertWritable` 이 막음.
   충돌(지금 값이 before 도 새 값도 아님)·줄 못 찾음·수식 칸은 `SheetWriteRefused` **throw**(값으로 돌려주면 출고 재고 반영이 안 쓴 줄을 stock_applied 로 기록함). warnings 는 쓰기 성공 뒤 것만.
   예약 칸(`writeReservationCells`)만 USER_ENTERED(날짜 변환이 필요). `values.update`·줄 통째 쓰기 다시 만들지 말 것.
+- **새 줄 자동 계산 수식 넣기**(2026-12-03, 설계 `docs/tasks/2026-12-03-receiving-gubun-stats.md` F1~F10·연동 규칙 기준 — integration-rules 전후 통과): 앱이 `createAssetInSheet` 로 **방금 만든 줄**에만, 같은 탭 본보기 줄(자동 칸이 전부 수식인 가장 가까운 줄 — 아래 미리 든 빈 줄 먼저)의 자동 칸을
+  **칸마다 `copyPaste` PASTE_FORMULA 1칸→1칸**(`fillNewRows`, 자동 칸 목록은 `lib/inventory/formulaFill.ts AUTO_ROLES` 한 곳 — 노트북·데스크탑 구분·VGA·품목·업체명·종료일·오버홀(+노트북 화면크기), 모니터 화면크기·사양·품목·업체명·종료일(+용도구분)). 수식 글자를 앱이 만들지 않음.
+  새 줄 자산번호를 같은 읽기로 확인·빈 칸에만·자동 칸 중 하나라도 이미 수식이면 안 붙임(already/not_new_row)·오버홀은 P~Y 다 빌 때만. 실패는 throw 없이 warnings(append 실패만 throw). 빔·기타 탭은 안 함. 노트북·모니터 새 줄은 화면크기 값을 안 씀(수식이 품목항목 탭에서 채움).
+  입고완료 창 = 줄마다 defer → 끝에 `fillReceivedFormulas(입고 줄 id)`(서버가 입고완료·10분·'신규 등록' 이력 재확인), 사진 일괄 = 끝에 탭마다 1번, 그 밖 단건(재고입력·품목 바꾸기·실재고 신규등록) = inline. **실재고 [재고 반영하기]는 inline 3개 동시라 읽기~붙이기 사이 append 가 끼면 그 줄은 수식 없이 남을 수 있음**(덮어쓰기는 없음 — 다음에 defer 로 바꿀 후보).
 - **시트 칸 구조**(노트북·데스크탑 28칸): B '사양(PC라벨)' = 사람이 적는 값 `CPU/세대/RAM/SSD/HDD/그래픽`(예 `U5/225/16/512/X/내장`, RAM·SSD 숫자 GB, HDD 숫자 TB, 없음 X — `specLabel.ts`),
   O '오버홀날짜' 수식이 다른 파일(IMPORTRANGE)에서 **O~Y 11칸을 펼침** → P~Y(OS·CPU·메모리·SSD 긴 글)는 앱이 절대 안 씀(쓰면 펼침이 깨짐).
 - 확인 방법(11-30 실측): 수식 살아 있는 줄 위치 칸에 같은 값 RAW → 줄 전체 FORMULA·보이는 값 변화 0. 굳은 줄 세기 = 스크래치 probe 방식(읽기 전용 scope).

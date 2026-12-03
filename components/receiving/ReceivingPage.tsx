@@ -6,12 +6,13 @@ import {
   createReceiving,
   createReceivingBatch,
   deleteReceiving,
+  fillReceivedFormulas,
   updateReceiving,
-  type ActionResult,
 } from '@/app/receiving/actions';
 import { loadReceivingInventory } from '@/app/receiving/inventoryActions';
 import { findUnreportedReceivingIds, listReceivingReports, sendReceivingReport } from '@/app/receiving/reportActions';
 import InventoryReadWarning from '@/components/InventoryReadWarning';
+import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import { failAllTabs } from '@/lib/inventory/tabRead';
 import type { ReceivingReportListItem } from '@/lib/receivingReport/types';
 import {
@@ -70,6 +71,14 @@ async function runWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T)
 }
 
 const MAX_LIVE_IDS = 2000;
+
+/** completeReceivingWithDetails 결과 — warnings(주황 안내)·created(IT재고에 새 줄을 만들었을 때 탭·줄 번호) */
+type DetailResult =
+  | { ok: true; warnings?: string[]; created?: { category: string; rowNumber: number | null } }
+  | { ok: false; error: string };
+
+/** 구분 계산 — 노트북·데스크탑만(시트 A 수식 사본, lib/inventory/gubunRule.ts) */
+const gubunOf = (cat: '노트북' | '데스크탑', label: string) => gubunFromLabel(cat, label);
 
 type InventoryState = { live: ReceivingLive | undefined; locations: string[]; failed: TabReadFailure[] };
 
@@ -163,7 +172,7 @@ export default function ReceivingPage({
   // 줄마다 세부구분(K3) — IT재고 값이 도착하면 다시 계산(화면 안에서만, 시트는 안 부름)
   const detailById = useMemo(() => {
     const out: Record<string, ReceivingDetail> = {};
-    for (const e of entries) out[e.id] = receivingDetailOf(e, inventory.live);
+    for (const e of entries) out[e.id] = receivingDetailOf(e, inventory.live, gubunOf);
     return out;
   }, [entries, inventory.live]);
   const detailOf = useCallback((e: ReceivingEntry) => detailById[e.id], [detailById]);
@@ -295,9 +304,14 @@ export default function ReceivingPage({
 
   function handleCompleteSubmit(updates: CompleteUpdate[], report: CompleteReport | null) {
     startTransition(async () => {
-      const results = await runWithConcurrency(updates, 3, async (u): Promise<ActionResult> => {
+      const results = await runWithConcurrency(updates, 3, async (u): Promise<DetailResult> => {
         try {
-          return await completeReceivingWithDetails(u.id, u);
+          return await completeReceivingWithDetails(u.id, {
+            location: u.location,
+            assetId: u.assetId,
+            serialNumber: u.serialNumber,
+            specLabel: u.specLabel,
+          });
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : '처리 중 오류가 났어요(시간 초과일 수 있어요).' };
         }
@@ -305,13 +319,31 @@ export default function ReceivingPage({
       let success = 0;
       const failures: string[] = [];
       const successIds: string[] = [];
+      const createdIds: string[] = []; // IT재고에 새 줄을 만든 입고 줄 — 시트 자동 계산 칸(구분·업체명 …)을 나중에 한 번에 채울 대상
+      const warnings: string[] = [];
       updates.forEach((u, i) => {
         const r = results[i];
         if (r.ok) {
           success++;
           successIds.push(u.id);
+          if (r.created) createdIds.push(u.id);
+          for (const w of r.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
         } else failures.push(`${u.assetId || u.id}: ${r.error}`);
       });
+
+      // 새 줄 시트 수식 채우기 — 입고완료 창이 다 끝난 뒤 한 번(줄마다 부르면 시트 쓰기 한도에 닿음). 실패해도 입고완료는 그대로, 주황 안내만
+      if (createdIds.length > 0) {
+        try {
+          const fill = await fillReceivedFormulas(createdIds);
+          if (fill.ok) {
+            for (const w of fill.warnings) if (!warnings.includes(w)) warnings.push(w);
+          } else {
+            warnings.push(`IT재고 새 줄의 자동 계산 칸(구분·업체명 등)을 못 채웠어요 — ${fill.error}`);
+          }
+        } catch {
+          warnings.push('IT재고 새 줄의 자동 계산 칸(구분·업체명 등)을 못 채웠어요(연결이 끊겼어요) — 시트에서 위 줄의 수식을 끌어 내려 주세요.');
+        }
+      }
 
       // 입고 보고 카톡 — 입고완료에 성공한 줄만 한 보고로(R1). 입고완료 결과는 이미 정해졌으니 보고가 안 돼도 입고완료는 그대로
       let reportText = '';
@@ -337,7 +369,8 @@ export default function ReceivingPage({
         failures.length === 0
           ? `${success}건 입고완료 처리했어요. 재고에 반영됐어요.`
           : `${success}건 처리, ${failures.length}건 실패 — ${failures.slice(0, 2).join(' / ')}`;
-      showToast(reportText ? `${base} ${reportText}` : base, failures.length > 0 || reportWarn);
+      const warnText = warnings.length > 0 ? ` ⚠ ${warnings.slice(0, 3).join(' / ')}${warnings.length > 3 ? ` 외 ${warnings.length - 3}건` : ''}` : '';
+      showToast(`${reportText ? `${base} ${reportText}` : base}${warnText}`, failures.length > 0 || reportWarn || warnings.length > 0);
     });
   }
 

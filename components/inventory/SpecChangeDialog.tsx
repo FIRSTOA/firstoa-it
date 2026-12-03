@@ -110,7 +110,7 @@ export default function SpecChangeDialog({
       <div className="modal spec-dialog" role="dialog" aria-label="사양 바꾸기">
         <h2>✎ 사양 바꾸기 — {assetId}</h2>
         <div className="sub">
-          IT재고 시트의 &apos;사양(PC라벨)&apos; 칸만 바뀌어요. 구분(등급)은 시트가 알아서 다시 계산해요.
+          IT재고 시트의 &apos;사양(PC라벨)&apos; 칸만 바뀌어요. 구분(등급)은 시트가 알아서 다시 계산해요 — 아래에 바뀔 구분이 미리 보여요.
         </div>
 
         {read === null && <div className="detail-empty">지금 시트 값을 읽는 중…</div>}
@@ -145,6 +145,8 @@ export default function SpecChangeDialog({
             <SpecSlotsEditor
               key={loadNo}
               before={read.label}
+              category={read.category}
+              sheetGubun={read.gubun}
               initialPatch={patchForThisRead}
               disabled={saving}
               onChange={setEdit}

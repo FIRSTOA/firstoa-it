@@ -242,6 +242,8 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
                 <SpecSlotsEditor
                   key={`${editing?.assetId ?? 'new'}-${open ? 'open' : 'closed'}`}
                   before={editing?.specLabel ?? ''}
+                  category={form.category}
+                  sheetGubun={editing ? editing.gubunCode : undefined}
                   disabled={pending}
                   onChange={setSpecEdit}
                 />
@@ -288,6 +290,11 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
               onChange={(e) => set('screen', e.target.value)}
               placeholder="예: 15.6인치"
             />
+            {sheetsMode && (form.category === '노트북' || form.category === '모니터') && (
+              <div style={{ fontSize: '11px', color: 'var(--ink-400)', marginTop: '4px' }}>
+                화면크기는 시트가 모델명으로 &apos;품목항목&apos; 탭에서 찾아 넣어요(앱에서 직접 못 바꿈).
+              </div>
+            )}
           </div>
           <div className="form-field">
             <label>위치</label>

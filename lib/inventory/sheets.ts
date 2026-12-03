@@ -5,6 +5,8 @@ import { describeSheetReadError, mergeTabReads, type TabReadFailure } from '@/li
 import { sheetFailReason } from '@/lib/syncFailure';
 import { CATEGORIES, type Asset } from '@/lib/types';
 import { whatOf, type AssetWhat } from './assetWhat';
+import { AUTO_ROLE_LABELS, isFormulaCategory, planFormulaFill, type FillSkipReason, type HeaderRoles } from './formulaFill';
+import { gubunFromLabel } from './gubunRule';
 import { logAssetMovement } from './movements';
 import {
   ROLE_LABELS,
@@ -379,11 +381,14 @@ export async function listAllAssets(): Promise<InventoryRead> {
 // 지금 규칙:
 //  - 이미 있는 줄 = writeCells 만 — 머리줄 이름(역할)으로 찾은 허용 칸(사양[노트북·데스크탑만]·비고·모델명·제조사·위치·시리얼·화면크기)
 //    중 바뀐 칸만, 수식 칸은 절대 안 씀, 쓰기 직전 그 줄을 다시 읽어 자산번호 확인, values.batchUpdate RAW 한 칸씩.
-//  - 새 줄(append) = buildRowArray 가 A~O 크기 배열(자동 계산 자리는 빈 글자 — 앱으로 만든 새 줄엔 수식이 없음, 설계 R8 범위 밖).
+//  - 새 줄(append) = buildRowArray 가 A~O 크기 배열(자동 계산 자리는 빈 글자). 그 뒤 노트북·데스크탑·모니터는 같은 탭 본보기 줄의
+//    자동 계산 칸 수식을 칸마다 copyPaste(PASTE_FORMULA)로 붙임(fillNewRows — 2026-12-03 설계 receiving-gubun-stats F1~F10).
 //  - 예약자·예약일은 writeReservationCells 만(USER_ENTERED 그대로 — 예약일 날짜 변환에 기댐).
 const WRITABLE_COLUMN_LIMIT = 15; // 새 줄 배열 크기: A(0)~O(14) — P 뒤(오버홀 펼침·용도구분·예약)는 새 줄에도 안 씀
 
 const PC_CATEGORIES = SPEC_CLASSIFIED_CATEGORIES; // 사양(PC라벨) B칸을 앱이 쓰는 품목 = 노트북·데스크탑
+// 화면크기가 시트 수식(모델명으로 '품목항목' 탭에서 찾음)인 품목 — 새 줄에도 값을 안 씀(F6, 본보기 수식이 채움). 빔은 값 그대로
+const SCREEN_FORMULA_CATEGORIES = new Set(['노트북', '모니터']);
 
 function buildRowArray(header: HeaderMap, asset: Asset, specLabel: string): string[] {
   const knownCols = [
@@ -410,7 +415,7 @@ function buildRowArray(header: HeaderMap, asset: Asset, specLabel: string): stri
   set(header.locationCol, asset.location);
   set(header.serialCol, asset.serialNo);
   set(header.remarkCol, asset.history);
-  set(header.screenCol, asset.screen === '-' ? '' : asset.screen);
+  if (!SCREEN_FORMULA_CATEGORIES.has(asset.category)) set(header.screenCol, asset.screen === '-' ? '' : asset.screen);
   // 사양(PC라벨) — 노트북·데스크탑이고 검사(checkSpecLabel)를 통과한 값일 때만(호출부가 그 밖엔 '' 를 넘김)
   if (specLabel && PC_CATEGORIES.has(asset.category)) set(header.specCodeCol, specLabel);
   return row;
@@ -435,11 +440,19 @@ function parseRowNumberFromRange(range?: string | null): number | null {
  * - 쓰기 모드 RAW(적은 글자 그대로) — 예전 USER_ENTERED 는 숫자만인 시리얼을 숫자로 바꿔 앞 0 을 잃었음. 새 줄의 시리얼·모델명은 글자로 저장.
  * - 중복 줄 막기: 색인이 1분보다 오래됐으면 그 탭 색인을 새로 만들어(읽기 2) 확인 — 사람이 방금 시트에 넣은 번호도 거르게.
  *   1분 안에 사람이 넣은 같은 번호는 못 거름(남은 위험). 실재고 조사처럼 여러 건이면 1분에 탭당 한 번만 다시 만듦.
+ *
+ * 2026-12-03(설계 receiving-gubun-stats F1~F10, 연동 규칙 기준 1~9):
+ * - 노트북·모니터는 화면크기 값을 안 씀(F6 — 그 자리는 시트 수식 칸).
+ * - 새 줄 자동 계산 칸(구분·VGA·품목·업체명·종료일·오버홀 / 모니터 화면크기·사양 …): opts.formulaFill
+ *   'inline'(기본) = 바로 주변 읽기 1·붙이기 1, 'defer' = 안 붙이고 줄 번호만 돌려줌(부른 쪽이 여러 줄을 모아 fillAutoFormulas 1번).
+ *   붙이기 실패는 던지지 않고 warnings(F7 — 줄은 이미 생겼으니 성공). append 실패는 예전처럼 던짐.
+ * - 이력 '신규 등록' 의 구분 = 사양이 있으면 gubunFromLabel(시트 A 수식 사본, 시트 읽기 0 — F10).
  */
 export async function createAssetInSheet(
   asset: Asset,
   movementContext?: { fromLocation: string | null; fromStatus: string | null; memo?: string },
-): Promise<void> {
+  opts?: { formulaFill?: 'inline' | 'defer' },
+): Promise<{ rowNumber: number | null; warnings: string[] }> {
   const tab = requireTab(asset.category);
   const specLabel = PC_CATEGORIES.has(asset.category) ? (asset.specLabel ?? '') : '';
   if (specLabel.trim()) {
@@ -464,7 +477,17 @@ export async function createAssetInSheet(
   const rowNumber = parseRowNumberFromRange(appendRes.data.updates?.updatedRange);
   if (rowNumber) cache.rowByAssetId.set(asset.assetId, rowNumber);
 
+  // 새 줄 자동 계산 칸 — 빔·기타주변기기는 수식 0 이라 부르지도 않음. 실패해도 던지지 않음(F7)
+  const warnings: string[] = [];
+  if (opts?.formulaFill !== 'defer' && isFormulaCategory(asset.category)) {
+    const fill = await fillNewRows(asset.category, [{ assetId: asset.assetId, rowHint: rowNumber ?? undefined }], { reindex: false });
+    warnings.push(...fill.warnings);
+  }
+
   const toStatus = parseLocationStatus_(asset.location, asset.category, asset.history).status;
+  // F10: 사양이 있으면 구분 = 시트 A 수식 사본으로 계산한 값(시트가 같은 값을 계산함)
+  const specText = specLabel.trim();
+  const gubunCalc = specText && (asset.category === '노트북' || asset.category === '데스크탑') ? gubunFromLabel(asset.category, specText) : '';
   await logAssetMovement({
     assetNumber: asset.assetId,
     category: asset.category,
@@ -473,8 +496,9 @@ export async function createAssetInSheet(
     fromStatus: movementContext?.fromStatus ?? null,
     toStatus,
     memo: movementContext?.memo ?? (movementContext ? '품목 변경(다른 시트로 이동)' : '신규 등록'),
-    what: whatOf(asset),
+    what: whatOf(gubunCalc ? { ...asset, gubunCode: gubunCalc } : asset),
   });
+  return { rowNumber, warnings };
 }
 
 // ───────── 이미 있는 줄 쓰기·지우기 — 쓰기 직전 다시 읽기 + 자산번호 확인 + 바뀐 칸만 ─────────
@@ -998,7 +1022,8 @@ async function moveRowToCategory(
   const oldStatus = parseLocationStatus_(oldLocation, found.category, oldRemark).status;
 
   // 카테고리 변경: 새 시트에 먼저 추가 성공한 뒤에만 기존 행을 지웁니다.
-  await createAssetInSheet(
+  // 새 줄 자동 계산 칸 붙이기는 실패해도 던지지 않음 → 원래 줄 지우기는 그대로 이어짐, 안내는 warnings 로
+  const created = await createAssetInSheet(
     { ...asset, specLabel: carrySpec ? asset.specLabel : '' },
     { fromLocation: oldLocation || null, fromStatus: oldStatus },
   );
@@ -1013,7 +1038,7 @@ async function moveRowToCategory(
         `자산번호 ${idKey}가 두 탭에 있어요. 시트에서 원래 ${found.category} 탭 줄을 확인해 지워 주세요.`,
     );
   }
-  return { written: [], warnings: [], moved: true };
+  return { written: [], warnings: created.warnings, moved: true };
 }
 
 /**
@@ -1225,4 +1250,259 @@ export async function cancelReservationInSheet(category: string, assetId: string
   }
   const { header } = await getCache(found.category);
   await writeReservationCells(found.category, found.rowNumber, header, '', '');
+}
+
+// ───────── 앱이 방금 만든 새 줄에 시트 수식 넣기 — 설계 docs/tasks/2026-12-03-receiving-gubun-stats.md F1~F10 · 연동 규칙 기준 1~9 ─────────
+// 방법(11-30 되살리기와 같음): 같은 탭 본보기 줄의 자동 계산 칸을 **칸마다** spreadsheets.batchUpdate copyPaste(PASTE_FORMULA, 1칸 → 1칸).
+// 수식 글자를 앱이 만들지 않음(행 번호 맞추기는 시트가 함) · values.update/batchUpdate 로 수식 칸에 쓰지 않음.
+// 어느 칸을 붙일지는 순수 함수 formulaFill.ts planFormulaFill 한 곳(자동 칸 목록 AUTO_ROLES 도 거기만 — forbiddenCols 와 섞지 않음).
+// 읽기: 탭마다 spreadsheets.get 1번(머리줄 + 새 줄 위 10줄·아래 5줄, 탭 번호 gid 같이) · 쓰기: 탭마다 batchUpdate 1번.
+// 실패(읽기·붙이기·429·권한·끊김)는 던지지 않고 warnings — 429 다시 하지 않음. 로그·warnings 엔 탭·칸 이름·자산번호·HTTP 상태만(줄 값 없음).
+
+const FILL_ABOVE = 10;
+const FILL_BELOW = 5;
+const FILL_MAX_TARGETS = 200;
+
+/** 새 줄 주변을 한 번 읽은 결과 — 머리줄·탭 번호(gid)·줄들(창 안의 모든 줄, 빈 줄은 cells []) */
+type FillArea = { tab: string; header: HeaderMap; sheetGid: number; rows: { rowNumber: number; cells: RowCell[] }[] };
+
+/** 머리줄(역할) → formulaFill 의 칸 위치. 값 칸(앱이 값을 쓰는 칸·예약 칸)은 자동 칸과 겹치면 안 붙이도록 같이 넘김 */
+function fillHeaderRoles(header: HeaderMap, category: string): HeaderRoles {
+  const pc = PC_CATEGORIES.has(category);
+  return {
+    assetIdCol: header.assetIdCol,
+    auto: {
+      gubun: header.gubunCol,
+      vga: header.vgaCol,
+      screen: header.screenCol,
+      spec: pc ? -1 : header.specCodeCol, // PC 의 B 사양은 값 칸(사람이 적음) — 자동 칸 아님
+      item: header.itemCol,
+      client: header.clientNameCol,
+      endDate: header.endDateCol,
+      overhaul: header.overhaulDateCol,
+      usage: header.usageClassCol,
+    },
+    valueCols: [
+      header.assetIdCol,
+      header.modelCol,
+      header.brandCol,
+      header.locationCol,
+      header.serialCol,
+      header.remarkCol,
+      ...(pc ? [header.specCodeCol] : []),
+      header.reserverCol,
+      header.reserveDateCol,
+    ],
+  };
+}
+
+/** 줄 번호마다 [r−10, r+5] 창 — 겹치거나 붙은 창은 합침(한 번 읽기에 여러 범위) */
+function fillWindows(rowNumbers: readonly number[]): { start: number; end: number }[] {
+  const sorted = [...new Set(rowNumbers)].filter((n) => Number.isInteger(n) && n >= 2).sort((a, b) => a - b);
+  const out: { start: number; end: number }[] = [];
+  for (const r of sorted) {
+    const start = Math.max(2, r - FILL_ABOVE);
+    const end = r + FILL_BELOW;
+    const last = out[out.length - 1];
+    if (last && start <= last.end + 1) last.end = Math.max(last.end, end);
+    else out.push({ start, end });
+  }
+  return out;
+}
+
+/**
+ * 머리줄 + 창들을 **읽기 한 번**(spreadsheets.get, includeGridData, fields 좁게) — 보이는 글자·수식 여부·탭 번호(gid, 첫 탭 0 포함).
+ * 탭 목록을 따로 읽지 않음. 창 끝이 시트 끝을 넘어도 시트가 잘라 줌(창 시작은 늘 새 줄 이하).
+ */
+async function readFillArea(category: string, rowNumbers: readonly number[]): Promise<FillArea> {
+  const tab = requireTab(category);
+  const windows = fillWindows(rowNumbers);
+  let res: { data: sheets_v4.Schema$Spreadsheet };
+  try {
+    res = await getSheetsClient().spreadsheets.get({
+      spreadsheetId: requireSheetId(),
+      ranges: [`${quoteTab(tab)}!1:1`, ...windows.map((w) => `${quoteTab(tab)}!${w.start}:${w.end}`)],
+      includeGridData: true,
+      fields: 'sheets(properties(sheetId,title),data(startRow,rowData(values(formattedValue,userEnteredValue(formulaValue)))))',
+    });
+  } catch (err) {
+    throw plainSheetError(err);
+  }
+  const sheet = (res.data.sheets ?? []).find((s) => s.properties?.title === tab);
+  if (!sheet) throw new Error(`"${tab}" 시트를 찾지 못했어요.`);
+  const grids = sheet.data ?? [];
+  // startRow 가 0 이면 응답에서 빠짐(기본값). 창은 2행부터라 startRow 0 = 머리줄
+  const headerTexts = gridCells(grids.find((g) => (g.startRow ?? 0) === 0)).map((c) => c.text);
+  while (headerTexts.length > 0 && headerTexts[headerTexts.length - 1] === '') headerTexts.pop();
+  const header = buildHeaderMap(tab, headerTexts);
+  const rows: FillArea['rows'] = [];
+  for (const w of windows) {
+    const data = grids.find((g) => (g.startRow ?? 0) === w.start - 1)?.rowData ?? [];
+    for (let n = w.start; n <= w.end; n++) {
+      const values = data[n - w.start]?.values ?? [];
+      rows.push({
+        rowNumber: n,
+        cells: values.map((v) => ({ text: String(v?.formattedValue ?? ''), formula: Boolean(v?.userEnteredValue?.formulaValue) })),
+      });
+    }
+  }
+  // 첫 탭의 sheetId 0 은 응답에서 빠질 수 있음 — 제목이 맞는 탭이므로 없으면 0
+  return { tab, header, sheetGid: sheet.properties?.sheetId ?? 0, rows };
+}
+
+function fillIdsText(ids: readonly string[]): string {
+  return ids.length <= 5 ? ids.join(', ') : `${ids.slice(0, 5).join(', ')} 외 ${ids.length - 5}대`;
+}
+
+/** 쉬운 말 경고(줄 값 없음 — 탭·자산번호·칸 이름만) */
+function fillWarning(category: string, tab: string, ids: readonly string[], reason: FillSkipReason | 'failed', why?: string): string {
+  const what = category === '모니터' ? '화면크기·업체명 등' : '구분·업체명 등';
+  const head = `IT재고 ${tab} 탭 새 줄(${fillIdsText(ids)})`;
+  const drag = '시트에서 위 줄 수식을 끌어 내려 주세요.';
+  switch (reason) {
+    case 'asset_mismatch':
+    case 'bad_row':
+      return `${head} 위치를 확인하지 못해 자동 계산 칸(${what})을 안 채웠어요 — ${drag}`;
+    case 'no_template':
+      return `${head} 주변에 본보기 줄(자동 계산 칸이 다 있는 줄)이 없어 자동 계산 칸(${what})을 안 채웠어요 — ${drag}`;
+    case 'not_new_row':
+      return `${head}에 이미 일부 자동 계산 칸이 있어 손대지 않았어요 — 시트에서 빈 자동 계산 칸(${what})을 확인해 주세요.`;
+    case 'nothing_blank':
+      return `${head}의 자동 계산 칸(${what})에 값이 들어 있어 수식을 안 넣었어요 — 시트에서 확인해 주세요.`;
+    case 'overhaul_spill_busy':
+      return `${head}의 ${AUTO_ROLE_LABELS.overhaul} 칸은 오른쪽 칸(오버홀 상세 자리)이 비어 있지 않아 안 넣었어요 — 시트에서 확인해 주세요.`;
+    case 'bad_header':
+      return `${head} — 시트 머리줄이 예상과 달라 자동 계산 칸(${what})을 안 채웠어요. 시트 머리줄을 확인해 주세요.`;
+    default:
+      return `${head}은 만들었는데 자동 계산 칸(${what})을 못 채웠어요${why ? `(${why})` : ''} — ${drag}`;
+  }
+}
+
+/**
+ * 새 줄 자동 계산 칸 붙이기 — **던지지 않음**(모든 실패는 warnings).
+ * reindex=false(inline — createAssetInSheet 가 append 응답 줄 번호로 바로): 읽기 1·쓰기 1, 줄이 다르면 안 붙이고 경고.
+ * reindex=true(defer 모음 — fillAutoFormulas): 줄 번호 = 힌트 → 없으면 10분 색인(읽기 0) → 그래도 없거나 읽은 줄 자산번호가 다르면
+ *   그 탭 색인을 **최대 1번** 새로 만들어(읽기 2) 다시 읽음(읽기 1). 그래도 다르면 안 붙임. 쓰기는 탭마다 1번.
+ */
+async function fillNewRows(
+  category: string,
+  targets: readonly { assetId: string; rowHint?: number }[],
+  opts: { reindex: boolean },
+): Promise<{ filled: string[]; warnings: string[] }> {
+  if (!isFormulaCategory(category)) return { filled: [], warnings: [] }; // 빔·기타주변기기 = 수식 0
+  const list: { assetId: string; row: number | null }[] = [];
+  const seen = new Set<string>();
+  for (const t of targets.slice(0, FILL_MAX_TARGETS)) {
+    const id = typeof t?.assetId === 'string' ? t.assetId.trim() : '';
+    if (!id || id.length > 40 || seen.has(id.toUpperCase())) continue;
+    seen.add(id.toUpperCase());
+    const hint = typeof t.rowHint === 'number' && Number.isInteger(t.rowHint) && t.rowHint >= 2 ? t.rowHint : null;
+    list.push({ assetId: id, row: hint });
+  }
+  if (list.length === 0) return { filled: [], warnings: [] };
+  const tab = CATEGORY_TABS[category] ?? category;
+  const allIds = list.map((t) => t.assetId);
+  const overflow =
+    targets.length > FILL_MAX_TARGETS
+      ? [`IT재고 ${tab} 탭 새 줄이 ${FILL_MAX_TARGETS}대를 넘어 앞 ${FILL_MAX_TARGETS}대만 자동 계산 칸을 채웠어요 — 나머지는 시트에서 위 줄 수식을 끌어 내려 주세요.`]
+      : [];
+
+  try {
+    let reindexed = false;
+    const reindex = async () => {
+      reindexed = true;
+      cacheByCategory.delete(category);
+      const fresh = await getCache(category);
+      for (const t of list) t.row = rowOf(fresh, t.assetId) ?? null;
+    };
+
+    // 힌트 없는 대상 — 이미 있는 10분 색인에서(읽기 0, 맞는지는 아래 읽기에서 자산번호로 확인)
+    const cached = cacheByCategory.get(category);
+    if (cached) for (const t of list) if (t.row === null) t.row = rowOf(cached, t.assetId) ?? null;
+    if (opts.reindex && list.some((t) => t.row === null)) await reindex();
+
+    const planNow = async () => {
+      const withRow = list.filter((t): t is { assetId: string; row: number } => t.row !== null);
+      if (withRow.length === 0) return null;
+      const area = await readFillArea(category, withRow.map((t) => t.row));
+      const plan = planFormulaFill({
+        category,
+        header: fillHeaderRoles(area.header, category),
+        rows: area.rows,
+        targets: withRow.map((t) => ({ assetId: t.assetId, rowNumber: t.row })),
+      });
+      return { area, plan };
+    };
+
+    let step = await planNow();
+    if (opts.reindex && !reindexed && step?.plan.skipped.some((s) => s.reason === 'asset_mismatch')) {
+      // 줄이 밀림(같은 때 입고완료한 다른 줄·사람이 끼운 줄) — 색인 1번 새로 → 줄이 바뀐 게 있으면 전부 다시 읽고 다시 계획(읽기→쓰기 사이를 짧게)
+      const before = list.map((t) => t.row);
+      await reindex();
+      if (list.some((t, i) => t.row !== before[i])) step = await planNow();
+    }
+
+    const warnings: string[] = [...overflow];
+    const byReason = new Map<FillSkipReason, string[]>();
+    const add = (reason: FillSkipReason, id: string) => {
+      const arr = byReason.get(reason) ?? [];
+      if (!arr.includes(id)) arr.push(id);
+      byReason.set(reason, arr);
+    };
+    for (const t of list) if (t.row === null) add('asset_mismatch', t.assetId); // 색인에서도 못 찾음
+    for (const s of step?.plan.skipped ?? []) if (s.reason !== 'already') add(s.reason, s.assetId);
+
+    const filled: string[] = [];
+    const copies = step?.plan.copies ?? [];
+    if (step && copies.length > 0) {
+      const gid = step.area.sheetGid;
+      try {
+        await getSheetsClient().spreadsheets.batchUpdate({
+          spreadsheetId: requireSheetId(),
+          requestBody: {
+            requests: copies.map((c) => ({
+              copyPaste: {
+                source: { sheetId: gid, startRowIndex: c.fromRow - 1, endRowIndex: c.fromRow, startColumnIndex: c.col, endColumnIndex: c.col + 1 },
+                destination: { sheetId: gid, startRowIndex: c.toRow - 1, endRowIndex: c.toRow, startColumnIndex: c.col, endColumnIndex: c.col + 1 },
+                pasteType: 'PASTE_FORMULA',
+                pasteOrientation: 'NORMAL',
+              },
+            })),
+          },
+        });
+        for (const c of copies) if (!filled.includes(c.assetId)) filled.push(c.assetId);
+      } catch (err) {
+        const plain = plainSheetError(err);
+        const ids = [...new Set(copies.map((c) => c.assetId))];
+        console.error('[inventory] 새 줄 자동 계산 칸 붙이기 실패:', tab, ids.join(','), describeSheetReadError(plain).status ?? '-');
+        warnings.push(fillWarning(category, tab, ids, 'failed', sheetFailReason(plain)));
+      }
+    }
+    for (const [reason, ids] of byReason) {
+      console.warn('[inventory] 새 줄 자동 계산 칸 안 붙임:', tab, reason, ids.join(','));
+      warnings.push(fillWarning(category, tab, ids, reason));
+    }
+    if (filled.length > 0) {
+      const cols = [...new Set(copies.map((c) => columnLetter(c.col)))].join(',');
+      console.log('[inventory] 새 줄 자동 계산 칸 붙임:', tab, filled.join(','), `칸 ${cols}`, `${copies.length}칸`);
+    }
+    return { filled, warnings };
+  } catch (err) {
+    const plain = plainSheetError(err);
+    console.error('[inventory] 새 줄 자동 계산 칸 채우기 실패(읽기):', tab, allIds.join(','), describeSheetReadError(plain).status ?? '-');
+    return { filled: [], warnings: [...overflow, fillWarning(category, tab, allIds, 'failed', sheetFailReason(plain))] };
+  }
+}
+
+/**
+ * 여러 새 줄을 모아서 자동 계산 칸 붙이기(defer 모음 — 입고완료 창 fillReceivedFormulas·사진 일괄 등록 끝).
+ * 탭마다 부를 것(category 하나). rowHint = createAssetInSheet 가 돌려준 줄 번호(없으면 색인). **던지지 않음.**
+ * 부른 쪽이 "앱이 방금 만든 줄"만 넘길 것 — 그래도 planFormulaFill 이 자산번호·새 줄 모양(자동 칸에 수식 0)을 다시 확인함.
+ */
+export async function fillAutoFormulas(
+  category: string,
+  targets: { assetId: string; rowHint?: number }[],
+): Promise<{ filled: string[]; warnings: string[] }> {
+  if (!Array.isArray(targets)) return { filled: [], warnings: [] };
+  return fillNewRows(category, targets, { reindex: true });
 }

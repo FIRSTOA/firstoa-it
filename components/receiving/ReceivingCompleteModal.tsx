@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import SpecSlotsEditor, { type SpecEditorResult } from '@/components/inventory/SpecSlotsEditor';
 import { resizeImageFile } from '@/lib/imageResize';
+import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import { scanLabelImage } from '@/lib/ocrClient';
 import type { ReceivingEntry } from '@/lib/receiving';
 import { reportUnitFrom } from '@/lib/receivingReport/message';
@@ -19,9 +21,14 @@ type Row = {
   originalLocation: string;
   assetId: string;
   serialNumber: string;
+  /** 입고 줄에 이미 적힌 사양(PC라벨) — 있으면 이 창 사양은 이 줄에 안 들어감 */
+  specLabel: string;
 };
 
-export type CompleteUpdate = { id: string; location: string; assetId: string; serialNumber: string };
+/** specLabel = 이 창 PC 사양을 이 줄에 같이 넣을 때만(빈 줄의 노트북·데스크탑). 없으면 줄에 저장된 사양 그대로 */
+export type CompleteUpdate = { id: string; location: string; assetId: string; serialNumber: string; specLabel?: string };
+
+const isPcCategory = (c: string) => c === '노트북' || c === '데스크탑';
 
 type Props = {
   open: boolean;
@@ -72,6 +79,7 @@ function rowsFromEntries(entries: ReceivingEntry[]): Row[] {
     originalLocation: e.location,
     assetId: e.assetId,
     serialNumber: e.serialNumber,
+    specLabel: e.specLabel ?? '',
   }));
 }
 
@@ -80,6 +88,8 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const [rows, setRows] = useState<Row[]>([]);
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
   const [scanReport, setScanReport] = useState<ScanReport | null>(null);
+  // 이 창 PC 사양(G6) — 사양이 빈 노트북·데스크탑 줄에 같이 들어감. 비워도 입고완료는 됨
+  const [pcSpec, setPcSpec] = useState<SpecEditorResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 스캔 한 번마다 번호 — 창을 닫거나 다시 열면 바뀌어, 돌던 스캔이 새 창의 줄을 덮어쓰지 않고 멈춤
   const scanRunRef = useRef(0);
@@ -98,6 +108,7 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
       setLocation(entries.find((e) => e.location.trim())?.location ?? '');
       setScanReport(null);
       setScanProgress(null);
+      setPcSpec(null);
     }
     // entries는 매 렌더 새 배열이라 open에만 반응 — 모달이 열릴 때 한 번만 초기화합니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,6 +118,10 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
 
   const allConsumable = entries.every((e) => e.category === '기타주변기기');
   const neededRows = rows.filter((r) => r.category !== '기타주변기기');
+  const blankPcRows = rows.filter((r) => isPcCategory(r.category) && r.specLabel.trim() === '');
+  const filledPcRows = rows.filter((r) => isPcCategory(r.category) && r.specLabel.trim() !== '');
+  const blankPcCategories = Array.from(new Set(blankPcRows.map((r) => r.category)));
+  const pcSpecLabel = pcSpec && !pcSpec.error ? pcSpec.label : '';
 
   function setRowField(id: string, field: 'assetId' | 'serialNumber', value: string) {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
@@ -166,7 +181,8 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const scanning = scanProgress !== null;
   const reportOn = rr.phase === 'ready' && rr.enabled && entries.length <= rr.maxUnits;
   const reportReady = !reportOn || (rr.author.trim() !== '' && rr.uploading === null);
-  const canSubmit = !pending && !scanning && locationReady && missingCount === 0 && reportReady;
+  const pcSpecOk = blankPcRows.length === 0 || !pcSpec?.error;
+  const canSubmit = !pending && !scanning && locationReady && missingCount === 0 && reportReady && pcSpecOk;
 
   // 줄마다 "몇 번째 사진으로 채웠나" — 사람이 그 뒤 번호를 고쳤으면(번호가 달라지면) 표시 안 함
   const photoByRow = new Map<string, { photo: number; checkModel: boolean }>();
@@ -186,11 +202,15 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const scanPlaced = (scanReport?.outcomes.length ?? 0) - scanProblems.length;
 
   function buildUpdates(): CompleteUpdate[] {
-    return rows.map((r) =>
-      r.category === '기타주변기기'
-        ? { id: r.id, location: r.originalLocation, assetId: r.assetId, serialNumber: r.serialNumber }
-        : { id: r.id, location, assetId: r.assetId.trim(), serialNumber: r.serialNumber.trim() },
-    );
+    return rows.map((r): CompleteUpdate => {
+      if (r.category === '기타주변기기') {
+        return { id: r.id, location: r.originalLocation, assetId: r.assetId, serialNumber: r.serialNumber };
+      }
+      const base: CompleteUpdate = { id: r.id, location, assetId: r.assetId.trim(), serialNumber: r.serialNumber.trim() };
+      // 이 창 사양은 사양이 빈 노트북·데스크탑 줄에만(이미 사양 있는 줄·다른 품목은 안 건드림)
+      if (isPcCategory(r.category) && r.specLabel.trim() === '' && pcSpecLabel) base.specLabel = pcSpecLabel;
+      return base;
+    });
   }
 
   function handleSubmit() {
@@ -271,6 +291,40 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
               </div>
             </div>
 
+            {blankPcRows.length > 0 && (
+              <div className="rcv-pcspec" style={{ margin: '10px 0 4px' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '4px' }}>
+                  이 창 PC 사양 <span style={{ fontWeight: 400, color: 'var(--ink-400)' }}>(사양이 빈 {blankPcRows.length}대에 같이 들어가요)</span>
+                </div>
+                <SpecSlotsEditor
+                  before=""
+                  category={blankPcCategories[0]}
+                  allowBlank
+                  disabled={pending}
+                  onChange={setPcSpec}
+                />
+                {blankPcCategories.length > 1 && pcSpec && !pcSpec.error && (
+                  <div style={{ fontSize: '12.5px', color: 'var(--ink-700, #334155)', marginTop: '2px' }}>
+                    구분({blankPcCategories[1]}):{' '}
+                    <b>{gubunFromLabel(blankPcCategories[1] as '노트북' | '데스크탑', pcSpec.label) || '(비어 있음)'}</b>{' '}
+                    <span style={{ color: 'var(--ink-400)' }}>(사양으로 자동 계산)</span>
+                  </div>
+                )}
+                {pcSpecLabel === '' && (
+                  <div
+                    role="status"
+                    style={{ background: '#ffedd5', color: '#9a3412', borderRadius: '8px', padding: '7px 10px', marginTop: '6px', fontSize: '12.5px', lineHeight: 1.5 }}
+                  >
+                    사양을 안 적어도 입고완료는 돼요. 다만 IT재고 구분이 비어요(노트북) / &apos;확인필요&apos;(데스크탑) — 나중에 IT 재고 수정에서 적어도 돼요.
+                  </div>
+                )}
+                <div style={{ fontSize: '11.5px', color: 'var(--ink-400)', marginTop: '4px' }}>
+                  IT재고에 이미 있는 자산(귀환 기기)은 사양을 바꾸지 않아요.
+                  {filledPcRows.length > 0 && ` 사양이 이미 적힌 ${filledPcRows.length}대는 그 값 그대로예요.`}
+                </div>
+              </div>
+            )}
+
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '12px 0' }}>
               <input
                 ref={fileInputRef}
@@ -331,6 +385,11 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
                   <div key={r.id} className="rcv-scan-row">
                     <span className="rcv-scan-label">
                       {r.brand} {r.model}
+                      {isPcCategory(r.category) && r.specLabel.trim() !== '' && (
+                        <span style={{ display: 'block', fontSize: '11px', color: 'var(--ink-400)', opacity: 0.8 }}>
+                          사양 {r.specLabel}
+                        </span>
+                      )}
                       {photoByRow.has(r.id) && (
                         <span style={{ display: 'block', fontSize: '11px', color: 'var(--ink-400)' }}>
                           📷 {photoByRow.get(r.id)?.photo}번째 사진

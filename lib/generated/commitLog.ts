@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "1566a6de5e",
+    "date": "2026-12-03",
+    "time": "15:03",
+    "subject": "자산 수정 · 브랜드를 직접 적는 칸으로(조립PC 추천 + 목록에 없는 브랜드도 저장) — 사용자 요청(\"자산수정에 보면 브랜드에 조립PC가 없어서 추가하게 해주고 브랜드에서 없는것들은 추가하게 만들어줘야해\")",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "a76d3a4b96",
     "date": "2026-12-03",
     "time": "14:45",

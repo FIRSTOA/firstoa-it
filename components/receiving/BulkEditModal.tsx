@@ -1,14 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { checkSpecLabel } from '@/lib/inventory/specLabel';
 import { RECEIVING_KINDS, RECEIVING_STATUSES, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES, SPECS } from '@/lib/types';
 
 /**
  * 일괄 수정 대상 필드 — 자산번호/시리얼번호는 건마다 달라야 해서 뺐고, 수량은 숫자 필드라
  * (기타주변기기만 의미 있음) 이 일괄 텍스트 편집 폼과 안 맞아서 뺐습니다.
+ * 사양(PC라벨, specLabel)은 글 한 칸(U5/225/16/512/X/내장) — 노트북·데스크탑 줄에만 들어가고 서버가 같은 검사를 한 번 더 합니다.
  */
-type BulkField = Exclude<keyof ReceivingInput, 'assetId' | 'serialNumber' | 'quantity' | 'specLabel'>;
+type BulkField = Exclude<keyof ReceivingInput, 'assetId' | 'serialNumber' | 'quantity'>;
 
 const FIELD_LABELS: Record<BulkField, string> = {
   kind: '유형',
@@ -20,6 +22,7 @@ const FIELD_LABELS: Record<BulkField, string> = {
   spec: '사양분류',
   ram: 'RAM(GB)',
   storage: '저장용량(GB)',
+  specLabel: '사양(PC라벨)',
   screen: '화면크기',
   vendor: '발주처',
   purchasePrice: '매입가',
@@ -40,6 +43,7 @@ const FIELD_ORDER: BulkField[] = [
   'spec',
   'ram',
   'storage',
+  'specLabel',
   'screen',
   'vendor',
   'purchasePrice',
@@ -74,9 +78,11 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
     () => FIELD_ORDER.reduce((acc, key) => ({ ...acc, [key]: false }), {} as Record<BulkField, boolean>),
   );
   const [form, setForm] = useState<FormState>(BLANK_FORM);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (open) {
+      setError('');
       setEnabled(FIELD_ORDER.reduce((acc, key) => ({ ...acc, [key]: false }), {} as Record<BulkField, boolean>));
       setForm(BLANK_FORM);
     }
@@ -95,9 +101,17 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
   }
 
   function handleSave() {
+    if (enabled.specLabel && form.specLabel.trim() !== '') {
+      const problem = checkSpecLabel(form.specLabel.trim());
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
+    setError('');
     const patch: Partial<ReceivingInput> = {};
     for (const key of FIELD_ORDER) {
-      if (enabled[key]) (patch as Record<string, string>)[key] = form[key];
+      if (enabled[key]) (patch as Record<string, string>)[key] = key === 'specLabel' ? form[key].trim() : form[key];
     }
     onSave(patch);
   }
@@ -170,6 +184,22 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
         </select>
       );
     }
+    if (key === 'specLabel') {
+      return (
+        <>
+          <input
+            value={form.specLabel}
+            onChange={(e) => set('specLabel', e.target.value)}
+            disabled={!enabled.specLabel}
+            placeholder="CPU/세대/RAM/SSD/HDD/그래픽 예: U5/225/16/512/X/내장"
+            autoComplete="off"
+          />
+          <div style={{ fontSize: '11px', color: 'var(--ink-400)', marginTop: '3px' }}>
+            노트북·데스크탑 줄에만 들어가요(다른 품목은 무시). 비워서 적용하면 사양이 지워져요.
+          </div>
+        </>
+      );
+    }
     return <input value={form[key]} onChange={(e) => set(key, e.target.value)} disabled={!enabled[key]} />;
   }
 
@@ -190,6 +220,12 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
             </div>
           ))}
         </div>
+
+        {error && (
+          <div style={{ color: 'var(--red-600)', fontSize: '12.5px', marginTop: '8px' }} role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={pending}>

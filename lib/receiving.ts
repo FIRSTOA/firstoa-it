@@ -135,6 +135,8 @@ export function receivingInputToRow(entry: ReceivingInput) {
     serial_number: entry.serialNumber,
     location: entry.location,
     quantity: entry.quantity,
+    // 사양(PC라벨) — 넘긴 때만 칸을 보냄(SQL 전 DB 에서도 다른 길이 안 깨지게). 검사·품목별 정리는 app/receiving/actions.ts 가 먼저 함
+    ...(entry.specLabel !== undefined ? { spec_label: entry.specLabel } : {}),
   };
 }
 

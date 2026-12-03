@@ -34,10 +34,11 @@ import { assetToRow, type Asset } from '@/lib/types';
 
 /**
  * warnings = 저장은 됐고 사람이 알면 좋은 것(화면 주황 — 저절로 안 닫힘), conflict = 그 사이 시트에서 그 칸이 바뀌어 아무것도 안 씀
- * (field = 칸 이름, current = 그 칸의 지금 시트 값 — 화면에만 보여 줌). 둘 다 updateAsset 만 채움(설계 pc-spec-edit §3-3).
+ * (field = 칸 이름, current = 그 칸의 지금 시트 값 — 화면에만 보여 줌). conflict 는 updateAsset 만 채움(설계 pc-spec-edit §3-3).
+ * created = createAsset 이 IT재고 시트에 새 줄을 만들었을 때 탭(품목)·줄 번호(설계 receiving-gubun-stats F8 — defer 로 미룬 수식 채우기 힌트).
  */
 export type ActionResult =
-  | { ok: true; warnings?: string[] }
+  | { ok: true; warnings?: string[]; created?: { category: string; rowNumber: number | null } }
   | { ok: false; error: string; conflict?: { field: string; current: string } };
 export type BulkResult = { ok: true; count: number } | { ok: false; error: string };
 
@@ -81,18 +82,32 @@ function specChangeMemo(change: { before: string; after: string; change: string;
 /** 확인서·출고 준비의 자산번호 색인(assetIndex)에 든 칸 — 이것을 바꿨을 때만 색인을 무효화(G13) */
 const BRIEF_ROLES = new Set(['spec', 'model', 'brand', 'serial']);
 
-export async function createAsset(asset: Asset, movementMemo?: string): Promise<ActionResult> {
+/**
+ * opts.formulaFill: 'inline'(기본) = 새 줄 자동 계산 칸(시트 수식)을 바로 붙임 / 'defer' = 안 붙이고 created 만 돌려줌 —
+ * 여러 줄을 모아 한 번에 붙이는 입고완료가 씀(lib/inventory/sheets.ts fillAutoFormulas). 붙이기 실패는 warnings(저장은 성공).
+ */
+export async function createAsset(
+  asset: Asset,
+  movementMemo?: string,
+  opts?: { formulaFill?: 'inline' | 'defer' },
+): Promise<ActionResult> {
   const invalid = validate(asset);
   if (invalid) return { ok: false, error: invalid };
 
   if (DATA_SOURCE === 'sheets') {
+    let out: Awaited<ReturnType<typeof createAssetInSheet>>;
     try {
-      await createAssetInSheet(asset, movementMemo ? { fromLocation: null, fromStatus: null, memo: movementMemo } : undefined);
+      out = await createAssetInSheet(
+        asset,
+        movementMemo ? { fromLocation: null, fromStatus: null, memo: movementMemo } : undefined,
+        { formulaFill: opts?.formulaFill === 'defer' ? 'defer' : 'inline' },
+      );
     } catch (err) {
       return { ok: false, error: toSheetMessage(err) };
     }
     revalidatePath('/');
-    return { ok: true };
+    const created = { category: asset.category, rowNumber: out.rowNumber };
+    return out.warnings.length > 0 ? { ok: true, warnings: out.warnings, created } : { ok: true, created };
   }
 
   const supabase = createAdminClient();
@@ -510,6 +525,8 @@ export type KnownAssetLookupResult =
       storage: string;
       screen: string;
       serialNo: string;
+      /** 사양(PC라벨, IT재고 B칸) — 노트북·데스크탑을 IT재고에서 찾았을 때만, 그 밖(모니터 B '삼성 24인치' 등·임대리스트)은 '' */
+      specLabel: string;
     }
   | { found: false };
 
@@ -537,6 +554,7 @@ export async function lookupKnownAsset(assetId: string): Promise<KnownAssetLooku
         storage: asset.storage,
         screen: asset.screen,
         serialNo: asset.serialNo,
+        specLabel: asset.category === '노트북' || asset.category === '데스크탑' ? asset.specLabel.trim() : '',
       };
     }
   }
@@ -555,6 +573,7 @@ export async function lookupKnownAsset(assetId: string): Promise<KnownAssetLooku
       storage: hit.storage,
       screen: '',
       serialNo: hit.serialNo,
+      specLabel: '',
     };
   }
 
