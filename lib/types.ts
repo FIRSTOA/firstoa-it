@@ -1,6 +1,9 @@
 export const STATUSES = ['상품화준비중', '상품화완료', '임대중', '수리중', '판매', '폐기', '미정', '기타'] as const;
 export const CATEGORIES = ['노트북', '데스크탑', '모니터', '빔프로젝트', '기타주변기기'] as const;
-export const BRANDS = ['삼성', '레노버', 'APPLE', 'HP', 'LG', 'MSI'] as const;
+/** 브랜드 기본 추천 — 자산 수정 창은 이것 + 지금 IT재고에 있는 브랜드를 추천하고, 목록에 없는 브랜드도 직접 적을 수 있음(2026-12-03 사용자 "조립PC가 없어서 … 없는것들은 추가하게") */
+export const BRANDS = ['삼성', '레노버', 'APPLE', 'HP', 'LG', 'MSI', '조립PC'] as const;
+/** 브랜드 칸 글자 길이 한도(시트 제조사 칸) */
+export const BRAND_MAX = 30;
 export const CPUS = ['I5', 'I7', 'U5', 'U7', 'M2', 'M3', '미상'] as const;
 export const SPECS = ['사무용', '설계용', '저사양', '확인필요'] as const;
 

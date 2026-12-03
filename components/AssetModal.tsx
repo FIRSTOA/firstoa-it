@@ -5,7 +5,7 @@ import { lookupRentalAsset } from '@/app/actions';
 import { upsertAssetPurchaseInfo } from '@/app/billing/actions';
 import type { DataSource } from '@/lib/dataSource';
 import { parseLocationStatus_ } from '@/lib/inventory/status';
-import { BRANDS, CATEGORIES, SPECS, STATUSES, type Asset } from '@/lib/types';
+import { BRAND_MAX, BRANDS, CATEGORIES, SPECS, STATUSES, type Asset } from '@/lib/types';
 import SpecSlotsEditor, { type SpecEditorResult } from './inventory/SpecSlotsEditor';
 
 const BLANK: Asset = {
@@ -53,12 +53,17 @@ type Props = {
   editing: Asset | null;
   pending: boolean;
   dataSource: DataSource;
+  /** 지금 IT재고에 있는 브랜드(많은 순) — 브랜드 칸 추천에 기본 목록과 함께 보여 줌. 없으면 기본 목록만 */
+  knownBrands?: string[];
   onClose: () => void;
   onSave: (asset: Asset) => void;
 };
 
-export default function AssetModal({ open, editing, pending, dataSource, onClose, onSave }: Props) {
+export default function AssetModal({ open, editing, pending, dataSource, knownBrands, onClose, onSave }: Props) {
   const [form, setForm] = useState<Asset>(BLANK);
+  const [brandError, setBrandError] = useState('');
+  // 브랜드 추천 = 기본 목록 + 지금 IT재고에 있는 브랜드(겹치면 한 번). 목록에 없는 브랜드도 직접 적을 수 있음
+  const brandOptions = Array.from(new Set([...BRANDS, ...(knownBrands ?? [])].map((b) => b.trim()).filter(Boolean)));
   const [rentalLookup, setRentalLookup] = useState<RentalLookupState>({ status: 'idle' });
   const [specEdit, setSpecEdit] = useState<SpecEditorResult | null>(null);
   const [specError, setSpecError] = useState('');
@@ -114,6 +119,12 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
 
   function handleSave() {
     const assetId = form.assetId.trim();
+    const brand = form.brand.trim();
+    if (!brand) {
+      setBrandError('브랜드를 적어 주세요(목록에 없으면 직접 적어도 돼요).');
+      return;
+    }
+    setBrandError('');
     // 사양 칸 편집기(노트북·데스크탑) — 오류가 있으면 저장 안 함
     if (specEditable && specEdit?.error) {
       setSpecError(specEdit.error);
@@ -134,6 +145,7 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
       ...form,
       specLabel,
       assetId,
+      brand,
       model: form.model.trim(),
       ram: form.ram.trim(),
       storage: form.storage.trim(),
@@ -194,13 +206,24 @@ export default function AssetModal({ open, editing, pending, dataSource, onClose
             <label>
               브랜드 <span className="required">*</span>
             </label>
-            <select value={form.brand} onChange={(e) => set('brand', e.target.value)}>
-              {BRANDS.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
+            {/* 고르기만 하던 칸 → 직접 적기 + 추천(조립PC·지금 재고에 있는 브랜드). 목록에 없는 기기를 열면 '삼성'으로 잘못 보이던 것도 없어짐 */}
+            <input
+              value={form.brand}
+              list="asset-brand-options"
+              maxLength={BRAND_MAX}
+              autoComplete="off"
+              placeholder="예: 삼성 · 조립PC · 목록에 없으면 직접"
+              onChange={(e) => {
+                set('brand', e.target.value);
+                if (brandError) setBrandError('');
+              }}
+            />
+            <datalist id="asset-brand-options">
+              {brandOptions.map((b) => (
+                <option key={b} value={b} />
               ))}
-            </select>
+            </datalist>
+            {brandError && <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--red-600)' }}>{brandError}</div>}
           </div>
           <div className="form-field">
             <label>

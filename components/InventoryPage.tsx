@@ -116,6 +116,16 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     [items, filters, debouncedSearchTerm],
   );
 
+  // 자산 수정 창 브랜드 추천 — 지금 IT재고에 있는 브랜드(많은 순, 빈칸·'-' 빼고)
+  const knownBrands = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const a of items) {
+      const b = (a.brand ?? '').trim();
+      if (b && b !== '-') count.set(b, (count.get(b) ?? 0) + 1);
+    }
+    return [...count.entries()].sort((x, y) => y[1] - x[1]).map(([b]) => b);
+  }, [items]);
+
   const dashboardTitle = useMemo(() => {
     if (filters.category.length === 0) return '전체 자산';
     if (filters.category.length === 1) {
@@ -468,6 +478,7 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         editing={editing}
         pending={pending}
         dataSource={dataSource}
+        knownBrands={knownBrands}
         onClose={() => {
           setModalOpen(false);
           setEditing(null);

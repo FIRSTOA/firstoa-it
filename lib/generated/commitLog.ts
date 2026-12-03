@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "a76d3a4b96",
+    "date": "2026-12-03",
+    "time": "14:45",
+    "subject": "출고 예정 상자 · 품목 카드 안에 구분(사양)별 \"내부재고 → −예정 → 남음\" 줄 — 사용자 요청(\"어떤 사양이 출고예정이여서 어떤 사양이 남은거를 보여지는걸 원하는거야\")",
+    "crew": [
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "a3f023ee12",
     "date": "2026-12-03",
     "time": "13:53",
