@@ -39,6 +39,7 @@ import {
   cleanAccessories,
   confirmLineStatuses,
   confirmProgress,
+  earlierMissingByLine,
   lineLabel,
   lineRefKey,
   messageConfirmParts,
@@ -72,6 +73,7 @@ import { sameSerialKey } from '@/lib/withdrawal/serialKey';
 import { defaultStockLocation, isPcCategory, STOCK_LOCATION_REQUIRED_MESSAGE } from '@/lib/withdrawal/stockRules';
 import type {
   ConfirmEarlierLine,
+  ConfirmEarlierMissing,
   ConfirmLine,
   ConfirmLineRef,
   ConfirmLineView,
@@ -329,6 +331,20 @@ async function postConfirmLookup(req: ConfirmLookupRequest, signal?: AbortSignal
   return { state: 'error', error: `확인서 찾기 응답을 못 읽었어요(HTTP ${res.status}) — 다시 찾아 주세요.` };
 }
 
+/** 지난 보고의 안 들어온 이유(2026-12-03 — 체크표 흐린 표시만) — 같은 (확인서·줄·보고)는 한 번만, 순서(저장된 순서) 유지 */
+function mergeEarlierMissing(a: readonly ConfirmEarlierMissing[], b: readonly ConfirmEarlierMissing[]): ConfirmEarlierMissing[] {
+  const seen = new Set(a.map((e) => `${e.confirmId}/${e.lineKey}/${e.reportId}`));
+  const out = [...a];
+  for (const e of b) {
+    const k = `${e.confirmId}/${e.lineKey}/${e.reportId}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(e);
+    }
+  }
+  return out;
+}
+
 /** 같은 (확인서·줄·보고) 은 한 번만 */
 function mergeEarlier(a: readonly ConfirmEarlierLine[], b: readonly ConfirmEarlierLine[]): ConfirmEarlierLine[] {
   const seen = new Set(a.map((e) => `${e.confirmId}/${e.lineKey}/${e.reportId}`));
@@ -555,6 +571,8 @@ export default function WithdrawalForm({
   const [flow, setFlow] = useState<StoredFlow>('pick');
   const [confirms, setConfirms] = useState<ReturnConfirm[]>([]);
   const [earlier, setEarlier] = useState<ConfirmEarlierLine[]>([]);
+  /** (2026-12-03) 지난 보고에 적힌 안 들어온 이유 — 체크표 흐린 "지난 보고 12/1: 고객 보관"만(상태·보내기·카톡에 안 씀) */
+  const [earlierMissing, setEarlierMissing] = useState<ConfirmEarlierMissing[]>([]);
   const [earlierError, setEarlierError] = useState(false);
   const [missing, setMissing] = useState<MissingUnit[]>([]);
   /** 확인서마다 서버가 준 문제(지움·없음·못 읽음) — block = 그 확인서를 빼거나 다시 불러야 보낼 수 있음(못 읽음은 안 막음 — 다시 보내기) */
@@ -574,6 +592,9 @@ export default function WithdrawalForm({
   const [pickQuery, setPickQuery] = useState('');
   const [pickResult, setPickResult] = useState<ConfirmLookupResult | null>(null);
   const [pickLoading, setPickLoading] = useState(false);
+  /** (2026-12-03) 📌 아직 다 안 들어온 확인서(mode 'open') — 고르기 단계를 처음 열 때 1번만(폴링 없음) */
+  const [openResult, setOpenResult] = useState<ConfirmLookupResult | null>(null);
+  const [openLoading, setOpenLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState<Flash | null>(null);
   const [initLoading, setInitLoading] = useState(false);
@@ -617,6 +638,7 @@ export default function WithdrawalForm({
   const dayCache = useRef(new Map<string, ConfirmLookupResult>());
   const importingRef = useRef(false);
   const importedOnce = useRef(false);
+  const openOnce = useRef(false);
   const sentOrder = useRef<string[]>([]);
   const alive = useRef(true);
 
@@ -693,8 +715,9 @@ export default function WithdrawalForm({
     const ids: string[] = [];
     for (const c of confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
     if (pickResult?.state === 'found') for (const c of pickResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
+    if (openResult?.state === 'found') for (const c of openResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
     return Array.from(new Set(ids));
-  }, [confirms, pickResult]);
+  }, [confirms, pickResult, openResult]);
   const specWantedKey = specWanted.join(',');
   useEffect(() => {
     if (idsToLookup(specWanted, specInfoRef.current, specInflight.current).length === 0) return;
@@ -1432,6 +1455,29 @@ export default function WithdrawalForm({
     void runImport(false);
   }, [pickerVisible, runImport]);
 
+  /**
+   * 📌 아직 다 안 들어온 확인서(2026-12-03, mode 'open') — 고르기 단계를 처음 열 때 1번만(폴링·자동 다시 읽기 없음 — 전송량).
+   * 실패는 error 로 두고 사람이 `🔁 다시 읽기`. 날짜 목록·찾기와 따로(그쪽은 그대로).
+   */
+  const loadOpen = useCallback(async () => {
+    setOpenLoading(true);
+    let res: ConfirmLookupResult;
+    try {
+      res = await postConfirmLookup({ mode: 'open' });
+    } catch {
+      res = { state: 'error', error: '연결이 끊겨 남은 확인서를 못 읽었어요.' };
+    }
+    if (!alive.current) return;
+    if ((res.state === 'found' || res.state === 'none') && res.confirmColumnsMissing) setConfirmBlocked(true);
+    setOpenLoading(false);
+    setOpenResult(res);
+  }, []);
+  useEffect(() => {
+    if (!pickerVisible || openOnce.current) return;
+    openOnce.current = true;
+    void loadOpen();
+  }, [pickerVisible, loadOpen]);
+
   /** 머리 칸 채우기(P15) — 사람이 이미 적은 칸은 안 덮음 */
   function fillHeadFrom(c: ReturnConfirm) {
     setHead((h) => {
@@ -1458,7 +1504,11 @@ export default function WithdrawalForm({
    * 확인서 하나 붙이기 — 체크표로, 머리 칸 채움, 확인서 밖 기기 중 번호가 맞는 기기는 그 줄로(§8-1 끝 "불러오면 그 기기가 ✅로 옮겨 감").
    * 지금 값은 ref 로 읽음(늦게 온 응답에서 불러도 맞게).
    */
-  function addConfirm(c: ReturnConfirm, found: { earlier: ConfirmEarlierLine[]; earlierError?: string }, focusUid?: string) {
+  function addConfirm(
+    c: ReturnConfirm,
+    found: { earlier: ConfirmEarlierLine[]; earlierError?: string; earlierMissing?: ConfirmEarlierMissing[] },
+    focusUid?: string,
+  ) {
     if (blockedRef.current) return;
     const cur = confirmsRef.current;
     if (cur.some((x) => x.id === c.id)) return;
@@ -1484,6 +1534,7 @@ export default function WithdrawalForm({
     });
     setConfirms(nextConfirms);
     setEarlier(nextEarlier);
+    setEarlierMissing((prev) => mergeEarlierMissing(prev, (found.earlierMissing ?? []).filter((e) => e.confirmId === c.id)));
     setUnits(list);
     setFlow('confirm');
     setPickerOpen(false);
@@ -1497,9 +1548,9 @@ export default function WithdrawalForm({
     setTimeout(() => document.getElementById(`wd-cf-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 
-  function onPick(c: ReturnConfirmView) {
-    const r = pickResult;
-    addConfirm(c, r && r.state === 'found' ? { earlier: r.earlier, earlierError: r.earlierError } : { earlier: [] });
+  function onPick(c: ReturnConfirmView, from: 'open' | 'list' = 'list') {
+    const r = from === 'open' ? openResult : pickResult;
+    addConfirm(c, r && r.state === 'found' ? { earlier: r.earlier, earlierError: r.earlierError, earlierMissing: r.earlierMissing } : { earlier: [] });
   }
 
   /** `?confirm=<id>` — 그 확인서를 불러와 바로 체크표 */
@@ -1536,7 +1587,7 @@ export default function WithdrawalForm({
       return;
     }
     if (flowRef.current !== 'pick' || confirmsRef.current.length) return; // 그 사이 사람이 먼저 고름
-    addConfirm(c, res.state === 'found' ? { earlier: res.earlier, earlierError: res.earlierError } : { earlier: [] });
+    addConfirm(c, res.state === 'found' ? { earlier: res.earlier, earlierError: res.earlierError, earlierMissing: res.earlierMissing } : { earlier: [] });
   }
 
   /**
@@ -1573,6 +1624,7 @@ export default function WithdrawalForm({
     }
     for (const c of fresh) if (c.salesDeleted) msgs[c.id] = { text: '영업에서 지운 확인서예요 — 이 확인서를 빼고 보내 주세요.', block: true };
     const nextEarlier = res.state === 'found' ? res.earlier : [];
+    setEarlierMissing(res.state === 'found' ? (res.earlierMissing ?? []) : []);
     setEarlierError(res.state === 'found' && !!res.earlierError);
 
     // 기기 줄 다시 맞추기
@@ -1643,6 +1695,7 @@ export default function WithdrawalForm({
     setConfirms(rest);
     setMissing((prev) => prev.filter((m) => m.confirmId !== cid));
     setEarlier((prev) => prev.filter((e) => e.confirmId !== cid));
+    setEarlierMissing((prev) => prev.filter((e) => e.confirmId !== cid));
     setConfirmMsgs((prev) => {
       const next = { ...prev };
       delete next[cid];
@@ -1667,6 +1720,7 @@ export default function WithdrawalForm({
     setConfirms([]);
     setMissing([]);
     setEarlier([]);
+    setEarlierMissing([]);
     setConfirmMsgs({});
     setLineMsgs({});
     setFlash(null);
@@ -1685,6 +1739,8 @@ export default function WithdrawalForm({
     [confirms, units, missing, earlier],
   );
   const viewOf = (cid: string, lineKey: string): ConfirmLineView | undefined => statusesByConfirm.get(cid)?.find((v) => v.line.lineKey === lineKey);
+  /** 지난 보고의 안 들어온 이유(줄마다 가장 늦은 것) — 체크표 흐린 표시만 */
+  const earlierMissingMap = useMemo(() => earlierMissingByLine(confirms, earlierMissing), [confirms, earlierMissing]);
 
   function clearLineMsg(cid: string, lineKey: string) {
     const k = lineRefKey({ confirmId: cid, lineKey });
@@ -1970,7 +2026,7 @@ export default function WithdrawalForm({
   function loadConfirmForUnit(uid: string, c: ReturnConfirmView) {
     const u = units.find((x) => x.uid === uid);
     const r = u && u.cf.status === 'done' && u.cf.result.state === 'found' ? u.cf.result : null;
-    addConfirm(c, r ? { earlier: r.earlier, earlierError: r.earlierError } : { earlier: [] }, uid);
+    addConfirm(c, r ? { earlier: r.earlier, earlierError: r.earlierError, earlierMissing: r.earlierMissing } : { earlier: [] }, uid);
   }
 
   function skipConfirm() {
@@ -2529,6 +2585,9 @@ export default function WithdrawalForm({
         pickDisabled={busy || confirmBlocked}
         refreshing={importing}
         onPick={onPick}
+        openResult={openResult}
+        openLoading={openLoading}
+        onOpenRetry={() => void loadOpen()}
         onSkip={onSkip}
         onRetry={() => {
           const req = currentPickRequest();
@@ -2684,11 +2743,13 @@ export default function WithdrawalForm({
       }
       const etcEmpty = st.state === 'missing' && st.reason === '기타' && !st.text.trim();
       const problem = lineMsgs[k] ?? (revealLines || etcEmpty ? lineProblemByKey.get(k) : undefined);
+      const prev = st.state === 'open' || st.state === 'missing' ? earlierMissingMap.get(k) : undefined;
       return {
         view,
         missingReason: st.state === 'missing' ? st.reason : null,
         missingText: st.state === 'missing' ? st.text : '',
         problem,
+        ...(prev ? { prevMissing: { reason: prev.reason, text: prev.text, reportDate: prev.reportDate } } : {}),
       };
     });
 

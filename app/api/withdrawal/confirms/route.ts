@@ -6,14 +6,15 @@ import {
   earlierReportsByConfirm,
   findReturnConfirms,
   importFreshness,
+  listPendingReturnConfirms,
   listReturnConfirms,
   readReturnConfirmsByIds,
   type ConfirmReadStats,
 } from '@/lib/withdrawal/confirmSource';
 import { kstToday, reportDateLabel } from '@/lib/withdrawal/message';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
-import { computeReturnProgress, type ReturnDone } from '@/lib/withdrawal/returnProgress';
-import type { ConfirmEarlierLine, ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
+import { computeReturnProgress, earlierMissingLines, type ReturnDone } from '@/lib/withdrawal/returnProgress';
+import type { ConfirmEarlierLine, ConfirmEarlierMissing, ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -29,11 +30,13 @@ const rangeLabel = (r: { from: string; to: string }) => `${reportDateLabel(r.fro
 
 /**
  * 반출 보고 — 영업 철수·교체 확인서 고르기·찾기(설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md §6-1·P1~P4·P7·P16·P20).
- * 본문 ConfirmLookupRequest({mode:'day',date} | {mode:'find',assetId?,serial?,seq?,text?} | {mode:'ids',ids}) → ConfirmLookupResult.
+ * 본문 ConfirmLookupRequest({mode:'day',date} | {mode:'find',assetId?,serial?,seq?,text?} | {mode:'ids',ids} | {mode:'open'}) → ConfirmLookupResult.
  * - 같은 사이트 요청만(isSameSiteRequest). 읽기만(우리 DB ①③⑤ + 반출 표) — 쓰기 없음, 영업 서버 안 부름.
  * - 응답 = lib/withdrawal/types.ts ReturnConfirmView 칸만 — 연락처(contacts·custRequester·siteManager)·임대료(rent)·주소 없음.
  * - 못 읽음은 state 'error'(none 아님 — P20). 이전 보고를 못 읽으면 earlier [] + earlierError(잠금을 못 셈).
  * - (2026-12-01 확인서 그림 R9·R10 ⓐ) found 에 progress(확인서 id → 📥 반출 끝/일부, 시험 아닌 보고만) — earlier 를 읽는 같은 요청의 결과로 계산(추가 요청 0).
+ * - (2026-12-03) mode 'open' = 아직 다 안 들어온 확인서(기간 없음 — listPendingReturnConfirms 후보 → 같은 요청의 progress 로 'partial' 만 남김).
+ *   found 에 earlierMissing(시험 아닌 보고에 적힌 안 들어온 이유 — 체크표 흐린 표시만)도 같이(earlier 를 읽는 같은 결과로, 추가 요청 0).
  * - 로그는 code 와 읽은 양(장 수·바이트 — 값 없음)만. 서버 쪽 반복 읽기 없음.
  */
 export async function POST(req: Request) {
@@ -56,8 +59,13 @@ export async function POST(req: Request) {
   let omitted = 0;
   let missingIds: string[] | undefined;
   let stats: ConfirmReadStats;
+  let openColumnsMissing = false;
   try {
-    if (req2.mode === 'day') {
+    if (req2.mode === 'open') {
+      const r = await listPendingReturnConfirms();
+      ({ confirms, omitted, stats } = r);
+      openColumnsMissing = r.columnsMissing;
+    } else if (req2.mode === 'day') {
       const r = await listReturnConfirms(clean.range!, today);
       ({ confirms, omitted, stats } = r);
     } else if (req2.mode === 'find') {
@@ -82,19 +90,23 @@ export async function POST(req: Request) {
   };
 
   let earlier: ConfirmEarlierLine[] = [];
+  let earlierMissing: ConfirmEarlierMissing[] = [];
   let earlierError: string | undefined;
-  let confirmColumnsMissing = false;
+  let confirmColumnsMissing = openColumnsMissing;
   let progress: Record<string, ReturnDone> = {};
   if (confirms.length) {
     try {
       const e = await earlierReportsByConfirm(confirms.map((c) => c.id));
       earlier = e.lines;
-      confirmColumnsMissing = e.columnsMissing;
+      confirmColumnsMissing = confirmColumnsMissing || e.columnsMissing;
       // 반출 진행(R9) — 지금 확인서 줄(응답과 같은 것)에 시험 아닌 보고를 맞춤. 쓰기·추가 읽기 없음
       progress = computeReturnProgress(
         confirms.map((c) => ({ id: c.id, lines: c.lines })),
         e.progressReports,
       );
+      earlierMissing = earlierMissingLines(e.progressReports);
+      // 아직 다 안 들어온 확인서: 후보 중 지금 줄로 다시 셌을 때 정말 남은 것(일부)만 — 그 사이 다 들어온 것은 뺌
+      if (req2.mode === 'open') confirms = confirms.filter((c) => progress[c.id]?.state === 'partial');
     } catch {
       earlierError = '이미 보낸 반출 보고를 못 읽어서 "이미 들어옴" 잠금을 못 셌어요 — 잠시 뒤 다시 불러 주세요.';
     }
@@ -107,8 +119,16 @@ export async function POST(req: Request) {
         ? `${rangeLabel(clean.range!)} 철수·교체 확인서가 없어요 — 영업 확인서 메뉴의 '철수·이전·판매'도 비어 있으면 영업 쪽 확인이 필요해요.`
         : req2.mode === 'find'
           ? `이 번호·글이 든 철수·교체 확인서가 없어요(${rangeLabel(clean.range!)}).`
-          : '고른 확인서를 찾지 못했어요(없어졌거나 반출 보고 대상 기기가 없어요).';
-    body2 = { state: 'none', message, ...(missingIds?.length ? { missingIds } : {}), ...common };
+          : req2.mode === 'open'
+            ? '아직 다 안 들어온 확인서가 없어요.'
+            : '고른 확인서를 찾지 못했어요(없어졌거나 반출 보고 대상 기기가 없어요).';
+    body2 = {
+      state: 'none',
+      message,
+      ...(missingIds?.length ? { missingIds } : {}),
+      ...common,
+      ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
+    };
   } else {
     body2 = {
       state: 'found',
@@ -118,6 +138,7 @@ export async function POST(req: Request) {
       ...(missingIds?.length ? { missingIds } : {}),
       ...(omitted ? { omitted } : {}),
       ...(Object.keys(progress).length ? { progress } : {}),
+      ...(earlierMissing.length ? { earlierMissing: earlierMissing.filter((m) => confirms.some((c) => c.id === m.confirmId)) } : {}),
       ...common,
       ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
     };

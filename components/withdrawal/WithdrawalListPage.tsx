@@ -7,12 +7,12 @@ import { listWithdrawalReports } from '@/app/withdrawal/actions';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import { WITHDRAWAL_KAKAO_ENABLED, WITHDRAWAL_STOCK_ENABLED } from '@/lib/withdrawal/config';
 import { reportDateLabel } from '@/lib/withdrawal/message';
-import type { WithdrawalFail, WithdrawalListItem } from '@/lib/withdrawal/types';
+import type { WithdrawalFail, WithdrawalListItem, WithdrawalUnreturnedLine } from '@/lib/withdrawal/types';
 import { listDrafts, removeDraft, type StoredDraft } from './draftStorage';
 import { TestModeBand } from './ui/SendPreview';
 import { KAKAO_BADGE, confirmSummaryText, kstStamp } from './wdFormat';
 
-type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'missingUnits' | 'voided';
+type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'unreturned' | 'voided';
 
 /** (2026-12-01) 확인서 요약 — 확인서 없는 보고·블록 C 전은 null */
 const confirmOf = (i: WithdrawalListItem) => (i.confirmSummary && i.confirmSummary.docNos.length ? i.confirmSummary : null);
@@ -22,6 +22,16 @@ const isVoided = (i: WithdrawalListItem) => !!i.voidedAt;
 const needsKakao = (i: WithdrawalListItem) => !isVoided(i) && (i.kakao === 'failed' || i.kakao === 'uncertain' || i.kakao === 'pending');
 /** ③ 재고 — 넣기로 한 대수보다 넣은 대수가 적음(시험·취소한 보고 빼고 — 취소한 보고는 재고에 안 넣음) */
 const needsStock = (i: WithdrawalListItem) => !i.isTest && !isVoided(i) && i.stockWantCount > i.stockAppliedCount;
+
+/** 미회수 한 줄의 기기 — '노트북 NT950XXX' */
+function unreturnedWhat(l: WithdrawalUnreturnedLine): string {
+  return [l.category || l.item || '기기', l.model].filter(Boolean).join(' ');
+}
+
+/** 미회수 한 줄의 번호 — '자산번호 A0001 · S/N XYZ'(둘 다 없으면 '번호 안 적혀 있음') */
+function unreturnedIds(l: WithdrawalUnreturnedLine): string {
+  return [l.assetId && `자산번호 ${l.assetId}`, l.serial && `S/N ${l.serial}`].filter(Boolean).join(' · ') || '번호 안 적혀 있음';
+}
 
 function devicesText(i: WithdrawalListItem): string {
   const cats = Object.entries(i.categoryCounts)
@@ -34,10 +44,16 @@ function devicesText(i: WithdrawalListItem): string {
 /**
  * 반출 보고 목록(/withdrawal) — 표(m-cards: 핸드폰에선 카드) + 칩(MobileFilterRows) + 이 기기에서 쓰던 보고(브라우저 기억).
  * 읽기만. 숫자는 서버가 준 목록(최근 500건)에서 셈.
+ * (2026-12-03) `미회수 남음` 칩 = 지금도 안 들어온 확인서 기기 표(서버 readWithdrawalList unreturned — 나중 보고로 들어온 건 빠짐, 시험·취소 보고 제외).
  */
-export default function WithdrawalListPage({ initial }: { initial: { ok: true; items: WithdrawalListItem[] } | WithdrawalFail }) {
+export default function WithdrawalListPage({
+  initial,
+}: {
+  initial: { ok: true; items: WithdrawalListItem[]; unreturned?: WithdrawalUnreturnedLine[] } | WithdrawalFail;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<WithdrawalListItem[]>(initial.ok ? initial.items : []);
+  const [unreturned, setUnreturned] = useState<WithdrawalUnreturnedLine[]>(initial.ok ? (initial.unreturned ?? []) : []);
   const [loadError, setLoadError] = useState<WithdrawalFail | null>(initial.ok ? null : initial);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
@@ -59,6 +75,7 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
       const res = await listWithdrawalReports();
       if (res.ok) {
         setItems(res.items);
+        setUnreturned(res.unreturned);
         setLoadError(null);
       } else setLoadError(res);
     } catch {
@@ -118,10 +135,10 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
       test: live.filter((i) => i.isTest).length,
       confirm: live.filter((i) => confirmOf(i)).length,
       noConfirm: live.filter((i) => !confirmOf(i)).length,
-      missingUnits: live.filter((i) => (confirmOf(i)?.missingCount ?? 0) > 0).length,
+      unreturned: unreturned.length,
       voided: voidedItems.length,
     }),
-    [live, voidedItems],
+    [live, voidedItems, unreturned],
   );
 
   const visible = useMemo(() => {
@@ -133,7 +150,6 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
       if (filter === 'test' && !i.isTest) return false;
       if (filter === 'confirm' && !confirmOf(i)) return false;
       if (filter === 'noConfirm' && confirmOf(i)) return false;
-      if (filter === 'missingUnits' && !((confirmOf(i)?.missingCount ?? 0) > 0)) return false;
       if (!term) return true;
       return [i.company, i.companyFull, i.requester, i.author, i.reason, i.region, ...i.assetIds, ...(confirmOf(i)?.docNos ?? [])].some((v) =>
         v.toLowerCase().includes(term),
@@ -141,13 +157,19 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
     });
   }, [live, voidedItems, filter, q]);
 
+  const visibleUnreturned = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    if (!term) return unreturned;
+    return unreturned.filter((l) => [l.company, l.docNo, l.assetId, l.serial, l.model, l.item, l.category].some((v) => v.toLowerCase().includes(term)));
+  }, [unreturned, q]);
+
   const chips: { key: Filter; label: string; n: number }[] = [
     { key: 'all', label: '전체', n: counts.all },
     { key: 'kakao', label: '카톡 실패·확인', n: counts.kakao },
     ...(WITHDRAWAL_STOCK_ENABLED ? [{ key: 'stock' as const, label: '재고 안 넣음', n: counts.stock }] : []),
     { key: 'confirm', label: '확인서 있음', n: counts.confirm },
     { key: 'noConfirm', label: '확인서 없음', n: counts.noConfirm },
-    { key: 'missingUnits', label: '안 들어온 기기 있음', n: counts.missingUnits },
+    { key: 'unreturned', label: '미회수 남음', n: counts.unreturned },
     { key: 'notInList', label: '임대리스트 없음', n: counts.notInList },
     { key: 'test', label: '시험', n: counts.test },
     ...(counts.voided > 0 || filter === 'voided' ? [{ key: 'voided' as const, label: '취소', n: counts.voided }] : []),
@@ -230,6 +252,72 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
         </MobileFilterRows>
       </div>
 
+      {filter === 'unreturned' ? (
+        <div className="panel wd-table-panel">
+          <div className="wd-unret-note">
+            확인서에 있는데 반출 보고에서 &lsquo;안 들어옴&rsquo;으로 적었고 <b>뒤 보고로도 아직 안 들어온 기기</b>예요(이유와 상관없이 남아요). 기기가 들어오면
+            &lsquo;이 확인서로 새 보고&rsquo;로 보고하면 여기서 빠져요.
+            <small>최근 {items.length}건 보고 안에서 셌어요 · 시험·취소한 보고는 안 세요.</small>
+          </div>
+          <table className="m-cards wd-table wd-unret-table">
+            <thead>
+              <tr>
+                <th data-m="title">업체</th>
+                <th style={{ width: 130 }} data-m="badge">
+                  안 들어온 이유
+                </th>
+                <th data-m="inline">기기</th>
+                <th style={{ width: 210 }} data-label="번호">
+                  번호
+                </th>
+                <th style={{ width: 150 }} data-label="확인서">
+                  확인서
+                </th>
+                <th style={{ width: 110 }} data-label="마지막 보고">
+                  마지막 보고
+                </th>
+                <th style={{ width: 150 }} data-m="actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {visibleUnreturned.map((l) => (
+                <tr key={`${l.confirmId}/${l.lineKey}`} className="wd-row">
+                  <td>
+                    <span className="wd-row-title">{l.company || '(업체 없음)'}</span>
+                  </td>
+                  <td>
+                    <span className="wd-badge tone-warn" title={l.text || undefined}>
+                      ⏸ {l.reason}
+                    </span>
+                    {l.reason === '기타' && l.text && <span className="wd-row-sub"> {l.text}</span>}
+                  </td>
+                  <td>{unreturnedWhat(l)}</td>
+                  <td className="wd-unret-ids">{unreturnedIds(l)}</td>
+                  <td>
+                    {l.docNo || '확인서'} · {l.type}
+                  </td>
+                  <td>
+                    <Link href={`/withdrawal/${l.reportId}`} title="이 기기를 마지막으로 '안 들어옴'이라고 적은 보고">
+                      {reportDateLabel(l.reportDate)}
+                    </Link>
+                  </td>
+                  <td>
+                    <Link href={`/withdrawal/new?confirm=${encodeURIComponent(l.confirmId)}`} prefetch={false} className="btn btn-ghost wd-btn wd-unret-go">
+                      이 확인서로 새 보고
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {visibleUnreturned.length === 0 && !loadError && (
+            <div className="empty-state">
+              <div>✅</div>
+              <div>{unreturned.length ? '조건에 맞는 미회수 기기가 없어요.' : '아직 안 들어온 기기가 없어요.'}</div>
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="panel wd-table-panel">
         <table className="m-cards wd-table">
           <thead>
@@ -298,7 +386,18 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
                       return (
                         <>
                           <span title={cs.docNos.join(', ')}>{confirmSummaryText(cs)}</span>
-                          {cs.missingCount > 0 && <span className="wd-badge tone-warn wd-row-tag">안 들어옴 {cs.missingCount}</span>}
+                          {cs.missingCount > 0 &&
+                            (i.isTest || voided ? (
+                              <span className="wd-badge tone-warn wd-row-tag">안 들어옴 {cs.missingCount}</span>
+                            ) : i.unreturnedCount > 0 ? (
+                              <span className="wd-badge tone-warn wd-row-tag" title="이 보고에서 안 들어온 기기 중 지금도 안 들어온 수">
+                                미회수 {i.unreturnedCount}
+                              </span>
+                            ) : (
+                              <span className="wd-badge tone-muted wd-row-tag" title="이 보고 때 안 들어온 기기가 뒤 보고로 다 들어왔어요">
+                                안 들어옴 {cs.missingCount} · 뒤에 들어옴
+                              </span>
+                            ))}
                         </>
                       );
                     })()}
@@ -342,6 +441,7 @@ export default function WithdrawalListPage({ initial }: { initial: { ok: true; i
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

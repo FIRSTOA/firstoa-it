@@ -121,6 +121,9 @@
   - **카톡 = 다시 쓴 보고 글 맨 위 정정 줄**(`[IT 반출 보고 · 정정]` + "※ 정정 — 앞서 보낸 …보고(n대)는 잘못 올려 취소했어요") — 값은 서버가 옛 보고에서(C1), 보내는 길·보고당 1번 그대로. replaces 없으면 글이 예전과 글자까지 같아야(C4 — 고치면 Node 비교).
   - **IT재고 비고 꼬리 교체**: 다시 쓴 보고가 재고에 넣을 때 옛 보고 stock_applied 기기와 **자산번호·S/N 이 같은 기기만**(기기 열쇠는 보고마다 새로라 열쇠로 못 찾음) 비고의 옛 꼬리 토막 하나를 새 꼬리로 정확히 치환(`replaceTailInHistory` — 재조립 금지, 2개 이상이면 안 씀). 위치 skipped 면 꼬리도 그대로 + "옛 꼬리 남음" 안내. 안 들어온 기기는 VoidStockBox 목록만 → 사람이(예전 위치 기록 없음).
 - **반출 끝 표시**(영업 확인서 목록, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` R1~R10, R4 = 시험 보고 안 셈): `lib/withdrawal/returnProgress.ts`(순수)·`returnProgressSource.ts`(읽기만, `is_test=false`) · `app/confirm-form/withdrawalBadgeActions.ts`. `/confirm-form` 은 열 때·🔄·날짜 받기·열 때 가져온 게 바뀐 뒤에만 읽음 — **1분 자동 새로 고침에 붙이지 말 것**(전송량). 철수·이전·판매의 철수 줄만 접고 교체는 배지만, isHiddenByDefault·groupCounts 안 건드림.
+  **2026-12-03 미회수(사용자 "반출로 아직 안 들어온 거는 계속 남겨 줘야 미회수인지 아닌지 알지", 답: 이유 전부 남김·다 들어올 때까지·목록 보기 같이)**: 끝 = IT 줄 **전부 들어옴**만 — 안 들어옴 이유는 끝 계산에 안 씀(`ReturnDone.missing`, 배지 "📥 반출 1/2 · 미회수 1").
+  새 보고 📌 = `/api/withdrawal/confirms` mode 'open'(`confirmSource.listPendingReturnConfirms` — confirm_ids·missing_units 두 칸만, `pendingConfirmIds` 후보 → 같은 요청 progress 로 partial 만, 고르기 단계 열 때 1번).
+  목록 '미회수 남음' = `readWithdrawalList` 의 `unreturnedLines`(이미 읽은 칸만, 최근 500건 안, 시험·취소 제외). 체크표 지난 이유(`earlierMissing`)는 **보여 주기만 — 상태·보내기·카톡에 넣지 말 것**. 기기 없이 미회수 줄을 정리하는 길은 없음(필요해지면 따로).
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
 - **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
   → 확실한 거절(408 뺀 4xx·키 없음)만 내가 차지한 값일 때 되돌림, 시간 초과·끊김·5xx 는 안 되돌리고 "발송 여부 확인"(uncertain) → 사람이 카톡방 보고 [확인함](`confirmWithdrawalKakao`, outbox 안 부름).

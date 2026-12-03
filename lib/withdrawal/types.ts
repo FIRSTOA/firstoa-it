@@ -448,6 +448,36 @@ export type WithdrawalListItem = {
   voidedAt: string | null;
   /** 대신 쓴 보고면 옛 보고 id */
   replacesId: string | null;
+  /**
+   * (2026-12-03) 이 보고에서 "안 들어옴"이라고 적은 기기 중 **지금도** 안 들어온 수(나중 보고로 들어온 건 빠짐 — 목록 최근 500건 안에서 셈).
+   * 시험·취소 보고는 0(셈에서 뺌). confirmSummary.missingCount 는 그 보고 때 기록(그대로).
+   */
+  unreturnedCount: number;
+};
+
+/**
+ * (2026-12-03) 반출 보고 목록 "미회수 남음" 한 줄 = 지금도 안 들어온 확인서 기기 하나(returnProgress.ts unreturnedLines).
+ * 시험·취소 보고 제외, 목록이 읽은 보고(최근 500건) 안에서. 값은 저장된 확인서 사본 — 연락처·임대료 없음.
+ */
+export type WithdrawalUnreturnedLine = {
+  confirmId: string;
+  docNo: string;
+  type: ReturnConfirmType;
+  /** 확인서 상호(사본) */
+  company: string;
+  /** 사본(그 확인서가 든 가장 늦은 보고)의 줄 열쇠 */
+  lineKey: string;
+  category: WithdrawalCategory | '';
+  item: string;
+  model: string;
+  assetId: string;
+  serial: string;
+  /** 마지막으로 "안 들어옴"이라고 적은 보고의 이유 */
+  reason: MissingReason;
+  text: string;
+  reportId: string;
+  /** 그 보고의 회수일 'YYYY-MM-DD' */
+  reportDate: string;
 };
 
 /** 목록 한 줄의 확인서 요약 — "R-… 외 1장 · 3대 중 2대" */
@@ -687,6 +717,21 @@ export type ConfirmEarlierLine = {
 };
 
 /**
+ * (2026-12-03) 같은 확인서로 이미 보낸 반출 보고(시험 아님·취소 아님)에 "안 들어옴"으로 적힌 줄과 이유.
+ * 새 보고 체크표의 흐린 "지난 보고 12/1: 고객 보관"에만 씀(**보여 주기만 — 미리 채우지 않음, 잠그지 않음**).
+ * lineKey 는 그 보고를 보낼 때의 열쇠 → 지금 줄은 findLineByKey(지문)로. 저장된 순서(뒤가 더 늦음).
+ */
+export type ConfirmEarlierMissing = {
+  confirmId: string;
+  lineKey: string;
+  reason: MissingReason;
+  text: string;
+  reportId: string;
+  /** 그 보고의 회수일 'YYYY-MM-DD' */
+  reportDate: string;
+};
+
+/**
  * 영업 확인서 가져오기가 얼마나 최근인지(P20 — ⑤ 'main' 줄). stale 이면 주황 띠 + `🔄 영업 확인서 다시 받기`.
  * 막지는 않음.
  */
@@ -708,11 +753,14 @@ export type ConfirmImportFreshness = {
  * - day : 그 날 ±1일(WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS). 날짜는 오늘 −60 ~ +30 안(P7). 영업에서 지운 확인서는 빼고 줌
  * - find: 자산번호·S/N·순번·글(상호·확인서 번호) 중 하나 이상(맞는 것 아무거나 — OR). 기간 −60 ~ +30. 지운 확인서도 줌(흐리게)
  * - ids : 그 확인서들(최대 WITHDRAWAL_CONFIRM_MAX) — 기간 제한 없음(`?confirm=`·다시 불러오기·나머지 보고)
+ * - open: (2026-12-03) 아직 다 안 들어온 확인서 — 이미 보낸 반출 보고(시험 아님·취소 아님)에 안 들어온 기기가 남은 것.
+ *         기간 제한 없음(철수일과 상관없이 다 들어올 때까지). 새 보고 고르기 단계를 열 때 1번만(폴링 없음). 영업에서 지운 확인서도 줌(흐리게)
  */
 export type ConfirmLookupRequest =
   | { mode: 'day'; date: string }
   | { mode: 'find'; assetId?: string; serial?: string; seq?: string; text?: string }
-  | { mode: 'ids'; ids: string[] };
+  | { mode: 'ids'; ids: string[] }
+  | { mode: 'open' };
 
 type ConfirmLookupCommon = {
   fresh: ConfirmImportFreshness;
@@ -745,6 +793,11 @@ export type ConfirmLookupResult =
        * earlier 를 읽는 같은 요청에서 계산(추가 요청 0). 이전 보고를 못 읽었으면(earlierError) 없음. 진행이 하나도 없으면 칸 없음.
        */
       progress?: Record<string, import('./returnProgress').ReturnDone>;
+      /**
+       * (2026-12-03) 이미 보낸 보고(시험 아님)에 "안 들어옴"으로 적힌 줄과 이유 — 체크표 흐린 "지난 보고 12/1: 고객 보관"(보여 주기만).
+       * earlier 를 읽는 같은 요청의 missing_units 로 만듦(추가 요청 0). 없으면 칸 없음.
+       */
+      earlierMissing?: ConfirmEarlierMissing[];
     } & ConfirmLookupCommon)
   | ({ state: 'none'; message: string; missingIds?: string[] } & ConfirmLookupCommon)
   | { state: 'input'; message: string }

@@ -28,10 +28,10 @@ import {
 } from './confirmLines';
 import { confirmFreshness, findInConfirm, isConfirmId, sortReturnConfirms, type ConfirmFindQuery } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
-import type { ProgressReport } from './returnProgress';
+import { pendingConfirmIds, type ProgressReport } from './returnProgress';
 import { serialKey, serialLikePatterns } from './serialKey';
-import { isMissingConfirmColumns, isMissingWithdrawalTable } from './store';
-import type { ConfirmEarlierLine, ConfirmImportFreshness, ReturnConfirmView, WithdrawalCategory } from './types';
+import { isMissingConfirmColumns, isMissingVoidColumns, isMissingWithdrawalTable } from './store';
+import type { ConfirmEarlierLine, ConfirmImportFreshness, MissingUnit, ReturnConfirmView, WithdrawalCategory } from './types';
 
 const PAGE = 1000;
 /** id in(…) 한 번에 */
@@ -285,6 +285,72 @@ export async function readReturnConfirmsByIds(
   const confirms = await withStatus(want.map((id) => byId.get(id)).filter((c): c is ReturnConfirmView => Boolean(c)));
   const missingIds = [...new Set(ids)].filter((id) => !byId.has(id));
   return { confirms, missingIds, stats };
+}
+
+/**
+ * (2026-12-03 사용자 "반출로 아직 안 들어온 거는 계속 남겨 줘야 미회수인지 아닌지 알지") mode 'open' — 아직 다 안 들어온 확인서 **후보**.
+ * ① 반출 보고(시험 아님·취소 아님·확인서 있음)에서 **confirm_ids·missing_units 두 칸만**(units jsonb 는 안 읽음 — 전송량) 저장된 순서로 끝까지
+ *   → pendingConfirmIds(returnProgress.ts — 확인서마다 가장 늦은 보고에 안 들어옴 줄이 있으면 후보)
+ * ② 후보 확인서를 id 로 읽음(readReturnConfirmsByIds — 기간 제한 없음, 영업에서 지운 것도 그대로 → 화면이 흐리게). IT 줄 0인 확인서는 뺌.
+ * 정확한 "아직 안 들어옴" 판정(units 로 computeReturnProgress)은 부르는 쪽(route)이 earlierReportsByConfirm 결과로 함 — 같은 요청, 추가 읽기 없음.
+ * 블록 D 전(voided_at 없음 — 취소된 보고도 없음)이면 취소 거르기 없이 다시, 블록 C 전·표 없음이면 columnsMissing. 그 밖 실패는 throw(code 만).
+ * 부를 때 한 번(새 보고 고르기 단계를 열 때) — 폴링 없음. 후보는 앞 WITHDRAWAL_CONFIRM_LIST_MAX 장(가장 최근 보고 먼저), 나머지는 omitted.
+ */
+export async function listPendingReturnConfirms(): Promise<{
+  confirms: ReturnConfirmView[];
+  omitted: number;
+  stats: ConfirmReadStats;
+  columnsMissing: boolean;
+}> {
+  const stats = newStats();
+  const supabase = createAdminClient();
+  const reports: { confirmIds: string[]; missing: MissingUnit[] }[] = [];
+  let voidFilter = true;
+  for (let from = 0; ; ) {
+    let q = supabase.from(WITHDRAWAL_REPORTS_TABLE).select('confirm_ids,missing_units').eq('is_test', false).neq('confirm_ids', '{}');
+    if (voidFilter) q = q.is('voided_at', null);
+    const { data, error } = await q
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) {
+      if (voidFilter && isMissingVoidColumns(error as PgErr)) {
+        // 블록 D 전 — 취소 칸이 없으면 취소된 보고도 없음 → 거르기 없이 같은 페이지를 다시(한 번만)
+        console.warn('[withdrawal] 미회수 확인서 읽기 — 블록 D 칸 없음, 취소 거르기 없이', error.code ?? 'unknown');
+        voidFilter = false;
+        continue;
+      }
+      if (isMissingConfirmColumns(error as PgErr) || isMissingWithdrawalTable(error)) {
+        console.warn('[withdrawal] 미회수 확인서 읽기 — 블록 C 칸(또는 표) 없음', error.code ?? 'unknown');
+        return { confirms: [], omitted: 0, stats, columnsMissing: true };
+      }
+      throw readError('반출 보고(미회수) 읽기 실패', error);
+    }
+    stats.bytes += sizeOf(data);
+    const page = (data ?? []) as { confirm_ids: unknown; missing_units: unknown }[];
+    for (const r of page) {
+      reports.push({
+        confirmIds: (Array.isArray(r.confirm_ids) ? r.confirm_ids : []).filter((x): x is string => typeof x === 'string'),
+        missing: readStoredMissing(r.missing_units),
+      });
+    }
+    if (page.length < PAGE) break;
+    from += PAGE;
+  }
+
+  const candidates = pendingConfirmIds(reports).filter(isConfirmId);
+  const want = candidates.slice(0, WITHDRAWAL_CONFIRM_LIST_MAX);
+  if (!want.length) return { confirms: [], omitted: 0, stats, columnsMissing: false };
+  const r = await readReturnConfirmsByIds(want);
+  stats.rows += r.stats.rows;
+  stats.docRows += r.stats.docRows;
+  stats.bytes += r.stats.bytes;
+  return {
+    confirms: r.confirms.filter((c) => itLines(c).length > 0),
+    omitted: Math.max(0, candidates.length - want.length),
+    stats,
+    columnsMissing: false,
+  };
 }
 
 /**

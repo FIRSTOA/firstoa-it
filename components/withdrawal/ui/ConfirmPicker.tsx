@@ -28,7 +28,9 @@ const SPEC_LINES_MAX = 4;
  * - selectedIds    : 이미 고른 확인서 id(카드가 "고름"으로 바뀌고 눌러도 안 됨, 최대 WITHDRAWAL_CONFIRM_MAX)
  * - pickDisabled   : true 면 카드를 못 누름(블록 C SQL 전·보내는 중). 이유는 result.confirmColumnsMissing 띠가 말함
  * - refreshing     : `🔄 영업 확인서 다시 받기` 진행 중
- * - onPick(confirm): 카드를 눌러 확인서를 고름(영업에서 지운 확인서는 못 누름)
+ * - onPick(confirm, from): 카드를 눌러 확인서를 고름(영업에서 지운 확인서는 못 누름). from = 'open'(📌 묶음) | 'list'(날짜·찾기 목록)
+ * - openResult?     : (2026-12-03) mode 'open' 결과 — 맨 위 "📌 아직 다 안 들어온 확인서 n장"(검색 글이 없을 때만, 날짜·60일 창과 상관없음).
+ *                     null/none = 묶음 없음, error = 작은 주황 한 줄 + onOpenRetry. openLoading = 읽는 중
  * - onSkip()       : `확인서 없이 쓰기`
  * - onRetry()      : 에러일 때 `다시 찾기`
  * - onRefreshImport(): `🔄 영업 확인서 다시 받기`(부모가 POST /api/sales-confirms/import trigger 'page')
@@ -57,6 +59,9 @@ export default function ConfirmPicker({
   specOf,
   specUnread = false,
   onSpecRetry,
+  openResult = null,
+  openLoading = false,
+  onOpenRetry,
 }: {
   today: string;
   date: string;
@@ -70,7 +75,7 @@ export default function ConfirmPicker({
   selectedIds: string[];
   pickDisabled?: boolean;
   refreshing?: boolean;
-  onPick: (c: ReturnConfirmView) => void;
+  onPick: (c: ReturnConfirmView, from: 'open' | 'list') => void;
   onSkip: () => void;
   onRetry: () => void;
   onRefreshImport: () => void;
@@ -78,6 +83,9 @@ export default function ConfirmPicker({
   specOf?: (assetId: string) => SpecCell;
   specUnread?: boolean;
   onSpecRetry?: () => void;
+  openResult?: ConfirmLookupResult | null;
+  openLoading?: boolean;
+  onOpenRetry?: () => void;
 }) {
   const yesterday = addDaysYmd(today, -1);
   const tomorrow = addDaysYmd(today, 1);
@@ -94,21 +102,31 @@ export default function ConfirmPicker({
   const fresh = result && result.state !== 'input' ? result.fresh : undefined;
   const full = selectedIds.length >= WITHDRAWAL_CONFIRM_MAX;
 
-  // ── 반출 끝(R9): progress 가 없는 옛 응답이면 예전처럼 ──
+  // ── 반출 끝(R9 — 2026-12-03 끝 = IT 줄 전부 들어옴만): progress 가 없는 옛 응답이면 예전처럼 ──
   const progress: Record<string, ReturnDone> | null = found?.progress ?? null;
   const isDone = (id: string) => progress?.[id]?.state === 'done';
   // 날짜 보기에서만 끝난 확인서를 아래 접힌 줄로(찾기·번호 검색은 보통 자리 + 배지)
   const doneList = !searching && progress ? list.filter((c) => isDone(c.id)) : [];
   const mainList = doneList.length ? list.filter((c) => !isDone(c.id)) : list;
 
-  const renderCard = (c: ReturnConfirmView) => {
+  // ── 📌 아직 다 안 들어온 확인서(2026-12-03 — mode 'open', 검색 글이 없을 때만 맨 위) ──
+  const openFound = openResult?.state === 'found' ? openResult : null;
+  const openLocks = openFound ? earlierByLine(openFound.confirms, openFound.earlier) : null;
+  const openProgress: Record<string, ReturnDone> | null = openFound?.progress ?? null;
+  const showOpen = !searching && (openLoading || !!openFound?.confirms.length || openResult?.state === 'error');
+
+  const renderCard = (
+    c: ReturnConfirmView,
+    from: 'open' | 'list' = 'list',
+    ctx: { locks: typeof locks; progress: Record<string, ReturnDone> | null } = { locks, progress },
+  ) => {
     const it = itLines(c);
-    const inCount = it.filter((l) => locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
+    const inCount = it.filter((l) => ctx.locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
     const picked = selectedIds.includes(c.id);
     const cancelled = c.workStatus === '취소';
     const dim = c.salesDeleted || cancelled;
     const blocked = pickDisabled || c.salesDeleted || picked || (full && !picked);
-    const p = progress?.[c.id];
+    const p = ctx.progress?.[c.id];
     const finished = p?.state === 'done';
     const specLines = specOf ? it.filter((l) => l.assetId) : [];
     const inner = (
@@ -124,11 +142,14 @@ export default function ConfirmPicker({
           {c.date && <span>{ymdShort(c.date)}</span>}
           <span>IT {it.length}대</span>
           {p ? (
-            <span className={finished ? 'wd-cf-done-k' : 'wd-cf-in-k'}>
-              {finished ? `📥 반출 끝 ${ymdShort(p.reportDate)}` : `📥 반출 ${p.done}/${p.total}`}
-            </span>
+            <>
+              <span className={finished ? 'wd-cf-done-k' : 'wd-cf-in-k'}>
+                {finished ? `📥 반출 끝 ${ymdShort(p.reportDate)}` : `📥 반출 ${p.done}/${p.total}`}
+              </span>
+              {!finished && p.missing > 0 && <span className="wd-cf-miss-k">미회수 {p.missing}</span>}
+            </>
           ) : (
-            !progress && inCount > 0 && <span className="wd-cf-in-k">이미 들어옴 {inCount}대</span>
+            !ctx.progress && inCount > 0 && <span className="wd-cf-in-k">이미 들어옴 {inCount}대</span>
           )}
           {c.otherLineCount > 0 && <span className="wd-cf-sub">복합기 등 {c.otherLineCount}</span>}
         </span>
@@ -143,7 +164,12 @@ export default function ConfirmPicker({
             {specLines.length > SPEC_LINES_MAX && <span className="wd-cf-spec-m">외 {specLines.length - SPEC_LINES_MAX}대</span>}
           </span>
         )}
-        {c.salesDeleted && <span className="wd-cf-card-flag bad">영업에서 지운 확인서예요</span>}
+        {from === 'open' && p && <span className="wd-cf-sub">마지막 반출 보고 {ymdShort(p.reportDate)}</span>}
+        {c.salesDeleted && (
+          <span className="wd-cf-card-flag bad">
+            영업에서 지운 확인서예요{from === 'open' ? ' — 남은 기기가 들어오면 확인서 없이 써 주세요' : ''}
+          </span>
+        )}
         {!c.salesDeleted && cancelled && <span className="wd-cf-card-flag">처리여부가 &lsquo;취소&rsquo;예요</span>}
         {c.headMatch === 'seq' && <span className="wd-cf-card-flag info">순번이 같아요</span>}
       </>
@@ -158,7 +184,7 @@ export default function ConfirmPicker({
               <Link className="btn btn-ghost wd-btn wd-cf-done-view" href={`/withdrawal/${encodeURIComponent(p.reportId)}`}>
                 보고 보기
               </Link>
-              <button type="button" className="wd-link wd-cf-done-again" disabled={blocked} onClick={() => onPick(c)}>
+              <button type="button" className="wd-link wd-cf-done-again" disabled={blocked} onClick={() => onPick(c, from)}>
                 이 확인서로 다시 쓰기
               </button>
             </span>
@@ -168,7 +194,7 @@ export default function ConfirmPicker({
     }
     return (
       <li key={c.id}>
-        <button type="button" className={`wd-cf-card${dim ? ' dim' : ''}${picked ? ' picked' : ''}`} disabled={blocked} onClick={() => onPick(c)}>
+        <button type="button" className={`wd-cf-card${dim ? ' dim' : ''}${picked ? ' picked' : ''}`} disabled={blocked} onClick={() => onPick(c, from)}>
           {inner}
         </button>
       </li>
@@ -261,6 +287,31 @@ export default function ConfirmPicker({
         </div>
       )}
 
+      {showOpen && (
+        <section className="wd-cf-open" aria-label="아직 다 안 들어온 확인서">
+          <div className="wd-cf-open-head">
+            📌 아직 다 안 들어온 확인서{openFound ? ` ${openFound.confirms.length}장` : ''}
+            <small>이미 보낸 반출 보고에서 &lsquo;안 들어옴&rsquo;으로 남은 기기가 있는 확인서예요 — 날짜와 상관없이 다 들어올 때까지 보여요.</small>
+          </div>
+          {openLoading && !openFound && <div className="wd-match-note wd-cf-loading">🔎 남은 확인서를 읽는 중…</div>}
+          {!openLoading && openResult?.state === 'error' && (
+            <div className="wd-match-warn" role="status">
+              ⚠ 아직 다 안 들어온 확인서를 못 읽었어요(아래 날짜 목록·찾기는 그대로 돼요){' '}
+              {onOpenRetry && (
+                <button type="button" className="wd-link" onClick={onOpenRetry}>
+                  🔁 다시 읽기
+                </button>
+              )}
+            </div>
+          )}
+          {openFound?.earlierError && <div className="wd-match-warn">⚠ 이미 보고된 줄을 다 못 읽었어요. 숫자가 맞지 않을 수 있어요.</div>}
+          {openFound && openFound.confirms.length > 0 && (
+            <ul className="wd-cf-cards">{openFound.confirms.map((c) => renderCard(c, 'open', { locks: openLocks, progress: openProgress }))}</ul>
+          )}
+          {openFound?.omitted ? <div className="wd-match-note">남은 확인서가 많아 {openFound.omitted}장은 안 보여요 — 검색칸에 업체·순번으로 찾아 주세요.</div> : null}
+        </section>
+      )}
+
       {loading && <div className="wd-match-note wd-cf-loading">🔎 영업 확인서를 찾는 중…</div>}
 
       {!loading && result?.state === 'error' && (
@@ -293,14 +344,14 @@ export default function ConfirmPicker({
           ) : (
             <>
               {mainList.length > 0 ? (
-                <ul className="wd-cf-cards">{mainList.map(renderCard)}</ul>
+                <ul className="wd-cf-cards">{mainList.map((c) => renderCard(c))}</ul>
               ) : (
                 <div className="wd-cf-empty">이 날 반출 보고가 남은 확인서가 없어요. 아래 &lsquo;반출 보고 끝&rsquo;을 열어 보세요.</div>
               )}
               {doneList.length > 0 && (
                 <details className="wd-cf-done">
                   <summary className="wd-cf-done-sum">✅ 반출 보고 끝 {doneList.length}장</summary>
-                  <ul className="wd-cf-cards wd-cf-done-list">{doneList.map(renderCard)}</ul>
+                  <ul className="wd-cf-cards wd-cf-done-list">{doneList.map((c) => renderCard(c))}</ul>
                 </details>
               )}
             </>

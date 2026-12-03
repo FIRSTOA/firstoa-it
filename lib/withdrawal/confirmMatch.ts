@@ -24,6 +24,7 @@ import type {
   ConfirmAutoMatch,
   ConfirmDiffField,
   ConfirmEarlierLine,
+  ConfirmEarlierMissing,
   ConfirmHit,
   ConfirmImportFreshness,
   ConfirmLine,
@@ -123,6 +124,23 @@ export function earlierByLine(
     if (e.isTest) cur.test ??= e;
     else cur.locked ??= e;
     out.set(k, cur);
+  }
+  return out;
+}
+
+/**
+ * (2026-12-03) 지난 보고에 적힌 안 들어온 이유 → 지금 줄 열쇠(lineRefKey)마다 **가장 늦게 저장된** 것 하나(list 는 저장된 순서 — 뒤가 늦음).
+ * 체크표 흐린 "지난 보고 12/1: 고객 보관"에만 씀 — 상태(confirmLineStatuses)·보내기 검사·카톡 글에는 안 들어감.
+ */
+export function earlierMissingByLine(
+  confirms: readonly ReturnConfirm[],
+  list: readonly ConfirmEarlierMissing[],
+): Map<string, ConfirmEarlierMissing> {
+  const out = new Map<string, ConfirmEarlierMissing>();
+  for (const e of list) {
+    const hit = resolveLineRef(confirms, e);
+    if (!hit) continue;
+    out.set(lineRefKey({ confirmId: hit.confirm.id, lineKey: hit.line.lineKey }), e);
   }
   return out;
 }
@@ -588,6 +606,8 @@ export function cleanConfirmLookupRequest(
     if (!ids.every(isConfirmId)) return { ok: false, message: '확인서 번호가 이상해요 — 화면을 새로 고쳐 주세요.' };
     return { ok: true, req: { mode: 'ids', ids: ids as string[] } };
   }
+  // (2026-12-03) 아직 다 안 들어온 확인서 — 기간 없음(range 없음)
+  if (b.mode === 'open') return { ok: true, req: { mode: 'open' } };
   return { ok: false, message: '요청이 올바르지 않아요.' };
 }
 

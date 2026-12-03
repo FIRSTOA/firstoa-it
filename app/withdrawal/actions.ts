@@ -126,6 +126,7 @@ import type {
   WithdrawalKakaoRetryOk,
   WithdrawalKakaoState,
   WithdrawalListItem,
+  WithdrawalUnreturnedLine,
   WithdrawalPhoto,
   WithdrawalRecheck,
   WithdrawalReport,
@@ -1073,7 +1074,10 @@ export async function getWithdrawalReport(id: string): Promise<{ ok: true; repor
 /** 목록(최근 것부터, 기본 500줄 — 1000줄 넘으면 페이지로). since = 회수일 'YYYY-MM-DD' 이후만 */
 export async function listWithdrawalReports(
   opts: { limit?: number; since?: string } = {},
-): Promise<{ ok: true; items: WithdrawalListItem[]; confirmColumnsMissing?: true; voidColumnsMissing?: true } | WithdrawalFail> {
+): Promise<
+  | { ok: true; items: WithdrawalListItem[]; unreturned: WithdrawalUnreturnedLine[]; confirmColumnsMissing?: true; voidColumnsMissing?: true }
+  | WithdrawalFail
+> {
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   try {
     // 블록 C 전이면 옛 칸으로 읽고 confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠 — 목록 칸 '확인서'는 비어 보임)
@@ -1082,6 +1086,7 @@ export async function listWithdrawalReports(
     return {
       ok: true,
       items: r.items,
+      unreturned: r.unreturned,
       ...(r.confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),
       ...(r.voidColumnsMissing ? { voidColumnsMissing: true as const } : {}),
     };

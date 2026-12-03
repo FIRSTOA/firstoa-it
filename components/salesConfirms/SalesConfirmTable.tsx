@@ -254,7 +254,7 @@ function Row({
               <Link
                 href={`/withdrawal/${encodeURIComponent(wd.reportId)}`}
                 className={`sc-pill sc-wd-badge ${wd.state === 'done' ? 'done' : 'part'}`}
-                title={`${wd.state === 'done' ? '반출 보고가 끝났어요' : `반출 보고 ${wd.done}/${wd.total}대 처리`}${wd.later > 0 ? ` · 다음에 회수 ${wd.later}` : ''} — 누르면 그 반출 보고로 가요`}
+                title={`${wd.state === 'done' ? 'IT 기기가 전부 들어와 반출 보고가 끝났어요' : `반출 보고로 ${wd.total}대 중 ${wd.done}대 들어옴 · 아직 안 들어옴(미회수) ${wd.missing}대`} — 누르면 그 반출 보고로 가요`}
                 onClick={stop}
               >
                 {returnBadgeLabel(wd)}

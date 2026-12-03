@@ -3,6 +3,22 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "cd0e01d513",
+    "date": "2026-12-03",
+    "time": "11:00",
+    "subject": "자산 이력 · 줄마다 구분·사양 + 나간 기기 집계(어제·이번 달 몇 대) — 사용자 요청(\"자산이력에 모니터 데스크탑 자산번호있는데 이게 뭐인지 쓰게 해줘 세부구분코드랑 사양나오게 … 이번달이나 어제 뭐가 몇대 나갔는지 알수있게\", 답: 날짜 = 납품일)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "developer",
+      "ui-designer",
+      "integration-rules",
+      "sql-review",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "4b8477ff27",
     "date": "2026-12-02",
     "time": "16:10",

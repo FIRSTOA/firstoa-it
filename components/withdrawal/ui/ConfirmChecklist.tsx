@@ -35,6 +35,11 @@ export type ChecklistRow = {
   missingText?: string;
   /** 보내기 전 "이 줄은 이유를 골라 주세요" 같은 빨간 글(remainingLineProblems 의 message) */
   problem?: string;
+  /**
+   * (2026-12-03) 같은 확인서로 이미 보낸 보고에 "안 들어옴"으로 적힌 이유(가장 늦은 보고) — 흐린 "지난 보고 12/1: 고객 보관"만.
+   * **보여 주기만** — 이유 칩을 미리 고르지 않음(카톡 글·보내기 검사는 이 보고에서 사람이 고른 값 그대로)
+   */
+  prevMissing?: { reason: MissingReason; text: string; reportDate: string };
 };
 
 /**
@@ -300,6 +305,12 @@ function ChecklistRowView({
         )}
         {(status.state === 'in' || status.state === 'missing' || status.state === 'open') && status.testEarlier && (
           <span className="wd-cf-sub">시험 보고에 있음 ({ymdShort(status.testEarlier.reportDate)})</span>
+        )}
+        {(status.state === 'open' || status.state === 'missing') && row.prevMissing && (
+          <span className="wd-cf-prev" title="같은 확인서로 이미 보낸 반출 보고에 적힌 이유예요 — 이번 보고의 이유는 따로 골라요">
+            지난 보고 {ymdShort(row.prevMissing.reportDate)}: {row.prevMissing.reason}
+            {row.prevMissing.reason === '기타' && row.prevMissing.text ? ` · ${row.prevMissing.text}` : ''}
+          </span>
         )}
 
         {(status.state === 'open' || status.state === 'missing') && (

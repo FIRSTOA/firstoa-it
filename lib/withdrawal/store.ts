@@ -30,6 +30,7 @@ import { readStoredConfirms, readStoredMissing } from './confirmLines';
 import { confirmSummaryOf, unitCondition } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
 import { withdrawalKakaoState } from './message';
+import { unreturnedLines } from './returnProgress';
 import { isConfirmImagePath, removeWithdrawalFolder, withdrawalPublicUrl } from './storage';
 import type {
   ConfirmImageStored,
@@ -47,6 +48,7 @@ import type {
   WithdrawalStockIssue,
   WithdrawalStockView,
   WithdrawalUnit,
+  WithdrawalUnreturnedLine,
 } from './types';
 
 const T = WITHDRAWAL_REPORTS_TABLE;
@@ -349,7 +351,8 @@ type ListRow = Pick<
   | 'replaces_id'
 >;
 
-function toListItem(r: ListRow): WithdrawalListItem {
+/** 목록 한 줄. unreturnedCount 는 목록 전체를 본 뒤(readWithdrawalList — unreturnedLines) 넘겨 줌 */
+function toListItem(r: ListRow, unreturnedCount = 0): WithdrawalListItem {
   const units = toUnits(r.units);
   const confirmSummary = confirmSummaryOf(readStoredConfirms(r.confirms), units, readStoredMissing(r.missing_units));
   const keys = new Set(units.map((u) => u.key));
@@ -384,6 +387,7 @@ function toListItem(r: ListRow): WithdrawalListItem {
     confirmSummary,
     voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
     replacesId: typeof r.replaces_id === 'string' && r.replaces_id ? r.replaces_id : null,
+    unreturnedCount,
   };
 }
 
@@ -688,13 +692,18 @@ export async function updateWithdrawalConfirms(id: string, confirms: unknown[], 
  * 블록 C 칸이 없으면 옛 칸으로 다시 읽고 confirmColumnsMissing(그때 confirmSummary 는 전부 null).
  * (2026-12-02) 블록 D 칸(voided_at·replaces_id)도 읽음 — 없으면 블록 C 칸으로 다시(voidColumnsMissing, 전부 살아 있는 보고로).
  * 취소된 보고도 목록에 들어감(숨김·`취소 n` 칩·재고 셈 빼기는 화면 — voidedAt).
+ * (2026-12-03) unreturned = 지금도 안 들어온 확인서 기기(returnProgress.ts unreturnedLines — 시험·취소 보고 빼고, **이미 읽은 칸만** — 추가 읽기 0).
+ * 읽은 보고(최근 limit 건) 안에서만 셈 — 화면이 "최근 n건 안에서"라고 적음. 블록 C 전이면 사본이 없어 빈 목록.
  */
-export async function readWithdrawalList(
-  opts: { limit?: number; since?: string } = {},
-): Promise<{ items: WithdrawalListItem[]; confirmColumnsMissing: boolean; voidColumnsMissing: boolean }> {
+export async function readWithdrawalList(opts: { limit?: number; since?: string } = {}): Promise<{
+  items: WithdrawalListItem[];
+  unreturned: WithdrawalUnreturnedLine[];
+  confirmColumnsMissing: boolean;
+  voidColumnsMissing: boolean;
+}> {
   const limit = Math.max(1, Math.min(5000, Math.floor(opts.limit ?? 500)));
   const supabase = createAdminClient();
-  const out: WithdrawalListItem[] = [];
+  const out: ListRow[] = [];
   let cols = VOID_LIST_COLS;
   let confirmColumnsMissing = false;
   let voidColumnsMissing = false;
@@ -721,11 +730,23 @@ export async function readWithdrawalList(
       throw storeError('반출 보고 목록을 못 읽었어요', error);
     }
     const rows = (data ?? []) as unknown as ListRow[];
-    out.push(...rows.map(toListItem));
+    out.push(...rows);
     if (rows.length < to - from + 1) break;
     from += 1000;
   }
-  return { items: out, confirmColumnsMissing, voidColumnsMissing };
+  // 미회수 — 목록은 최근 것부터라 뒤집어 저장된 순서(오래된 것 먼저)로
+  const { lines: unreturned, byReport } = unreturnedLines(
+    [...out].reverse().map((r) => ({
+      id: r.id,
+      reportDate: r.report_date,
+      isTest: r.is_test === true,
+      voided: typeof r.voided_at === 'string' && r.voided_at !== '',
+      confirms: readStoredConfirms(r.confirms),
+      units: toUnits(r.units),
+      missing: readStoredMissing(r.missing_units),
+    })),
+  );
+  return { items: out.map((r) => toListItem(r, byReport[r.id] ?? 0)), unreturned, confirmColumnsMissing, voidColumnsMissing };
 }
 
 // ── 저장(INSERT 한 줄) ───────────────────────────────────────
