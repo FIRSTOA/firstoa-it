@@ -154,7 +154,12 @@
 - **입고 대장 표(PC) = 화면 폭에 맞춤**(2026-12-02 사용자 "옆으로 이동되지 않도록, 잘리면 글자가 움직여서 다 보이게"): `table-layout:fixed`, 칸 폭은 globals.css `.rcv-w-*`(이름 없는 칸 = 모델명·시리얼·발주처·비고가 남는 폭을 나눔),
   컨테이너 쿼리 `rcvtable` 로 좁으면 `rcv-g1`(순번·등록일·🔗·수량) → `rcv-g2`(발주처·매입가·담당자) → `rcv-g3`(브랜드) 숨김 + 안내 줄, 표 900px 미만만 가로 스크롤.
   긴 글은 `ReceivingTable` `useFlowingText`(표에 한 번 다는 위임 — 마우스 올리면 그 칸 scrollLeft 만 왕복, 포커스·움직임 줄이기면 안 함). 핸드폰(≤640)은 @media 로 빠짐(m-cards 그대로). **칸을 더하면 1920(표 1578px)·1280(938px)에서 폭 합계를 다시 잴 것.**
-- 그대로 남은 위험(안 고침): `/receiving` page 가 IT재고 5탭을 읽는데 같은 화면 액션이 revalidatePath 를 부름(「속도」 절 금지 모양) · page `select('*')` 1000줄 잘림 · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
+- 그대로 남은 위험(안 고침): page `select('*')` 1000줄 잘림(넘으면 안내 띠만 — 카드·칩은 최근 1000건, 📊 통계는 전부 셈) · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
+- **품목 카드·세부 칩·📊 구매·나감**(2026-12-03 ①, 설계 `docs/tasks/2026-12-03-receiving-gubun-stats.md` — 맨 위 사용자 답 Q1~Q4 우선): **page 는 Supabase 입고 대장만**(IT재고 5탭 읽기를 page 에서 뺌 — 입고 액션 7곳이 revalidatePath 를 불러 입고완료마다 5탭을 다시 읽던 것).
+  IT재고는 화면이 `app/receiving/inventoryActions.ts loadReceivingInventory` 를 열 때 1번 + 다시 읽기 때만(입고 대장이 바뀌어도 다시 안 부름). **이 page 에 시트 읽기를 다시 넣지 말 것.**
+  세부 구분 = 순수 `lib/receivingDetail.ts receivingDetailOf`(PC = IT재고 같은 자산번호 구분 → 모델명, 모니터 = 줄 screen → 모델 글 인치 → IT재고 화면크기 → 같은 모델 inchByModel), 인치 글자 `NN인치`. 카드·칩 숫자 = countReceivingExcluding(기타 수량 합).
+  📊 = `app/receiving/statsActions.ts`(쓰기 0·revalidatePath 없음·요청당 listAllAssets 최대 1번) — 나감은 `lib/assetOutboundSource.ts loadOutboundSummary`(자산 이력 나간 기기 집계와 **같은 함수** — 숫자가 같아야), 구매 = 구매입고예정 입고완료(completed_at 한국 날짜), 렌탈입고 따로.
+  ② 남음: 입고·자산 수정에서 사양 여섯 칸 → 구분 자동(gubunFromLabel), 앱이 만든 새 줄에 시트 수식 넣기(PASTE_FORMULA — integration-rules 전후), 수식 빠진 약 19줄 되살리기(목록 승인 뒤).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

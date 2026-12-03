@@ -16,10 +16,13 @@ const NONE: TabReadFailure[] = [];
 export default function InventoryReadWarning({
   failed: source,
   consequence,
+  onRetry,
 }: {
   failed: Promise<TabReadFailure[]> | TabReadFailure[];
   /** 이 화면에서 뭐가 모자랄 수 있는지 한 문장(예: "현황판의 대수가 모자랄 수 있어요.") */
   consequence?: string;
+  /** 있으면 [다시 읽기]가 router.refresh 대신 이것을 부름(화면이 시트를 서버 액션으로 읽는 곳 — 입고 대장). 끝날 때까지 "읽는 중…" */
+  onRetry?: () => void | Promise<void>;
 }) {
   const failed = useStreamedValue(source, NONE);
   const router = useRouter();
@@ -32,7 +35,7 @@ export default function InventoryReadWarning({
         type="button"
         className="btn"
         disabled={pending}
-        onClick={() => startTransition(() => router.refresh())}
+        onClick={() => startTransition(onRetry ? async () => { await onRetry(); } : () => router.refresh())}
       >
         {pending ? '읽는 중…' : '🔄 다시 읽기'}
       </button>

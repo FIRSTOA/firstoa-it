@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "5421f60471",
+    "date": "2026-12-03",
+    "time": "13:39",
+    "subject": "IT 재고 리스트 · \"📦 출고 예정 빼고 남는 재고\" 상자 — 사용자 요청(\"확인서대로 출고되면 우리가 지금 재고가 부족한건지 영업팀에서는 자꾸 실시간 재고를 보고 … 금일 나가는 장비 아직 준비도 안되었는데 그거 생각 안하고 재고표만 보고 다음날 납품을 잡는일이 생겨\", 답: 이 앱 IT 재고 리스트에 · 새기기는 창고/구매 미정으로 따로 · 시트 수식대로(9세대부터 고사))",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "ea04c391c3",
     "date": "2026-12-03",
     "time": "11:06",

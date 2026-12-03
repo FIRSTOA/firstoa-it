@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   completeReceivingWithDetails,
   createReceiving,
@@ -9,22 +9,39 @@ import {
   updateReceiving,
   type ActionResult,
 } from '@/app/receiving/actions';
+import { loadReceivingInventory } from '@/app/receiving/inventoryActions';
 import { findUnreportedReceivingIds, listReceivingReports, sendReceivingReport } from '@/app/receiving/reportActions';
+import InventoryReadWarning from '@/components/InventoryReadWarning';
+import { failAllTabs } from '@/lib/inventory/tabRead';
 import type { ReceivingReportListItem } from '@/lib/receivingReport/types';
 import {
   EMPTY_RECEIVING_FILTERS,
-  filterReceivingEntries,
   type ReceivingEntry,
   type ReceivingInput,
 } from '@/lib/receiving';
+import {
+  countReceivingExcluding,
+  DETAIL_FROM_LABEL,
+  filterReceiving,
+  receivingDetailOf,
+  UNKNOWN_BUCKET,
+  unitsOf,
+  type ReceivingDetail,
+  type ReceivingLive,
+  type ReceivingView,
+} from '@/lib/receivingDetail';
 import { expandParsedGroup, type ParsedReceivingGroup } from '@/lib/receivingParser';
-import { useStreamedValue } from '@/lib/useStreamedValue';
+import type { TabReadFailure } from '@/lib/stocktake';
+import { CATEGORIES } from '@/lib/types';
 import BulkEditModal from './BulkEditModal';
 import PasteImportModal from './PasteImportModal';
 import PhotoBatchImportModal from './PhotoBatchImportModal';
 import PurchaseEntryModal from './PurchaseEntryModal';
+import ReceivingCategoryCards from './ReceivingCategoryCards';
 import ReceivingCompleteModal, { type CompleteReport, type CompleteUpdate } from './ReceivingCompleteModal';
+import ReceivingDetailChips from './ReceivingDetailChips';
 import ReceivingFilters from './ReceivingFilters';
+import ReceivingInOutBox from './ReceivingInOutBox';
 import ReceivingModal from './ReceivingModal';
 import ReceivingReportModal from './ReceivingReportModal';
 import ReceivingReportsPanel, { type ReceivingReportsStatus } from './ReceivingReportsPanel';
@@ -52,16 +69,37 @@ async function runWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T)
   return results;
 }
 
+const MAX_LIVE_IDS = 2000;
+
+type InventoryState = { live: ReceivingLive | undefined; locations: string[]; failed: TabReadFailure[] };
+
+function wantedAssetIds(entries: readonly ReceivingEntry[]): string[] {
+  const ids = new Set<string>();
+  for (const e of entries) {
+    const id = e.assetId.trim();
+    if (id) ids.add(id);
+    if (ids.size >= MAX_LIVE_IDS) break;
+  }
+  return Array.from(ids);
+}
+
 export default function ReceivingPage({
   entries,
-  locations: locationsSource,
+  totalCount,
 }: {
   entries: ReceivingEntry[];
-  /** IT재고 시트에서 뽑는 위치 목록 — 서버가 기다리지 않고 넘겨서 조금 뒤에 도착함 */
-  locations: Promise<string[]> | string[];
+  /** 입고 대장 전체 줄 수(entries 는 서버가 1000줄까지만 읽음) */
+  totalCount: number;
 }) {
-  const locations = useStreamedValue(locationsSource, EMPTY_LOCATIONS);
+  // IT재고(위치 목록·구분 채우기) — 화면이 열릴 때 1번 + 🔄·다시 읽기 때만. 입고 대장이 바뀌어도(액션 뒤 page 다시 그림) 다시 안 부름(I3).
+  const [inventory, setInventory] = useState<InventoryState>({ live: undefined, locations: EMPTY_LOCATIONS, failed: [] });
+  const locations = inventory.locations;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const inventoryStarted = useRef(false);
   const [filters, setFilters] = useState(EMPTY_RECEIVING_FILTERS);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [details, setDetails] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
@@ -104,12 +142,83 @@ export default function ReceivingPage({
     void reloadReports();
   }, [reloadReports]);
 
+  const reloadInventory = useCallback(async () => {
+    try {
+      const res = await loadReceivingInventory(wantedAssetIds(entriesRef.current));
+      if (res.ok) setInventory({ live: res.live, locations: res.locations, failed: res.failed });
+      else setInventory((p) => ({ ...p, failed: failAllTabs(null, res.error) }));
+    } catch {
+      setInventory((p) => ({ ...p, failed: failAllTabs(null, '연결이 끊겨 IT재고를 못 읽었어요') }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (inventoryStarted.current) return;
+    inventoryStarted.current = true;
+    void reloadInventory();
+  }, [reloadInventory]);
+
   const reportedIds = useMemo(() => new Set(reports.items.flatMap((r) => r.receivingIds)), [reports.items]);
 
-  const visible = useMemo(
-    () => filterReceivingEntries(entries, filters, searchTerm),
-    [entries, filters, searchTerm],
+  // 줄마다 세부구분(K3) — IT재고 값이 도착하면 다시 계산(화면 안에서만, 시트는 안 부름)
+  const detailById = useMemo(() => {
+    const out: Record<string, ReceivingDetail> = {};
+    for (const e of entries) out[e.id] = receivingDetailOf(e, inventory.live);
+    return out;
+  }, [entries, inventory.live]);
+  const detailOf = useCallback((e: ReceivingEntry) => detailById[e.id], [detailById]);
+  const tableDetailById = useMemo(() => {
+    const out: Record<string, { bucket: string; from: string }> = {};
+    for (const [id, d] of Object.entries(detailById)) out[id] = { bucket: d.bucket, from: DETAIL_FROM_LABEL[d.from] };
+    return out;
+  }, [detailById]);
+
+  const view: ReceivingView = useMemo(
+    () => ({ kind: filters.kind, status: filters.status, categories, details, term: searchTerm }),
+    [filters.kind, filters.status, categories, details, searchTerm],
   );
+  const visible = useMemo(() => filterReceiving(entries, view, detailOf), [entries, view, detailOf]);
+
+  // K1 품목 카드 — 다른 필터는 그대로 두고 품목만 바꿨을 때 대수(기타주변기기는 수량 합)
+  const categoryCards = useMemo(
+    () => CATEGORIES.map((category) => ({ category, units: countReceivingExcluding(entries, view, detailOf, 'categories', category) })),
+    [entries, view, detailOf],
+  );
+
+  // K2 세부 칩 — 품목이 하나일 때만. 대수 많은 순, (미상) 은 맨 끝
+  const detailChips = useMemo(() => {
+    if (categories.length !== 1) return [];
+    const cat = categories[0];
+    const buckets = new Set<string>();
+    for (const e of entries) if (e.category === cat) buckets.add(detailById[e.id]?.bucket ?? UNKNOWN_BUCKET);
+    return Array.from(buckets)
+      .map((bucket) => ({ bucket, units: countReceivingExcluding(entries, view, detailOf, 'details', bucket) }))
+      .sort((a, b) => {
+        if ((a.bucket === UNKNOWN_BUCKET) !== (b.bucket === UNKNOWN_BUCKET)) return a.bucket === UNKNOWN_BUCKET ? 1 : -1;
+        return b.units - a.units || a.bucket.localeCompare(b.bucket, 'ko');
+      });
+  }, [categories, entries, detailById, view, detailOf]);
+
+  // K4 표 위 합계 — 보이는 줄 수 + 상태별 대수
+  const statusUnits = useMemo(() => {
+    const units: Record<string, number> = {};
+    for (const e of visible) units[e.status] = (units[e.status] ?? 0) + unitsOf(e);
+    return units;
+  }, [visible]);
+
+  function toggleCategory(category: string) {
+    setCategories((prev) => (prev.includes(category) ? prev.filter((c) => c !== category) : [...prev, category]));
+    setDetails([]); // 품목을 바꾸면 세부는 비움(K6)
+  }
+
+  function clearCategories() {
+    setCategories([]);
+    setDetails([]);
+  }
+
+  function toggleDetail(bucket: string) {
+    setDetails((prev) => (prev.includes(bucket) ? prev.filter((b) => b !== bucket) : [...prev, bucket]));
+  }
 
   function handleSave(entry: ReceivingInput, quantity: number) {
     const target = editing;
@@ -367,20 +476,45 @@ export default function ReceivingPage({
         </div>
       </div>
 
+      <InventoryReadWarning
+        failed={inventory.failed}
+        consequence="입고 창의 위치 고르기 목록·세부 구분이 모자랄 수 있어요(위치는 직접 적어도 돼요)."
+        onRetry={reloadInventory}
+      />
+
+      {totalCount > entries.length && (
+        <div className="ct-band warn" role="status">
+          최근 {entries.length}건만 보여요(전체 {totalCount}건) — 아래 카드·칩 숫자는 이 {entries.length}건 기준이에요. 📊 통계는 기간 안 전부 셈.
+        </div>
+      )}
+
       <ReceivingStats
         entries={entries}
         statusFilter={filters.status}
         onSelectStatus={(value) => setFilters((prev) => ({ ...prev, status: value }))}
       />
 
+      <ReceivingCategoryCards cards={categoryCards} selected={categories} onToggle={toggleCategory} onClear={clearCategories} />
+
+      {categories.length === 1 && (
+        <ReceivingDetailChips
+          category={categories[0]}
+          chips={detailChips}
+          selected={details}
+          onToggle={toggleDetail}
+          onClear={() => setDetails([])}
+        />
+      )}
+
       <ReceivingFilters
         filters={filters}
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         onKindChange={(value) => setFilters((prev) => ({ ...prev, kind: value }))}
-        onCategoryChange={(value) => setFilters((prev) => ({ ...prev, category: value }))}
         onOpenPurchaseEntry={() => setPurchaseModalOpen(true)}
       />
+
+      <ReceivingInOutBox />
 
       {selectedIds.size > 0 && (
         <div className="panel" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
@@ -411,7 +545,13 @@ export default function ReceivingPage({
         onToast={showToast}
       />
 
+      <div className="rcv-sumline" style={{ fontSize: '12.5px', color: 'var(--ink-500)', margin: '0 0 8px' }}>
+        표시 <strong>{visible.length}건</strong> · 입고완료 {statusUnits['입고완료'] ?? 0}대 · 입고대기 {statusUnits['입고대기'] ?? 0}대 · 취소{' '}
+        {statusUnits['취소'] ?? 0}대
+      </div>
+
       <ReceivingTable
+        detailById={tableDetailById}
         reportedIds={reportedIds}
         entries={visible}
         disabled={pending}

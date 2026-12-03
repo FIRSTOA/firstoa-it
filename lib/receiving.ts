@@ -36,6 +36,8 @@ export type ReceivingEntry = {
   completedAt: string | null;
   createdAt: string;
   calendarEventId: string | null;
+  /** 입고 때 적은 사양(PC라벨 CPU/세대/RAM/SSD/HDD/그래픽). DB 에 spec_label 칸이 없으면(SQL 전) 늘 '' */
+  specLabel: string;
 };
 
 export type ReceivingRow = {
@@ -64,6 +66,7 @@ export type ReceivingRow = {
   completed_at: string | null;
   created_at: string;
   calendar_event_id: string | null;
+  spec_label?: string | null;
 };
 
 export function rowToReceiving(row: ReceivingRow): ReceivingEntry {
@@ -93,10 +96,22 @@ export function rowToReceiving(row: ReceivingRow): ReceivingEntry {
     completedAt: row.completed_at,
     createdAt: row.created_at,
     calendarEventId: row.calendar_event_id ?? null,
+    specLabel: row.spec_label ?? '',
   };
 }
 
-export type ReceivingInput = Omit<ReceivingEntry, 'id' | 'seq' | 'completedAt' | 'createdAt' | 'calendarEventId'>;
+/** spec_label 칸이 아직 없는 DB(SQL 전)에서 난 오류인지 — 42703/PGRST204 + 칸 이름 낱말일 때만(권한 오류 등은 아님) */
+export function isMissingSpecLabelColumn(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code !== '42703' && err.code !== 'PGRST204') return false;
+  return /\bspec_label\b/.test(err.message ?? '');
+}
+
+/** specLabel 은 선택 — 안 넘기면 insert/update 에 칸을 보내지 않음(SQL 전에도 다른 길이 안 깨지게) */
+export type ReceivingInput = Omit<
+  ReceivingEntry,
+  'id' | 'seq' | 'completedAt' | 'createdAt' | 'calendarEventId' | 'specLabel'
+> & { specLabel?: string };
 
 export function receivingInputToRow(entry: ReceivingInput) {
   return {

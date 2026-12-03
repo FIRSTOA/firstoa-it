@@ -55,6 +55,19 @@ type RowProps = {
   onComplete: (entry: ReceivingEntry) => void;
   /** 입고 보고(카톡)에 든 줄 — 상태 옆 📨 표시 */
   reported?: boolean;
+  /** 세부 구분(글자만). undefined 면 구분 칸 자체를 안 그림 */
+  detail?: { bucket: string; from: string };
+  showDetail: boolean;
+};
+
+const DETAIL_FROM_LABEL: Record<string, string> = {
+  spec: '입고 때 적은 사양으로 계산했어요',
+  screen: '화면크기 칸에서 읽었어요',
+  modelText: '모델명 글에서 읽었어요',
+  stock: 'IT재고 같은 자산번호의 값이에요',
+  stockModel: 'IT재고 같은 모델의 값이에요',
+  model: '모델명으로 짐작했어요',
+  none: '알 수 없어요',
 };
 
 function ReceivingRow({
@@ -63,6 +76,8 @@ function ReceivingRow({
   disabled,
   selected,
   reported,
+  detail,
+  showDetail,
   onToggleSelect,
   onInlineSave,
   onEdit,
@@ -108,7 +123,7 @@ function ReceivingRow({
       </td>
       <td className="rcv-g1">{entry.seq}</td>
       <td className="rcv-g1" style={{ fontSize: '12px', color: 'var(--ink-500)' }}>{formatKstDate(entry.createdAt)}</td>
-      <td>
+      <td className="rcv-g4">
         <select
           className="inline-cell-input"
           title={form.kind}
@@ -146,6 +161,11 @@ function ReceivingRow({
           ))}
         </select>
       </td>
+      {showDetail && (
+        <td className="rcv-detail" title={detail ? (DETAIL_FROM_LABEL[detail.from] ?? detail.from) : undefined}>
+          {detail?.bucket || '-'}
+        </td>
+      )}
       <td className="rcv-g3">
         <input
           className="inline-cell-input"
@@ -385,6 +405,8 @@ type Props = {
   onDelete: (id: string) => void;
   onComplete: (entry: ReceivingEntry) => void;
   reportedIds?: ReadonlySet<string>;
+  /** 줄 id → 세부 구분(27인치·U5고사노 …). 안 넘기면 구분 칸이 없음 */
+  detailById?: Record<string, { bucket: string; from: string }>;
 };
 
 export default function ReceivingTable({
@@ -398,7 +420,9 @@ export default function ReceivingTable({
   onDelete,
   onComplete,
   reportedIds,
+  detailById,
 }: Props) {
+  const showDetail = !!detailById;
   const today = todayStr();
   const allSelected = entries.length > 0 && entries.every((e) => selectedIds.has(e.id));
   const flow = useFlowingText();
@@ -406,7 +430,7 @@ export default function ReceivingTable({
     <div className="panel rcv-panel" style={{ paddingTop: '6px', overflowX: 'auto' }} {...flow}>
       {/* PC: 화면 폭에 맞춤(가로 이동 없음) — 좁으면 덜 쓰는 칸부터 숨김(globals.css .rcv-g1~3), 칸보다 긴 글은 마우스를 올리면 흘러서 다 보임.
           핸드폰에선 카드(m-cards) — 자주 보는 칸만 남기고 나머지(발주처·매입가·담당자·비고 등)는 ✎ 수정 창에서 */}
-      <div className="rcv-hidden-note">화면이 좁아 일부 칸(순번·등록일·수량·발주처·매입가·담당자 등)은 숨겼어요 — 화면을 넓히면 다시 보이고, 값은 줄의 ✎ 수정에서 고칠 수 있어요.</div>
+      <div className="rcv-hidden-note">화면이 좁아 일부 칸(순번·등록일·수량·발주처·매입가·담당자·유형 등)은 숨겼어요 — 화면을 넓히면 다시 보이고, 값은 줄의 ✎ 수정에서 고칠 수 있어요.</div>
       <table className="receiving-table m-cards">
         <thead>
           <tr>
@@ -415,9 +439,10 @@ export default function ReceivingTable({
             </th>
             <th className="rcv-g1 rcv-w-seq" data-m="hide">순번</th>
             <th className="rcv-g1 rcv-w-created" data-m="hide">등록일</th>
-            <th className="rcv-w-kind">유형</th>
+            <th className="rcv-g4 rcv-w-kind">유형</th>
             <th className="rcv-w-status" data-m="badge">상태</th>
             <th className="rcv-w-cat">품목</th>
+            {showDetail && <th className="rcv-w-detail" data-m="inline">구분</th>}
             <th className="rcv-g3 rcv-w-brand">브랜드</th>
             <th data-m="title">모델명</th>
             <th className="rcv-w-asset">자산번호</th>
@@ -441,6 +466,8 @@ export default function ReceivingTable({
               disabled={disabled}
               selected={selectedIds.has(entry.id)}
               reported={reportedIds?.has(entry.id) ?? false}
+              detail={detailById?.[entry.id]}
+              showDetail={showDetail}
               onToggleSelect={onToggleSelect}
               onInlineSave={onInlineSave}
               onEdit={onEdit}

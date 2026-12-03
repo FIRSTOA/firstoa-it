@@ -2,14 +2,14 @@
 
 import MobileFilterRows from '@/components/MobileFilterRows';
 import { RECEIVING_KINDS, type ReceivingFilters as Filters } from '@/lib/receiving';
-import { CATEGORIES } from '@/lib/types';
 
 type Props = {
   filters: Filters;
   searchTerm: string;
   onSearchChange: (value: string) => void;
   onKindChange: (value: string | null) => void;
-  onCategoryChange: (value: string | null) => void;
+  /** 예전 품목 칩 줄용 — 이제 안 씀(품목 카드로 대체). 연결하는 쪽이 넘겨도 되고 안 넘겨도 됨 */
+  onCategoryChange?: (value: string | null) => void;
   onOpenPurchaseEntry: () => void;
 };
 
@@ -18,7 +18,6 @@ export default function ReceivingFilters({
   searchTerm,
   onSearchChange,
   onKindChange,
-  onCategoryChange,
   onOpenPurchaseEntry,
 }: Props) {
   return (
@@ -62,28 +61,7 @@ export default function ReceivingFilters({
           ))}
         </div>
       </div>
-      <div className="filter-row">
-        <div className="filter-label">품목</div>
-        <div className="chip-group">
-          <button
-            type="button"
-            className={`chip${!filters.category ? ' active' : ''}`}
-            onClick={() => onCategoryChange(null)}
-          >
-            전체
-          </button>
-          {CATEGORIES.map((category) => (
-            <button
-              type="button"
-              key={category}
-              className={`chip${filters.category === category ? ' active' : ''}`}
-              onClick={() => onCategoryChange(filters.category === category ? null : category)}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* 품목은 위 품목 카드(ReceivingCategoryCards)로 고름 */}
       </MobileFilterRows>
     </div>
   );

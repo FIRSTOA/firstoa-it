@@ -534,6 +534,39 @@ tbody tr:hover{background:var(--indigo-50);}
    폭이 모자라면 덜 쓰는 칸부터 숨김: rcv-g1(순번·등록일·🔗·수량) → rcv-g2(발주처·매입가·담당자) → rcv-g3(브랜드). 값은 ✎ 수정 창에 다 있음.
    핸드폰(≤640)은 m-cards 카드라 아래 규칙을 안 씀(@media 로 막음). 아주 좁은 PC 창(표 < 900px)만 예전처럼 가로 스크롤. */
 .rcv-hidden-note{display:none;}
+/* 입고 대장 품목 카드·세부 칩(ReceivingCategoryCards·ReceivingDetailChips) — 카드 모양은 .category-card 그대로 */
+.rcv-cards{margin-bottom:16px;}
+.rcv-cards .category-cards{margin-bottom:8px;}
+.rcv-cc-unit{font-size:13px; font-weight:700; margin-left:2px; color:var(--ink-500);}
+.rcv-cards-clear{min-height:34px;}
+.rcv-detail-chips{margin-bottom:12px;}
+.rcv-chip-n{margin-left:6px; font-weight:800; color:var(--indigo-600);}
+.chip.active .rcv-chip-n{color:inherit;}
+.rcv-chip-empty{font-size:12.5px; color:var(--ink-500); align-self:center;}
+/* 📊 구매·나감 상자(ReceivingInOutBox) — 기간 칩·날짜·목록 창 바깥 모양은 .ah-chips/.ah-custom/.ah-src/.ah-modal-actions 를 같이 씀 */
+.rio{margin-bottom:16px;}
+.rio-head{display:flex; align-items:center; justify-content:space-between; gap:10px;}
+.rio-toggle{border:0; background:none; font:inherit; font-size:15px; font-weight:800; color:var(--ink-900); cursor:pointer; padding:4px 0; text-align:left;}
+.rio-caret{display:inline-block; width:16px; color:var(--ink-500);}
+.rio-body{margin-top:10px;}
+.rio-range{margin-top:10px; font-size:12.5px; color:var(--ink-500);}
+.rio-loading{padding:26px 0; text-align:center; color:var(--ink-500); font-size:13.5px;}
+.rio-total{margin:12px 0 10px; font-size:15px;}
+.rio-total strong{font-size:20px; color:var(--ink-900);}
+.rio-tabs{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;}
+.rio-table{width:100%; border-collapse:collapse;}
+.rio-table th, .rio-table td{padding:8px 10px; text-align:right; border-bottom:1px solid var(--ink-100); font-size:13px; font-variant-numeric:tabular-nums;}
+.rio-table th:first-child, .rio-table td:first-child{text-align:left; font-weight:700; overflow-wrap:anywhere;}
+.rio-sum-row td{background:var(--ink-100); font-weight:800; color:var(--ink-900);}
+.rio-ml{display:none;}
+.rio-n{border:1px solid var(--indigo-100); background:var(--indigo-50); color:var(--indigo-600); font:inherit; font-weight:800; font-size:13px; min-width:34px; padding:2px 10px; border-radius:999px; cursor:pointer;}
+.rio-n:hover{background:var(--indigo-100);}
+.rio-zero{color:var(--ink-400);}
+.rio-unknown{color:var(--ink-500); font-size:12px; font-weight:700;}
+.rio-foot{margin-top:14px; font-size:12px; color:var(--ink-500); line-height:1.5;}
+.modal.rio-modal{width:720px; max-width:calc(100% - 24px);}
+.rio-detail{width:100%; border-collapse:collapse;}
+.rio-detail th, .rio-detail td{padding:7px 8px; text-align:left; border-bottom:1px solid var(--ink-100); font-size:13px;}
 .receiving-table th{white-space:nowrap;}
 .receiving-table select.inline-cell-input{min-width:0; text-overflow:clip;}
 @media (min-width:641px){
@@ -567,6 +600,12 @@ tbody tr:hover{background:var(--indigo-50);}
   .rcv-w-date{width:140px;}
   .rcv-w-manager{width:76px;}
   .rcv-w-act{width:150px;}
+  .rcv-w-detail{width:76px;}
+  /* 구분 칸(2026-12-03) — 더하면서 표 1578px(1920)·938px(1280)에서 이름 없는 칸 폭이 모자라 '유형'(rcv-g4)을 1299px 이하에서 숨김 */
+  .receiving-table td.rcv-detail{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:700; color:var(--ink-700);}
+  @container rcvtable (max-width:1299px){
+    .receiving-table :is(th,td).rcv-g4{display:none;}
+  }
   @container rcvtable (max-width:1539px){
     .receiving-table :is(th,td).rcv-g1{display:none;}
     .rcv-hidden-note{display:block; font-size:12px; color:var(--ink-500); padding:6px 2px 2px;}
@@ -1870,6 +1909,23 @@ div.sf-plain{padding-left:0;}
   /* 입고완료 창 기기 줄 — 모델은 위 한 줄, 자산번호·시리얼은 아래 두 칸 */
   .rcv-scan-row{grid-template-columns:1fr 1fr; gap:6px 8px; padding-bottom:8px; border-bottom:1px solid var(--ink-100);}
   .rcv-scan-label{grid-column:1 / -1;}
+  /* 입고 대장 품목 카드·세부 칩·📊 구매·나감 상자(2026-12-03) — 카드 칸 수는 위 .category-cards 규칙 그대로 */
+  .rcv-cards{margin-bottom:10px;}
+  .rcv-cards-clear{min-height:40px;}
+  .rcv-detail-chips .chip-group .chip{min-height:40px;}
+  .rcv-chip-n{margin-left:5px;}
+  .rcv-cc-unit{font-size:11px; margin-left:1px;}
+  .rio-toggle{min-height:44px; font-size:15px;}
+  .rio-head .btn{min-height:40px;}
+  .rio-tabs .chip{min-height:40px;}
+  .rio-ml{display:inline; color:var(--ink-500); font-weight:600;}
+  .rio-table th, .rio-table td, .rio-detail th, .rio-detail td{text-align:left !important; border-bottom:0; padding:0;}
+  .rio-table td.rio-z{display:none !important;}
+  .rio-sum-row{background:var(--ink-100) !important;}
+  .rio-sum-row td{background:transparent;}
+  .rio-n{min-height:36px; min-width:44px; font-size:14px;}
+  .modal.rio-modal{width:100%; max-width:100%;}
+  .rio-detail td[data-mr~="badge"]{font-size:12.5px; color:var(--ink-500);}
   /* 입고 보고 카톡 상자 — 입력 16px(아이폰 확대 방지), 손가락 크기 단추, 사진 4칸 */
   .rr-box{padding:12px;}
   .rr-input{font-size:16px; min-height:44px;}
