@@ -113,6 +113,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
   const [openKnown, setOpenKnown] = useState(false);
   const [load, setLoad] = useState<Load>({ s: 'idle' });
   const [list, setList] = useState<{ title: string; refs: ConfirmRef[] } | null>(null);
+  const [openRest, setOpenRest] = useState<Record<string, boolean>>({});
   const startedRef = useRef(false);
   const seqRef = useRef(0);
 
@@ -345,7 +346,81 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                               새기기 요청 {c.newPending}대(창고/구매 미정) — 새기기까지 나가면 {afterNew < 0 ? `${-afterNew}대 모자람` : `${afterNew}대 남음`}
                             </div>
                           )}
-                          {c.unknown > 0 && <div className="sf-sub">구분 못 함 {c.unknown}대 — 아래 접힌 곳에서 봐요</div>}
+                          {(() => {
+                            const catRows = view.rows.filter((r) => r.category === cat);
+                            const planned = catRows
+                              .filter((r) => r.today + r.next + r.later > 0)
+                              .sort((x, y) => y.today + y.next + y.later - (x.today + x.next + x.later));
+                            const rest = catRows.filter((r) => r.today + r.next + r.later <= 0 && r.stock > 0);
+                            const unsureHere = view.unsure.filter((u) => u.category === cat);
+                            const restOpen = !!openRest[cat];
+                            const lineOf = (r: View['rows'][number], isPlan: boolean) => {
+                              const plan = r.today + r.next + r.later;
+                              return (
+                                <div key={r.code} className="sf-line">
+                                  <span className="sf-ln-code">
+                                    {canNarrow(r.category, r.code) ? (
+                                      <button type="button" className="sf-code" onClick={() => narrowTo(r.category, r.code)}>
+                                        {r.code}
+                                      </button>
+                                    ) : (
+                                      r.code
+                                    )}
+                                    {r.newPending > 0 && <small> 새기기 미정 {r.newPending}</small>}
+                                  </span>
+                                  <span className="sf-ln-n">{r.stock}</span>
+                                  <span className="sf-ln-n">
+                                    {isPlan && plan > 0 ? (
+                                      <button type="button" className="sf-num" onClick={() => setList({ title: `${r.code} 출고 예정 확인서`, refs: r.confirms })}>
+                                        −{plan}
+                                      </button>
+                                    ) : (
+                                      '-'
+                                    )}
+                                  </span>
+                                  <span className={`sf-ln-n sf-ln-left${r.remaining < 0 ? ' bad' : ''}`}>{r.remaining < 0 ? `모자람 ${-r.remaining}` : r.remaining}</span>
+                                </div>
+                              );
+                            };
+                            return (
+                              <div className="sf-lines">
+                                {catRows.length === 0 && unsureHere.length === 0 ? (
+                                  <div className="sf-empty">보여 줄 구분이 없어요.</div>
+                                ) : (
+                                  <>
+                                    {(planned.length > 0 || (restOpen && rest.length > 0)) && (
+                                      <div className="sf-line sf-line-head" aria-hidden>
+                                        <span>구분</span>
+                                        <span className="sf-ln-n">내부재고</span>
+                                        <span className="sf-ln-n">예정</span>
+                                        <span className="sf-ln-n">남음</span>
+                                      </div>
+                                    )}
+                                    {planned.length === 0 && <div className="sf-empty">출고 예정인 구분이 없어요.</div>}
+                                    {planned.map((r) => lineOf(r, true))}
+                                    {rest.length > 0 && (
+                                      <>
+                                        <button type="button" className="sf-rest-btn" aria-expanded={restOpen} onClick={() => setOpenRest((p) => ({ ...p, [cat]: !restOpen }))}>
+                                          {restOpen ? '− 예정 없는 구분 접기' : `+ 예정 없는 구분 ${rest.length}개 보기`}
+                                        </button>
+                                        {restOpen && rest.map((r) => lineOf(r, false))}
+                                      </>
+                                    )}
+                                    {unsureHere.map((u, i) => (
+                                      <div key={`${u.label}-${i}`} className="sf-unsure">
+                                        구분 못 함 {u.count}대 — 후보 {u.label}
+                                        {u.confirms.length > 0 && (
+                                          <button type="button" className="sf-num" onClick={() => setList({ title: `${u.label} 확인서`, refs: u.confirms })}>
+                                            확인서 보기
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </>
                       )}
                     </div>
@@ -377,7 +452,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
 
               {singleCat && (
                 <div className="sf-table-wrap">
-                  <div className="sf-table-title">{singleCat} 구분별</div>
+                  <div className="sf-table-title">{singleCat} 날짜별로 나눠 보기 (오늘 · 다음 영업일 · 그 뒤)</div>
                   <table className="m-cards sf-table">
                     <thead>
                       <tr>

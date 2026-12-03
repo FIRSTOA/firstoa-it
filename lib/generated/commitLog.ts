@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "a3f023ee12",
+    "date": "2026-12-03",
+    "time": "13:53",
+    "subject": "출고 예정 상자 · 영업이 모니터를 \"24모니터\"처럼 적어도 인치로 알아봄 — 사용자 신고(\"모니터를 구분못해서 들어갔는데 요청에 24 모니터가 있구만\")",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "6aa75ecd8d",
     "date": "2026-12-03",
     "time": "13:48",
