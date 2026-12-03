@@ -205,7 +205,10 @@ export function wordsInText(text: string): { tier: '고' | '일' | null; use: '�
   return { tier: hi === lo ? null : hi ? '고' : '일', use: office === design ? null : office ? '사' : '설' };
 }
 
-/** 모니터 인치: 사양 '인치' 칸 숫자 하나 → 없으면 모델·사양 글의 24인치·24"·24형 (둘 이상 다르면 모름) */
+/**
+ * 모니터 인치: 사양 '인치' 칸 숫자 하나 → 없으면 모델·사양 글의 24인치·24"·24형·24inch·**24모니터**(영업이 모델 칸에 "24모니터"로 적음 —
+ * 2026-12-03 사용자 신고, 숫자 바로 뒤 '모니터'일 때만 — LS24C310 같은 모델 번호 속 숫자는 안 읽음) (둘 이상 다르면 모름)
+ */
 export function inchOf(inchField: string, texts: string): number | null {
   const pick = (vals: number[]): number | null => {
     const u = [...new Set(vals.filter((v) => v >= 10 && v <= 100))];
@@ -216,7 +219,7 @@ export function inchOf(inchField: string, texts: string): number | null {
     const vals = [...f.matchAll(/(?<![0-9.])(\d{2}(?:\.\d{1,2})?)(?![0-9])/g)].map((m) => Number(m[1]));
     return pick(vals);
   }
-  const vals = [...texts.matchAll(/(?<![0-9.])(\d{2}(?:\.\d{1,2})?)\s*(?:인치|"|”|''|형|inch)/gi)].map((m) => Number(m[1]));
+  const vals = [...texts.matchAll(/(?<![0-9.])(\d{2}(?:\.\d{1,2})?)\s*(?:인치|"|”|''|형|inch|모니터)/gi)].map((m) => Number(m[1]));
   return pick(vals);
 }
 

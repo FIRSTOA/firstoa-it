@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "6aa75ecd8d",
+    "date": "2026-12-03",
+    "time": "13:48",
+    "subject": "출고 예정 상자 · 내부재고 0대인 '모자라는 구분' 칩은 누를 수 없게(누르면 빈 목록이던 것) — 배포 화면 확인에서 발견",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "7856ee2785",
     "date": "2026-12-03",
     "time": "13:43",
