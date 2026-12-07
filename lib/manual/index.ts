@@ -5,6 +5,7 @@
  */
 import { BASIC_DOCS } from './docs/basic';
 import { INVENTORY_DOCS } from './docs/inventory';
+import { ITAS_DOCS } from './docs/itas';
 import { RENTAL_CONTRACT_DOCS } from './docs/rentalContract';
 import { SHIPPING_DOCS } from './docs/shipping';
 import { STOCK_DOCS } from './docs/stock';
@@ -13,6 +14,7 @@ import type { ManualDoc, ManualGroupKey } from './types';
 
 export const MANUAL_GROUPS: { key: ManualGroupKey; label: string }[] = [
   { key: 'start', label: '기본' },
+  { key: 'itas', label: 'ITAS' },
   { key: 'inventory', label: '재고관리' },
   { key: 'rental', label: '임대·청구' },
   { key: 'contract', label: '계약관리' },
@@ -23,6 +25,7 @@ const ORDER = [
   'start',
   'home',
   'calendar',
+  'itas',
   'inventory',
   'receiving',
   'dispatch',
@@ -40,7 +43,7 @@ const ORDER = [
   'contracts-pcm',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...STOCK_DOCS, ...RENTAL_CONTRACT_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...ITAS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...STOCK_DOCS, ...RENTAL_CONTRACT_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();

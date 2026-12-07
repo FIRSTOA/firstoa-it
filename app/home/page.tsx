@@ -20,6 +20,8 @@ import { listFeedback } from './feedbackActions';
 import {
   kstToday,
   loadBillingCard,
+  loadItasCard,
+  loadItasImportState,
   loadPrepOverview,
   loadReceivingCard,
   loadSalesConfirmCard,
@@ -27,6 +29,7 @@ import {
   loadStocktakeCard,
   todayHeading,
 } from '@/lib/homeDashboard';
+import { runItasImport } from '@/lib/itas/importer';
 import { runSalesConfirmImport } from '@/lib/salesConfirms/importer';
 
 // 매번 최신 — 숫자는 각 메뉴 원본에서 바로 읽음(보관 안 함)
@@ -40,13 +43,15 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const today = kstToday();
   const head = todayHeading(today);
-  const [prep, receiving, stocktake, billing, salesConfirm, importState, feedback] = await Promise.all([
+  const [prep, receiving, stocktake, billing, salesConfirm, importState, itas, itasState, feedback] = await Promise.all([
     loadPrepOverview(today),
     loadReceivingCard(today),
     loadStocktakeCard(today),
     loadBillingCard(today),
     loadSalesConfirmCard(today),
     loadSalesImportState(),
+    loadItasCard(),
+    loadItasImportState(),
     listFeedback(),
   ]);
 
@@ -62,7 +67,19 @@ export default async function HomePage() {
       }
     });
   }
-  const fast = [prep.card, salesConfirm, receiving, stocktake, billing];
+  // ITAS 받기(CS 앱·IT AS접수 시트 읽기만): 마지막 성공이 10분 넘었으면 응답 뒤에 한 번(상태 표가 없으면 안 함). 실패는 이유만 서버 로그에.
+  const itasLastOk = itasState?.app?.lastSuccessAt ? new Date(itasState.app.lastSuccessAt).getTime() : 0;
+  if (itasState && Date.now() - itasLastOk > 10 * 60_000) {
+    after(async () => {
+      try {
+        const r = await runItasImport({ trigger: 'home' });
+        if (!r.ok) console.warn('[itas] 홈 받기 실패', r.code);
+      } catch (err) {
+        console.warn('[itas] 홈 받기 오류', err instanceof Error ? err.name : 'unknown');
+      }
+    });
+  }
+  const fast = [prep.card, salesConfirm, itas, receiving, stocktake, billing];
   const todo = fast.filter((c) => c.alert && (c.tone === 'bad' || c.tone === 'warn'));
   const failed = fast.filter((c) => c.error).length;
 
@@ -97,6 +114,7 @@ export default async function HomePage() {
         <div className="home-cards">
           <WorkCardView card={prep.card} />
           <WorkCardView card={salesConfirm} />
+          <WorkCardView card={itas} />
           <Suspense fallback={<WorkCardLoading title="확인서 출고 기재" icon="📄" />}>
             <ConfirmCardAsync today={today} />
           </Suspense>

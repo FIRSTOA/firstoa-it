@@ -9,7 +9,7 @@
  */
 
 /** 위 메뉴와 같은 묶음 */
-export type ManualGroupKey = 'start' | 'inventory' | 'rental' | 'contract';
+export type ManualGroupKey = 'start' | 'itas' | 'inventory' | 'rental' | 'contract';
 
 export type ManualBlock =
   /** 문단 */

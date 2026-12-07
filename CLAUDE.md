@@ -166,6 +166,25 @@
 - **구분 없는 기기 사양 적기**(2026-12-07, 설계 `docs/tasks/2026-12-03-gubun-missing-fix.md`): 출고 예정 상자 PC 구분 줄이 `isGubunCode`(gubunRule.ts — 우리 구분코드 꼴) 가 아니면 `구분 없음`·`✎ 사양 적기 n`(내부재고 수) → `components/inventory/GubunFixList.tsx`(열 때 한 번 뽑음) → 기존 `SpecChangeDialog`·`updateAssetSpec` 만(새 시트 쓰기 0). bucketOf 글자는 그대로.
   구분 없는 내부재고 대부분 = 사양(B) 빈 오버홀대기 조립PC(12-07 실측 노트북 8·데스크탑 35) — 사람이 기기를 보고 적어야 함.
 
+## ITAS (/itas — IT AS 접수 받기·처리 기록) — 2026-12-07, ①''(읽기만)
+
+설계 `docs/tasks/2026-12-03-itas.md`(「①' 읽기만」 절이 처음 설계 §3-3·§4 블록 A·§5-1·§7 ① 보다 우선). 사용자 결정: CS 앱·'IT AS접수' 시트를 **읽기만**("읽기만 해주고", Q5 시트 접수도 같이),
+처리 기록은 ITAS 에만, CS·시트엔 사람이 [붙일 값 복사](Q6), 이관 = CS 방문 / IT 팀원 / 그 밖, 점검표 = 추천 양식 + AI 초안을 IT 가 골라 검증(③).
+CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤 — 사용자가 CS 담당자에게 부탁하거나 직접 만듦. **그 전엔 CS 쪽에 쓰는 코드를 만들지 말 것.**
+- **읽는 길 두 개(쓰기 0)**: ⓐ CS 앱 `service_receptions`(type 'IT' 또는 한조에 'IT') = `lib/itas/source.ts` 한 곳, 키 `MESSENGER_SUPABASE_URL`·`MESSENGER_SUPABASE_ANON_KEY`(server-only — 브라우저로 안 감, CS service_role 키는 받지 말 것).
+  ⓑ 'IT AS접수' 시트 = `lib/itas/sheetSource.ts` 한 곳(batchGet 만·캐시 0, 시트 ID·탭은 `lib/as/sheet.ts` 상수만 가져옴 — 그 파일은 안 고침). 읽기가 실패한 갈래는 우리 표에 아무것도 안 씀.
+- 표 `supabase/itas_schema.sql` 블록 A(it_itas_tickets·it_itas_work·it_itas_import_state — **IT 웹앱 Supabase** 에서 실행, CS 쪽 아님). 접수 사본은 `importer.ts` 만 씀(has_work 한 칸만 `work.ts`), 처리 기록은 화면만.
+- **합치기**(같은 접수가 앱·시트 둘 다): 확실할 때만(시각 ±2분 + 상호 또는 자산, 그날 자산이 양쪽 하나씩) 한 줄 — 흡수된 줄은 안 지우고 `merged_into`. 후보 둘·처리 기록 있는 줄은 안 합침,
+  애매하면 두 줄 + "같은 건일 수 있어요"(계산값, 저장 안 함). 잘못 합친 것 되돌리기 = SQL 파일 머리 주석 예시(**실행 금지 예시** — 팀장이 두 줄 id 확인 뒤).
+- 받기: 화면 열 때·`useAttentivePolling` 2분·🔄, 홈은 앱 받기 성공이 10분 넘었을 때 `after()`(상태 표 없으면 안 함). 차지 간격 앱 'main' 100초(🔄 10초)·'one' 3초·시트 'sheet' 280초(🔄 30초).
+  라우트 `POST /api/itas/import`(maxDuration 60, 시트 호출 8초씩). 목록은 받기 결과의 새/바뀜/합침 > 0 일 때만 다시 읽음, 보기·처리자 칩은 화면에서 거름. revalidatePath 금지.
+- 연락처·주소·증상 원문·사진 = **상세만**(`ItasListRow` 타입에 칸 없음), 목록 요약은 전화 꼴 가림(`rules.maskPhones`). 로그·응답·상태 표엔 값 금지(code 만).
+- 처리 비교 = `rules.compareHandling`(✓ 같음·✎ 안 적음·↔ 바뀜·⚠ 둘 다), 붙일 값 글 = `rules.copyFields` 한 곳. 처리여부 9개 = CS 대기열 고르기 그대로(`ITAS_RESULT_OPTIONS` — CS 가 바꾸면 상수만).
+  시트 처리여부가 목록 밖 글이면 처리 줄 처리여부는 비우고 cs_base 에 원문 → "안 적음"으로 셀 수 있음(첫 배포 뒤 실데이터로 볼 것). 동시 수정은 DB `updated_at` 문자열 그대로 `.eq`.
+- **로그인 붙일 때 같이 막을 곳**: `/itas`·`/itas/[id]`·`app/itas/actions.ts`·`/api/itas/import`(지금은 같은 사이트 요청 확인만).
+- 화면 `components/itas/*`, CSS `.itas-*`(PC 는 핸드폰 블록 앞, 핸드폰은 파일 끝), 위 메뉴 'ITAS'(통합 캘린더 다음), 홈 ITAS 카드·운영 칸 "ITAS 받기", 설명서 `itas`.
+  남은 단계: ② CS 로 되돌려 쓰기(CS 창구 뒤 — SQL 블록 A2) ③ 이관·점검표(블록 B).
+
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
 설계 `docs/tasks/2026-11-19-billing-allocation.md`(§8 팀장 결정이 우선). 사용자 결정: 지정표 새로 만듦, works 번호 우선, 옛 줄 단위 입력 옮기기 없음, 일괄 확정은 체크한 것만.

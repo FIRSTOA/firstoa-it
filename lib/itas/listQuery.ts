@@ -1,0 +1,364 @@
+import 'server-only';
+import { createAdminClient, isSupabaseConfigured, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
+import { readItasImportState } from './importer';
+import { maybeSameCases, type LinkCand } from './link';
+import { kstYmd, linkTimeOf, shiftYmd } from './normalize';
+import { compareHandling, isHiddenByDefault, isOpenForIt } from './rules';
+import type {
+  CsCompare,
+  CsHandling,
+  ItasImportState,
+  ItasListFilter,
+  ItasListRow,
+  ItasStatus,
+  ItasWork,
+  SheetHandling,
+} from './types';
+
+/*
+ * ITAS 목록·홈 숫자 읽기 — 읽기만(쓰기 0). 설계 「①'-8」·J16.
+ * 목록 응답(ItasListRow)에는 연락처·주소·증상 원문·사진 주소가 없음(타입에 칸이 없고 select 에도 안 넣음). 요약은 가져올 때 전화 꼴을 가린 summary.
+ * 흡수된 줄(merged_into 있음)은 목록에 없음. Supabase 는 한 번에 1000줄 → 페이지로(목록 3000줄 상한 → truncated).
+ * 비교(✓·✎·↔·⚠)는 처리 줄이 있는 접수만 — 그 접수들만 CS·시트 처리 칸을 따로 읽음(전송량).
+ */
+
+type Supa = ReturnType<typeof createAdminClient>;
+type DbError = { code?: string | null; message?: string | null } | null | undefined;
+
+const LIST_MAX = 3000;
+const ID_CHUNK = 150;
+const HOME_NEW_DAYS = 30;
+const HOME_WORK_DAYS = 90;
+
+class ListDbError extends Error {
+  constructor(readonly pgCode: string) {
+    super('itas-list-db');
+  }
+}
+
+function isMissingTableCode(code: string): boolean {
+  return code === '42P01' || code === 'PGRST205';
+}
+
+function failOf(err: unknown): { ok: false; code: 'no_table' | 'db_error'; error: string } {
+  const code = err instanceof ListDbError ? err.pgCode : 'exception';
+  if (isMissingTableCode(code)) return { ok: false, code: 'no_table', error: 'ITAS 표가 아직 없어요 — SQL 을 먼저 실행해 주세요' };
+  console.warn(`[itas-list] 읽기 실패(${code})`);
+  return { ok: false, code: 'db_error', error: `ITAS 목록을 못 읽었어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
+}
+
+function check(error: DbError): void {
+  if (error) throw new ListDbError(String(error.code ?? '?').slice(0, 12));
+}
+
+function chunks<T>(arr: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+  return out;
+}
+
+async function readAllPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: DbError }>,
+  cap: number,
+): Promise<{ rows: T[]; truncated: boolean }> {
+  const out: T[] = [];
+  for (let from = 0; from < cap; from += 1000) {
+    const { data, error } = await page(from, Math.min(from + 999, cap - 1));
+    check(error);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return { rows: out, truncated: false };
+  }
+  return { rows: out, truncated: true };
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+function handlingOf(v: unknown): Partial<CsHandling> | null {
+  if (!isObj(v)) return null;
+  return { handler: str(v.handler), result: str(v.result), handled: str(v.handled), start: str(v.start), end: str(v.end) };
+}
+function sheetHandlingOf(v: unknown): Partial<SheetHandling> | null {
+  if (!isObj(v)) return null;
+  return { handler: str(v.handler), result: str(v.result), handled: str(v.handled) };
+}
+function baseOf(v: unknown): ItasWork['csBase'] {
+  if (!isObj(v)) return {};
+  const out: ItasWork['csBase'] = {};
+  if (isObj(v.app)) out.app = handlingOf(v.app) ?? undefined;
+  if (isObj(v.sheet)) out.sheet = sheetHandlingOf(v.sheet) ?? undefined;
+  return out;
+}
+
+const STATUSES: readonly ItasStatus[] = ['대기', '처리중', '보류', '이관', '완료'];
+function statusOf(v: unknown): ItasStatus {
+  return STATUSES.includes(v as ItasStatus) ? (v as ItasStatus) : '대기';
+}
+
+// ───────── 목록 ─────────
+
+type TicketDbRow = {
+  id: string;
+  app_key: string | null;
+  sheet_key: string | null;
+  received_at: string;
+  receipt_date: string;
+  vendor: string;
+  lease_no: string;
+  region: string;
+  summary: string;
+  cs_author: string;
+  asset_no: string;
+  serial: string;
+  model: string;
+  photo_count: number;
+  cs_state: string;
+  cs_done: boolean;
+  cs_deleted: boolean;
+  cs_not_it: boolean;
+  sheet_gone: boolean;
+  has_work: boolean;
+};
+// 연락처·주소·증상 원문·사진 주소·처리 칸은 안 읽음
+const LIST_COLS =
+  'id, app_key, sheet_key, received_at, receipt_date, vendor, lease_no, region, summary, cs_author, asset_no, serial, model, photo_count, cs_state, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work';
+
+type WorkDbRow = {
+  ticket_id: string;
+  status: string;
+  handler: string;
+  result: string;
+  handled: string;
+  start_hm: string;
+  end_hm: string;
+  cs_base: unknown;
+  first_opened_at: string | null;
+  updated_at: string;
+};
+const WORK_COLS = 'ticket_id, status, handler, result, handled, start_hm, end_hm, cs_base, first_opened_at, updated_at';
+
+/** 처리 줄 + 그 접수의 CS·시트 처리 칸(비교용) — 처리 줄이 있는 접수만 */
+async function readWorkAndHandling(
+  sb: Supa,
+  ids: string[],
+): Promise<{ work: Map<string, WorkDbRow>; handling: Map<string, { app: unknown; sheet: unknown }> }> {
+  const work = new Map<string, WorkDbRow>();
+  const handling = new Map<string, { app: unknown; sheet: unknown }>();
+  for (const part of chunks(ids, ID_CHUNK)) {
+    const [w, h] = await Promise.all([
+      sb.from(ITAS_WORK_TABLE).select(WORK_COLS).in('ticket_id', part),
+      sb.from(ITAS_TICKETS_TABLE).select('id, cs_handling, sheet_handling').in('id', part),
+    ]);
+    check(w.error);
+    check(h.error);
+    for (const r of (w.data ?? []) as unknown as WorkDbRow[]) work.set(r.ticket_id, r);
+    for (const r of (h.data ?? []) as unknown as { id: string; cs_handling: unknown; sheet_handling: unknown }[]) {
+      handling.set(r.id, { app: r.cs_handling, sheet: r.sheet_handling });
+    }
+  }
+  return { work, handling };
+}
+
+/** 앱이 있으면 앱 비교, 없으면 시트 비교 */
+function compareOf(hasApp: boolean, w: WorkDbRow | undefined, h: { app: unknown; sheet: unknown } | undefined): CsCompare {
+  if (!w || !h) return { state: 'none', fields: {} };
+  const ours = { handler: w.handler ?? '', result: w.result ?? '', handled: w.handled ?? '', startHm: w.start_hm ?? '', endHm: w.end_hm ?? '' };
+  const base = baseOf(w.cs_base);
+  return hasApp
+    ? compareHandling(ours, handlingOf(h.app), base.app, 'app')
+    : compareHandling(ours, sheetHandlingOf(h.sheet), base.sheet, 'sheet');
+}
+
+function flagOf(t: TicketDbRow): ItasListRow['flag'] {
+  if (t.cs_deleted) return 'cs_deleted';
+  if (t.cs_not_it) return 'cs_not_it';
+  if (!t.app_key && t.sheet_gone) return 'sheet_gone';
+  return '';
+}
+
+function matchQuery(t: TicketDbRow, q: string): boolean {
+  const needle = q.replace(/\s+/g, '').toLowerCase();
+  if (!needle) return true;
+  return [t.vendor, t.asset_no, t.serial, t.summary, t.lease_no, t.model].some((v) =>
+    (v ?? '').replace(/\s+/g, '').toLowerCase().includes(needle),
+  );
+}
+
+export async function loadItasList(f: ItasListFilter): Promise<
+  | {
+      ok: true;
+      rows: ItasListRow[];
+      counts: { new: number; doing: number; ours: number; theirs: number };
+      truncated: boolean;
+      state: ItasImportState | null;
+    }
+  | { ok: false; code: 'no_table' | 'db_error'; error: string }
+> {
+  if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
+  const days = f.days === 90 || f.days === 365 ? f.days : 30;
+  try {
+    const sb = createAdminClient();
+    const since = shiftYmd(kstYmd(Date.now()), -days);
+    const [{ rows: tickets, truncated }, state] = await Promise.all([
+      readAllPages<TicketDbRow>(
+        (from, to) =>
+          sb
+            .from(ITAS_TICKETS_TABLE)
+            .select(LIST_COLS)
+            .is('merged_into', null)
+            .gte('receipt_date', since)
+            .order('received_at', { ascending: false })
+            .order('id')
+            .range(from, to) as unknown as PromiseLike<{ data: TicketDbRow[] | null; error: DbError }>,
+        LIST_MAX,
+      ),
+      readItasImportState(),
+    ]);
+
+    const { work, handling } = await readWorkAndHandling(
+      sb,
+      tickets.filter((t) => t.has_work).map((t) => t.id),
+    );
+
+    const all: Array<{ t: TicketDbRow; row: ItasListRow; hidden: boolean }> = [];
+    for (const t of tickets) {
+      const w = work.get(t.id);
+      const sources: ItasListRow['sources'] = t.app_key && t.sheet_key ? 'both' : t.app_key ? 'app' : 'sheet';
+      const workBrief = w ? { status: statusOf(w.status), handler: w.handler ?? '', result: w.result ?? '', updatedAt: w.updated_at } : null;
+      const flag = flagOf(t);
+      const row: ItasListRow = {
+        id: t.id,
+        receivedAt: t.received_at,
+        vendor: t.vendor ?? '',
+        leaseNo: t.lease_no ?? '',
+        region: t.region ?? '',
+        summary: t.summary ?? '',
+        csAuthor: t.cs_author ?? '',
+        assetNo: t.asset_no ?? '',
+        model: t.model ?? '',
+        photoCount: Number(t.photo_count) || 0,
+        csState: t.cs_state ?? '',
+        csDone: t.cs_done === true,
+        sources,
+        flag,
+        isNew: false,
+        maybeSame: [],
+        work: workBrief,
+        compare: compareOf(!!t.app_key, w, handling.get(t.id)),
+      };
+      row.isNew = (!w || !w.first_opened_at) && isOpenForIt(row, workBrief);
+      all.push({ t, row, hidden: isHiddenByDefault(row, workBrief) });
+    }
+    const visible = all.filter((x) => !x.hidden);
+
+    // "같은 건일 수 있어요" — 앱만 줄 ↔ 시트만 줄(계산값 — 저장 안 함)
+    const cands: LinkCand[] = visible
+      .filter((x) => x.row.sources !== 'both')
+      .map((x) => {
+        const side = x.row.sources === 'app' ? 'app' : 'sheet';
+        return {
+          id: x.t.id,
+          side,
+          date: x.t.receipt_date,
+          time: linkTimeOf(side, x.t.received_at),
+          vendor: x.t.vendor ?? '',
+          asset: x.t.asset_no ?? '',
+          serial: x.t.serial ?? '',
+          hasWork: x.t.has_work,
+        };
+      });
+    const maybe = maybeSameCases(cands);
+    for (const x of visible) x.row.maybeSame = maybe.get(x.t.id) ?? [];
+
+    const counts = { new: 0, doing: 0, ours: 0, theirs: 0 };
+    for (const { row } of visible) {
+      if (row.isNew) counts.new += 1;
+      if (row.work?.status === '처리중') counts.doing += 1;
+      if (row.compare.state === 'ours') counts.ours += 1;
+      if (row.compare.state === 'theirs' || row.compare.state === 'both') counts.theirs += 1;
+    }
+
+    const handler = (f.handler ?? '').trim();
+    const rows = visible
+      .filter(({ row }) => (f.view === 'open' ? isOpenForIt(row, row.work) : f.view === 'done' ? !isOpenForIt(row, row.work) : true))
+      .filter(({ row }) => !handler || row.work?.handler === handler)
+      .filter(({ t }) => matchQuery(t, f.q ?? ''))
+      .map(({ row }) => row);
+
+    return { ok: true, rows, counts, truncated, state };
+  } catch (err) {
+    return failOf(err);
+  }
+}
+
+// ───────── 홈 숫자 ─────────
+
+/**
+ * 홈 카드 "ITAS": 새 접수(처리 줄 없고 CS 쪽도 안 끝난 최근 30일 — count head) · 처리 중(count head) ·
+ * 아직 안 적음(최근 90일 안 저장한 처리 줄을 CS·시트 처리 칸과 비교한 계산값).
+ */
+export async function loadItasCounts(): Promise<
+  | { ok: true; new: number; doing: number; ours: number; state: ItasImportState | null }
+  | { ok: false; code: 'no_table' | 'db_error'; error: string }
+> {
+  if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
+  try {
+    const sb = createAdminClient();
+    const nowMs = Date.now();
+    const since = shiftYmd(kstYmd(nowMs), -HOME_NEW_DAYS);
+    const [newRes, doingRes, state] = await Promise.all([
+      sb
+        .from(ITAS_TICKETS_TABLE)
+        .select('id', { count: 'exact', head: true })
+        .is('merged_into', null)
+        .eq('has_work', false)
+        .eq('cs_done', false)
+        .eq('cs_deleted', false)
+        .eq('cs_not_it', false)
+        .gte('receipt_date', since)
+        .or('app_key.not.is.null,sheet_gone.eq.false'),
+      sb.from(ITAS_WORK_TABLE).select('ticket_id', { count: 'exact', head: true }).eq('status', '처리중'),
+      readItasImportState(),
+    ]);
+    check(newRes.error);
+    check(doingRes.error);
+
+    const { rows: works } = await readAllPages<WorkDbRow>(
+      (from, to) =>
+        sb
+          .from(ITAS_WORK_TABLE)
+          .select(WORK_COLS)
+          .gte('updated_at', new Date(nowMs - HOME_WORK_DAYS * 86_400_000).toISOString())
+          .order('ticket_id')
+          .range(from, to) as unknown as PromiseLike<{ data: WorkDbRow[] | null; error: DbError }>,
+      5000,
+    );
+    let ours = 0;
+    for (const part of chunks(works, ID_CHUNK)) {
+      const { data, error } = await sb
+        .from(ITAS_TICKETS_TABLE)
+        .select('id, app_key, cs_handling, sheet_handling')
+        .in(
+          'id',
+          part.map((w) => w.ticket_id),
+        );
+      check(error);
+      const byId = new Map<string, { app_key: string | null; cs_handling: unknown; sheet_handling: unknown }>();
+      for (const r of (data ?? []) as unknown as Array<{ id: string; app_key: string | null; cs_handling: unknown; sheet_handling: unknown }>) {
+        byId.set(r.id, r);
+      }
+      for (const w of part) {
+        const t = byId.get(w.ticket_id);
+        if (!t) continue;
+        const c = compareOf(!!t.app_key, w, { app: t.cs_handling, sheet: t.sheet_handling });
+        if (c.state === 'ours') ours += 1;
+      }
+    }
+    return { ok: true, new: newRes.count ?? 0, doing: doingRes.count ?? 0, ours, state };
+  } catch (err) {
+    return failOf(err);
+  }
+}

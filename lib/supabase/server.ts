@@ -75,3 +75,7 @@ export const WITHDRAWAL_REPORTS_TABLE = 'it_withdrawal_reports';
 export const OCR_USAGE_TABLE = 'it_ocr_usage';
 /** 입고 보고 카톡 '! IT 입고'(supabase/receiving_report_schema.sql, 설계 docs/tasks/2026-12-02-receiving-kakao.md) — lib/receivingReport/store.ts·album.ts 만 씀. id 는 서버가 정함(DB 기본값 없음) */
 export const RECEIVING_REPORTS_TABLE = 'it_receiving_reports';
+/** ITAS(supabase/itas_schema.sql 블록 A, 설계 docs/tasks/2026-12-03-itas.md 「①' 읽기만」) — 접수 사본·상태는 lib/itas/importer.ts 만 씀(has_work 만 work.ts), 처리 기록은 화면만(가져오기 코드는 import 도 안 함 — I6) */
+export const ITAS_TICKETS_TABLE = 'it_itas_tickets';
+export const ITAS_WORK_TABLE = 'it_itas_work';
+export const ITAS_IMPORT_STATE_TABLE = 'it_itas_import_state';

@@ -25,6 +25,10 @@ const SIDEBAR_SECTIONS = [
     ],
   },
   {
+    label: 'ITAS',
+    items: [{ label: 'ITAS 접수·처리', href: '/itas' }],
+  },
+  {
     label: '임대·청구',
     items: [
       { label: '임대리스트', href: '/rentals' },
@@ -46,6 +50,7 @@ type SidebarItem = (typeof SIDEBAR_SECTIONS)[number]['items'][number];
 const TOP_TABS = [
   { label: '홈', href: '/home' },
   { label: '통합 캘린더', href: '/calendar' },
+  { label: 'ITAS', href: '/itas' },
   { label: '재고관리', href: '/' },
   { label: '임대·청구', href: '/rentals' },
   { label: '계약관리', href: '/contracts?tab=sw' },
@@ -59,6 +64,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   const p = pathname ?? '/';
   if (p.startsWith('/home')) return '홈';
   if (p.startsWith('/calendar')) return '통합 캘린더';
+  if (p.startsWith('/itas')) return 'ITAS';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';

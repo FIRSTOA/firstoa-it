@@ -1661,6 +1661,93 @@ div.sf-plain{padding-left:0;}
 .sf-fix-btn{padding:4px 10px; font-size:12.5px; white-space:nowrap;}
 
 /* =====================================================================================
+   ITAS(/itas) — components/itas/*  (핸드폰 덮어쓰기는 아래 "핸드폰 화면" 블록 끝, 접두 .itas-*)
+   ===================================================================================== */
+.itas-page{display:flex; flex-direction:column; gap:12px; min-width:0;}
+/* 연결 띠(앱·시트 받기 상태): 기본 회색(받는 중·모름) / 주황(실패) / 초록(정상) */
+.itas-band{
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:var(--ink-100); border:1px solid var(--ink-200);
+  border-left:4px solid var(--ink-300); border-radius:10px; padding:9px 12px; font-size:12.5px; font-weight:600; color:var(--ink-500);
+}
+.itas-band > span, .itas-band > div{flex:1 1 200px; min-width:0; overflow-wrap:anywhere;}
+.itas-band .btn{margin-left:auto; padding:6px 12px; font-size:12.5px;}
+.itas-band.is-ok{background:var(--green-50); border-color:var(--green-100); border-left-color:var(--green-600); color:var(--green-600);}
+.itas-band.is-warn{background:var(--amber-50); border-color:var(--amber-100); border-left-color:var(--amber-600); color:var(--amber-600);}
+.itas-band.is-off{background:var(--ink-100); color:var(--ink-500);}
+.itas-bands{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px;}
+.itas-note{font-size:12.5px; color:var(--ink-500); line-height:1.55; padding:2px 2px;}
+.itas-stats{display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;}
+.itas-stats > *{min-width:0;}
+/* 목록 표 */
+.itas-table{width:100%; border-collapse:collapse; font-size:13.5px;}
+.itas-table th{text-align:left; font-size:12px; color:var(--ink-500); font-weight:700; padding:8px 10px; border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.itas-table td{padding:9px 8px; border-bottom:1px solid var(--ink-100); vertical-align:top; overflow-wrap:anywhere;}
+.itas-table th{padding-left:8px; padding-right:8px;}
+/* PC 1280 에서 옆으로 안 넘치게: 짧은 칸(접수·출처·상태·비교·열기)은 한 줄로 고정, 요약이 남는 폭을 씀 */
+.itas-table td.itas-nw{white-space:nowrap;}
+.itas-table td.itas-sum{min-width:160px;}
+.itas-mlabel{display:none;}
+.itas-table tbody tr:hover{background:var(--ink-100);}
+.itas-table a{color:inherit; font-weight:700;}
+.itas-table tr.is-new td:first-child{box-shadow:inset 3px 0 0 var(--red-600);}
+/* 상태 칩: 기본 회색 / is-new 빨강(오늘 손봐야 함) / is-warn 주황 / is-ok 초록 */
+.itas-badge{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:var(--ink-100); color:var(--ink-500); white-space:nowrap;}
+.itas-badge.is-new, .itas-badge.is-red{background:var(--red-50); color:var(--red-600);}
+.itas-badge.is-warn{background:var(--amber-100); color:var(--amber-600);}
+.itas-badge.is-ok{background:var(--green-50); color:var(--green-600);}
+/* 출처: 앱(남색) / 시트(파랑) / 둘 다(초록) */
+.itas-src{display:inline-block; font-size:11px; font-weight:700; line-height:1.5; padding:0 8px; border-radius:6px; background:var(--ink-100); color:var(--ink-500); white-space:nowrap;}
+.itas-src.is-app{background:var(--indigo-50); color:var(--indigo-600);}
+.itas-src.is-sheet{background:var(--blue-50); color:var(--blue-600);}
+.itas-src.is-both{background:var(--green-50); color:var(--green-600);}
+.itas-maybe{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:var(--amber-50); border:1px solid var(--amber-100); color:var(--amber-600);}
+/* CS 앱·시트에 적힌 처리와 우리 값 비교: 같음 ✓(초록) / 다름(주황) */
+.itas-cmp{display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:700; color:var(--ink-500);}
+.itas-cmp.is-same{color:var(--green-600);}
+.itas-cmp.is-ours, .itas-cmp.is-theirs, .itas-cmp.is-both{color:var(--amber-600);}
+/* 상세 2단: 왼쪽 접수 내용 / 오른쪽 IT 처리 */
+.itas-detail{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; align-items:start;}
+.itas-detail > *{min-width:0;}
+.itas-cs{display:flex; flex-direction:column; gap:8px; font-size:13.5px; line-height:1.55; overflow-wrap:anywhere;}
+.itas-cs dt{font-size:12px; font-weight:700; color:var(--ink-500);}
+.itas-cs dd{margin:0 0 6px;}
+.itas-handling{display:flex; flex-direction:column; gap:6px; background:var(--ink-100); border:1px solid var(--ink-200); border-radius:10px; padding:10px 12px; font-size:13px; overflow-wrap:anywhere;}
+.itas-handling.is-diff{background:var(--amber-50); border-color:var(--amber-100);}
+.itas-form{display:flex; flex-direction:column; gap:10px; min-width:0;}
+.itas-form label{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:var(--ink-700); min-width:0;}
+.itas-form input, .itas-form select, .itas-form textarea{width:100%; box-sizing:border-box; min-width:0; font:inherit; font-size:14px; font-weight:500; padding:8px 10px; border:1px solid var(--ink-300); border-radius:8px; background:#fff; color:var(--ink-900);}
+.itas-form textarea{min-height:84px; resize:vertical;}
+.itas-form-row{display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;}
+.itas-form-row > label{flex:1 1 140px;}
+/* 붙일 값 복사: 칸마다 이름 + 값 + [복사] */
+.itas-copy{display:flex; flex-direction:column; gap:6px;}
+.itas-copy-row{display:flex; align-items:flex-start; gap:8px; background:#fff; border:1px solid var(--ink-200); border-radius:8px; padding:6px 8px;}
+.itas-copy-row > b{flex:0 0 72px; font-size:12px; color:var(--ink-500);}
+.itas-copy-row > span{flex:1 1 auto; min-width:0; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere;}
+.itas-copy-row .btn{flex:0 0 auto; padding:4px 10px; font-size:12px;}
+.itas-photos{display:flex; gap:8px; flex-wrap:wrap;}
+.itas-photos a, .itas-photos img{display:block; width:96px; height:96px; object-fit:cover; border-radius:8px; border:1px solid var(--ink-200);}
+/* 상세 위 줄 · 오른쪽 열(IT 처리 + 붙일 값) */
+.itas-head{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+.itas-head > b{font-size:16px;}
+.itas-side{display:flex; flex-direction:column; gap:12px; min-width:0;}
+.itas-side > .panel{margin-bottom:0;}
+.itas-handle{padding-bottom:16px;}
+.itas-handle > h3{margin:0 0 8px; font-size:14px;}
+/* 처리자 고르기(칩 줄 안) — 칩과 같은 높이·글자 */
+.itas-pick{font-family:inherit; font-size:12.5px; font-weight:600; color:var(--ink-700); padding:6px 10px; border:1px solid var(--ink-200); border-radius:8px; background:#fff; cursor:pointer;}
+.itas-pick.is-on{background:var(--indigo-600); border-color:var(--indigo-600); color:#fff;}
+.itas-pick:focus-visible{outline:2px solid var(--indigo-600); outline-offset:2px;}
+/* 저장 줄: PC 는 폼 맨 아래 평범한 줄, 핸드폰은 화면 아래 고정 */
+.itas-savebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding-top:4px;}
+.itas-savebar > span{flex:1 1 200px; min-width:0; font-size:12.5px; color:var(--ink-500);}
+@media (max-width:900px){
+  .itas-detail{grid-template-columns:minmax(0,1fr);}
+  .itas-bands{grid-template-columns:minmax(0,1fr);}
+  .itas-stats{grid-template-columns:repeat(2, minmax(0,1fr));}
+}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -3118,4 +3205,30 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .ah-count{min-height:40px; padding:4px 16px; font-size:14px;}
   .modal.ah-modal{width:100%; max-width:100%;}
   .ah-modal-actions .btn{min-height:44px; flex:1 1 auto; justify-content:center;}
+}
+
+/* ITAS(/itas) 핸드폰 — PC 규칙은 위 "ITAS(/itas)" 구역 */
+@media (max-width:640px){
+  .itas-band .btn, .itas-copy-row .btn{min-height:40px;}
+  .itas-pick{min-height:40px; font-size:16px; padding:6px 12px;}
+  .itas-mlabel{display:inline; font-size:11.5px; font-weight:600; color:var(--ink-400);}
+  .itas-table td.itas-nw{white-space:normal;}
+  .itas-table td.itas-sum{min-width:0;}
+  .itas-form input, .itas-form select, .itas-form textarea{font-size:16px; min-height:44px;}
+  .itas-form textarea{min-height:96px;}
+  /* 시작[지금] 종료[지금] 이 한 줄에 들어가게(390 기준) */
+  .itas-form-row > label{flex:1 1 96px;}
+  .itas-form-row .btn{min-height:44px; padding-left:10px; padding-right:10px;}
+  .itas-copy-row{flex-wrap:wrap;}
+  .itas-copy-row > b{flex:1 1 100%;}
+  .itas-copy-row > span{flex:1 1 0;}
+  .itas-photos a, .itas-photos img{width:calc((100% - 8px) / 2); height:auto; aspect-ratio:1 / 1;}
+  /* 저장 줄은 화면 아래에 붙임(홈바 여백 포함). 핸드폰 .panel 안쪽 여백이 12px(위 12·옆 12·아래 6)라 옆 -12px, 아래는 아래 여백만큼 당김.
+     .panel{overflow-x:auto}(≤680)가 있으면 sticky 가 패널 안에 갇혀 안 붙으므로 이 패널만 visible. */
+  .panel.itas-handle{overflow:visible; padding-bottom:6px;}
+  .itas-savebar{position:sticky; bottom:0; z-index:5; background:#fff; border-top:1px solid var(--ink-200); border-radius:0 0 12px 12px; box-shadow:0 -6px 16px -12px rgba(15,23,42,.35); margin:0 -12px -6px; padding:10px 12px calc(10px + env(safe-area-inset-bottom));}
+  .itas-savebar .btn{min-height:44px; flex:1 1 auto; justify-content:center;}
+  /* 목록 카드: 새 접수는 왼쪽 빨간 줄이 카드 모서리에 */
+  .itas-table.m-cards tr.is-new{box-shadow:inset 3px 0 0 var(--red-600);}
+  .itas-table.m-cards tr.is-new td:first-child{box-shadow:none;}
 }

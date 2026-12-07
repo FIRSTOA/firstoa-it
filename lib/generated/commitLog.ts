@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "ac43fd7ec8",
+    "date": "2026-12-07",
+    "time": "15:52",
+    "subject": "소모품 가격표 · 비고 칸(가격 근거) + 고칠 때 시트의 바뀐 칸만 쓰기 — 사용자 요청(\"소모품가격표 표에 비고란이 있게 해줘 왜냐하면 가격측정근거로 몇월 몇일날 대표님 측정 이런것들이 있을수있게\", 답: 마진은 구매가 기준 그대로)",
+    "crew": [
+      "integration-rules",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "e20422adc7",
     "date": "2026-12-07",
     "time": "14:29",
