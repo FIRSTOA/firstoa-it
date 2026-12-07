@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "3e3a82eaaf",
+    "date": "2026-12-07",
+    "time": "16:20",
+    "subject": "ITAS 목록 · PC 1280 에서 업체 이름이 글자마다 쪼개지고 지역·접수자가 두 줄 되던 것 고침 — 배포 화면 확인에서 발견",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "791537f72f",
     "date": "2026-12-07",
     "time": "16:12",

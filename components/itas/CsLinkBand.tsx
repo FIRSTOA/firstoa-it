@@ -54,13 +54,14 @@ export default function CsLinkBand({ state, live, netError, importing, nowMs, on
     <>
       <div className="itas-bands">
         <div className={`itas-band ${app.tone}`.trim()} role={app.tone === 'is-warn' ? 'alert' : undefined}>
-          <span>{app.text}</span>
+          {/* "n분 전" 은 서버·브라우저 시각이 1분 갈리면 글자가 달라짐 — 영업 확인서 상태 띠와 같은 방식 */}
+          <span suppressHydrationWarning>{app.text}</span>
           <button type="button" className="btn btn-ghost" disabled={importing} onClick={onRefresh}>
             {importing ? '받는 중…' : '🔄 새로 받기'}
           </button>
         </div>
         <div className={`itas-band ${sheet.tone}`.trim()} role={sheet.tone === 'is-warn' ? 'alert' : undefined}>
-          <span>{sheet.text}</span>
+          <span suppressHydrationWarning>{sheet.text}</span>
         </div>
       </div>
       {netError && (
