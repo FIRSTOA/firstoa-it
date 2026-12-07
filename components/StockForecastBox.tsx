@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getStockForecastData } from '@/app/forecastActions';
 import type { Filters } from '@/lib/filters';
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
+import GubunFixList, { pickGubunFixRows } from '@/components/inventory/GubunFixList';
+import { isGubunCode } from '@/lib/inventory/gubunRule';
 import { salesConfirmHref } from '@/lib/salesConfirms/types';
 import { buildStockForecast } from '@/lib/stockForecast/forecast';
 import type { ForecastData } from '@/lib/stockForecast/types';
@@ -114,6 +116,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
   const [openKnown, setOpenKnown] = useState(false);
   const [load, setLoad] = useState<Load>({ s: 'idle' });
   const [list, setList] = useState<{ title: string; refs: ConfirmRef[] } | null>(null);
+  const [fix, setFix] = useState<{ category: string; code: string; title: string } | null>(null);
   const [openRest, setOpenRest] = useState<Record<string, boolean>>({});
   // 보기 고르기: 처음 그릴 땐 '전체'(서버 그림과 같게), 기억해 둔 값은 effect 에서
   const [pick, setPick] = useState<'all' | Cat>('all');
@@ -259,11 +262,23 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
     }
   }
 
-  const refsOfCategory = (cat: Cat): ConfirmRef[] => (view ? view.rows.filter((r) => r.category === cat).flatMap((r) => r.confirms) : []);
+  // 구분 없는 PC(내부재고) 대수 — 상자 줄 글자(bucketOf 와 같은 식)별로. 줄 글자가 우리 구분 꼴이 아닌 줄에만 단추
+  const fixCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of pickGubunFixRows(items)) {
+      const key = `${a.category}/${a.gubun || a.model || '(미상)'}`;
+      m.set(key, (m.get(key) ?? 0) + 1);
+    }
+    return m;
+  }, [items]);
+
+  const refsOfCategory =(cat: Cat): ConfirmRef[] => (view ? view.rows.filter((r) => r.category === cat).flatMap((r) => r.confirms) : []);
 
   // 구분 한 줄 그리기 — 나중에 이 줄에 단추(사양 적기 등)를 붙일 때 여기만 고치면 됨
   function renderLine(r: View['rows'][number], isPlan: boolean) {
     const plan = r.today + r.next + r.later;
+    const noGubun = r.category !== '모니터' && !isGubunCode(r.code);
+    const fixN = noGubun ? (fixCounts.get(`${r.category}/${r.code.trim()}`) ?? 0) : 0;
     return (
       <div key={r.code} className="sf-line">
         <span className="sf-ln-code">
@@ -275,6 +290,19 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
             r.code
           )}
           {r.newPending > 0 && <small> 새기기 미정 {r.newPending}</small>}
+          {noGubun && <small className="sf-fix-tag"> 구분 없음</small>}
+          {fixN > 0 && (
+            <button
+              type="button"
+              className="sf-fix-open"
+              onClick={() => setFix({ category: r.category, code: r.code, title: `${r.category} · ${r.code} — 사양 적기 (구분 없음 ${fixN}대)` })}
+            >
+              ✎ 사양 적기 {fixN}
+            </button>
+          )}
+          {r.category === '모니터' && r.code === '(미상)' && (
+            <small className="sf-fix-note"> 모델이 시트 &apos;품목항목&apos; 탭에 없어 인치를 몰라요 — 탭에 모델 한 줄 넣으면 생겨요</small>
+          )}
         </span>
         <span className="sf-ln-n">{r.stock}</span>
         <span className="sf-ln-n">
@@ -564,6 +592,17 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                     </ul>
                   )}
                 </div>
+              )}
+
+              {fix && (
+                <GubunFixList
+                  key={`${fix.category}/${fix.code}`}
+                  items={items}
+                  category={fix.category}
+                  code={fix.code}
+                  title={fix.title}
+                  onClose={() => setFix(null)}
+                />
               )}
 
               <p className="sf-note">목록 필터와 상관없이 전체 내부재고(상품화준비중 + 상품화완료) 기준이에요.</p>

@@ -161,7 +161,10 @@
   📊 = `app/receiving/statsActions.ts`(쓰기 0·revalidatePath 없음·요청당 listAllAssets 최대 1번) — 나감은 `lib/assetOutboundSource.ts loadOutboundSummary`(자산 이력 나간 기기 집계와 **같은 함수** — 숫자가 같아야), 구매 = 구매입고예정 입고완료(completed_at 한국 날짜), 렌탈입고 따로.
 - **②(2026-12-03) 사양 → 구분 자동 + 새 줄 시트 수식**: 입고 등록·입고완료 창·자산 수정 창의 노트북·데스크탑 사양 여섯 칸(`SpecSlotsEditor` category → `gubunFromLabel` 미리보기). **구분코드를 사람이 적는 칸은 만들지 말 것**(사용자 Q1 — 시트 A 는 수식). 입고 줄 `spec_label`(SQL 블록 S, 사용자 실행함 — 없으면 42703/PGRST204+칸 이름일 때만 빼고 저장).
   사양 없이 입고완료 막지 않음(Q4). 귀환자산(IT재고에 이미 있음)은 사양·수식 안 건드림(위치만).
-  수식 빠진 예전 앱 줄 약 19줄 되살리기는 아직(팀장 일회 스크립트, 목록 승인 뒤).
+  수식 빠진 예전 앱 줄 되살리기 = **2026-12-07 끝**(사용자 승인 17줄·68칸 — 노트북 1·모니터 16, 저장소 밖 일회 스크립트 `restore.mjs` 11-30 방식 + 실행 순간 자산번호·묶음 재확인, 사후 R8 통과·integration-rules 전후 통과).
+  `테스트` 자산번호 데스크탑 줄(입고 시험)은 사용자가 앱에서 지우기로 함. 11-30 때 사용자가 뺀 56줄은 그대로.
+- **구분 없는 기기 사양 적기**(2026-12-07, 설계 `docs/tasks/2026-12-03-gubun-missing-fix.md`): 출고 예정 상자 PC 구분 줄이 `isGubunCode`(gubunRule.ts — 우리 구분코드 꼴) 가 아니면 `구분 없음`·`✎ 사양 적기 n`(내부재고 수) → `components/inventory/GubunFixList.tsx`(열 때 한 번 뽑음) → 기존 `SpecChangeDialog`·`updateAssetSpec` 만(새 시트 쓰기 0). bucketOf 글자는 그대로.
+  구분 없는 내부재고 대부분 = 사양(B) 빈 오버홀대기 조립PC(12-07 실측 노트북 8·데스크탑 35) — 사람이 기기를 보고 적어야 함.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

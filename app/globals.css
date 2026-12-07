@@ -1646,6 +1646,19 @@ div.sf-plain{padding-left:0;}
 .sf-lines.cols{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:28px;}
 .sf-lines.cols > .sf-unsure, .sf-lines.cols > .sf-empty{grid-column:1 / -1;}
 @media (max-width:900px){ .sf-cards{grid-template-columns:1fr;} .sf-lines.cols{grid-template-columns:minmax(0,1fr);} .sf-line-head.sf-head2{display:none;} }
+/* 구분 없는 기기 사양 적기 */
+.sf-fix-tag{display:inline-block; font-size:11px; font-weight:600; color:var(--ink-500); background:var(--ink-100); border-radius:6px; padding:0 6px; margin-left:2px; vertical-align:baseline; white-space:nowrap;}
+.sf-fix-open{display:inline-block; max-width:100%; margin-left:4px; padding:1px 8px; border:1px solid var(--indigo-100); border-radius:999px; background:var(--indigo-50); color:var(--indigo-600); font-family:inherit; font-size:12px; font-weight:700; line-height:1.4; cursor:pointer; white-space:normal; text-align:left;}
+.sf-fix-open:hover{border-color:var(--indigo-600);}
+.sf-fix-note{display:inline; font-size:11.5px; font-weight:500; color:var(--ink-500); line-height:1.4; overflow-wrap:anywhere;}
+.sf-fix{margin-top:8px; min-width:0;}
+.sf-fix-table{width:100%; border-collapse:collapse; font-size:13px;}
+.sf-fix-table th{text-align:left; font-size:12px; color:var(--ink-500); font-weight:700; padding:6px 10px 6px 0; border-bottom:1px solid var(--ink-200);}
+.sf-fix-table td{padding:6px 10px 6px 0; border-bottom:1px solid var(--ink-100); vertical-align:middle; overflow-wrap:anywhere;}
+.sf-fix-same{font-size:11.5px; color:var(--ink-500); font-weight:500;}
+.sf-fix-done{font-size:12.5px; font-weight:700; color:var(--green-600);}
+.sf-fix-warn{display:block; margin-top:4px; padding:6px 8px; border-radius:8px; background:var(--amber-50); border:1px solid var(--amber-100); color:var(--amber-600); font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
+.sf-fix-btn{padding:4px 10px; font-size:12.5px; white-space:nowrap;}
 
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
@@ -2079,6 +2092,12 @@ div.sf-plain{padding-left:0;}
   .sf-list li{min-height:40px; align-items:center;}
   .sf-list-close, .sf-refresh{min-height:40px;}
   .sf-more summary{min-height:40px; display:flex; align-items:center;}
+  .sf-fix-open{min-height:40px; display:inline-flex; align-items:center; padding:6px 12px; font-size:13px; margin:4px 0 0 0;}
+  .sf-fix-tag{font-size:11.5px;}
+  .sf-fix-note{font-size:12.5px;}
+  .sf-fix-btn{min-height:40px; font-size:14px;}
+  .sf-fix-done{font-size:13.5px;}
+  .sf-fix-warn{font-size:13px;}
 }
 
 /* =====================================================================================

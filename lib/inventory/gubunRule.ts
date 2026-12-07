@@ -134,7 +134,13 @@ export function gubunFromLabel(
   return notebookBranch(l2, genFromLabel(B), vga);
 }
 
-/** 구분코드 모양(`I5고사데`)이면 [CPU두글자, 고|일, 사|설, 데|노] — 아니면 null */
+/** 시트 A칸이 "우리 구분코드 꼴"인가 — `XX고|일사|설데|노` · `맥미니` · `M숫자맥북`(그 밖 = 빈칸·확인필요·모델명·오류 → 사양을 적어야 함) */
+export function isGubunCode(code: string): boolean {
+  const c = String(code ?? '').trim();
+  return splitGubunCode(c) !== null || c === '맥미니' || /^[Mm]\d맥북$/.test(c);
+}
+
+/** 구분코드 모양(`I5고사데`)이면[CPU두글자, 고|일, 사|설, 데|노] — 아니면 null */
 export function splitGubunCode(code: string): { cpu2: string; tier: '고' | '일'; use: '사' | '설'; kind: '데' | '노' } | null {
   const m = /^([A-Za-z0-9]{2})(고|일)(사|설)(데|노)$/.exec(String(code ?? '').trim());
   if (!m) return null;
