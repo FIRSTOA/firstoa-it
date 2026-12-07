@@ -1,10 +1,14 @@
 /**
  * 소모품 가격표 — 구글시트 "소모품구매판매" 탭을 그대로 읽고 씁니다(재고 시트와 동일한
- * 패턴). 가격 관련 값은 시트에 이미 "₩ 14,520" 같은 형식 문자열로 들어있어서, 이 프로젝트
- * 전반의 관례대로 숫자로 파싱하지 않고 자유 텍스트 그대로 다룹니다.
+ * 패턴). 가격 관련 값은 시트에 "₩ 14,520" 같은 모양으로 보여서, 화면은 숫자로 파싱하지 않고
+ * 보이는 글자 그대로 다룹니다(시트에 쓸 때 숫자로 바꿀지는 lib/inventory/consumablesCellPlan.ts 가 정함).
  */
-export type ConsumableItem = {
-  rowNumber: number; // 시트 상의 실제 1-based 행 번호. 수정/삭제 시 이 행을 찾는 키로 씁니다.
+import { CONSUMABLE_FIELDS, computeMarginPercent, type ConsumableField } from './inventory/consumablesCellPlan';
+
+export { CONSUMABLE_FIELDS, computeMarginPercent, type ConsumableField };
+
+/** 화면에서 고치는 값 — 칸마다 시트에 보이는 글자 */
+export type ConsumableInput = {
   gubun: string; // 구분
   spec: string; // 사양
   vendor: string; // 매입처
@@ -13,11 +17,23 @@ export type ConsumableItem = {
   model: string; // 모델명
   manufacturer: string; // 제조사
   salePrice: string; // 판매단가
-  margin: string; // 마진
+  margin: string; // 마진(구매·판매단가로 자동 계산 — 직접 안 고침)
   internetPrice: string; // 인터넷가격
+  note: string; // 비고(가격 근거 — "12/5 대표님 측정" 등). 시트 머리줄에 '비고' 칸이 있어야 씀
 };
 
-export type ConsumableInput = Omit<ConsumableItem, 'rowNumber'>;
+export type ConsumableItem = ConsumableInput & {
+  rowNumber: number; // 시트 상의 실제 1-based 행 번호. 수정/삭제 때 before(열 때 값)와 같이 보내 그 줄을 다시 확인
+  /** 그 줄에서 시트 수식인 칸 — 화면은 읽기 전용(마진이 수식이면 시트가 계산) */
+  formulaFields: ConsumableField[];
+};
+
+/** 목록 읽기 결과 — 비고 칸(머리줄 '비고')이 시트에 있는지, 머리줄이 몇 행인지(안내 문구용) */
+export type ConsumablesRead = {
+  items: ConsumableItem[];
+  noteColumn: boolean;
+  headerRow: number;
+};
 
 export const BLANK_CONSUMABLE: ConsumableInput = {
   gubun: '',
@@ -30,31 +46,21 @@ export const BLANK_CONSUMABLE: ConsumableInput = {
   salePrice: '',
   margin: '',
   internetPrice: '',
+  note: '',
 };
 
-/** "₩ 18,480"처럼 원화 기호/콤마/공백이 섞인 값에서 숫자만 뽑습니다(통계용 엄격 파싱과 달리
- * 여기선 마진 계산용으로 쓰기 좋게 느슨하게 받습니다). */
-function parsePriceLoose(raw: string): number | null {
-  const digits = raw.replace(/[^\d.]/g, '');
-  if (!digits) return null;
-  const n = Number(digits);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-/** 마진 = (판매단가 - 구매단가) / 구매단가 * 100, "26.08%" 형식. 둘 다 숫자로 못 읽으면 빈 문자열. */
-export function computeMarginPercent(purchasePrice: string, salePrice: string): string {
-  const buy = parsePriceLoose(purchasePrice);
-  const sell = parsePriceLoose(salePrice);
-  if (buy === null || sell === null) return '';
-  const margin = ((sell - buy) / buy) * 100;
-  return `${margin.toFixed(2)}%`;
+/** 목록 줄 → 저장 때 보낼 값(before·새 값 둘 다 이 모양) */
+export function consumableInputOf(item: ConsumableItem): ConsumableInput {
+  const out = { ...BLANK_CONSUMABLE };
+  for (const key of CONSUMABLE_FIELDS) out[key] = item[key] ?? '';
+  return out;
 }
 
 export function filterConsumables(items: ConsumableItem[], searchTerm: string): ConsumableItem[] {
   const term = searchTerm.trim().toLowerCase();
   if (!term) return items;
   return items.filter((c) => {
-    const hay = `${c.gubun} ${c.spec} ${c.vendor} ${c.item} ${c.model} ${c.manufacturer}`.toLowerCase();
+    const hay = `${c.gubun} ${c.spec} ${c.vendor} ${c.item} ${c.model} ${c.manufacturer} ${c.note}`.toLowerCase();
     return hay.includes(term);
   });
 }

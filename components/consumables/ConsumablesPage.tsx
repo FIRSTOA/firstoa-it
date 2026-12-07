@@ -8,12 +8,19 @@ import {
   updateConsumable,
   updateConsumablesBulk,
 } from '@/app/consumables/actions';
-import { filterConsumables, type ConsumableInput, type ConsumableItem } from '@/lib/consumables';
+import { consumableInputOf, filterConsumables, type ConsumableInput, type ConsumableItem } from '@/lib/consumables';
 import ConsumableModal from './ConsumableModal';
 import ConsumablesBulkEditModal from './ConsumablesBulkEditModal';
 import ConsumablesTable from './ConsumablesTable';
 
-export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) {
+type Props = {
+  items: ConsumableItem[];
+  /** 시트 머리줄에 '비고' 칸이 있는지 — 없으면 비고 칸을 숨기고 안내 한 줄 */
+  noteColumn: boolean;
+  headerRow: number;
+};
+
+export default function ConsumablesPage({ items, noteColumn, headerRow }: Props) {
   const [searchTerm, setSearchTerm] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ConsumableItem | null>(null);
@@ -35,29 +42,31 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
   function handleSave(entry: ConsumableInput) {
     const target = editing;
     startTransition(async () => {
-      const result = target ? await updateConsumable(target.rowNumber, entry) : await createConsumable(entry);
+      const result = target
+        ? await updateConsumable(target.rowNumber, consumableInputOf(target), entry)
+        : await createConsumable(entry);
       if (!result.ok) {
         showToast(result.error);
         return;
       }
       setModalOpen(false);
       setEditing(null);
-      showToast(target ? '수정했어요.' : '등록했어요.');
+      showToast(result.message);
     });
   }
 
-  function handleInlineSave(rowNumber: number, entry: ConsumableInput) {
+  function handleInlineSave(item: ConsumableItem, entry: ConsumableInput) {
     startTransition(async () => {
-      const result = await updateConsumable(rowNumber, entry);
-      showToast(result.ok ? '수정했어요.' : result.error);
+      const result = await updateConsumable(item.rowNumber, consumableInputOf(item), entry);
+      showToast(result.ok ? result.message : result.error);
     });
   }
 
   function handleDelete(item: ConsumableItem) {
     if (!confirm(`"${item.item || item.model}" 항목을 삭제할까요?`)) return;
     startTransition(async () => {
-      const result = await deleteConsumable(item.rowNumber);
-      showToast(result.ok ? '삭제했어요.' : result.error);
+      const result = await deleteConsumable(item.rowNumber, consumableInputOf(item));
+      showToast(result.ok ? result.message : result.error);
     });
   }
 
@@ -85,12 +94,13 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
   const selectedItems = items.filter((c) => selectedRows.has(c.rowNumber));
 
   function handleBulkDelete() {
-    if (selectedRows.size === 0) return;
-    if (!confirm(`선택한 ${selectedRows.size}건을 삭제할까요?`)) return;
+    if (selectedItems.length === 0) return;
+    if (!confirm(`선택한 ${selectedItems.length}건을 삭제할까요?`)) return;
+    const targets = selectedItems.map((item) => ({ rowNumber: item.rowNumber, before: consumableInputOf(item) }));
     startTransition(async () => {
-      const result = await deleteConsumables(Array.from(selectedRows));
+      const result = await deleteConsumables(targets);
       clearSelection();
-      showToast(result.ok ? `${selectedRows.size}건 삭제했어요.` : result.error);
+      showToast(result.ok ? result.message : result.error);
     });
   }
 
@@ -98,14 +108,17 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
     if (selectedItems.length === 0) return;
     startTransition(async () => {
       const updates = selectedItems.map((item) => {
-        const { rowNumber, ...base } = item;
-        void rowNumber;
-        return { rowNumber: item.rowNumber, entry: { ...base, ...patch } };
+        const before = consumableInputOf(item);
+        return { rowNumber: item.rowNumber, before, entry: { ...before, ...patch } };
       });
       const result = await updateConsumablesBulk(updates);
+      if (!result.ok) {
+        showToast(result.error);
+        return;
+      }
       setBulkEditOpen(false);
       clearSelection();
-      showToast(result.ok ? `${updates.length}건 일괄 수정했어요.` : result.error);
+      showToast(result.message);
     });
   }
 
@@ -136,9 +149,14 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="구분 / 품목 / 모델명 / 제조사 / 매입처 검색"
+            placeholder={noteColumn ? '구분 / 품목 / 모델명 / 제조사 / 매입처 / 비고 검색' : '구분 / 품목 / 모델명 / 제조사 / 매입처 검색'}
           />
         </div>
+        {!noteColumn && (
+          <div style={{ fontSize: '12px', color: 'var(--ink-500)', marginTop: '8px' }}>
+            비고 칸이 아직 없어요 — 시트 &apos;소모품구매판매&apos; 머리줄({headerRow}행) 오른쪽 빈 칸에 &apos;비고&apos; 라고 적으면 이 칸이 생겨요.
+          </div>
+        )}
       </div>
 
       {selectedRows.size > 0 && (
@@ -159,6 +177,7 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
       <ConsumablesTable
         items={visible}
         disabled={pending}
+        noteColumn={noteColumn}
         selectedRows={selectedRows}
         onToggleSelect={toggleSelect}
         onToggleSelectAll={toggleSelectAll}
@@ -174,6 +193,8 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
         open={modalOpen}
         editing={editing}
         pending={pending}
+        noteColumn={noteColumn}
+        headerRow={headerRow}
         onClose={() => {
           setModalOpen(false);
           setEditing(null);
@@ -185,6 +206,7 @@ export default function ConsumablesPage({ items }: { items: ConsumableItem[] }) 
         open={bulkEditOpen}
         pending={pending}
         count={selectedRows.size}
+        noteColumn={noteColumn}
         onClose={() => setBulkEditOpen(false)}
         onSave={handleBulkEditSave}
       />

@@ -1,82 +1,131 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { ConsumableInput } from '@/lib/consumables';
+import { CONSUMABLE_FIELDS, type ConsumableInput } from '@/lib/consumables';
 import {
   createConsumableInSheet,
-  deleteConsumableInSheet,
   deleteConsumablesInSheet,
+  isConsumablesWriteRefused,
   updateConsumableInSheet,
   updateConsumablesInSheet,
 } from '@/lib/inventory/consumablesSheet';
 import { isPriceSearchConfigured, searchInternetPrice } from '@/lib/priceSearch';
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+/** message = 실제로 시트에 한 일(쓴 칸 수 등) — 화면 안내에 그대로 */
+export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
+
+const MAX_FIELD_LENGTH = 2000;
+const MAX_ROWS = 500;
+
+/** 서버 액션은 누구나 부를 수 있으므로 모양을 다시 확인 — 칸마다 글자(없으면 빈 글자) */
+function cleanValues(raw: unknown): ConsumableInput | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const src = raw as Record<string, unknown>;
+  const out = {} as ConsumableInput;
+  for (const f of CONSUMABLE_FIELDS) {
+    const v = src[f];
+    if (v !== undefined && v !== null && typeof v !== 'string') return null;
+    const s = typeof v === 'string' ? v : '';
+    if (s.length > MAX_FIELD_LENGTH) return null;
+    out[f] = s;
+  }
+  return out;
+}
+
+function validRowNumber(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 2 && n < 100000;
+}
 
 function validate(entry: ConsumableInput): string | null {
   if (!entry.item.trim()) return '품목은 필수예요.';
   return null;
 }
 
-function toMessage(err: unknown): string {
+function failure(err: unknown, label: '저장' | '삭제'): { ok: false; error: string } {
+  if (isConsumablesWriteRefused(err)) {
+    // 그 사이 시트가 바뀐 거절이면 화면이 지금 시트 값을 다시 받게(다시 읽기 1번)
+    if (err.kind === 'conflict' || err.kind === 'row_moved' || err.kind === 'ambiguous') revalidatePath('/consumables');
+    return { ok: false, error: err.message };
+  }
   const message = err instanceof Error ? err.message : String(err);
-  return `저장에 실패했어요: ${message}`;
+  return { ok: false, error: `${label}에 실패했어요(시트에 안 썼어요): ${message}` };
 }
 
 export async function createConsumable(entry: ConsumableInput): Promise<ActionResult> {
-  const invalid = validate(entry);
+  const clean = cleanValues(entry);
+  if (!clean) return { ok: false, error: '보낸 값의 모양이 이상해요 — 화면을 새로 고친 뒤 다시 해 주세요.' };
+  const invalid = validate(clean);
   if (invalid) return { ok: false, error: invalid };
 
+  let outcome;
   try {
-    await createConsumableInSheet(entry);
+    outcome = await createConsumableInSheet(clean);
   } catch (err) {
     console.error('[consumables] createConsumable 실패:', err);
-    return { ok: false, error: toMessage(err) };
+    return failure(err, '저장');
   }
 
   revalidatePath('/consumables');
-  return { ok: true };
+  return { ok: true, message: `시트 ${outcome.rowNumber}번째 줄에 새로 적었어요(${outcome.cells}칸).` };
 }
 
-export async function updateConsumable(rowNumber: number, entry: ConsumableInput): Promise<ActionResult> {
-  const invalid = validate(entry);
+/** 한 줄 고치기 — before = 화면이 그 줄을 열 때 값(시트에서 그 사이 바뀐 칸 검사·줄 확인에 씀) */
+export async function updateConsumable(
+  rowNumber: number,
+  before: ConsumableInput,
+  entry: ConsumableInput,
+): Promise<ActionResult> {
+  const cleanBefore = cleanValues(before);
+  const clean = cleanValues(entry);
+  if (!validRowNumber(rowNumber) || !cleanBefore || !clean) {
+    return { ok: false, error: '보낸 값의 모양이 이상해요 — 화면을 새로 고친 뒤 다시 해 주세요.' };
+  }
+  const invalid = validate(clean);
   if (invalid) return { ok: false, error: invalid };
 
+  let outcome;
   try {
-    await updateConsumableInSheet(rowNumber, entry);
+    outcome = await updateConsumableInSheet(rowNumber, cleanBefore, clean);
   } catch (err) {
     console.error('[consumables] updateConsumable 실패:', err);
-    return { ok: false, error: toMessage(err) };
+    return failure(err, '저장');
   }
 
+  // 쓴 칸이 없어도 다시 읽음(모양만 다른 같은 금액 등 — 화면 칸을 시트 값으로 맞춤)
   revalidatePath('/consumables');
-  return { ok: true };
+  if (outcome.cells === 0) {
+    return { ok: true, message: '시트와 값이 같아 쓴 칸이 없어요.' };
+  }
+  const marginNote = outcome.formulaSkipped.includes('margin') ? ' 마진은 시트 수식이 다시 계산해요.' : '';
+  return { ok: true, message: `시트 ${outcome.rowNumber}번째 줄 ${outcome.cells}칸을 저장했어요.${marginNote}` };
 }
 
-export async function deleteConsumable(rowNumber: number): Promise<ActionResult> {
-  try {
-    await deleteConsumableInSheet(rowNumber);
-  } catch (err) {
-    console.error('[consumables] deleteConsumable 실패:', err);
-    return { ok: false, error: `삭제에 실패했어요: ${err instanceof Error ? err.message : String(err)}` };
+export async function deleteConsumable(rowNumber: number, before: ConsumableInput): Promise<ActionResult> {
+  return deleteConsumables([{ rowNumber, before }]);
+}
+
+export async function deleteConsumables(targets: { rowNumber: number; before: ConsumableInput }[]): Promise<ActionResult> {
+  if (!Array.isArray(targets) || targets.length === 0) return { ok: false, error: '선택한 항목이 없어요.' };
+  if (targets.length > MAX_ROWS) return { ok: false, error: `한 번에 ${MAX_ROWS}줄까지만 지울 수 있어요.` };
+  const clean: { rowNumber: number; before: ConsumableInput }[] = [];
+  for (const t of targets) {
+    const before = cleanValues(t?.before);
+    if (!validRowNumber(t?.rowNumber) || !before) {
+      return { ok: false, error: '보낸 값의 모양이 이상해요 — 화면을 새로 고친 뒤 다시 해 주세요.' };
+    }
+    clean.push({ rowNumber: t.rowNumber, before });
   }
 
-  revalidatePath('/consumables');
-  return { ok: true };
-}
-
-export async function deleteConsumables(rowNumbers: number[]): Promise<ActionResult> {
-  if (rowNumbers.length === 0) return { ok: false, error: '선택한 항목이 없어요.' };
-
+  let outcome;
   try {
-    await deleteConsumablesInSheet(rowNumbers);
+    outcome = await deleteConsumablesInSheet(clean);
   } catch (err) {
     console.error('[consumables] deleteConsumables 실패:', err);
-    return { ok: false, error: `삭제에 실패했어요: ${err instanceof Error ? err.message : String(err)}` };
+    return failure(err, '삭제');
   }
 
   revalidatePath('/consumables');
-  return { ok: true };
+  return { ok: true, message: `시트에서 ${outcome.deleted}줄을 지웠어요.` };
 }
 
 export type PriceSearchActionResult =
@@ -101,18 +150,34 @@ export async function lookupInternetPrice(item: string, model: string, manufactu
   }
 }
 
+/** 일괄 수정 — 줄마다 before 와 같이. 하나라도 거절이면 아무것도 안 씀 */
 export async function updateConsumablesBulk(
-  updates: { rowNumber: number; entry: ConsumableInput }[],
+  updates: { rowNumber: number; before: ConsumableInput; entry: ConsumableInput }[],
 ): Promise<ActionResult> {
-  if (updates.length === 0) return { ok: false, error: '선택한 항목이 없어요.' };
+  if (!Array.isArray(updates) || updates.length === 0) return { ok: false, error: '선택한 항목이 없어요.' };
+  if (updates.length > MAX_ROWS) return { ok: false, error: `한 번에 ${MAX_ROWS}줄까지만 고칠 수 있어요.` };
+  const clean: { rowNumber: number; before: ConsumableInput; input: ConsumableInput }[] = [];
+  for (const u of updates) {
+    const before = cleanValues(u?.before);
+    const input = cleanValues(u?.entry);
+    if (!validRowNumber(u?.rowNumber) || !before || !input) {
+      return { ok: false, error: '보낸 값의 모양이 이상해요 — 화면을 새로 고친 뒤 다시 해 주세요.' };
+    }
+    const invalid = validate(input);
+    if (invalid) return { ok: false, error: `${u.rowNumber}번째 줄: ${invalid}` };
+    clean.push({ rowNumber: u.rowNumber, before, input });
+  }
 
+  let outcome;
   try {
-    await updateConsumablesInSheet(updates.map(({ rowNumber, entry }) => ({ rowNumber, input: entry })));
+    outcome = await updateConsumablesInSheet(clean);
   } catch (err) {
     console.error('[consumables] updateConsumablesBulk 실패:', err);
-    return { ok: false, error: toMessage(err) };
+    return failure(err, '저장');
   }
 
   revalidatePath('/consumables');
-  return { ok: true };
+  if (outcome.cells === 0) return { ok: true, message: `고른 ${clean.length}줄 모두 시트와 값이 같아 쓴 칸이 없어요.` };
+  const rest = outcome.unchanged > 0 ? ` (${outcome.unchanged}줄은 이미 같은 값이라 안 씀)` : '';
+  return { ok: true, message: `시트 ${outcome.rows}줄 · ${outcome.cells}칸을 저장했어요.${rest}` };
 }

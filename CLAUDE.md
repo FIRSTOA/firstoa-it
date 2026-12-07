@@ -421,6 +421,10 @@
   **수식 칸은 절대 안 씀** → `values.batchUpdate` 한 칸씩 **RAW**. 금지 칸(자산번호·구분·VGA·품목·업체명·종료일·오버홀 펼침 11칸·P~Y 상세·용도구분·예약)은 `assertWritable` 이 막음.
   충돌(지금 값이 before 도 새 값도 아님)·줄 못 찾음·수식 칸은 `SheetWriteRefused` **throw**(값으로 돌려주면 출고 재고 반영이 안 쓴 줄을 stock_applied 로 기록함). warnings 는 쓰기 성공 뒤 것만.
   예약 칸(`writeReservationCells`)만 USER_ENTERED(날짜 변환이 필요). `values.update`·줄 통째 쓰기 다시 만들지 말 것.
+- **소모품 가격표 시트 쓰기**(2026-12-07 — '소모품구매판매' 탭, IT재고와 같은 파일, integration-rules 전후 통과): 예전엔 `buildRowArray` 로 A~J **줄 통째** values.update USER_ENTERED → 마진 수식 4줄이 굳을 수 있었음.
+  지금 `lib/inventory/consumablesCellPlan.ts`(순수) + `consumablesSheet.ts`: 쓰기 직전 탭 1번 읽기 → 줄 확인 열쇠 6칸(구분·사양·매입처·품목·모델명·제조사) before 대조 → **before 와 다른 칸만** values.batchUpdate RAW 한 칸씩, 수식 칸 안 씀(마진 수식 줄은 건너뜀), 충돌·모호·줄 밀림은 `ConsumablesWriteRefused`.
+  서버 액션은 rowNumber + before 를 같이 받음. 비고 = 머리칸 '비고'(사용자가 시트에 직접 추가 — 앱은 머리칸을 안 씀, 없으면 숨김·저장 거절). 새 줄은 updateCells 1번(숫자는 위 줄 표시 형식). 머리 밖 칸(U열)에 값 있는 줄은 지우기 거절.
+  **마진 = (판매−구매)÷구매**(사용자 결정 12-07 — 시트 수식 4줄은 판매가 기준이지만 그대로 둠). 남은 위험: page 가 시트를 읽는데 액션이 revalidatePath 를 부름(예전부터, 탭 1개라 한도 위험 작음).
 - **새 줄 자동 계산 수식 넣기**(2026-12-03, 설계 `docs/tasks/2026-12-03-receiving-gubun-stats.md` F1~F10·연동 규칙 기준 — integration-rules 전후 통과): 앱이 `createAssetInSheet` 로 **방금 만든 줄**에만, 같은 탭 본보기 줄(자동 칸이 전부 수식인 가장 가까운 줄 — 아래 미리 든 빈 줄 먼저)의 자동 칸을
   **칸마다 `copyPaste` PASTE_FORMULA 1칸→1칸**(`fillNewRows`, 자동 칸 목록은 `lib/inventory/formulaFill.ts AUTO_ROLES` 한 곳 — 노트북·데스크탑 구분·VGA·품목·업체명·종료일·오버홀(+노트북 화면크기), 모니터 화면크기·사양·품목·업체명·종료일(+용도구분)). 수식 글자를 앱이 만들지 않음.
   새 줄 자산번호를 같은 읽기로 확인·빈 칸에만·자동 칸 중 하나라도 이미 수식이면 안 붙임(already/not_new_row)·오버홀은 P~Y 다 빌 때만. 실패는 throw 없이 warnings(append 실패만 throw). 빔·기타 탭은 안 함. 노트북·모니터 새 줄은 화면크기 값을 안 씀(수식이 품목항목 탭에서 채움).

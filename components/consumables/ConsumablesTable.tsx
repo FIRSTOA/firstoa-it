@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { lookupInternetPrice } from '@/app/consumables/actions';
-import { computeMarginPercent, type ConsumableInput, type ConsumableItem } from '@/lib/consumables';
-
-function toInput(item: ConsumableItem): ConsumableInput {
-  const { rowNumber, ...input } = item;
-  void rowNumber;
-  return input;
-}
+import {
+  computeMarginPercent,
+  consumableInputOf,
+  type ConsumableField,
+  type ConsumableInput,
+  type ConsumableItem,
+} from '@/lib/consumables';
 
 function isSame(a: ConsumableInput, b: ConsumableInput): boolean {
   return (Object.keys(a) as (keyof ConsumableInput)[]).every((key) => a[key] === b[key]);
@@ -16,15 +16,16 @@ function isSame(a: ConsumableInput, b: ConsumableInput): boolean {
 
 type RowProps = {
   item: ConsumableItem;
+  fields: ConsumableField[];
   disabled: boolean;
   selected: boolean;
   onToggleSelect: (rowNumber: number) => void;
-  onInlineSave: (rowNumber: number, entry: ConsumableInput) => void;
+  onInlineSave: (item: ConsumableItem, entry: ConsumableInput) => void;
   onEdit: (item: ConsumableItem) => void;
   onDelete: (item: ConsumableItem) => void;
 };
 
-const FIELDS: (keyof ConsumableInput)[] = [
+const BASE_FIELDS: ConsumableField[] = [
   'gubun',
   'spec',
   'item',
@@ -37,13 +38,23 @@ const FIELDS: (keyof ConsumableInput)[] = [
   'internetPrice',
 ];
 
-function ConsumableRow({ item, disabled, selected, onToggleSelect, onInlineSave, onEdit, onDelete }: RowProps) {
-  const [form, setForm] = useState<ConsumableInput>(() => toInput(item));
+/**
+ * 마진은 입력칸이 아님 — 구매·판매단가를 바꾸면 서버가 다시 계산해 씀(시트 수식 줄은 시트가 계산).
+ * 화면엔 단가를 고친 줄만 미리 계산값을 보여 줌(수식 줄은 저장 뒤 시트 값).
+ */
+function marginShown(item: ConsumableItem, form: ConsumableInput): string {
+  if (item.formulaFields.includes('margin')) return item.margin;
+  const priceChanged = form.purchasePrice !== item.purchasePrice || form.salePrice !== item.salePrice;
+  return priceChanged ? computeMarginPercent(form.purchasePrice, form.salePrice) : item.margin;
+}
+
+function ConsumableRow({ item, fields, disabled, selected, onToggleSelect, onInlineSave, onEdit, onDelete }: RowProps) {
+  const [form, setForm] = useState<ConsumableInput>(() => consumableInputOf(item));
   const [priceSearching, setPriceSearching] = useState(false);
   const [priceSearchError, setPriceSearchError] = useState('');
 
   useEffect(() => {
-    setForm(toInput(item));
+    setForm(consumableInputOf(item));
   }, [item]);
 
   async function handleLookupPrice() {
@@ -57,7 +68,7 @@ function ConsumableRow({ item, disabled, selected, onToggleSelect, onInlineSave,
       }
       const next = { ...form, internetPrice: result.source ? `${result.price} (${result.source})` : result.price };
       setForm(next);
-      onInlineSave(item.rowNumber, next);
+      onInlineSave(item, next);
     } finally {
       setPriceSearching(false);
     }
@@ -67,15 +78,11 @@ function ConsumableRow({ item, disabled, selected, onToggleSelect, onInlineSave,
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  function handleBlur(key: keyof ConsumableInput) {
-    // 구매단가/판매단가를 고치고 나가면 마진(%)도 같이 다시 계산해서 저장합니다.
-    const next =
-      key === 'purchasePrice' || key === 'salePrice'
-        ? { ...form, margin: computeMarginPercent(form.purchasePrice, form.salePrice) }
-        : form;
-    if (next !== form) setForm(next);
-    if (isSame(next, toInput(item))) return;
-    onInlineSave(item.rowNumber, next);
+  function handleBlur() {
+    // 마진은 보내는 값에 안 넣음(열 때 값 그대로) — 단가가 바뀌면 서버가 다시 계산해 씀
+    const next = { ...form, margin: item.margin };
+    if (isSame(next, consumableInputOf(item))) return;
+    onInlineSave(item, next);
   }
 
   return (
@@ -88,43 +95,65 @@ function ConsumableRow({ item, disabled, selected, onToggleSelect, onInlineSave,
           aria-label={`${item.item || item.rowNumber} 선택`}
         />
       </td>
-      {FIELDS.map((key) => (
-        <td key={key}>
-          {key === 'internetPrice' ? (
-            <div>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                <input
-                  className="inline-cell-input"
-                  value={form[key]}
-                  onChange={(e) => set(key, e.target.value)}
-                  onBlur={() => handleBlur(key)}
-                  disabled={disabled}
-                />
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="품목조회"
-                  disabled={disabled || priceSearching}
-                  onClick={handleLookupPrice}
-                >
-                  {priceSearching ? '…' : '🔍'}
-                </button>
+      {fields.map((key) => {
+        const locked = item.formulaFields.includes(key);
+        if (key === 'margin') {
+          return (
+            <td key={key}>
+              <span
+                style={{ display: 'inline-block', padding: '4px 6px', color: 'var(--ink-500)' }}
+                title={locked ? '시트 자동 계산(수식) — 단가를 바꾸면 시트가 다시 계산해요' : '구매·판매단가로 자동 계산돼요'}
+              >
+                {marginShown(item, form)}
+                {locked && marginShown(item, form) ? ' ƒ' : ''}
+              </span>
+            </td>
+          );
+        }
+        if (key === 'internetPrice') {
+          return (
+            <td key={key}>
+              <div>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  <input
+                    className="inline-cell-input"
+                    value={form[key]}
+                    onChange={(e) => set(key, e.target.value)}
+                    onBlur={handleBlur}
+                    disabled={disabled || locked}
+                    title={locked ? '시트 자동 계산(수식) 칸이라 앱에서 못 바꿔요' : undefined}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="품목조회"
+                    disabled={disabled || locked || priceSearching}
+                    onClick={handleLookupPrice}
+                  >
+                    {priceSearching ? '…' : '🔍'}
+                  </button>
+                </div>
+                {priceSearchError && (
+                  <div style={{ fontSize: '10.5px', color: 'var(--red-600)' }}>{priceSearchError}</div>
+                )}
               </div>
-              {priceSearchError && (
-                <div style={{ fontSize: '10.5px', color: 'var(--red-600)' }}>{priceSearchError}</div>
-              )}
-            </div>
-          ) : (
+            </td>
+          );
+        }
+        return (
+          <td key={key}>
             <input
               className="inline-cell-input"
               value={form[key]}
               onChange={(e) => set(key, e.target.value)}
-              onBlur={() => handleBlur(key)}
-              disabled={disabled}
+              onBlur={handleBlur}
+              disabled={disabled || locked}
+              title={locked ? '시트 자동 계산(수식) 칸이라 앱에서 못 바꿔요' : undefined}
+              placeholder={key === 'note' ? '예: 12/5 대표님 측정' : undefined}
             />
-          )}
-        </td>
-      ))}
+          </td>
+        );
+      })}
       <td>
         <div className="row-actions">
           <button type="button" className="icon-btn" title="수정" disabled={disabled} onClick={() => onEdit(item)}>
@@ -148,10 +177,12 @@ function ConsumableRow({ item, disabled, selected, onToggleSelect, onInlineSave,
 type Props = {
   items: ConsumableItem[];
   disabled: boolean;
+  /** 시트에 '비고' 머리칸이 있을 때만 비고 칸을 보여 줌 */
+  noteColumn: boolean;
   selectedRows: Set<number>;
   onToggleSelect: (rowNumber: number) => void;
   onToggleSelectAll: () => void;
-  onInlineSave: (rowNumber: number, entry: ConsumableInput) => void;
+  onInlineSave: (item: ConsumableItem, entry: ConsumableInput) => void;
   onEdit: (item: ConsumableItem) => void;
   onDelete: (item: ConsumableItem) => void;
 };
@@ -159,6 +190,7 @@ type Props = {
 export default function ConsumablesTable({
   items,
   disabled,
+  noteColumn,
   selectedRows,
   onToggleSelect,
   onToggleSelectAll,
@@ -167,6 +199,7 @@ export default function ConsumablesTable({
   onDelete,
 }: Props) {
   const allSelected = items.length > 0 && items.every((c) => selectedRows.has(c.rowNumber));
+  const fields: ConsumableField[] = noteColumn ? [...BASE_FIELDS, 'note'] : BASE_FIELDS;
 
   return (
     <div className="panel" style={{ paddingTop: '6px' }}>
@@ -187,6 +220,11 @@ export default function ConsumablesTable({
             <th>판매단가</th>
             <th>마진</th>
             <th>인터넷가격</th>
+            {noteColumn && (
+              <th data-m="full" style={{ minWidth: '160px' }}>
+                비고
+              </th>
+            )}
             <th style={{ width: '70px' }} data-m="actions" />
           </tr>
         </thead>
@@ -195,6 +233,7 @@ export default function ConsumablesTable({
             <ConsumableRow
               key={item.rowNumber}
               item={item}
+              fields={fields}
               disabled={disabled}
               selected={selectedRows.has(item.rowNumber)}
               onToggleSelect={onToggleSelect}

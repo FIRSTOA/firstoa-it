@@ -31,11 +31,11 @@ export default async function Page() {
 }
 
 async function ConsumablesContent() {
-  let items;
+  let read;
   try {
-    items = await listConsumablesFromSheet();
+    read = await listConsumablesFromSheet();
   } catch (err) {
     return <SetupGuide source="sheets" error={err instanceof Error ? err.message : String(err)} />;
   }
-  return <ConsumablesPage items={items} />;
+  return <ConsumablesPage items={read.items} noteColumn={read.noteColumn} headerRow={read.headerRow} />;
 }

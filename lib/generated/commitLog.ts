@@ -3,6 +3,20 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "e20422adc7",
+    "date": "2026-12-07",
+    "time": "14:29",
+    "subject": "출고 예정 상자 · 구분코드 없는 기기에 \"✎ 사양 적기\" + IT재고 수식 빠진 17줄 되살림 기록 — 사용자 요청(\"구분에 우리 세부구분코드 안되어있는건 기록할수있게 해줘 지금 노트북 같은경우는 모델명이 되어있는것들도 있어\", 답: 17줄 되살리기·X8877 3칸도·테스트 줄은 직접 지움)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "bb7ab25292",
     "date": "2026-12-03",
     "time": "17:09",
