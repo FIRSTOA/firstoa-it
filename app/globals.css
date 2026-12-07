@@ -1686,6 +1686,7 @@ div.sf-plain{padding-left:0;}
 /* PC 1280 에서 옆으로 안 넘치게: 짧은 칸(접수·출처·상태·비교·열기)은 한 줄로 고정, 요약이 남는 폭을 씀 */
 .itas-table td.itas-nw{white-space:nowrap;}
 .itas-table td.itas-sum{min-width:160px;}
+.itas-table td.itas-vendor{min-width:200px; overflow-wrap:break-word; word-break:keep-all;}
 .itas-mlabel{display:none;}
 .itas-table tbody tr:hover{background:var(--ink-100);}
 .itas-table a{color:inherit; font-weight:700;}
@@ -3214,6 +3215,7 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .itas-mlabel{display:inline; font-size:11.5px; font-weight:600; color:var(--ink-400);}
   .itas-table td.itas-nw{white-space:normal;}
   .itas-table td.itas-sum{min-width:0;}
+  .itas-table td.itas-vendor{min-width:0;}
   .itas-form input, .itas-form select, .itas-form textarea{font-size:16px; min-height:44px;}
   .itas-form textarea{min-height:96px;}
   /* 시작[지금] 종료[지금] 이 한 줄에 들어가게(390 기준) */

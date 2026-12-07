@@ -3,6 +3,21 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "791537f72f",
+    "date": "2026-12-07",
+    "time": "16:12",
+    "subject": "새 메뉴 ITAS ①'' · CS 앱 IT 접수 + 'IT AS접수' 시트를 읽기만 해서 한 목록으로, 처리 기록은 ITAS 에만 — 사용자 요청(\"IT 웹앱에 ITAS 메뉴를 만들꺼야 … IT AS접수가 들어오면 그 데이터가 우리 ITAS에 넘어오고 누가처리했는지 처리결과가 뭔지 작성할수있게\", 답: \"읽기만 해주고\" · 시트 접수도 같이 · ITAS에 적고 '붙일 값 복사')",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "ui-designer",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "ac43fd7ec8",
     "date": "2026-12-07",
     "time": "15:52",

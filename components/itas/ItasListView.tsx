@@ -428,7 +428,7 @@ export default function ItasListView({ initial, staffNames }: Props) {
                 return (
                   <tr key={r.id} className={r.isNew ? 'is-new' : undefined}>
                     <td className="itas-nw">{fmtDateTime(r.receivedAt)}</td>
-                    <td>
+                    <td className="itas-vendor">
                       <Link href={`/itas/${r.id}`} prefetch={false}>
                         {r.vendor || '(업체 없음)'}
                       </Link>{' '}
@@ -440,12 +440,12 @@ export default function ItasListView({ initial, staffNames }: Props) {
                       <span className={`itas-src is-${r.sources}`}>{SRC_LABEL[r.sources]}</span>
                     </td>
                     <td className="itas-sum">{r.summary || '-'}</td>
-                    <td>{r.region || '-'}</td>
-                    <td>
+                    <td className="itas-nw">{r.region || '-'}</td>
+                    <td className="itas-nw">
                       {r.csAuthor && <span className="itas-mlabel">접수자 </span>}
                       {r.csAuthor || '-'}
                     </td>
-                    <td>
+                    <td className="itas-nw">
                       {r.work?.handler && <span className="itas-mlabel">처리자 </span>}
                       {r.work?.handler || '-'}
                     </td>
