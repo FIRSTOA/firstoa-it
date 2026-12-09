@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   cancelReservation,
   createAsset,
@@ -73,6 +74,8 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
   });
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [refreshing, startRefresh] = useTransition();
+  const router = useRouter();
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -95,21 +98,19 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     if (toastTimer.current) clearTimeout(toastTimer.current);
   }, []);
 
-  // 서버/클라이언트 시각이 달라 하이드레이션이 깨지지 않도록 마운트 후에만 채웁니다.
+  // 시트를 읽어 온 시각 — items 가 새로 올 때(처음·저장 뒤·🔄 다시 읽기)만 바뀜. 예전엔 30초마다 지금 시각으로 바뀌는 시계라
+  // 오래 열어 둔 화면도 방금 읽은 것처럼 보였음(2026-12-09 반출 재고 신고). 하이드레이션이 깨지지 않도록 마운트 후에만 채웁니다.
   useEffect(() => {
-    const format = () =>
+    setLastUpdated(
       new Intl.DateTimeFormat('ko-KR', {
-        year: 'numeric',
         month: 'long',
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
         hour12: true,
-      }).format(new Date());
-    setLastUpdated(format());
-    const id = setInterval(() => setLastUpdated(format()), 30000);
-    return () => clearInterval(id);
-  }, []);
+      }).format(new Date()),
+    );
+  }, [items]);
 
   const visibleItems = useMemo(
     () => filterAssets(items, filters, debouncedSearchTerm),
@@ -328,10 +329,19 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
 
       <div className="topbar" style={{ marginBottom: '14px' }}>
         <div className="meta" style={{ fontSize: '12.5px', color: 'var(--ink-500)' }}>
-          마지막 업데이트: {lastUpdated ?? '불러오는 중…'} · 표시 {visibleItems.length}건 / 전체{' '}
+          시트 읽은 시각: {lastUpdated ?? '불러오는 중…'} · 표시 {visibleItems.length}건 / 전체{' '}
           {items.length}건
         </div>
         <div className="actions">
+          {/* 홈 화면 앱(주소창 없음)에서도 시트를 다시 읽을 수 있게 — 누를 때만 5탭 batchGet 1번(InventoryReadWarning 과 같은 방식) */}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={pending || refreshing}
+            onClick={() => startRefresh(() => router.refresh())}
+          >
+            {refreshing ? '읽는 중…' : '🔄 다시 읽기'}
+          </button>
           <SpreadsheetLinkButton url={spreadsheetUrl} />
           <ExcelActions items={items} disabled={pending} onToast={showToast} />
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => setInquiryOpen(true)}>

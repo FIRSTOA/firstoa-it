@@ -32,7 +32,9 @@ import {
   conflictMessage,
   findStockRow,
   judgeStockRow,
+  reshippedMessage,
   resolveStockTarget,
+  shortYmd,
   skippedMessage,
   stockMovementMemo,
   stockTail,
@@ -366,6 +368,8 @@ async function runClaimed(
       const j = judgeStockRow(unit, row, target, tail, rep && oldTail && wasAppliedBefore(unit, rep) ? { replaceTail: { oldTail } } : undefined);
       if (j.result === 'no_asset_id') issue(unit.key, 'no_asset_id', NO_ASSET_ID_MESSAGE);
       else if (j.result === 'conflict') issue(unit.key, 'conflict', conflictMessage(j.sheetAssetId), { sheetAssetId: j.sheetAssetId });
+      // 다시 나간 기기(reshipped)는 currentLocation 을 안 넘김 — 상세 상자가 "지금 위치 임대중 — 안 바꿈" 대신 이유 문구(message)를 보여 주게
+      else if (j.result === 'skipped' && j.reshipped) issue(unit.key, 'skipped', reshippedMessage(j.reshipped, j.reshipped === shortYmd(src.reportDate), j.oldTailLeft));
       else if (j.result === 'skipped') issue(unit.key, 'skipped', skippedMessage(j.currentLocation, false, j.oldTailLeft), { currentLocation: j.currentLocation });
       else if (j.result === 'ambiguous_tail') issue(unit.key, 'error', ambiguousTailMessage(j.count), { currentLocation: String(row.location ?? '').trim() });
       else if (j.result === 'applied') done(unit.key);
@@ -484,6 +488,7 @@ export type StockPreviewUnit = {
 /**
  * 보내기 전 `📦 IT재고 미리 보기` — 누를 때만 listAllAssets 1번(batchGet), 쓰기 0. 판정은 실행과 같은 순수 규칙.
  * 꼬리(비고)는 회수일·업체를 모르므로 보지 않음 — 위치가 이미 목표면 no_change(비고에 회수 기록만 붙음).
+ * 그래서 "회수 뒤 다시 나간 기기"(judgeStockRow reshipped) 판정도 미리 보기엔 없음 — 실행 때만(보내기 전이라 거의 안 생김).
  * 스위치 끔이면 시트를 부르지 않고 거절(보내도 재고가 안 바뀌니 미리 보기가 헷갈림).
  */
 export async function previewStock(

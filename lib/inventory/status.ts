@@ -39,10 +39,13 @@ export function parseLocationStatus_(
     if (bigoRaw && /파손|스크래치|스크레치|기스/.test(String(bigoRaw))) {
       return { status: '기타', statusRaw: v };
     }
+    // K 선반 = 파손·스크래치 모니터 자리(사용자 2026-12-09) — 재고로 안 셈
     if (/^K/i.test(v) || /IT/i.test(v)) {
       return { status: '기타', statusRaw: v };
     }
-    if (/^[A-FIL]\d+$/i.test(v)) {
+    // 모니터 재고 선반 = A~F·I·L + M·N(2026-12-09 사용자 결정 — 반출로 회수한 모니터를 두는 M·N 선반이 '기타'로 빠지던 것.
+    // 원본 앱스크립트는 A~F·I·L 만). 선반 꼴 정규식을 다른 파일에 따로 만들지 말 것 — 이 함수를 부를 것.
+    if (/^[A-FILMN]\d+$/i.test(v)) {
       return { status: '상품화완료', locationCode: v.toUpperCase() };
     }
     if (/수리/i.test(v)) {

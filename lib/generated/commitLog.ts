@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "5d4fd024a2",
+    "date": "2026-12-07",
+    "time": "16:25",
+    "subject": "ITAS 목록 · 연결 띠 \"n분 전\" 글자 때문에 가끔 나던 화면 오류(React #418) 고침 — 배포 화면 확인에서 발견",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "3e3a82eaaf",
     "date": "2026-12-07",
     "time": "16:20",

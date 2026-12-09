@@ -40,9 +40,12 @@ export function defaultStockLocation(category: WithdrawalCategory | string, cond
   return broken ? '수리대기' : '';
 }
 
-/** 선반 꼴(A1·L3 등 — S4 `^[A-FIL]\d+$`, lib/inventory/status.ts 모니터가 '상품화완료'로 보는 모양). 화면 안내용(사용자 답: 모니터에선 안내 안 띄움) */
+/**
+ * 선반 꼴(A1·L3·M2 등 — lib/inventory/status.ts 모니터가 '상품화완료'로 보는 모양과 같게: A~F·I·L·M·N, K 는 파손·스크래치 자리라 아님 — 2026-12-09).
+ * 화면 안내용(사용자 답: 모니터에선 안내 안 띄움). status.ts 를 바꾸면 이것도 같이.
+ */
 export function isShelfLikeLocation(v: string): boolean {
-  return /^[A-FIL]\d+$/i.test(String(v ?? '').trim());
+  return /^[A-FILMN]\d+$/i.test(String(v ?? '').trim());
 }
 
 // 줄바꿈·탭·제어 문자·줄/문단 구분 문자
@@ -129,6 +132,26 @@ export function stockTail(reportDate: string, company: string): string {
 /** 비고에 이미 그 꼬리가 있는지(앞뒤 공백 무시, 글자 포함) */
 export function historyHasTail(history: string, tail: string): boolean {
   return Boolean(tail) && String(history ?? '').includes(tail);
+}
+
+const SEG_DATE_RE = /^(\d{2}\.\d{2}\.\d{2})(?:\s|$)/;
+
+/**
+ * 회수 뒤 다시 나간 기록(2026-12-09 사용자 "막기"): 비고를 '/' 로 나눈 토막 중 맨 앞이 'yy.mm.dd'(앱이 적는 꼴 — 출고 준비 `yy.mm.dd 업체명`)이고
+ * '회수'로 끝나지 않는 토막의 날짜가 **회수일 이상**이면 그 날짜(가장 늦은 것), 없으면 ''.
+ * 회수일 = 꼬리(stockTail) 맨 앞 날짜 — 꼬리에 날짜가 없으면 ''(판정 안 함). 같은 날 출고도 다시 나간 것으로 봄(안 바꾸는 쪽이 안전 — 사람이 확인).
+ */
+export function reshippedAfterRecovery(history: string, tail: string): string {
+  const rec = SEG_DATE_RE.exec(String(tail ?? '').trim())?.[1] ?? '';
+  if (!rec) return '';
+  let latest = '';
+  for (const raw of String(history ?? '').split('/')) {
+    const seg = raw.trim();
+    if (!seg || /회수$/.test(seg)) continue;
+    const d = SEG_DATE_RE.exec(seg)?.[1];
+    if (d && d >= rec && d > latest) latest = d;
+  }
+  return latest;
 }
 
 /** 비고 끝에 ' / 꼬리'(비고가 비면 꼬리만) */
@@ -267,8 +290,11 @@ export type StockJudge =
   | { result: 'write'; location: string; history: string; locationChanges: boolean; historyChanges: boolean }
   /** 이미 목표 위치 + 같은 꼬리 — 안 씀, 넣은 것으로 셈 */
   | { result: 'applied' }
-  /** oldTailLeft: 꼬리 바꿔 쓰기 중이었는데 위치 가드로 안 써서 옛 꼬리가 남아 있음(C7) — 값은 옛 꼬리 글자 */
-  | { result: 'skipped'; currentLocation: string; oldTailLeft?: string }
+  /**
+   * oldTailLeft: 꼬리 바꿔 쓰기 중이었는데 위치 가드로 안 써서 옛 꼬리가 남아 있음(C7) — 값은 옛 꼬리 글자
+   * reshipped: 지금 '임대중'이고 비고에 회수일 이후 출고 기록이 있음 — 그 날짜(yy.mm.dd)
+   */
+  | { result: 'skipped'; currentLocation: string; oldTailLeft?: string; reshipped?: string }
   | { result: 'no_asset_id' }
   | { result: 'conflict'; sheetAssetId: string }
   /** 꼬리 바꿔 쓰기 — 비고에 옛 꼬리 토막이 2개 이상이라 안 씀(C6) */
@@ -279,6 +305,7 @@ export type JudgeOpts = { replaceTail?: { oldTail: string } };
 /**
  * 찾은 줄로 판정(S8) — 위에서부터:
  * ① 줄 자산번호 빔 → no_asset_id(앱은 자산번호 칸을 못 씀) ② 보고 자산번호가 있고 줄 자산번호와 다름 → conflict
+ * ②' 지금 위치 '임대중' && 비고에 회수일 이후 출고 기록(reshippedAfterRecovery) → skipped + reshipped(다시 나간 기기를 오버홀대기로 되돌리지 않음 — 2026-12-09)
  * ③ 지금 위치 = 목표 && 비고에 같은 꼬리 → applied(안 씀 — 예전 실행이 쓰고 기록만 못 했을 때도 두 번 안 씀)
  * ④ 지금 위치 ≠ 목표 && 지금 위치가 허용 넷(임대중·빈 칸·오버홀대기·수리대기) 밖 → skipped(사람이 적은 목표여도 — 가드는 시트의 지금 위치를 봄)
  * ⑤ 그 밖 → write(위치 = 목표, 비고 = 꼬리가 없을 때만 ' / 꼬리')
@@ -289,8 +316,16 @@ export function judgeStockRow(unit: { assetId: string }, row: StockSheetRow, tar
   const ua = normalizeAssetId(unit.assetId);
   if (ua && normalizeAssetId(rowId) !== ua) return { result: 'conflict', sheetAssetId: rowId };
   const cur = String(row.location ?? '').trim();
-  const hasTail = historyHasTail(row.history, tail);
   const oldTail = String(opts?.replaceTail?.oldTail ?? '').trim();
+  if (cur === '임대중') {
+    const reshipped = reshippedAfterRecovery(row.history, tail);
+    if (reshipped) {
+      // 꼬리 바꿔 쓰기 중이면 옛 꼬리가 남는다는 안내(C7)도 같이
+      const left = oldTail && oldTail !== tail.trim() && replaceTailInHistory(row.history, oldTail, tail).oldCount > 0;
+      return { result: 'skipped', currentLocation: cur, reshipped, ...(left ? { oldTailLeft: oldTail } : {}) };
+    }
+  }
+  const hasTail = historyHasTail(row.history, tail);
   if (oldTail && oldTail !== tail.trim()) {
     // 꼬리 바꿔 쓰기(V14) — 위치 판정은 아래와 같은 순서·같은 규칙, 비고만 replaceTailInHistory
     const r = replaceTailInHistory(row.history, oldTail, tail);
@@ -323,6 +358,12 @@ export function skippedMessage(currentLocation: string, preview = false, oldTail
   const base = preview
     ? `지금 위치가 ${currentLocation} 라 안 바꿀 거예요(이미 선반·판매 등 — 바꾸려면 IT 재고 화면에서 직접).`
     : `지금 위치가 ${currentLocation} 라 안 바꿨어요(이미 선반·판매 등 — 바꾸려면 IT 재고 화면에서 직접).`;
+  return oldTailLeft ? `${base} 비고에 옛 꼬리(${oldTailLeft})가 남아 있음 — 직접 정리해 주세요.` : base;
+}
+/** 회수 뒤 다시 나간 기기(reshipped) — 위치·비고 안 씀. sameDay = 출고 기록이 회수일과 같은 날 */
+export function reshippedMessage(date: string, sameDay = false, oldTailLeft?: string): string {
+  const when = sameDay ? `회수한 날 출고 기록(${date})` : `회수 뒤 출고 기록(${date})`;
+  const base = `지금 임대중이고 비고에 ${when}이 있어 다시 나간 기기로 보고 안 바꿨어요 — 창고에 있으면 IT 재고 화면에서 직접 바꿔 주세요.`;
   return oldTailLeft ? `${base} 비고에 옛 꼬리(${oldTailLeft})가 남아 있음 — 직접 정리해 주세요.` : base;
 }
 export function ambiguousTailMessage(count: number): string {

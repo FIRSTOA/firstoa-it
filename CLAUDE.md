@@ -99,6 +99,12 @@
   - 실행 `lib/withdrawal/stock.ts`(server-only): 보내기 응답 뒤 `after()`·🔁 — `stock_started_at` 조건부 차지(시트 쓰기 전, 한 번에 한 실행) → `listAllAssets` 1번 → 기기마다 `updateAssetInSheet(번호, {...방금 읽은 줄, location, history}, 줄)` **위치·비고 두 칸만** → 결과를 기기마다 stock_applied / stock_issues(차지 값 조건). 지금 위치가 임대중·빈칸·오버홀대기·수리대기일 때만 바꿈(사람이 적은 목표여도), 비고 꼬리 `yy.mm.dd 업체명 회수`(회수일, 상태 글자 없음), 12대 넘으면 3초씩 쉼·429 면 남은 기기 멈춤.
   - 위치 없이 저장된 모니터 = issue `need_location` → 상세 StockBox 에서 위치 넣고 🔁(units 원문 stock.location 만 updated_at 조건부). IT재고에 없음 → `📦 입고 대장으로 넘기기`(it_receiving_log 렌탈입고예정, receiving_links 로 한 줄). 결과 화면 갱신은 보낸·🔁 직후 3초×최대 90초만(무기한 금지).
   - 모니터 위치 제안 = `it_location_floor_map.code`(선반 코드 — it_zone_locations 는 층 이름이라 안 씀). 미리 보기 `📦 IT재고 미리 보기`는 누를 때만 batchGet 1번.
+  - **2026-12-09 "재고를 넣었는데 재고 리스트에 반영이 안 돼요" 신고** — 시트 쓰기는 정상(넣음 97대 전부 비고 꼬리 확인), 원인은 IT 재고 리스트 셈법:
+    모니터가 '상품화완료'(재고)인지 = `lib/inventory/status.ts parseLocationStatus_` **한 곳**. 모니터 재고 선반 = **A~F·I·L·M·N**(M·N 은 사용자 결정으로 추가 — 반출 모니터 선반),
+    **K = 파손·스크래치 모니터 자리라 기타**(사용자). 선반 꼴 정규식을 다른 파일에 따로 만들지 말 것(`stockRules.isShelfLikeLocation` 은 안내용 사본 — 같이 고칠 것).
+    IT 재고 리스트 위 시각 = 시트 읽은 때(items 가 올 때) + `🔄 다시 읽기`(router.refresh) — 30초 시계로 되돌리지 말 것.
+  - **다시 나간 기기 막기**(12-09 사용자 "막기"): `judgeStockRow` — 지금 위치 `임대중` 이고 비고에 회수일 **이상** 날짜의 회수 아닌 토막(`yy.mm.dd …` — 출고 준비 꼬리 = 시트에 반영한 날)이 있으면 skipped + reshipped(위치·비고 안 씀, issue 에 currentLocation 없이 이유 문구).
+    같은 날·사람이 적은 날짜 메모도 막는 쪽(안전). 미리 보기는 회수일을 몰라 이 판정이 없음(실행 때만).
 - **확인서 그림을 사진 모아보기에**(2026-12-02, 설계 `docs/tasks/2026-12-01-withdrawal-confirm-image.md` — 맨 위 머리 우선. 사용자 결정 "그대로 올릴꺼야" = 가리기 없음 → **앨범 그림엔 연락처·금액이 보임**, DB·API 사본(P4)은 여전히 연락처 없음):
   - 만들기 = **브라우저**(`lib/withdrawal/confirmImage.ts` + `components/withdrawal/useConfirmImages.ts`): 기존 `/api/sales-confirms/form-html` → DOMParser → `applyFillPlan(빈 plan)` → 토끼 data URL → `public/vendor/html-to-image-1.11.13.min.js`(npm 원본 그대로 + 머리 주석 1줄) + CAPTURE_JS → **iframe `sandbox="allow-scripts"` 뿐**, **보이는 자리**(크롬은 화면 밖 iframe 캡처가 안 끝남 — display:none·화면 밖 금지) → postMessage 로 JPEG → 부모가 검사·1240px 다시 굽기.
     html2canvas 는 sandbox(출처 null) 안에서 안 됨(스파이크 — 내부 복제 iframe). 글꼴은 부모가 Pretendard 동적 서브셋에서 필요한 글자만 `fontEmbedCSS`(skipFonts 금지), `->` 는 글자 조각만 `→`(영업 글꼴 합자 흉내).
