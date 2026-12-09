@@ -149,6 +149,21 @@
   - SQL `withdrawal_schema.sql` 맨 끝 **블록 C**(confirm_ids·confirms·missing_units·note). 전 판정 = 42703/PGRST204 + 칸 이름 낱말 경계(`isMissingConfirmColumns`) → 옛 칸으로 다시 읽고 "SQL 블록 C 먼저" 띠, 확인서 없는 보고는 그대로 됨.
   - 화면은 폴링 없음(find 0.45초 멈춘 뒤·같은 값 안 다시·AbortController). draft v2(v1 읽기 유지). 카톡 글은 확인서·안 들어옴·특이사항 줄만 더함 — **확인서 없는 보고는 예전 글과 글자까지 같음**, 보내는 길 변경 0.
 
+## 영업웹 IT 재고 창구 (/api/export/it-stock) — 2026-12-09
+
+설계 `docs/tasks/2026-12-09-it-stock-export.md`(S1~S11·§3 응답 모양이 기준). 영업웹(별도 앱) 서버가 키로 부르는 **읽기 전용** 창구 — 영업 확인서 가져오기와 방향만 반대. 화면은 영업웹 몫.
+- **키**: 헤더 `x-export-key` = Vercel 환경값 `IT_STOCK_EXPORT_KEY`(Production·Sensitive, **32자 이상**, `SALES_EXPORT_KEY` 와 다른 값). 값은 코드·로그·문서에 없음. 비교 = sha256 + timingSafeEqual(앞뒤 공백 trim).
+  **끄는 법** = 환경값을 지우고 재배포 → 503 `not_configured`. 키 바꾸기 = 우리 값 → 재배포 → 영업웹 값 → 재배포(그 사이 영업웹 화면은 401).
+- **응답**: `schema: 'it-stock/1'` — 칸을 **더하는 것**은 1 그대로, **빼거나 뜻을 바꾸면 'it-stock/2' 로 올리고 영업웹에 먼저 알릴 것**. 200(일부 탭 못 읽음은 `failed` + `complete:false`) · 401 · 503(`Retry-After: 60` — 다섯 탭 전부 못 읽음 포함) · 500, 전부 `Cache-Control: no-store`, **CORS 헤더 없음**(브라우저 직접 호출은 막힘이 의도).
+  기기 줄 = **내부재고(상품화준비중·상품화완료)만**, 상태는 다시 계산하지 않고 `listAllAssets` 가 매긴 값. 출고 예정 = `buildStockForecast` 그대로(IT 재고 리스트 상자와 같은 숫자) + `countConfirmBands`(상자 띠와 같은 함수, forecast.ts).
+- **안 보내는 칸**: 비고(history — 업체명 섞임)·업체명·종료일·**예약일**·시리얼·위치·구입처·매입가·오버홀 상세(담당자·OS 등). 출고 예정은 업체명·문서번호·details(자산번호·위치 원문)·맞춤 검사를 뺌(확인서는 영업 id `salesId` 만).
+  **예약자 이름은 보냄**(`devices[].reservedBy`, 50자까지 — 사용자 결정 2026-12-09 "예약자이름도 있어야해", 설계 처음 Q1 추천안 "예약됨만"을 바꿈). `reserved` boolean 은 `reservedBy !== ''` 와 같음.
+- **파일**: `lib/stockExport/types.ts`(타입)·`build.ts`(순수)·`serve.ts`(server-only)·`app/api/export/it-stock/route.ts`. **`build.ts` 는 칸 이름을 적어 옮겨 담음 — `...asset`·`...row` 펼치기 금지**(Asset·ForecastConfirmRef 에 칸이 늘어도 저절로 안 나가게). 칸을 더할 때는 §3-3 에 비춰 볼 것.
+- **`serve.ts` 는 이 라우트만 import**(IT 화면·서버 액션·홈 금지). 60초 재사용 + 진행 중 읽기 Promise 공유는 이 창구 전용 — "구글시트 읽은 결과 캐시 금지"의 유일한 예외(인스턴스마다 따로, 예외 500 은 안 담음). `listAllAssets`·`loadStockForecastData` 는 감싸거나 고치지 않고 부름.
+- **영업 확인서 받기 깨우기(S9 B안)**: 새로 읽은 응답이고 확인서 사본이 10분 넘게 묵었으면 응답 **뒤** `after()` 에서 `runSalesConfirmImport({ trigger: 'export' })` 한 번(홈과 같은 조건). trigger `'export'` 는 import 라우트 TRIGGERS 목록에 **안 넣음**(밖에서 HTTP 로 못 고르게). A안(깨우지 않음)으로 가려면 route.ts 의 `after()` 블록만 뺌.
+- 로그 = `[it-stock-export]` + 상태·reused·기기 수·못 읽은 탭 이름·ms 만. 시트 모드만(`DATA_SOURCE==='sheets'`, Supabase 모드면 503).
+- **로그인 붙일 때**: `/api/export/*` 는 **예외로** 둬야 영업웹이 안 끊김(키로만 막음). 재고 현황판 가용재고(수리중 포함)와 이 창구 숫자(내부재고)는 다른 게 정상.
+
 ## 입고 보고 카톡 (/receiving — '! IT 입고') — 2026-12-02
 
 설계 `docs/tasks/2026-12-02-receiving-kakao.md`(맨 위 사용자 답 Q1~Q4 → T1~T8 → R1~R20). 사용자 결정: 입고완료 창 [확인] 한 번 = 보고 하나 = 카톡 한 번, 사진 ≥1 이면 카톡 체크 저절로, 봇 초대됨 → 시험 모드 없이 켬, **구매 요청자·요청일은 글에 넣음**(매입가·링크·비고는 안 넣음).

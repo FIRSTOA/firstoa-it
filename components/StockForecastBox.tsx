@@ -8,7 +8,7 @@ import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import GubunFixList, { pickGubunFixRows } from '@/components/inventory/GubunFixList';
 import { isGubunCode } from '@/lib/inventory/gubunRule';
 import { salesConfirmHref } from '@/lib/salesConfirms/types';
-import { buildStockForecast } from '@/lib/stockForecast/forecast';
+import { buildStockForecast, countConfirmBands } from '@/lib/stockForecast/forecast';
 import type { ForecastData } from '@/lib/stockForecast/types';
 import type { Asset } from '@/lib/types';
 
@@ -218,15 +218,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
 
   const band = useMemo(() => {
     if (!data || !view) return null;
-    let a = 0;
-    let b = 0;
-    let c = 0;
-    for (const f of view.confirms) {
-      if (f.deliveryDate && f.deliveryDate <= data.today) a++;
-      else if (f.deliveryDate && f.deliveryDate <= data.nextBusinessDay) b++;
-      else c++;
-    }
-    return { total: view.confirms.length, a, b, c };
+    return countConfirmBands(view.confirms, data.today, data.nextBusinessDay);
   }, [data, view]);
 
   const singleCat = filters.category.length === 1 && (CATS as string[]).includes(filters.category[0]) ? (filters.category[0] as Cat) : null;

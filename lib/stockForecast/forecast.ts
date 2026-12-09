@@ -144,6 +144,26 @@ const sortRefs = (refs: Map<string, ForecastConfirmRef>): ForecastConfirmRef[] =
 type Resolved = { code: string | null; candidates: string[] | null; reason: string; guess: RequestGuess };
 
 /**
+ * 숫자에 넣은 확인서 건수 — 오늘 / 다음 영업일까지 / 그 뒤(날짜 없음 포함). IT 재고 리스트 상자 띠와 영업웹 창구가 같이 씀.
+ * a = 오늘(≤ today), b = 다음 영업일까지(≤ nextBusinessDay), c = 나머지.
+ */
+export function countConfirmBands(
+  confirms: readonly { deliveryDate: string | null }[],
+  today: string,
+  nextBusinessDay: string,
+): { total: number; a: number; b: number; c: number } {
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  for (const f of confirms) {
+    if (f.deliveryDate && f.deliveryDate <= today) a++;
+    else if (f.deliveryDate && f.deliveryDate <= nextBusinessDay) b++;
+    else c++;
+  }
+  return { total: confirms.length, a, b, c };
+}
+
+/**
  * 출고 예정 반영 재고 계산(순수). assets = 필터 전 IT재고 전부, failedCategories = 못 읽은 탭 품목, data = getStockForecastData() 결과.
  */
 export function buildStockForecast(input: StockForecastInput): StockForecast {

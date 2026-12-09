@@ -443,7 +443,7 @@ export interface SalesImportRouteResult {
  *   readSalesImportState(): Promise<SalesImportState | null>   // 표가 없으면 null
  * 'detail' = 상세 화면(열 때·60초·탭 복귀), 'print' = 출력 창 열 때 — 둘 다 한 건 받기.
  */
-export type SalesImportTrigger = 'page' | 'interval' | 'manual' | 'pick-date' | 'home' | 'detail' | 'print';
+export type SalesImportTrigger = 'page' | 'interval' | 'manual' | 'pick-date' | 'home' | 'detail' | 'print' | 'export';
 
 /**
  * 중계 라우트 POST /api/sales-confirms/form-html { id } 응답(설계 E8) — 영업 html=1(그 순간 영업 최신 양식)을 **JSON 으로만** 감싸 줌.
