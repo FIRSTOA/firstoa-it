@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "46941b6955",
+    "date": "2026-12-10",
+    "time": "19:01",
+    "subject": "오버홀 사양 · 예전 'PC 정보 보고서' 원문도 부품을 읽음 + 호스트네임 다음 줄 자산번호 — 사용자 신고(\"이렇게 했는데 CPU부터 세대 RAM SSD HDD 전부 못읽어\")",
+    "crew": [
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "d48c81bf7e",
     "date": "2026-12-10",
     "time": "19:01",

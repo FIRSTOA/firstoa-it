@@ -1,8 +1,12 @@
+import { after } from 'next/server';
 import {
+  DEVICE_KEEP_ALIVE_MS,
+  DEVICE_WAIT_MS,
   deviceConfigured,
   deviceKeyMatches,
   deviceRateAllow,
   failBody,
+  keepDeviceReadAlive,
   okBody,
   parseDeviceRequest,
   serveDevice,
@@ -13,6 +17,7 @@ import {
  * 헤더 x-export-key = 읽기 키(IT_STOCK_EXPORT_KEY). GET 만(그 밖 405 + Allow: GET), 모든 응답 no-store, CORS 헤더 없음.
  * 순서: 설정(503) → 키(401) → 폭주(429) → 요청 검사(400) → 사본(503/500) → 찾기(404) → 앱 DB(실패는 경고) → 200.
  * 로그 = `[it-stock-device] <HTTP> <code> from=<…> reused=<…> <ms>ms` 만(자산번호·키·본문·IP 없음).
+ * 읽기는 15초(DEVICE_WAIT_MS)까지만 기다림 — 넘으면 503 sheet_unavailable + Retry-After 60(로그 from=slow), 읽기는 after 로 끝까지(다음 요청이 재사용).
  */
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -57,12 +62,18 @@ export async function GET(request: Request): Promise<Response> {
       return json(failBody('bad_request', { field: req.field }), http);
     }
 
-    const served = await serveDevice(req.value);
+    const served = await serveDevice(req.value, started + DEVICE_WAIT_MS);
     switch (served.kind) {
-      case 'sheet_unavailable':
+      case 'sheet_unavailable': {
         http = 503;
         code = 'sheet_unavailable';
-        return json(failBody('sheet_unavailable'), http, { 'Retry-After': '60' });
+        const pending = served.pending;
+        if (pending) {
+          from = 'slow'; // 로그 칸만(응답 칸 아님) — 기다림 한도를 넘긴 503
+          after(() => keepDeviceReadAlive(pending, started + DEVICE_KEEP_ALIVE_MS));
+        }
+        return json(failBody('sheet_unavailable', { slow: !!pending }), http, { 'Retry-After': '60' });
+      }
       case 'not_found':
         http = 404;
         code = 'not_found';

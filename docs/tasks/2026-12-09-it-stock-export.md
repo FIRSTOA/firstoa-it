@@ -231,6 +231,7 @@ type StockExportFail = {
 | 401 | unauthorized | 헤더 없음·틀림(구분 안 함) | 아니오(시트 안 읽음) |
 | 503 | not_configured | `IT_STOCK_EXPORT_KEY` 없음·32자 미만 / 시트 설정 없음 / Supabase 모드 | 아니오 |
 | 503 + `Retry-After: 60` | sheet_unavailable | 다섯 탭 전부 못 읽음(한도 등) | **예**(바로 다시 와도 시트 안 읽음) |
+| 503 + `Retry-After: 60` | sheet_unavailable | (2026-12-10 더함) 읽기가 **15초 안에 안 끝남** — message "…오래 걸리고 있어요…", failed = 다섯 탭 `status:null, quota:false` | 503 자체는 아니오 — 읽기는 계속 돌아 끝나면 그 결과를 60초 재사용 |
 | 500 | internal | 예상 못 한 예외 | 아니오 |
 | 405 | — | GET 말고 다른 방식(Next 기본) | — |
 

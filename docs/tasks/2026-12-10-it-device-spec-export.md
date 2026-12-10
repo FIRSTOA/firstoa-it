@@ -200,7 +200,7 @@ export type DeviceExportFail = {
 | 405 | `bad_request`(`field:'method'`) | GET 말고 | no-store · `Allow: GET` |
 | 429 | `rate_limited` | DV17 | no-store · `Retry-After: 60` |
 | 503 | `not_configured` | 키 없음·32자 미만 / 시트 설정 없음 / Supabase 모드(`DATA_SOURCE !== 'sheets'`) / `DEVICE_EXPORT_ENABLED=false` | no-store |
-| 503 | `sheet_unavailable` | 요청 품목 탭을 못 읽음(429 등 — **못 읽은 탭을 "없음"으로 보지 않음**) | no-store · `Retry-After: 60` |
+| 503 | `sheet_unavailable` | 요청 품목 탭을 못 읽음(429 등 — **못 읽은 탭을 "없음"으로 보지 않음**) · (2026-12-10 더함) 읽기가 15초 안에 안 끝남(message "…오래 걸리고 있어요…" — 읽기는 계속, 끝나면 재사용) | no-store · `Retry-After: 60` |
 | 500 | `internal` | 예상 못 한 예외 | no-store |
 
 순서: 설정(503) → 키(401) → 폭주(429) → 요청 검사(400) → 사본(503/500) → 찾기(404) → 앱 DB(실패는 경고만) → 만들기 → 200.
