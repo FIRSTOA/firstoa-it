@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-import type { OverhaulRecordView, OverhaulVoidInput } from '@/lib/overhaulSpec/types';
+import { useEffect, useMemo, useState } from 'react';
+import type { OverhaulRecordView, OverhaulVoidInput, OverhaulWorkTimeInput } from '@/lib/overhaulSpec/types';
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
-import { OhBadge } from './OverhaulRowsTable';
-import { shortDate, type Tone } from './ohTypes';
+import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
+import { OhBadge, WorkTimeField } from './OverhaulRowsTable';
+import { shortDate, type BoardView, type Tone } from './ohTypes';
 
 const MIRROR_BADGE: Partial<Record<OverhaulRecordView['mirrorState'], { text: string; tone: Tone }>> = {
   done: { text: '시트 적음', tone: 'good' },
@@ -21,14 +22,19 @@ function summaryOf(r: OverhaulRecordView): string {
   return [r.category, r.gubun, spec].filter(Boolean).join(' · ');
 }
 
+type WorkTimeRes = { ok: true; minutes: number | null; updatedAt: string } | { ok: false; error: string; conflict?: boolean; noColumn?: boolean };
+
 /**
- * 최근 기록(60일·100건) — 접힌 목록. 날짜·자산번호·요약·작업자 + [취소](이유·이름 필수, 진짜 삭제 없음) + 거울 못 적은 것 🔁.
+ * 최근 기록(60일·100건) — 접힌 목록. 날짜·자산번호·요약·작업자·⏱ 소요시간 + [취소](이유·이름 필수, 진짜 삭제 없음) + 거울 못 적은 것 🔁.
  * 원문은 응답에 없음. 취소·🔁 뒤에는 위(OverhaulPage)가 판을 다시 읽음(onChanged).
+ * 소요시간 적기·고치기는 판을 다시 읽지 않고(시트·IT재고 읽기 아낌) 이 목록에만 새 값·updated_at 을 덮어 둠 — 판을 다시 읽으면 비움.
  */
 export default function OverhaulRecentList({
   records,
   mirrorOn,
   defaultName,
+  workTimeColumn,
+  onSetWorkTime,
   onVoid,
   onRetry,
   onChanged,
@@ -36,6 +42,8 @@ export default function OverhaulRecentList({
   records: OverhaulRecordView[];
   mirrorOn: boolean;
   defaultName: string;
+  workTimeColumn: BoardView['workTimeColumn'];
+  onSetWorkTime: (input: OverhaulWorkTimeInput) => Promise<WorkTimeRes>;
   onVoid: (input: OverhaulVoidInput) => Promise<{ ok: true; sheetRowLeft: boolean } | { ok: false; error: string; conflict?: boolean }>;
   onRetry: (id: string) => Promise<string>;
   onChanged: () => void;
@@ -48,6 +56,60 @@ export default function OverhaulRecentList({
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState('');
   const [retrying, setRetrying] = useState('');
+
+  // 소요시간 — 이 목록에서 고친 값(판을 다시 읽으면 비움)
+  const [over, setOver] = useState<Record<string, { minutes: number | null; updatedAt: string }>>({});
+  const [timeId, setTimeId] = useState('');
+  const [timeText, setTimeText] = useState('');
+  const [timeBusy, setTimeBusy] = useState(false);
+  const [timeError, setTimeError] = useState('');
+  const [timeConflict, setTimeConflict] = useState(false);
+  useEffect(() => {
+    setOver({});
+    setTimeId('');
+  }, [records]);
+  const rows = useMemo(
+    () => records.map((r) => (over[r.id] ? { ...r, workMinutes: over[r.id].minutes, updatedAt: over[r.id].updatedAt } : r)),
+    [records, over],
+  );
+  const canTime = workTimeColumn === 'ready';
+
+  const openTime = (r: OverhaulRecordView) => {
+    setTimeId(r.id);
+    setTimeText(workTimeText(r.workMinutes)); // "1시간 20분" 은 parseWorkTime 이 다시 읽음
+    setTimeError('');
+    setTimeConflict(false);
+  };
+
+  const saveTime = async (r: OverhaulRecordView) => {
+    if (timeBusy) return;
+    const p = parseWorkTime(timeText);
+    if (!p.ok) {
+      setTimeError(p.error);
+      return;
+    }
+    if (p.minutes === r.workMinutes) {
+      setTimeId('');
+      return;
+    }
+    setTimeBusy(true);
+    setTimeError('');
+    try {
+      const res = await onSetWorkTime({ id: r.id, updatedAt: r.updatedAt, text: timeText });
+      if (res.ok) {
+        setOver((o) => ({ ...o, [r.id]: { minutes: res.minutes, updatedAt: res.updatedAt } }));
+        setTimeId('');
+        setNotice(res.minutes ? `${r.assetId} 소요시간을 ${workTimeText(res.minutes)}으로 적었어요.` : `${r.assetId} 소요시간을 지웠어요.`);
+      } else {
+        setTimeError(res.error);
+        setTimeConflict(!!res.conflict);
+      }
+    } catch {
+      setTimeError('끊겼어요. 🔄 다시 읽기로 적혔는지 확인해 주세요.');
+    } finally {
+      setTimeBusy(false);
+    }
+  };
 
   const open = (r: OverhaulRecordView) => {
     setTarget(r);
@@ -111,6 +173,9 @@ export default function OverhaulRecentList({
               <th data-m="inline" data-label="작업자">
                 작업자
               </th>
+              <th data-m="inline" data-label="소요시간">
+                소요시간
+              </th>
               <th data-m="inline" data-label="상태">
                 상태
               </th>
@@ -120,7 +185,7 @@ export default function OverhaulRecentList({
             </tr>
           </thead>
           <tbody>
-            {records.map((r) => {
+            {rows.map((r) => {
               const mb = MIRROR_BADGE[r.mirrorState];
               return (
                 <tr key={r.id} className="oh-row">
@@ -130,6 +195,40 @@ export default function OverhaulRecentList({
                   </td>
                   <td>{summaryOf(r)}</td>
                   <td>{r.worker || '-'}</td>
+                  <td className="oh-wt-cell">
+                    {timeId === r.id ? (
+                      <div className="oh-wt-edit">
+                        <WorkTimeField label="" value={timeText} onChange={setTimeText} onEnter={() => saveTime(r)} onEscape={() => setTimeId('')} autoFocus />
+                        <div className="oh-wt-btns">
+                          <button type="button" className="btn btn-primary oh-btn" disabled={timeBusy} onClick={() => saveTime(r)}>
+                            {timeBusy ? '적는 중…' : '저장'}
+                          </button>
+                          <button type="button" className="btn btn-ghost oh-btn" disabled={timeBusy} onClick={() => setTimeId('')}>
+                            닫기
+                          </button>
+                        </div>
+                        {timeError ? (
+                          <div className="oh-wt-hint oh-bad">
+                            {timeError}
+                            {timeConflict ? (
+                              <button type="button" className="oh-link" onClick={onChanged}>
+                                다시 읽기
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <>
+                        {r.workMinutes ? <span className="oh-wt-val">{workTimeText(r.workMinutes)}</span> : canTime ? null : '-'}
+                        {canTime ? (
+                          <button type="button" className="oh-link oh-wt-open" onClick={() => openTime(r)} aria-label={`${r.assetId} 소요시간 ${r.workMinutes ? '고치기' : '적기'}`}>
+                            {r.workMinutes ? '✎' : '⏱ 적기'}
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </td>
                   <td>
                     {r.source === 'sheet' ? <OhBadge tone="muted">시트에서 옴</OhBadge> : null}
                     {r.serialCheck === 'different' ? <OhBadge tone="bad">시리얼 다름</OhBadge> : null}
@@ -158,6 +257,8 @@ export default function OverhaulRecentList({
         </table>
       )}
       {!mirrorOn ? <p className="oh-hint">시트 거울이 꺼져 있어서 🔁 다시 적기는 숨겼어요.</p> : null}
+      {workTimeColumn === 'no_column' ? <p className="oh-hint">⏱ 소요시간은 SQL(오버홀 블록 B)을 실행한 뒤에 적을 수 있어요.</p> : null}
+      {workTimeColumn === 'read_failed' ? <p className="oh-hint">⏱ 소요시간을 이번엔 못 읽었어요 — 🔄 다시 읽기를 눌러 주세요.</p> : null}
 
       {target ? (
         <div className="modal-overlay open" role="dialog" aria-modal="true" aria-label="기록 취소" onClick={busy ? undefined : () => setTarget(null)}>

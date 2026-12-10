@@ -706,3 +706,62 @@ export async function recordOverhaulStock(id: string, r: { specWritten?: boolean
     return false;
   }
 }
+
+// ───────── 소요시간(SQL 블록 B — 칸이 없으면 이 기능만 꺼짐) ─────────
+// work_minutes 는 LIST_COLS 에 넣지 않음 — 블록 B 전이면 모든 읽기가 42703 으로 깨지므로, 이 두 함수만 따로 읽고 씀.
+
+const WORK_COL = 'work_minutes';
+
+/** 블록 B 전(칸 없음) — 42703/PGRST204 + 칸 이름. 권한 오류 등은 오류로 */
+export function isMissingWorkMinutesColumn(err: PgErr): boolean {
+  return (err?.code === '42703' || err?.code === 'PGRST204') && String(err?.message ?? '').includes(WORK_COL);
+}
+
+/** 기록들의 소요시간(적힌 것만) — null = 칸 없음(SQL 블록 B 전). 기록이 없어도 칸이 있는지는 1줄로 확인 */
+export async function readOverhaulWorkMinutes(ids: readonly string[]): Promise<Map<string, number> | null> {
+  const list = uniq(ids);
+  const supabase = admin();
+  const out = new Map<string, number>();
+  if (!list.length) {
+    const { error } = await supabase.from(T).select(`id,${WORK_COL}`).limit(1);
+    if (error) {
+      if (isMissingWorkMinutesColumn(error)) return null;
+      throw storeFail('read_work_minutes', error);
+    }
+    return out;
+  }
+  for (const part of chunks(list, KEY_CHUNK)) {
+    const { data, error } = await supabase.from(T).select(`id,${WORK_COL}`).in('id', part).not(WORK_COL, 'is', null);
+    if (error) {
+      if (isMissingWorkMinutesColumn(error)) return null;
+      throw storeFail('read_work_minutes', error);
+    }
+    for (const r of (data ?? []) as unknown as { id: string; work_minutes: number | null }[]) {
+      if (typeof r.work_minutes === 'number') out.set(r.id, r.work_minutes);
+    }
+  }
+  return out;
+}
+
+export type OverhaulWorkMinutesSet = { kind: 'ok'; updatedAt: string } | { kind: 'no_column' | 'conflict' | 'not_found' };
+
+/**
+ * 소요시간 적기·지우기(minutes null = 지움). 취소된 기록은 안 씀.
+ * expectUpdatedAt 을 주면 그 값일 때만(최근 기록에서 고칠 때 — DB 가 준 글자 그대로 .eq). 저장 직후(방금 만든 기록)는 안 줌.
+ */
+export async function setOverhaulWorkMinutes(id: string, minutes: number | null, expectUpdatedAt?: string): Promise<OverhaulWorkMinutesSet> {
+  const supabase = admin();
+  let q = supabase.from(T).update({ [WORK_COL]: minutes }).eq('id', id).is('voided_at', null);
+  if (expectUpdatedAt) q = q.eq('updated_at', expectUpdatedAt);
+  const { data, error } = await q.select('id,updated_at');
+  if (error) {
+    if (isMissingWorkMinutesColumn(error)) return { kind: 'no_column' };
+    throw storeFail('update_work_minutes', error);
+  }
+  const rows = (data ?? []) as unknown as { id: string; updated_at: string }[];
+  if (rows.length) return { kind: 'ok', updatedAt: rows[0].updated_at };
+  if (!expectUpdatedAt) return { kind: 'not_found' };
+  const { data: again, error: e2 } = await supabase.from(T).select('id').eq('id', id).is('voided_at', null).limit(1);
+  if (e2) throw storeFail('read_work_minutes', e2);
+  return { kind: ((again ?? []) as unknown[]).length ? 'conflict' : 'not_found' };
+}

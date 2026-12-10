@@ -8,8 +8,10 @@ import {
   previewOverhaulPaste,
   retryOverhaulMirror,
   saveOverhaulPaste,
+  setOverhaulWorkTime,
   voidOverhaulRecord,
 } from '@/app/overhaul/actions';
+import { parseWorkTime } from '@/lib/overhaulSpec/workTime';
 import {
   OVERHAUL_PASTE_DATE_PAST_DAYS,
   OVERHAUL_SHEET_MIRROR,
@@ -183,6 +185,8 @@ export default function OverhaulPage() {
     [blocks, edits, skip],
   );
   const replaceCount = (blocks ?? []).filter((b) => b.existing === 'different_raw' && edits[b.index]?.replaceSameDay && savableRows.some((r) => r.index === b.index)).length;
+  // 소요시간을 못 읽은 기기(저장 대상 중) — 서버도 그 기기는 저장 안 함, 화면은 저장 단추를 막고 알려 줌
+  const timeErrorCount = (blocks ?? []).filter((b) => savableRows.some((r) => r.index === b.index) && !parseWorkTime(edits[b.index]?.workTime ?? '').ok).length;
   const specCount = (blocks ?? []).filter(
     (b) => savableRows.some((r) => r.index === b.index) && (edits[b.index]?.specToStock ?? specToStockDefault(b, edits[b.index])),
   ).length;
@@ -419,13 +423,23 @@ export default function OverhaulPage() {
           </h2>
           {stale ? <div className="oh-band is-warn">원문·날짜·작업자가 바뀌었어요 — [미리보기]를 다시 눌러야 저장할 수 있어요.</div> : null}
           {!mirrorOn && !stockWriteOn ? <div className="oh-band">미리보기 단계 — 시트·IT재고엔 아직 안 써요(앱에만 저장).</div> : null}
-          <OverhaulRowsTable blocks={blocks} edits={edits} skip={skip} stockWriteOn={stockWriteOn} onEdit={patchEdit} onToggleSkip={toggleSkip} />
+          <OverhaulRowsTable
+            blocks={blocks}
+            edits={edits}
+            skip={skip}
+            stockWriteOn={stockWriteOn}
+            workTimeOn={board?.workTimeColumn !== 'no_column'}
+            onEdit={patchEdit}
+            onToggleSkip={toggleSkip}
+          />
           <div className="oh-savebar">
-            <span className="oh-sub">저장 전에 자산번호·? 조각을 확인해 주세요.</span>
+            <span className={`oh-sub${timeErrorCount ? ' oh-bad' : ''}`}>
+              {timeErrorCount ? `소요시간을 못 읽은 기기가 ${timeErrorCount}대 있어요 — 예: 40분 · 1시간 20분` : '저장 전에 자산번호·? 조각을 확인해 주세요. 소요시간은 비워 둬도 돼요.'}
+            </span>
             <button
               type="button"
               className="btn btn-primary oh-btn"
-              disabled={savableRows.length === 0 || stale || tableMissing || !worker.trim()}
+              disabled={savableRows.length === 0 || stale || tableMissing || !worker.trim() || timeErrorCount > 0}
               onClick={() => {
                 setPhase('confirm');
                 setDlgRows(savableRows);
@@ -497,6 +511,16 @@ export default function OverhaulPage() {
             records={board.recent}
             mirrorOn={mirrorOn}
             defaultName={worker}
+            workTimeColumn={board.workTimeColumn}
+            onSetWorkTime={async (input) => {
+              try {
+                const res = await setOverhaulWorkTime(input);
+                if (!res.ok && 'missingTable' in res && res.missingTable) setSqlMissing(res.error);
+                return res;
+              } catch {
+                return { ok: false as const, error: '끊겼어요. 🔄 다시 읽기로 적혔는지 확인해 주세요.' };
+              }
+            }}
             onVoid={async (input) => {
               try {
                 const res = await voidOverhaulRecord(input);

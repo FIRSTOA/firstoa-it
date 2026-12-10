@@ -1979,6 +1979,8 @@ div.sf-plain{padding-left:0;}
 /* 표(미리보기·기기 목록·결과) — 칸 폭은 글자 길이에 맞추고 긴 글은 줄바꿈(1280·1920 에서 옆으로 안 밀림) */
 .oh-table{width:100%; border-collapse:collapse; table-layout:auto; font-size:13px;}
 .oh-table th{padding:7px 8px; text-align:left; font-size:12px; font-weight:800; color:var(--ink-500); border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+/* 머리줄 고정(2026-12-10 사용자 "헤더값부터 고정") — 전체 thead th sticky 는 z-index 가 없어 흐린 [저장]·is-off 줄(opacity<1 = 새 쌓임 맥락)이 머리줄 위로 그려졌음 */
+.oh-table thead th{position:sticky; top:0; z-index:4; background:#fff; box-shadow:0 1px 0 var(--ink-200);}
 .oh-table td{padding:8px; vertical-align:top; border-bottom:1px solid var(--ink-100); overflow-wrap:anywhere; word-break:keep-all; min-width:0;}
 .oh-table tr.is-off td{opacity:.62;}
 .oh-table tr.is-off td.oh-td-check, .oh-table tr.is-off td:has(input[type="checkbox"]){opacity:1;}
@@ -1999,6 +2001,17 @@ div.sf-plain{padding-left:0;}
 .oh-more[open] .oh-more-grid{position:absolute; right:0; top:26px; z-index:8; width:min(560px, 80vw); background:#fff; border:1px solid var(--ink-200); border-radius:12px; padding:12px; box-shadow:0 18px 40px -16px rgba(15,23,42,.35);}
 .oh-more-grid{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px 10px;}
 .oh-more-grid .oh-wide{grid-column:1 / -1;}
+/* ⏱ 소요시간(미리보기 줄·최근 기록) — 적는 동안 "= 1시간 20분" 또는 고칠 점 */
+.oh-wt{display:flex; flex-direction:column; gap:3px; margin-bottom:6px;}
+.oh-wt-label{font-size:11.5px; font-weight:800; color:var(--ink-700); white-space:nowrap;}
+.oh-wt-input{width:132px;}
+.oh-wt-hint{font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.oh-wt-cell{white-space:nowrap;}
+.oh-wt-val{font-weight:700; margin-right:6px;}
+.oh-wt-open{font-size:12.5px;}
+.oh-wt-edit{display:flex; flex-direction:column; gap:4px; white-space:normal;}
+.oh-wt-edit .oh-wt{margin-bottom:0;}
+.oh-wt-btns{display:flex; gap:6px;}
 .oh-savebar{display:flex; align-items:center; justify-content:flex-end; gap:12px; flex-wrap:wrap; margin-top:12px; padding-top:10px; border-top:1px solid var(--ink-100);}
 /* 기기 목록 칩 */
 .oh-tabs{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;}
@@ -3610,6 +3623,7 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   table.oh-table.m-cards td[data-mr~="actions"] .btn{min-width:96px;}
   table.oh-table.m-cards tr.is-done{background:var(--green-50);}
   table.oh-table.m-cards tr.is-serial-bad{background:var(--red-50);}
+  .oh-wt-input{width:100%; max-width:260px;} /* 소요시간 칸 — 좁은 화면에서 칸 폭에 맞춤 */
   /* 저장 줄 — 화면 아래에 붙임(홈바 여백 포함) */
   .oh-savebar{position:sticky; bottom:0; z-index:5; background:#fff; margin:10px -12px -6px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--ink-200); box-shadow:0 -6px 16px -12px rgba(15,23,42,.35); border-radius:0 0 12px 12px;}
   .oh-savebar .oh-sub{flex:1 1 100%;}

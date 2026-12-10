@@ -133,6 +133,7 @@ export default function OverhaulApplyDialog({
                       // 앱 저장 이유 + 안 된 시트·IT재고 쪽 이유(쉬운 말, 값 없음)
                       const notes = [
                         r.reason,
+                        r.workTime ? r.workTime.text : '',
                         r.mirror && ['pending', 'conflict', 'error'].includes(r.mirror.state) ? `시트: ${r.mirror.text}` : '',
                         r.stockSpec && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockSpec.state) ? `IT재고: ${r.stockSpec.text}` : '',
                       ].filter(Boolean);

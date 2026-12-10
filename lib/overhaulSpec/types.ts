@@ -478,6 +478,8 @@ export type OverhaulSaveEdit = {
   parts?: Partial<OverhaulParts>;
   power?: string;
   caseName?: string;
+  /** 소요시간 — 사람이 적은 글 그대로(서버가 workTime.parseWorkTime 으로 다시 읽음). 빈 칸·없음 = 안 적음(이미 적힌 값은 그대로) */
+  workTime?: string;
   /** 같은 날 다른 원문 기록을 이 값으로 바꾸기(M6) */
   replaceSameDay?: boolean;
   /** IT재고 B 도 바꾸기(스위치 켜졌을 때만 실제로 씀) */
@@ -514,6 +516,8 @@ export type OverhaulSaveRow = {
   reason?: string;
   mirror?: MirrorResult;
   stockSpec?: StockResult;
+  /** 소요시간을 적었을 때만 — written · no_column(SQL 블록 B 전) · failed */
+  workTime?: { state: 'written' | 'no_column' | 'failed'; text: string };
 };
 
 export type OverhaulSaveResult = { ok: true; results: OverhaulSaveRow[] } | { ok: false; error: string };
@@ -587,6 +591,8 @@ export type OverhaulRecordView = {
   createdAt: string;
   /** DB updated_at 글자 그대로(취소할 때 .eq) */
   updatedAt: string;
+  /** 소요시간(분) — null = 안 적음(또는 SQL 블록 B 전) */
+  workMinutes: number | null;
 };
 
 export type OverhaulBoardResult =
@@ -599,6 +605,8 @@ export type OverhaulBoardResult =
       recent: OverhaulRecordView[];
       mirrorPending: number;
       counts: { place: number; specDiff: number; check: number; waiting: number; importable: number };
+      /** 소요시간 칸 — ready · no_column(SQL 블록 B 전 — 적기 숨김) · read_failed(못 읽음 — 이번엔 '-') */
+      workTimeColumn: 'ready' | 'no_column' | 'read_failed';
     }
   | { ok: false; error: string };
 
@@ -625,3 +633,9 @@ export type OverhaulVoidInput = { id: string; updatedAt: string; reason: string;
 export type OverhaulVoidResult =
   | { ok: true; /** 시트에 이미 쓴 줄이 있음 — "시트 줄은 사람이 지워 주세요" */ sheetRowLeft: boolean }
   | { ok: false; error: string; conflict?: boolean };
+
+/** 최근 기록 소요시간 적기·고치기(text 빈 칸 = 지우기) */
+export type OverhaulWorkTimeInput = { id: string; updatedAt: string; text: string };
+export type OverhaulWorkTimeResult =
+  | { ok: true; minutes: number | null; updatedAt: string }
+  | { ok: false; error: string; conflict?: boolean; noColumn?: boolean };

@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "5499ca33b9",
+    "date": "2026-12-10",
+    "time": "17:49",
+    "subject": "ITAS ③-a · 접수 상세에 \"비슷한 지난 접수\" 상자(비슷한 증상 5건·같은 기기 지난 접수·자주 한 조치) + ③~⑥ 설계안 — 사용자 요청(\"접수된 거와 기존 비슷한 증상이 있으면 증상 처리에 관련하여 추천안이 나오는 거고 … CS 이관 카톡 … 익일 A/S 캘린더 … 점검표\"), 답: 이관은 ITAS 단추 하나 · 지역 팀 AS 방 A~E · '익일통합as' 다음 영업일 · AI 는 추천·점검표 둘 다",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "ad07b4c57a",
     "date": "2026-12-10",
     "time": "17:41",

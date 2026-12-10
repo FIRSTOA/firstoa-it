@@ -465,3 +465,43 @@ comment on column public.it_overhaul_specs.voided_at         is '취소(진짜 �
 comment on column public.it_overhaul_spec_raw.raw_text       is '정리한 원문(CRLF→LF·줄 끝 공백 뗌, 1~20,000자). raw_hash 의 재료';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 B (2026-12-10) — 소요시간(오버홀에 걸린 시간, 분 단위)
+--   사용자: "오버홀 날짜는 나오는데 얼마나 걸렸는지 쓰는 란이 없네".
+--   시트 '오버홀사양' O 칸 '소요시간'과 짝(그 칸은 지금까지 0줄 — 거울은 아직 이 칸을 안 씀).
+--   null = 안 적음. 1분 ~ 72시간(4,320분) — 앱 lib/overhaulSpec/workTime.ts WORK_MINUTES_MAX 와 같은 값.
+--   이 블록만 실행해도 되고, 파일 전체를 다시 실행해도 됩니다(칸이 있으면 건너뜀·검사는 이름으로 확인).
+--   데이터를 바꾸는 문장 없음. 블록 B 전에는 앱이 소요시간 적기만 숨기고 나머지는 그대로 됩니다.
+-- ==================================================================
+alter table public.it_overhaul_specs add column if not exists work_minutes integer;
+
+do $$
+declare
+  typ text;
+begin
+  select format_type(a.atttypid, a.atttypmod) into typ
+    from pg_attribute a
+   where a.attrelid = 'public.it_overhaul_specs'::regclass
+     and a.attname = 'work_minutes'
+     and a.attnum > 0
+     and not a.attisdropped;
+  if typ is distinct from 'integer' then
+    raise exception 'it_overhaul_specs.work_minutes 칸이 다른 모양(%)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', coalesce(typ, '없음');
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'public.it_overhaul_specs'::regclass
+       and conname = 'it_overhaul_specs_work_minutes_check'
+  ) then
+    alter table public.it_overhaul_specs
+      add constraint it_overhaul_specs_work_minutes_check
+      check (work_minutes is null or work_minutes between 1 and 4320);
+  end if;
+end $$;
+
+comment on column public.it_overhaul_specs.work_minutes is '소요시간(분) — 사람이 적음(붙여넣기 미리보기·최근 기록). null = 안 적음. 1~4320(72시간). 시트 O 소요시간과 짝(거울은 아직 안 씀)';
+
+notify pgrst, 'reload schema';

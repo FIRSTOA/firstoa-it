@@ -508,6 +508,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 화면 `components/overhaul/*`(열 때 1번 + 🔄, 자동 새로 고침 없음), CSS `.oh-*`, 메뉴 '반출 보고' 다음, 설명서 `overhaul`. 로그 `[overhaul-spec]` code·건수만.
 - **로그인 붙일 때 같이 막을 곳**: `app/overhaul/actions.ts`(원문·자산번호·시리얼).
 - 시트 끊는 순서는 설계 §12(자산 상세가 앱 DB 최근 기록을 읽게 바꾼 뒤 거울 끔).
+- **소요시간**(2026-12-10 사용자 "얼마나 걸렸는지 쓰는 란이 없네"): `work_minutes`(분, SQL 블록 B — 1~4320) = 사람이 적음(미리보기 줄 ⏱ · 최근 기록 `setOverhaulWorkTime`). 글 읽기 = 순수 `workTime.ts` 한 곳(화면·서버 공용).
+  **`LIST_COLS` 에 넣지 말 것** — store 의 `readOverhaulWorkMinutes`·`setOverhaulWorkMinutes` 만 읽고 씀(블록 B 전이면 그 둘만 no_column → 칸 숨김, 나머지 읽기는 그대로). 시트 O 거울·들여오기는 아직 안 함(거울 켤 때 integration-rules 와 같이 정할 것).
 
 ## IT재고 시트 쓰기 — 앱이 쓰는 칸·수식 칸 (2026-11-30)
 

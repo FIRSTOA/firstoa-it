@@ -60,11 +60,14 @@ import {
   readOverhaulIndex,
   readOverhaulLatestByKeys,
   readOverhaulRecent,
+  readOverhaulWorkMinutes,
   replaceOverhaulRecord,
+  setOverhaulWorkMinutes,
   voidOverhaulRecordRow,
   type NewOverhaulRecord,
   type OverhaulSpecRow,
 } from '@/lib/overhaulSpec/store';
+import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { applySlotEdits, cleanPartText, emptyParts, OVERHAUL_PART_FIELDS, serialText, summarizeOverhaul, summaryFromSlots } from '@/lib/overhaulSpec/summary';
 import type {
   DeviceJudgement,
@@ -95,6 +98,8 @@ import type {
   OverhaulSummary,
   OverhaulVoidInput,
   OverhaulVoidResult,
+  OverhaulWorkTimeInput,
+  OverhaulWorkTimeResult,
   PasteBlock,
   PasteBlockView,
   StockResult,
@@ -198,6 +203,10 @@ type Prepared = {
   serialRaw: string;
   power: string;
   caseName: string;
+  /** 소요시간(분) — null = 안 적음 */
+  workMinutes: number | null;
+  /** 소요시간 글을 못 읽음(그 기기는 저장 안 함) */
+  workTimeError: string;
   rawHash: string;
   problem: PasteBlockView['problem'];
   slotErrors: string[];
@@ -230,6 +239,8 @@ function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: OverhaulS
   const { slots, errors } = applySlotEdits(baseSlots, edited);
   const summary = summaryFromSlots(parts, slots, category);
 
+  const wt = parseWorkTime(edit?.workTime);
+
   let problem: PasteBlockView['problem'] = '';
   if (block.format === 'headless') problem = 'headless';
   else if (block.tooLong) problem = 'too_long';
@@ -248,6 +259,8 @@ function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: OverhaulS
     serialRaw: parsed ? serialText(parsed.serialRaw) : '',
     power: cleanPartText('power', str(edit?.power, OVERHAUL_FIELD_MAX.power + 10)),
     caseName: cleanPartText('case_name', str(edit?.caseName, OVERHAUL_FIELD_MAX.case_name + 10)),
+    workMinutes: wt.ok ? wt.minutes : null,
+    workTimeError: wt.ok ? '' : wt.error,
     rawHash: overhaulRawHash(block.text),
     problem,
     slotErrors: errors,
@@ -365,6 +378,31 @@ function newRecordOf(p: Prepared, date: string, worker: string, j: DeviceJudgeme
   };
 }
 
+const WORK_TIME_NO_COLUMN_TEXT = '소요시간은 아직 못 적어요 — SQL(오버홀 블록 B)을 먼저 실행해야 해요.';
+
+/** [저장] 결과 중 저장된(새로·바꿈·이미 있음) 기기에 소요시간을 적음. 빈 칸은 안 건드림(이미 적힌 값 그대로) */
+async function writeSaveWorkTimes(results: OverhaulSaveRow[], minutesByIndex: Map<number, number | null>): Promise<void> {
+  let noColumn = false;
+  for (const r of results) {
+    const minutes = minutesByIndex.get(r.index) ?? null;
+    if (minutes === null || !r.recordId || (r.saved !== 'new' && r.saved !== 'updated' && r.saved !== 'already')) continue;
+    if (noColumn) {
+      r.workTime = { state: 'no_column', text: WORK_TIME_NO_COLUMN_TEXT };
+      continue;
+    }
+    try {
+      const res = await setOverhaulWorkMinutes(r.recordId, minutes);
+      if (res.kind === 'ok') r.workTime = { state: 'written', text: `소요시간 ${workTimeText(minutes)}` };
+      else if (res.kind === 'no_column') {
+        noColumn = true;
+        r.workTime = { state: 'no_column', text: WORK_TIME_NO_COLUMN_TEXT };
+      } else r.workTime = { state: 'failed', text: '소요시간은 못 적었어요 — 아래 최근 기록에서 다시 적어 주세요.' };
+    } catch {
+      r.workTime = { state: 'failed', text: '소요시간은 못 적었어요 — 아래 최근 기록에서 다시 적어 주세요.' };
+    }
+  }
+}
+
 /**
  * [저장] — 서버가 원문을 다시 나누고 다시 읽음(M3·M4) → 앱 DB(insert, 23505 = 이미 있음) → (거울 켬) 시트 → (IT재고 켬·☑) B.
  * 결과 = 조각마다 new·updated·already·skipped·failed + 거울·IT재고 결과.
@@ -435,6 +473,10 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       }
       if (p.slotErrors.length) {
         results.push({ index: idx, saved: 'failed', reason: p.slotErrors[0] });
+        continue;
+      }
+      if (p.workTimeError) {
+        results.push({ index: idx, saved: 'failed', reason: `소요시간 — ${p.workTimeError}` });
         continue;
       }
       if (dup[i]) {
@@ -520,6 +562,9 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       }
     }
 
+    // 소요시간(적은 기기만 — 거울·IT재고 전에, 앱 DB 만). 칸이 없으면(SQL 블록 B 전) 나머지도 안 부름
+    await writeSaveWorkTimes(results, new Map(prepared.map((p) => [p.block.index, p.workMinutes])));
+
     // 시트 거울(스위치·환경값이 꺼져 있으면 시트 호출 0)
     if (savedIds.length) {
       let mirror: OverhaulMirrorRun | null = null;
@@ -579,7 +624,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
 
 // ───────── ③ 판 읽기 ─────────
 
-function recordView(r: OverhaulSpecRow): OverhaulRecordView {
+function recordView(r: OverhaulSpecRow, workMinutes: Map<string, number> | null | undefined): OverhaulRecordView {
   return {
     id: r.id,
     assetId: r.asset_id,
@@ -601,6 +646,7 @@ function recordView(r: OverhaulSpecRow): OverhaulRecordView {
     voidReason: r.void_reason,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    workMinutes: workMinutes?.get(r.id) ?? null,
   };
 }
 
@@ -706,6 +752,13 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       });
     }
     const mirrorPending = await countOverhaulMirrorPending();
+    // 소요시간(칸이 없으면 null — 적기 숨김. 못 읽어도 판은 보여 줌)
+    let workMinutes: Map<string, number> | null | undefined;
+    try {
+      workMinutes = await readOverhaulWorkMinutes(recent.map((r) => r.id));
+    } catch {
+      workMinutes = undefined;
+    }
     // rented = 임대중인데 오버홀 기록이 더 늦은 기기(judge lists.rentedLater) — 타입엔 없는 덤 칸(화면은 devices 에서 직접 셈)
     const counts = {
       place: devices.filter((x) => x.lists.place).length,
@@ -721,9 +774,10 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       sheet: status,
       inventoryFailed: inv.failedTabs,
       devices,
-      recent: recent.map(recordView),
+      recent: recent.map((r) => recordView(r, workMinutes)),
       mirrorPending,
       counts,
+      workTimeColumn: workMinutes === null ? 'no_column' : workMinutes === undefined ? 'read_failed' : 'ready',
     };
   } catch (err) {
     return failFrom(err, 'board');
@@ -839,5 +893,28 @@ export async function voidOverhaulRecord(input: OverhaulVoidInput): Promise<Over
     return { ok: true, sheetRowLeft: r.sheet_fingerprint !== null || r.mirror_state === 'done' || r.mirror_state === 'conflict' || r.mirror_state === 'writing' };
   } catch (err) {
     return failFrom(err, 'void');
+  }
+}
+
+// ───────── ⑥ 소요시간 적기·고치기(최근 기록) ─────────
+
+/** 최근 기록 소요시간 적기·고치기·지우기(빈 칸) — 앱 DB 한 칸만(시트·IT재고 안 씀). updated_at 조건부 */
+export async function setOverhaulWorkTime(input: OverhaulWorkTimeInput): Promise<OverhaulWorkTimeResult | MissingTable> {
+  const g = await guard();
+  if (g) return fail(g);
+  try {
+    const id = parseUuid(input?.id);
+    if (!id) return fail('기록을 찾지 못했어요.');
+    const updatedAt = typeof input?.updatedAt === 'string' ? input.updatedAt : '';
+    if (!updatedAt) return fail('기록을 다시 읽은 뒤 해 주세요.');
+    const wt = parseWorkTime(typeof input?.text === 'string' ? input.text : '');
+    if (!wt.ok) return fail(`소요시간 — ${wt.error}`);
+    const res = await setOverhaulWorkMinutes(id, wt.minutes, updatedAt);
+    if (res.kind === 'ok') return { ok: true, minutes: wt.minutes, updatedAt: res.updatedAt };
+    if (res.kind === 'no_column') return { ok: false, error: WORK_TIME_NO_COLUMN_TEXT, noColumn: true };
+    if (res.kind === 'conflict') return { ok: false, error: '그 사이 기록이 바뀌었어요 — 🔄 다시 읽은 뒤 적어 주세요.', conflict: true };
+    return fail('기록을 찾지 못했어요(취소됐을 수 있어요).');
+  } catch (err) {
+    return failFrom(err, 'work_time');
   }
 }

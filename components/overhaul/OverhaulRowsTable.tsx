@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { WORK_TIME_INPUT_MAX, parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { PART_LABELS, SLOT_NAMES, shortDate, verdictShort, type BlockEdit, type PasteBlockView, type Tone } from './ohTypes';
 
 export function OhBadge({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
@@ -8,6 +9,56 @@ export function OhBadge({ tone, children, title }: { tone: Tone; children: React
     <span className={`oh-badge tone-${tone}`} title={title}>
       {children}
     </span>
+  );
+}
+
+/** ⏱ 소요시간 입력칸 — 적는 동안 "= 1시간 20분"(읽은 값) 또는 고칠 점을 바로 보여 줌. 서버가 같은 함수로 다시 읽음 */
+export function WorkTimeField({
+  value,
+  onChange,
+  onEnter,
+  onEscape,
+  autoFocus,
+  label = '⏱ 소요시간',
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onEnter?: () => void;
+  onEscape?: () => void;
+  autoFocus?: boolean;
+  label?: string;
+}) {
+  const p = parseWorkTime(value);
+  return (
+    <label className="oh-wt">
+      {label ? <span className="oh-wt-label">{label}</span> : null}
+      <input
+        className="oh-input oh-wt-input"
+        value={value}
+        maxLength={WORK_TIME_INPUT_MAX}
+        placeholder="예: 1시간 20분"
+        aria-label="소요시간"
+        autoComplete="off"
+        autoFocus={autoFocus}
+        onChange={(ev) => onChange(ev.target.value)}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter' && onEnter) {
+            ev.preventDefault();
+            onEnter();
+          } else if (ev.key === 'Escape' && onEscape) {
+            ev.preventDefault();
+            onEscape();
+          }
+        }}
+      />
+      {value.trim() ? (
+        p.ok ? (
+          <span className="oh-wt-hint">= {workTimeText(p.minutes)}</span>
+        ) : (
+          <span className="oh-wt-hint oh-bad">{p.error}</span>
+        )
+      ) : null}
+    </label>
   );
 }
 
@@ -53,13 +104,14 @@ const FORMAT_TEXT: Record<string, string> = {
 
 /**
  * 붙여넣기 미리보기 표(한 줄 = 기기 하나). 핸드폰은 m-cards 카드.
- * 고칠 수 있는 칸: 자산번호·`?` 조각·(✎ 고치기) 6조각·부품 글·POWER/배터리·케이스. 서버는 [저장] 때 원문을 다시 읽어 고친 칸만 덮음.
+ * 고칠 수 있는 칸: 자산번호·`?` 조각·⏱ 소요시간(늘 보임)·(✎ 고치기) 6조각·부품 글·POWER/배터리·케이스. 서버는 [저장] 때 원문을 다시 읽어 고친 칸만 덮음.
  */
 export default function OverhaulRowsTable({
   blocks,
   edits,
   skip,
   stockWriteOn,
+  workTimeOn = true,
   onEdit,
   onToggleSkip,
 }: {
@@ -67,6 +119,8 @@ export default function OverhaulRowsTable({
   edits: Record<number, BlockEdit>;
   skip: Set<number>;
   stockWriteOn: boolean;
+  /** 소요시간 칸(SQL 블록 B 전이면 false — 칸을 숨김) */
+  workTimeOn?: boolean;
   onEdit: (index: number, patch: BlockEdit) => void;
   onToggleSkip: (index: number) => void;
 }) {
@@ -100,8 +154,8 @@ export default function OverhaulRowsTable({
           <th data-m="full" data-label="상태">
             상태
           </th>
-          <th data-m="full nolabel" data-label="고치기">
-            고치기
+          <th data-m="full nolabel" data-label={workTimeOn ? '소요시간 · 고치기' : '고치기'}>
+            {workTimeOn ? '소요시간 · 고치기' : '고치기'}
           </th>
         </tr>
       </thead>
@@ -273,6 +327,7 @@ export default function OverhaulRowsTable({
                 )}
               </td>
               <td>
+                {headless || !workTimeOn ? null : <WorkTimeField value={e?.workTime ?? ''} onChange={(v) => onEdit(b.index, { workTime: v })} />}
                 {headless ? null : (
                   <details className="oh-more">
                     <summary>✎ 고치기</summary>
