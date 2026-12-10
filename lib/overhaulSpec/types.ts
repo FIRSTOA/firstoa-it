@@ -115,7 +115,7 @@ export type ParsedRaw = {
   rawAssetId: string;
   /** `[시리얼 번호 (S/N)]` 첫 줄 그대로(앞뒤 공백만 뗌) — 없으면 '' */
   serialRaw: string;
-  /** 새 판·호스트네임 판만 부품을 읽음(옛 판·그 밖 = false — "칸을 직접 적어 주세요") */
+  /** 새 판·호스트네임 판·옛 판이 부품을 읽음(그 밖 = false — "칸을 직접 적어 주세요") */
   readable: boolean;
   boardMaker: string;
   boardModel: string;

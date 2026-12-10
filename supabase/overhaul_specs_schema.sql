@@ -239,7 +239,7 @@ create table if not exists public.it_overhaul_specs (
 
   asset_id          text not null default '',        -- 자산번호 적힌 그대로(앞뒤 공백만 뗌). '' = 번호 없음
   asset_key         text not null default '',        -- 찾기 열쇠: NFKC·띄어쓰기 없앰·대문자(config overhaulAssetKey). '' = 번호 없음
-  raw_asset_id      text not null default '',        -- 원문 [자산번호] 값(새 판만 — 사람이 고친 번호와 다르면 화면 노랑. 호스트네임은 안 넣음: 사람 이름이 섞일 수 있음)
+  raw_asset_id      text not null default '',        -- 원문 속 자산번호(새 판 [자산번호] 그대로 · 호스트네임 판·옛 판은 호스트네임이 자산번호 꼴일 때만 — 컴퓨터 이름은 안 넣음). 사람이 고친 번호와 다르면 화면 노랑
   overhaul_date     date,                            -- 오버홀한 날(한국 날짜). null = 시트 날짜 글자를 못 읽음(같은 기기·같은 날 열쇠에서 빠짐)
   category          text not null default '',        -- '' | 노트북 | 데스크탑 — 저장할 때 IT재고에서 본 품목
 

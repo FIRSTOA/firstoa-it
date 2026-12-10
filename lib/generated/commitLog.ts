@@ -3,6 +3,28 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "d48c81bf7e",
+    "date": "2026-12-10",
+    "time": "19:01",
+    "subject": "시트 ID 를 코드에서 빼고 Vercel 환경값만 + SQL 실행 순서표·실행 여부 점검 SQL — 사용자 요청(\"시트 ID 한 줄도 지워서 올려줘\", \"환경값 이름이랑 순서 정리해줘\", \"sql은 순서대로 정리를 해줘 자꾸 찾아야하잖아\")",
+    "crew": [
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "a59341bf29",
+    "date": "2026-12-10",
+    "time": "18:40",
+    "subject": "CLAUDE.md · 확인서리스트 시트 ID 를 문서에서 뺌 + 예시 탭 이름을 OO상사로 — 사용자 요청(\"시트 ID 한 줄도 지워서 올려줘\")",
+    "crew": [
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "558fe6072e",
     "date": "2026-12-10",
     "time": "18:23",

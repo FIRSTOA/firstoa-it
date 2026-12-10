@@ -31,6 +31,11 @@ const HEAD_HOST_RE = /^\s*"?\s*\[\s*호스트네임[^\]]*\]\s*$/;
 const HEAD_OLD_RE = /^\s*"?\s*-*\s*PC\s*정보\s*보고서\s*-+\s*$/;
 /** 수집 스크립트 잡음 줄(조각 앞에 끼는 것) — 빈 줄·`ECHO is off.`·따옴표만 */
 const NOISE_LINE_RE = /^\s*(?:"+|ECHO is (?:off|on)\.?)?\s*$/i;
+/**
+ * 옛 판 블록 머리말 줄 — 줄 전체가 `이름:`(값 없음, `OS:`·`CPU:`·`메인보드:`·`호스트네임:` …). parse.ts 블록 나누기와 아래 옛 판 자산번호가 같이 씀.
+ * 옛 판 값 줄은 늘 `키=값`(wmic /format:list — 실측 116줄 전부)이라 값 줄과 안 헷갈림. 새 판(`Key : value`)엔 쓰지 않음.
+ */
+export const OLD_SECTION_HEAD_RE = /^\s*"?\s*([^\s=:"[\]][^=:"[\]]{0,29}?)\s*:\s*$/;
 
 /** 줄 하나가 머리말이면 그 판, 아니면 null */
 export function headerFormatOfLine(line: string): Exclude<OverhaulRawFormat, 'other' | 'none'> | null {
@@ -89,7 +94,10 @@ function firstLineOfBlock(lines: string[], nameRe: RegExp): string {
  * 원문 속 자산번호(PasteBlock.rawAssetId·ParsedRaw.rawAssetId 같은 규칙):
  *  새 판 = `[자산번호]` 블록 첫 줄 그대로(꼴 검사 없음 — 사람이 적은 번호).
  *  호스트네임 판 = `[호스트네임]` 첫 줄이 자산번호 꼴일 때만(실측 218/218 이 자산번호 — 컴퓨터 이름이 다른 PC 는 '').
- *  옛 판 = `호스트네임: …` 줄이 자산번호 꼴일 때만. 그 밖 ''. 길이는 OVERHAUL_FIELD_MAX.raw_asset_id 까지(넘으면 '').
+ *  옛 판 = `호스트네임:` 값이 자산번호 꼴일 때만 — 값은 같은 줄, 비었으면 다음 빈 줄 아닌 줄(옛 스크립트는 다음 줄에 씀 — 실측 116/116,
+ *    그 줄이 `이름:` 머리말이면 값 없음). 그 밖 ''. 길이는 OVERHAUL_FIELD_MAX.raw_asset_id 까지(넘으면 '').
+ *  (2026-12-10 고침: 같은 줄만 봐서 옛 판은 늘 '' — 붙여 넣을 때마다 자산번호를 손으로 적어야 했음.
+ *   시트 옛 판 116줄은 B 가 전부 차 있어 시트 줄 지문·들여오기 자산번호는 안 바뀜을 확인함)
  */
 export function rawAssetIdOf(text: string, format?: OverhaulRawFormat): string {
   const t = overhaulRawCanonical(text);
@@ -101,10 +109,14 @@ export function rawAssetIdOf(text: string, format?: OverhaulRawFormat): string {
     const h = firstLineOfBlock(lines, /^호스트네임/);
     v = looksLikeAssetId(h) ? h : '';
   } else if (fmt === 'old') {
-    for (const line of lines) {
-      const m = /^\s*호스트네임\s*[:=]\s*(.*)$/.exec(line);
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^\s*호스트네임\s*[:=]\s*(.*)$/.exec(lines[i]);
       if (m) {
-        const h = m[1].trim();
+        let h = m[1].trim();
+        if (!h) {
+          const next = lines.slice(i + 1).find((l) => l.trim() !== '') ?? '';
+          h = OLD_SECTION_HEAD_RE.test(next) ? '' : next.replace(/^[\s"]+|[\s"]+$/g, '');
+        }
         v = looksLikeAssetId(h) ? h : '';
         break;
       }

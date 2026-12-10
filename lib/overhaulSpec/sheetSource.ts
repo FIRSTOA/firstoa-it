@@ -48,8 +48,11 @@ import type { SheetRow } from './types';
 const BACKFILL_DAYS = 45;
 /** 들여오기 묶음 크기(한 insert) */
 const INSERT_CHUNK = 100;
-/** 원문 읽기 규칙 판(parse.ts·summary.ts 규칙을 바꾸면 올림 — 그 판을 developer A 가 정하면 그 상수로 바꿀 것) */
-export const OVERHAUL_PARSE_VERSION = 1;
+/**
+ * 원문 읽기 규칙 판(parse.ts·summary.ts 규칙을 바꾸면 올림 — 그 판을 developer A 가 정하면 그 상수로 바꿀 것).
+ * 2 = 옛 판(`--- PC 정보 보고서 ---`)도 부품을 읽음(2026-12-10). 1 로 저장된 raw_format 'old' 기록은 부품을 사람이 적었거나 비어 있음. 새·호스트네임 판 결과는 1 과 같음.
+ */
+export const OVERHAUL_PARSE_VERSION = 2;
 
 /** 시트 칸 ↔ 기록 값 칸(C~M·P·Q) — config OVERHAUL_SHEET_DB_MAP 에서 */
 const VALUE_COLS = (Object.entries(OVERHAUL_SHEET_DB_MAP) as [OverhaulCol, string | null][]).filter(

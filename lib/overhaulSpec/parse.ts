@@ -3,12 +3,16 @@
  * 순수(실행 import 는 같은 폴더 config·paste 만). 로그 없음. 호스트네임 값은 결과에 담지 않음(자산번호 꼴일 때 rawAssetId 로만).
  * 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §0-3·V5. 규칙 출처 = 데이터실 시제품(저장소 밖 proto.cjs) + 실측(2026-12-10).
  *
- * 읽는 판: 새 판(`[자산번호]`)·호스트네임 판(`[호스트네임]`)만 부품을 읽음(readable). 옛 판(`--- PC 정보 보고서 ---`)·그 밖은
+ * 읽는 판: 새 판(`[자산번호]`)·호스트네임 판(`[호스트네임]`)·옛 판(`--- PC 정보 보고서 ---`)이 부품을 읽음(readable). 그 밖(맥·손으로 친 글)은
  *   rawAssetId·serialRaw 만(부품 못 읽음 — 앱 붙여넣기면 "칸을 직접 적어 주세요", 시트 줄이면 시트 값 그대로).
- * 블록: `[이름]` 줄 아래 `Key : value` 줄 묶음(빈 줄 또는 같은 키가 다시 나오면 다음 묶음). 메모리는 표(BankLabel Capacity Manufacturer Speed).
+ *   (2026-12-10 고침: 처음엔 옛 판도 못 읽는 판이었는데, 아직 옛 스크립트를 쓰는 PC 가 있어 붙여 넣으면 CPU~HDD 가 전부 '?' 였음 — 사용자 신고)
+ * 블록: 새·호스트네임 판 = `[이름]` 줄, 옛 판 = 값 없이 `이름:` 만 있는 줄(`OS:`·`CPU:`·`메인보드:`·`메모리(RAM):`·`그래픽카드:`·`저장장치(SSD/HDD):`).
+ *   그 아래 `Key : value`·`Key=value` 줄 묶음(빈 줄 또는 같은 키가 다시 나오면 다음 묶음). 메모리는 표(BankLabel Capacity Manufacturer Speed).
+ *   옛 판 차이(실측 시트 116줄 전부 같은 모양): 보드 = `메인보드:` 의 Manufacturer + **Product**(새 판은 `[제조사 및 모델]` 의 Model),
+ *   메모리 Capacity·디스크 Size 는 바이트, S/N 줄 없음(serialRaw ''), 호스트네임 값은 다음 줄(자산번호 꼴일 때만 rawAssetId — paste.ts rawAssetIdOf).
  */
 import { overhaulRawCanonical } from './config';
-import { rawAssetIdOf, rawFormatOf } from './paste';
+import { OLD_SECTION_HEAD_RE, rawAssetIdOf, rawFormatOf } from './paste';
 import type { ParsedCpu, ParsedDisk, ParsedGpu, ParsedMemoryModule, ParsedRaw } from './types';
 
 // ───────── 블록·키 값 ─────────
@@ -29,6 +33,34 @@ export function splitRawBlocks(text: string): Map<string, string[]> {
   }
   return out;
 }
+
+/**
+ * 옛 판 원문 → { 머리말 이름(띄어쓰기 정리): 줄 배열 }. 머리말 = paste.ts OLD_SECTION_HEAD_RE(줄 전체가 `이름:` — 자산번호 읽기와 같은 규칙).
+ * 첫 머리말 앞(`--- PC 정보 보고서 ---`)은 버림, 같은 이름이 또 나오면 이어 붙임.
+ * **빈 줄은 담지 않음** — wmic 출력을 파일로 받아 메모장에서 복사하면 줄 끝이 `\r\r\n` 이라 줄마다 빈 줄이 끼는데(canonical 이 `\n\n` 으로 만듦),
+ * 빈 줄로 묶음을 나누면 Model 과 Size·메모리 표 둘째 줄이 떨어져 용량을 못 읽음. 옛 판 묶음은 같은 키가 다시 나올 때(kvRecords) 나뉘므로 빈 줄이 필요 없음.
+ */
+export function splitOldRawBlocks(text: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let cur: string[] | null = null;
+  for (const line of overhaulRawCanonical(text).split('\n')) {
+    const m = OLD_SECTION_HEAD_RE.exec(line);
+    if (m) {
+      const name = m[1].replace(/\s+/g, ' ').trim();
+      cur = out.get(name) ?? [];
+      out.set(name, cur);
+      continue;
+    }
+    if (cur && line.trim()) cur.push(line);
+  }
+  return out;
+}
+
+/** 판마다 블록 이름·보드 모델 키 — 새·호스트네임 판 값은 처음 그대로(바꾸면 시트 관례 실측 841/907 이 흔들림) */
+const BLOCK_NAMES = {
+  bracket: { board: /^제조사/, boardModelKey: 'Model', os: /^운영체제/, cpu: /^CPU$/i, memory: /^메모리/, gpu: /^그래픽/, disk: /^저장장치/ },
+  old: { board: /^메인보드/, boardModelKey: 'Product', os: /^(?:OS|운영체제)$/i, cpu: /^CPU$/i, memory: /^메모리/, gpu: /^그래픽/, disk: /^저장장치/ },
+} as const;
 
 function pickBlock(blocks: Map<string, string[]>, re: RegExp): string[] {
   for (const [k, v] of blocks) if (re.test(k)) return v;
@@ -262,17 +294,19 @@ export function parseOverhaulRaw(text: string): ParsedRaw {
     disks: [],
     mac: false,
   };
-  if (format !== 'new' && format !== 'hostname') return empty;
+  if (format !== 'new' && format !== 'hostname' && format !== 'old') return empty;
 
-  const board = kvRecords(pickBlock(blocks, /^제조사/))[0] ?? {};
-  const os = kvRecords(pickBlock(blocks, /^운영체제/))[0] ?? {};
-  const cpuRec = kvRecords(pickBlock(blocks, /^CPU$/i))[0] ?? {};
+  const names = format === 'old' ? BLOCK_NAMES.old : BLOCK_NAMES.bracket;
+  const sections = format === 'old' ? splitOldRawBlocks(canonical) : blocks;
+  const board = kvRecords(pickBlock(sections, names.board))[0] ?? {};
+  const os = kvRecords(pickBlock(sections, names.os))[0] ?? {};
+  const cpuRec = kvRecords(pickBlock(sections, names.cpu))[0] ?? {};
   const cpuName = oneSpace(cpuRec.Name ?? '');
   const cpu: ParsedCpu | null = cpuName
     ? { name: cpuName, cores: intOrNull(cpuRec.NumberOfCores), threads: intOrNull(cpuRec.NumberOfLogicalProcessors) }
     : null;
-  const memory = parseMemory(pickBlock(blocks, /^메모리/));
-  const gpus = kvRecords(pickBlock(blocks, /^그래픽/))
+  const memory = parseMemory(pickBlock(sections, names.memory));
+  const gpus = kvRecords(pickBlock(sections, names.gpu))
     .map((r) => r.Name)
     .filter((x): x is string => x !== undefined)
     .map(classifyGpu);
@@ -280,14 +314,14 @@ export function parseOverhaulRaw(text: string): ParsedRaw {
     ...empty,
     readable: true,
     boardMaker: oneSpace(board.Manufacturer ?? ''),
-    boardModel: oneSpace(board.Model ?? ''),
+    boardModel: oneSpace(board[names.boardModelKey] ?? ''),
     osCaption: oneSpace(os.Caption ?? ''),
     osArch: oneSpace(os.OSArchitecture ?? ''),
     cpu,
     memory: memory ?? [],
     memoryTotalGb: memoryTotalGb(memory),
     gpus,
-    disks: parseDisks(pickBlock(blocks, /^저장장치/)),
+    disks: parseDisks(pickBlock(sections, names.disk)),
     mac: /^Apple\b/i.test(cpuName),
   };
 }
