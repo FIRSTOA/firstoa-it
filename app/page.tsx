@@ -16,6 +16,8 @@ import { rowToAsset, type Asset, type AssetRow } from '@/lib/types';
 
 // 재고는 매 요청마다 최신 상태를 읽습니다.
 export const dynamic = 'force-dynamic';
+// 일괄 예약(서버 액션, 최대 10대 차례로)이 이 주소에서 돌아서 시간을 넉넉히(기본값이면 중간에 끊길 수 있음)
+export const maxDuration = 60;
 
 /**
  * 구매단가/구입처 오버레이(it_asset_purchase_info)를 덮어씁니다 — 저장된 값이 있으면 그걸

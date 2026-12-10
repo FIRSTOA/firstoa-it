@@ -165,6 +165,20 @@
 - 로그 = `[it-stock-export]` + 상태·reused·기기 수·못 읽은 탭 이름·ms 만. 시트 모드만(`DATA_SOURCE==='sheets'`, Supabase 모드면 503).
 - **로그인 붙일 때**: `/api/export/*` 는 **예외로** 둬야 영업웹이 안 끊김(키로만 막음). 재고 현황판 가용재고(수리중 포함)와 이 창구 숫자(내부재고)는 다른 게 정상.
 
+### 쓰기 창구 — 예약 걸기·풀기 (`POST /api/export/it-stock/reserve`) — 2026-12-10
+
+설계 `docs/tasks/2026-12-10-it-stock-reserve.md`(**§12 검사실 조건 C1~C16** → RS1~RS22). 사용자 답: Q1 영업웹이 **IT 가 건 예약도 풂**(`SALES_CAN_RELEASE='all'`, 영업웹에 "it 이면 확인 창·자동/일괄 풀기 금지" 요청) · Q2 걸 수 있는 기기 = 상품화완료+상품화준비중 · Q3 읽기 창구에 `reservedAt`·`reservedVia` 보냄 · Q4 기한 없음.
+- **예약 쓰기는 `lib/stockReserve/apply.ts applyReservation` 한 길** — 영업웹 라우트·IT 화면(`app/inventoryReserveActions.ts`) 둘 다. `writeReservation` 을 다른 곳에서 부르지 말 것(옛 `reserveAssetInSheet`·`cancelReservationInSheet`·`writeReservationCells` 지움).
+  순서: 잠금(`it_stock_reserve_log` pending 줄 — 시트 읽기 **전**, 90초 지나면 abandoned) → (영업웹) 자기 줄 넣고 1분 10건 셈 → 기타주변기기 409 category → (영업웹 걸기) 확인서 배정 → 표식 → `readReservationRow`(스냅샷 하나) → `planReservation`(동기) → `writeReservation`. **읽기~쓰기 사이 await 금지**(C1).
+- 시트 칸 = 머리줄 글자가 **정확히** `예약자`·`예약일`(includes 아님, 한 칸씩, 금지·허용 칸과 안 겹침). 걸기 = 예약일 USER_ENTERED(`kstTodayYmd` 만) → 예약자 RAW / 풀기 = 예약자 '' → 예약일 ''(RAW). 한 칸씩, 429 다시 안 함(= 확실히 안 씀 → quota), 응답 없음 = uncertain.
+  걸기인데 예약자가 이미 있으면 **안 씀**(IT 도 덮어쓰지 않음), 풀기는 `expectBy`(화면·영업웹이 본 이름)가 방금 읽은 값과 같을 때만. 같은 사람 판정 `rules.sameReserver`(조각 일치는 영업웹↔IT 교차만). 예약일만 남은 줄은 풀기가 날짜만 정리.
+- 표식 `it_stock_reserve_marks`(누가 어디서 걸었나 — reservedVia 근거), 기록 `it_stock_reserve_log`(SQL `supabase/stock_reserve_schema.sql`). SQL 전(42P01/PGRST205)이면 영업웹 503 no_table, IT 화면만 잠금 없이 줄 확인 쓰기. 그 밖 Supabase 오류는 쓰지 않음.
+  자산 이력 메모 = `rules.reserveHistoryMemo`(영업웹이 IT 예약을 풀면 `IT 예약 풂 · 영업웹 …`, log code `released_it`).
+- 키 = 헤더 `x-export-key` = Vercel `IT_STOCK_RESERVE_KEY`(≥32자, 읽기 키·`SALES_EXPORT_KEY` 와 **다른 값** — 같으면 503). 비교 `lib/stockExport/keyCheck.ts`(serve.ts 도 이것). 끄기 = 환경값 지우고 재배포 → 503 not_configured. 응답 `it-reserve/1`, no-store·CORS 없음·POST 만(나머지 405), 본문 4KB(실제 바이트).
+  device 칸 = 읽기 창구 `deviceOf` 그대로(C15 — reservedAt·reservedVia 같은 함수). 로그 `[it-stock-reserve]` 에 자산번호·이름·메모·키 없음.
+- IT 화면 일괄 예약 = 서버 액션 한 번 **최대 10대**(`RESERVE_IT_BATCH_MAX` — 쓰기 분당 한도), 차례로, quota 면 남은 건 멈춤. `app/page.tsx maxDuration 60`.
+- 읽기 창구 serve.ts 는 표식(`readMarks`)을 같이 읽고, 60초 재사용 전에 `lastChangedAt()` 이 읽기 시작보다 새로우면(10초 바닥) 다시 읽음.
+
 ## 입고 보고 카톡 (/receiving — '! IT 입고') — 2026-12-02
 
 설계 `docs/tasks/2026-12-02-receiving-kakao.md`(맨 위 사용자 답 Q1~Q4 → T1~T8 → R1~R20). 사용자 결정: 입고완료 창 [확인] 한 번 = 보고 하나 = 카톡 한 번, 사진 ≥1 이면 카톡 체크 저절로, 봇 초대됨 → 시험 모드 없이 켬, **구매 요청자·요청일은 글에 넣음**(매입가·링크·비고는 안 넣음).
@@ -500,7 +514,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   허용 칸(머리줄 역할: 사양(노트북·데스크탑 B)·비고·모델명·제조사·위치·시리얼·화면크기) 중 **바뀐 칸만**(before 를 넘기면 before≠새 값인 칸만 — 사람이 시트에서 고친 다른 칸을 안 되돌림) →
   **수식 칸은 절대 안 씀** → `values.batchUpdate` 한 칸씩 **RAW**. 금지 칸(자산번호·구분·VGA·품목·업체명·종료일·오버홀 펼침 11칸·P~Y 상세·용도구분·예약)은 `assertWritable` 이 막음.
   충돌(지금 값이 before 도 새 값도 아님)·줄 못 찾음·수식 칸은 `SheetWriteRefused` **throw**(값으로 돌려주면 출고 재고 반영이 안 쓴 줄을 stock_applied 로 기록함). warnings 는 쓰기 성공 뒤 것만.
-  예약 칸(`writeReservationCells`)만 USER_ENTERED(날짜 변환이 필요). `values.update`·줄 통째 쓰기 다시 만들지 말 것.
+  예약 칸은 `writeReservation`(예약 쓰기 창구 절) — **예약자 RAW, 예약일만 USER_ENTERED**(날짜 변환이 필요). `values.update`·줄 통째 쓰기 다시 만들지 말 것.
 - **소모품 가격표 시트 쓰기**(2026-12-07 — '소모품구매판매' 탭, IT재고와 같은 파일, integration-rules 전후 통과): 예전엔 `buildRowArray` 로 A~J **줄 통째** values.update USER_ENTERED → 마진 수식 4줄이 굳을 수 있었음.
   지금 `lib/inventory/consumablesCellPlan.ts`(순수) + `consumablesSheet.ts`: 쓰기 직전 탭 1번 읽기 → 줄 확인 열쇠 6칸(구분·사양·매입처·품목·모델명·제조사) before 대조 → **before 와 다른 칸만** values.batchUpdate RAW 한 칸씩, 수식 칸 안 씀(마진 수식 줄은 건너뜀), 충돌·모호·줄 밀림은 `ConsumablesWriteRefused`.
   서버 액션은 rowNumber + before 를 같이 받음. 비고 = 머리칸 '비고'(사용자가 시트에 직접 추가 — 앱은 머리칸을 안 씀, 없으면 숨김·저장 거절). 새 줄은 updateCells 1번(숫자는 위 줄 표시 형식). 머리 밖 칸(U열)에 값 있는 줄은 지우기 거절.

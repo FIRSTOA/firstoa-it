@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  cancelReservation,
   createAsset,
   deleteAsset,
   requestRepair,
-  reserveAsset,
   resetToSeed,
   updateAsset,
 } from '@/app/actions';
+import { cancelReservation, reserveAssets, type ReserveBatchResult } from '@/app/inventoryReserveActions';
+import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import type { DataSource } from '@/lib/dataSource';
 import { filterAssets, INTERNAL_STOCK_STATUSES, toggleInternalStock, toggleMultiValue } from '@/lib/filters';
 import type { InquiryResult } from '@/lib/inventoryInquiry';
@@ -52,6 +52,20 @@ type Props = {
 };
 
 const NO_FAILED: string[] = [];
+
+/** 예약·취소 결과 → 알림 문구(설계 §6-2). verb = '예약' | '취소' */
+function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): { text: string; kind: 'default' | 'warn' | 'error' } {
+  if (r.error) return { text: r.error, kind: 'error' };
+  const total = r.done + r.unchanged + r.failed.length;
+  if (r.failed.length === 0) {
+    if (r.done === 0 && r.unchanged > 0) return { text: verb === '예약' ? '이미 그 이름으로 예약돼 있어요.' : '이미 예약이 없는 기기예요.', kind: 'default' };
+    return { text: verb === '예약' ? `${r.done + r.unchanged}건 예약했어요.` : '예약을 취소했어요.', kind: 'default' };
+  }
+  if (total === 1 && r.failed.length === 1) return { text: r.failed[0].message, kind: 'error' };
+  const first = r.failed.slice(0, 2).map((f) => `${f.assetId}: ${f.message}`).join(' / ');
+  const stop = r.stoppedForQuota ? ` · 남은 ${r.notTried}건은 1분 뒤 다시 눌러 주세요` : '';
+  return { text: `${r.done + r.unchanged}건 ${verb}, ${r.failed.length}건 못 함 — ${first}${stop}`, kind: 'warn' };
+}
 
 /**
  * `items` 는 서버 컴포넌트가 Supabase 에서 읽어 넘겨줍니다.
@@ -184,16 +198,18 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
       return;
     }
     startTransition(async () => {
-      const result = await reserveAsset(item.assetId, item.category, name.trim());
-      showToast(result.ok ? '예약했어요.' : result.error);
+      const result = await reserveAssets([{ assetId: item.assetId, category: item.category }], name.trim());
+      const m = reserveResultToast(result, '예약');
+      showToast(m.text, m.kind);
     });
   }
 
   function handleCancelReservation(item: Asset) {
     if (!confirm(`${item.assetId}의 예약을 취소할까요?`)) return;
     startTransition(async () => {
-      const result = await cancelReservation(item.assetId, item.category);
-      showToast(result.ok ? '예약을 취소했어요.' : result.error);
+      const result = await cancelReservation({ assetId: item.assetId, category: item.category, expectBy: item.reservedBy ?? '' });
+      const m = reserveResultToast(result, '취소');
+      showToast(m.text, m.kind);
     });
   }
 
@@ -273,6 +289,10 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
       showToast('선택한 건 중에 예약 가능한(미예약) 자산이 없어요.');
       return;
     }
+    if (selectedUnreserved.length > RESERVE_IT_BATCH_MAX) {
+      showToast(`한 번에 ${RESERVE_IT_BATCH_MAX}대까지 — 나눠서 눌러 주세요.`, 'warn');
+      return;
+    }
     const name = prompt(`선택한 ${selectedUnreserved.length}건을 예약할 이름을 입력해주세요.`);
     if (name === null) return;
     if (!name.trim()) {
@@ -280,16 +300,17 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
       return;
     }
     startTransition(async () => {
-      let success = 0;
-      const failures: string[] = [];
-      for (const item of selectedUnreserved) {
-        const result = await reserveAsset(item.assetId, item.category, name.trim());
-        if (result.ok) success++;
-        else failures.push(`${item.assetId}: ${result.error}`);
+      const result = await reserveAssets(
+        selectedUnreserved.map((it) => ({ assetId: it.assetId, category: it.category })),
+        name.trim(),
+      );
+      if (result.error) {
+        showToast(result.error, 'error'); // 거절된 요청 — 선택은 그대로 둠
+        return;
       }
       clearSelection();
-      if (failures.length === 0) showToast(`${success}건 예약했어요.`);
-      else showToast(`${success}건 예약, ${failures.length}건 실패 — ${failures.slice(0, 2).join(' / ')}`);
+      const m = reserveResultToast(result, '예약');
+      showToast(m.text, m.kind);
     });
   }
 

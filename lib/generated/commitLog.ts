@@ -3,6 +3,21 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "10048ff525",
+    "date": "2026-12-10",
+    "time": "16:06",
+    "subject": "오버홀 사양 1단계(미리보기) · 사양 원본 붙여넣기 → 부품별 사양·요약·시리얼 대조·오버홀 끝 판정, 앱 DB 가 원본(시트는 거울 — 거울·IT재고 쓰기 스위치는 꺼 둠) — 사용자 요청(\"사양 원본 붙여넣기에 입력하면 자산번호를 검색해 상세 사양에 부품별로 기록, 사양 요약 I7/13/16/500/X/내장, 시리얼까지 매칭, 반출된 날짜 이후 사양이 입력되면 오버홀 완료로 판단해 기기 위치 지정\", 답: 빈 칸만 채움 · 열면 미리보기·[반영] 눌러야 씀 · 반출 보고 없으면 다른 날짜로 · 선반은 사람이 고름 · \"구글시트는 임시방편 — 결국 웹앱만\" → 앱 DB 원본 · 옛 기록 전부 한 번 옮김 · 2단계 켜는 날부터 앱에만 붙임)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "d48d265139",
     "date": "2026-12-10",
     "time": "15:03",

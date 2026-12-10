@@ -7,12 +7,13 @@ import 'server-only';
  * CLAUDE.md "속도"의 "구글시트 읽은 결과는 보관하지 않음" 결정의 예외는 이 창구 하나(영업웹 요청 보호용 60초).
  * listAllAssets·loadStockForecastData 는 감싸거나 고치지 않고 부르기만 함. 로그엔 키·값·본문을 안 남김.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
 import { loadIncomingData, type IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
 import { loadStockForecastData } from '@/lib/stockForecast/load';
+import { lastChangedAt, readMarks } from '@/lib/stockReserve/store';
 import { buildStockExport } from './build';
+import { keyMatchesEnv } from './keyCheck';
 import {
   STOCK_EXPORT_SCHEMA,
   type StockExportCore,
@@ -24,6 +25,8 @@ import {
 export const STOCK_EXPORT_KEY_ENV = 'IT_STOCK_EXPORT_KEY';
 const MIN_KEY_LENGTH = 32;
 const REUSE_MS = 60_000;
+/** 예약이 바뀐 뒤 다시 읽기는 이만큼 간격을 둠(RS16 — 구글 읽기 한도 보호) */
+const RESERVE_REREAD_FLOOR_MS = 10_000;
 
 /** 설정 확인 — 키(32자 이상)·시트 설정·시트 모드. 아니면 503 not_configured */
 export function checkExportConfigured(): { ok: true } | { ok: false } {
@@ -34,27 +37,23 @@ export function checkExportConfigured(): { ok: true } | { ok: false } {
   return { ok: true };
 }
 
-const sha = (v: string) => createHash('sha256').update(v, 'utf8').digest();
-
-/** 키 비교(S7) — sha256 한 뒤 timingSafeEqual, 앞뒤 공백은 잘라서. 환경값이 없거나 32자 미만이면 늘 false */
-export function keyMatches(header: string | null | undefined, envKey: string | undefined = process.env[STOCK_EXPORT_KEY_ENV]): boolean {
-  const want = (envKey ?? '').trim();
-  if (want.length < MIN_KEY_LENGTH) return false;
-  const got = (header ?? '').trim();
-  if (!got) return false;
-  return timingSafeEqual(sha(got), sha(want));
+/** 키 비교(S7) — 실제 비교는 keyCheck.ts(읽기·쓰기 창구 공용): sha256 + timingSafeEqual, 앞뒤 공백 뗌, 환경값이 없거나 32자 미만이면 늘 false */
+export function keyMatches(header: string | null | undefined): boolean {
+  return keyMatchesEnv(header, STOCK_EXPORT_KEY_ENV);
 }
 
 type Built =
   | { kind: 'ok'; core: StockExportCore }
   | { kind: 'unavailable'; failed: StockExportFailedTab[] };
 
-type Cached = { at: number; result: Built };
+/** at = 다 읽은 시각, startedAt = 읽기 시작 시각(예약 기록이 이 뒤에 바뀌었는지 비교 — RS16) */
+type Cached = { at: number; startedAt: number; result: Built };
 let last: Cached | null = null;
 let inflight: Promise<Cached> | null = null;
 
 async function readAndBuild(): Promise<Cached> {
-  const [inv, forecast, incoming] = await Promise.all([
+  const startedAt = Date.now();
+  const [inv, forecast, incoming, marks] = await Promise.all([
     listAllAssets(),
     loadStockForecastData(),
     // 들어올 예정(IN22) — 못 읽어도 기기·출고 예정은 그대로 나감(incoming 칸만 { ok:false, code:'read_failed' }). 로그엔 code 만
@@ -62,18 +61,40 @@ async function readAndBuild(): Promise<Cached> {
       console.warn('[it-stock-export] 들어올 예정 읽기 실패', (e as { code?: string } | null)?.code ?? 'unknown');
       return { ok: false, error: 'read_failed' };
     }),
+    // 예약 표식(reservedVia) — 못 읽으면 null(예약된 기기는 'unknown'). 로그엔 code 만(store 가 찍음)
+    readMarks()
+      .then((r) => (r.ok ? r.marks : null))
+      .catch(() => null),
   ]);
   const at = Date.now();
-  const result = buildStockExport({ assets: inv.assets, failed: inv.failed, forecast, incoming, now: at });
-  return { at, result };
+  const result = buildStockExport({ assets: inv.assets, failed: inv.failed, forecast, incoming, marks, now: at });
+  return { at, startedAt, result };
 }
 
 export type StockExportServed = { reused: boolean; at: number; result: Built };
 
-/** 60초 안이면 담아 둔 것, 읽는 중이면 같이 기다림. 예외는 안 담음(다음 요청이 다시 시도) */
+/**
+ * 담아 둔 결과가 "예약이 바뀐 뒤"에 낡았나(RS16) — 예약 기록의 마지막 변경 시각이 읽기 시작보다 새로우면 true.
+ * 읽은 지 10초 안이면 보지 않음(한도 보호). 시각을 못 읽으면(표 없음·오류) false = 그냥 재사용.
+ */
+async function changedSince(c: Cached, now: number): Promise<boolean> {
+  if (now - c.at < RESERVE_REREAD_FLOOR_MS) return false;
+  try {
+    const r = await lastChangedAt();
+    if (!r.ok || !r.at) return false;
+    const ms = Date.parse(r.at);
+    return !Number.isNaN(ms) && ms > c.startedAt;
+  } catch {
+    return false;
+  }
+}
+
+/** 60초 안이면(예약이 안 바뀌었을 때) 담아 둔 것, 읽는 중이면 같이 기다림. 예외는 안 담음(다음 요청이 다시 시도) */
 export async function getStockExport(): Promise<StockExportServed> {
   const now = Date.now();
-  if (last && now - last.at < REUSE_MS) return { reused: true, at: last.at, result: last.result };
+  if (last && now - last.at < REUSE_MS && !(await changedSince(last, now))) {
+    return { reused: true, at: last.at, result: last.result };
+  }
   if (inflight) {
     const c = await inflight;
     return { reused: true, at: c.at, result: c.result };

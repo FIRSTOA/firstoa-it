@@ -1,7 +1,8 @@
 /**
  * 영업웹 IT 재고 읽기 창구 — 응답 타입 (설계 docs/tasks/2026-12-09-it-stock-export.md §3).
  * 타입·상수만(실행 코드 없음). 칸을 **더하는 것**은 schema 1 그대로, 칸을 빼거나 뜻을 바꾸면 'it-stock/2' 로 올리고 영업웹에 먼저 알릴 것(S11).
- * 안 보내는 칸(§3-3): 비고·업체명·종료일·예약일·시리얼·위치·구입처·매입가·오버홀 상세(예약자 이름은 사용자 결정으로 reservedBy 로 보냄) — 여기 타입에 칸을 만들지 말 것.
+ * 안 보내는 칸(§3-3): 비고·업체명·종료일·시리얼·위치·구입처·매입가·오버홀 상세 — 여기 타입에 칸을 만들지 말 것.
+ * 예약자 이름(reservedBy)은 사용자 결정(2026-12-09), 예약한 날(reservedAt)·어디서 걸었나(reservedVia)는 사용자 결정(2026-12-10 예약 쓰기 창구 Q3)으로 보냄 — 칸 더하기라 schema 1 그대로.
  */
 
 export const STOCK_EXPORT_SCHEMA = 'it-stock/1' as const;
@@ -29,8 +30,12 @@ export type StockExportDevice = {
   isNew: boolean;
   malicious: boolean;
   reserved: boolean;
-  /** 예약한 사람 이름(사람이 적은 글 그대로, 50자까지) — 사용자 결정 2026-12-09. 예약일은 안 보냄 */
+  /** 예약한 사람 이름(사람이 적은 글 그대로, 50자까지) — 사용자 결정 2026-12-09 */
   reservedBy: string;
+  /** 예약한 날 'YYYY-MM-DD'(시트 예약일을 읽은 것 — 예약이 없거나 날짜 꼴이 아니면 null) — 2026-12-10 */
+  reservedAt: string | null;
+  /** 예약을 어디서 걸었나 — sales(영업웹) · it(IT 화면·시트 직접·예전 예약) · unknown(표식을 못 읽음) · null(예약 없음) — 2026-12-10 */
+  reservedVia: 'sales' | 'it' | 'unknown' | null;
 };
 
 export type StockExportCounts = { total: number; ready: number; preparing: number; reserved: number };

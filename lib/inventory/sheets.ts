@@ -1,5 +1,6 @@
 import 'server-only';
 import type { sheets_v4 } from 'googleapis';
+import { kstTodayYmd } from '@/lib/contracts/renewal';
 import { columnLetter, getSheetsClient, isGoogleServiceAccountConfigured } from '@/lib/googleAuth';
 import { describeSheetReadError, mergeTabReads, type TabReadFailure } from '@/lib/stocktake';
 import { sheetFailReason } from '@/lib/syncFailure';
@@ -164,21 +165,33 @@ function buildHeaderMap(tab: string, header: string[]): HeaderMap {
   return headerMap;
 }
 
-async function buildCache(category: string): Promise<SheetCache> {
+/**
+ * 구글 호출 옵션 — 예약 길만 넘김(자동 다시 하기 끔 + 시간 제한, 설계 2026-12-10-it-stock-reserve C4).
+ * 안 넘기면 예전과 같음(googleapis 기본 — GET 은 429·5xx 때 저절로 다시 함).
+ */
+type SheetReqOpts = { retry?: boolean; timeout?: number };
+
+async function buildCache(category: string, req?: SheetReqOpts): Promise<SheetCache> {
   const tab = requireTab(category);
   const sheets = getSheetsClient();
 
-  const headerRes = await sheets.spreadsheets.values.get({
-    spreadsheetId: requireSheetId(),
-    range: `${tab}!1:1`,
-  });
+  const headerRes = await sheets.spreadsheets.values.get(
+    {
+      spreadsheetId: requireSheetId(),
+      range: `${tab}!1:1`,
+    },
+    req,
+  );
   const headerMap = buildHeaderMap(tab, (headerRes.data.values?.[0] ?? []).map((v) => String(v ?? '')));
 
   const idColLetter = columnLetter(headerMap.assetIdCol);
-  const idRes = await sheets.spreadsheets.values.get({
-    spreadsheetId: requireSheetId(),
-    range: `${tab}!${idColLetter}2:${idColLetter}`,
-  });
+  const idRes = await sheets.spreadsheets.values.get(
+    {
+      spreadsheetId: requireSheetId(),
+      range: `${tab}!${idColLetter}2:${idColLetter}`,
+    },
+    req,
+  );
   const rowByAssetId = new Map<string, number>();
   (idRes.data.values ?? []).forEach((row, i) => {
     const id = String(row[0] ?? '').trim();
@@ -191,13 +204,13 @@ async function buildCache(category: string): Promise<SheetCache> {
 // 같은 탭 색인을 동시에 여러 번 만들지 않게(실재고 조사처럼 3건씩 같이 도는 곳 — 읽기 한도 아낌)
 const buildingByCategory = new Map<string, Promise<SheetCache>>();
 
-/** maxAgeMs = 이보다 오래된 색인이면 새로 만듦(기본 10분, 새 줄 만들기 직전은 1분 — 중복 줄 막기) */
-async function getCache(category: string, maxAgeMs = CACHE_TTL_MS): Promise<SheetCache> {
+/** maxAgeMs = 이보다 오래된 색인이면 새로 만듦(기본 10분, 새 줄 만들기 직전은 1분 — 중복 줄 막기). req = 새로 만들 때의 구글 호출 옵션(예약 길만) */
+async function getCache(category: string, maxAgeMs = CACHE_TTL_MS, req?: SheetReqOpts): Promise<SheetCache> {
   const cached = cacheByCategory.get(category);
   if (cached && Date.now() - cached.builtAt < maxAgeMs) return cached;
   const pending = buildingByCategory.get(category);
   if (pending) return pending;
-  const building = buildCache(category)
+  const building = buildCache(category, req)
     .then((fresh) => {
       cacheByCategory.set(category, fresh);
       return fresh;
@@ -383,7 +396,9 @@ export async function listAllAssets(): Promise<InventoryRead> {
 //    중 바뀐 칸만, 수식 칸은 절대 안 씀, 쓰기 직전 그 줄을 다시 읽어 자산번호 확인, values.batchUpdate RAW 한 칸씩.
 //  - 새 줄(append) = buildRowArray 가 A~O 크기 배열(자동 계산 자리는 빈 글자). 그 뒤 노트북·데스크탑·모니터는 같은 탭 본보기 줄의
 //    자동 계산 칸 수식을 칸마다 copyPaste(PASTE_FORMULA)로 붙임(fillNewRows — 2026-12-03 설계 receiving-gubun-stats F1~F10).
-//  - 예약자·예약일은 writeReservationCells 만(USER_ENTERED 그대로 — 예약일 날짜 변환에 기댐).
+//  - 예약자·예약일은 예약 전용 함수만(writeReservation — 설계 2026-12-10-it-stock-reserve RS10·C1~C4): 쓰기 직전 그 줄을 다시 읽어 확인,
+//    머리줄이 정확히 '예약자'·'예약일'인 두 칸만, 수식이면 안 씀. **예약자 RAW, 예약일만 USER_ENTERED**(앱이 만든 한국 날짜 글자만 — 날짜 값이 되게).
+//    걸기 = 예약일 → 예약자, 풀기 = 예약자 '' → 예약일 ''(중간에 끊겨도 "예약 아님"으로 남는 순서).
 const WRITABLE_COLUMN_LIMIT = 15; // 새 줄 배열 크기: A(0)~O(14) — P 뒤(오버홀 펼침·용도구분·예약)는 새 줄에도 안 씀
 
 const PC_CATEGORIES = SPEC_CLASSIFIED_CATEGORIES; // 사양(PC라벨) B칸을 앱이 쓰는 품목 = 노트북·데스크탑
@@ -574,6 +589,8 @@ type RowSnapshot = {
   rowNumber: number;
   /** 같은 읽기에서 받은 머리줄로 만든 칸 위치(10분 색인의 머리줄이 낡았어도 맞는 칸에 씀) */
   header: HeaderMap;
+  /** 같은 읽기의 머리줄 글자(끝 빈 칸 뗌) — 예약 칸은 이 글자가 정확히 '예약자'·'예약일'인지 봄(C2) */
+  headerTexts: string[];
   cells: RowCell[];
   /** 줄 지우기용 탭 번호(gid) — 못 읽었으면 null */
   sheetGid: number | null;
@@ -611,17 +628,20 @@ function whatFromSnap(snap: RowSnapshot, category: string, override?: { specLabe
  * 머리줄 + 그 줄을 **읽기 한 번**(spreadsheets.get, includeGridData, fields 좁게)으로 — 보이는 값과 수식 여부를 같이.
  * 예전 updateAssetInSheet 의 values.get 한 번을 이것으로 바꾼 것(읽기 횟수 같음, A3). 탭 번호(gid)도 같이 받아 지우기 때 따로 안 읽음.
  */
-async function readRowSnapshot(category: string, rowNumber: number): Promise<RowSnapshot> {
+async function readRowSnapshot(category: string, rowNumber: number, req?: SheetReqOpts): Promise<RowSnapshot> {
   if (!Number.isInteger(rowNumber) || rowNumber < 2) throw new Error(`IT재고 시트 줄 번호가 이상해요(${rowNumber})`);
   const tab = requireTab(category);
   let res: { data: sheets_v4.Schema$Spreadsheet };
   try {
-    res = await getSheetsClient().spreadsheets.get({
-      spreadsheetId: requireSheetId(),
-      ranges: [`${quoteTab(tab)}!1:1`, `${quoteTab(tab)}!${rowNumber}:${rowNumber}`],
-      includeGridData: true,
-      fields: 'sheets(properties(sheetId,title),data(startRow,rowData(values(formattedValue,userEnteredValue(formulaValue)))))',
-    });
+    res = await getSheetsClient().spreadsheets.get(
+      {
+        spreadsheetId: requireSheetId(),
+        ranges: [`${quoteTab(tab)}!1:1`, `${quoteTab(tab)}!${rowNumber}:${rowNumber}`],
+        includeGridData: true,
+        fields: 'sheets(properties(sheetId,title),data(startRow,rowData(values(formattedValue,userEnteredValue(formulaValue)))))',
+      },
+      req,
+    );
   } catch (err) {
     throw plainSheetError(err);
   }
@@ -638,7 +658,7 @@ async function readRowSnapshot(category: string, rowNumber: number): Promise<Row
   const header = buildHeaderMap(tab, headerTexts);
   // 첫 탭의 sheetId 0 도 응답에서 빠질 수 있음 — 제목이 맞는 탭이면 없을 때 0
   const sheetGid = sheet.properties?.title === tab ? (sheet.properties.sheetId ?? 0) : null;
-  return { category, tab, rowNumber, header, cells: gridCells(rowGrid), sheetGid };
+  return { category, tab, rowNumber, header, headerTexts, cells: gridCells(rowGrid), sheetGid };
 }
 
 /** 색인에서 줄 번호 — 같은 글자 먼저, 없으면 대소문자 무시 */
@@ -655,16 +675,16 @@ function rowOf(cache: SheetCache, assetId: string): number | undefined {
  * 쓰기·지우기 직전 그 줄을 다시 읽고 자산번호 칸이 대상인지 확인(설계 §3-2-3).
  * 다르면(그 사이 줄이 끼거나 빠짐) 그 품목 색인을 지우고 한 번 새로 만들어(읽기 2) 다시 읽음(읽기 1). 그래도 다르면 throw — 남의 줄에 안 씀.
  */
-async function readVerifiedRow(category: string, assetId: string, rowNumber: number): Promise<RowSnapshot> {
+async function readVerifiedRow(category: string, assetId: string, rowNumber: number, req?: SheetReqOpts): Promise<RowSnapshot> {
   const want = assetId.trim().toUpperCase();
-  const first = await readRowSnapshot(category, rowNumber);
+  const first = await readRowSnapshot(category, rowNumber, req);
   if (snapText(first, first.header.assetIdCol).toUpperCase() === want) {
     rememberHeader(category, first.header);
     return first;
   }
   console.warn('[inventory] 기억한 줄의 자산번호가 다름 — 색인을 새로 만들어 한 번 더:', category, assetId.trim(), rowNumber);
   cacheByCategory.delete(category);
-  const fresh = await getCache(category);
+  const fresh = await getCache(category, CACHE_TTL_MS, req);
   const again = rowOf(fresh, assetId);
   if (!again || again === rowNumber) {
     throw new SheetWriteRefused(
@@ -672,7 +692,7 @@ async function readVerifiedRow(category: string, assetId: string, rowNumber: num
       `IT재고 시트 ${category} 탭에서 ${assetId.trim()} 줄을 못 찾았어요(그 사이 줄 위치가 바뀐 것 같아요) — 잠시 뒤 다시 해 주세요.`,
     );
   }
-  const second = await readRowSnapshot(category, again);
+  const second = await readRowSnapshot(category, again, req);
   if (snapText(second, second.header.assetIdCol).toUpperCase() !== want) {
     console.error('[inventory] 색인을 새로 만들어도 줄의 자산번호가 다름 — 안 씀:', category, assetId.trim(), again);
     throw new SheetWriteRefused(
@@ -1200,56 +1220,231 @@ export async function updateAssetSpecInSheet(input: {
   return { label: edit.label, before: beforeText, change: edit.change, mode: edit.mode, wrote: true, warnings, gubun: snapText(snap, snap.header.gubunCol) };
 }
 
-async function writeReservationCells(
-  category: string,
-  rowNumber: number,
-  header: HeaderMap,
-  reserverValue: string,
-  reserveDateValue: string,
-): Promise<void> {
-  const tab = requireTab(category);
-  if (header.reserverCol === -1 || header.reserveDateCol === -1) {
-    throw new Error(`"${tab}" 시트에서 "예약자"/"예약일" 헤더를 찾지 못했어요.`);
+// ───────── 예약 칸(예약자·예약일) 읽기·쓰기 — 설계 docs/tasks/2026-12-10-it-stock-reserve.md RS10 · 검사실 C1~C4 ─────────
+// 부르는 곳은 lib/stockReserve/apply.ts 하나(영업웹 쓰기 창구·IT 화면 같은 길 — 잠금·판단·기록은 거기서).
+// - 읽기(readReservationRow): 색인으로 줄 찾기 → readVerifiedRow(머리줄+그 줄 읽기 1번, 자산번호 확인) → 그 **한 스냅샷**에서 칸 위치·값·수식 여부.
+// - 쓰기(writeReservation): 같은 스냅샷만(WeakMap — 다른 데서 만든 줄 정보로는 못 씀). 쓰기 직전 칸 위치를 그 스냅샷 머리줄로 다시 확인(C2).
+//   걸기 = ① 예약일 USER_ENTERED(kstTodayYmd() 글자만) ② 예약자 RAW. 풀기 = ① 예약자 '' RAW ② 예약일 '' RAW. 한 칸 범위씩 차례로.
+// - 구글 호출은 자동 다시 하기 끔(429 재시도 0) + 6초 시간 제한. 읽기~쓰기 사이에 다른 await 를 두는 건 부른 쪽(apply.ts)도 금지.
+// - 오류 문구엔 품목·칸 이름만(자산번호·이름·줄 값 없음).
+
+const RESERVE_BY_HEADER = '예약자';
+const RESERVE_DATE_HEADER = '예약일';
+/** 예약 칸이 없는 탭(2026-12-10 '전' 검사 실측) — 읽기 전에 거절(C3) */
+const NO_RESERVE_CATEGORIES = new Set(['기타주변기기']);
+const RESERVE_REQ: SheetReqOpts = { retry: false, timeout: 6_000 };
+/** 색인에 없을 때 색인을 새로 만들어 볼 나이 — 영업웹 목록(읽기 창구 60초 재사용)에 막 보인 새 기기가 "없음"으로 오래 남지 않게 */
+const RESERVE_INDEX_RETRY_AGE_MS = 15_000;
+const RESERVE_NAME_MAX = 50;
+const RESERVE_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** 예약 길이 읽은 줄 하나(쓰기 전 모습). 쓰기는 이 값을 그대로 writeReservation 에 넘겨야 함 */
+export type ReservationTarget = {
+  readonly category: string;
+  readonly rowNumber: number;
+  /** 시트 자산번호 칸 글자 */
+  readonly assetId: string;
+  /** 같은 스냅샷을 목록 읽기와 같은 규칙(mapRowToAsset)으로 — 상태(parseLocationStatus_)·구분·사양 */
+  readonly asset: Asset;
+  /** 자산 이력 "무엇"(시트 추가 읽기 0) */
+  readonly what: AssetWhat;
+  /** 예약자·예약일 칸 보이는 글자(앞뒤 공백 뗌) */
+  readonly byText: string;
+  readonly dateText: string;
+  readonly byFormula: boolean;
+  readonly dateFormula: boolean;
+};
+
+type ReservationInternal = { snap: RowSnapshot; byCol: number; dateCol: number };
+const reservationSnaps = new WeakMap<ReservationTarget, ReservationInternal>();
+
+/** 머리줄에서 글자가 정확히 label 인 칸 — 딱 하나일 때만, 아니면 -1 */
+function exactHeaderCol(headerTexts: readonly string[], label: string): number {
+  let found = -1;
+  for (let i = 0; i < headerTexts.length; i++) {
+    if (headerTexts[i].trim() !== label) continue;
+    if (found >= 0) return -1;
+    found = i;
   }
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.values.batchUpdate({
-    spreadsheetId: requireSheetId(),
-    requestBody: {
-      valueInputOption: 'USER_ENTERED',
-      data: [
-        { range: `${tab}!${columnLetter(header.reserverCol)}${rowNumber}`, values: [[reserverValue]] },
-        { range: `${tab}!${columnLetter(header.reserveDateCol)}${rowNumber}`, values: [[reserveDateValue]] },
-      ],
+  return found;
+}
+
+/**
+ * 예약 두 칸 위치(C2) — 머리줄 글자가 trim 뒤 정확히 '예약자'·'예약일'(includes 아님), 한 칸씩, 서로 다름,
+ * 목록 읽기(findIncludes — mapRowToAsset·영업웹 읽기 창구)가 보는 칸과 같음, 다른 금지 칸·앱이 쓰는 칸과 안 겹침. 하나라도 어긋나면 null.
+ */
+function reservationCols(snap: RowSnapshot): { byCol: number; dateCol: number } | null {
+  const byCol = exactHeaderCol(snap.headerTexts, RESERVE_BY_HEADER);
+  const dateCol = exactHeaderCol(snap.headerTexts, RESERVE_DATE_HEADER);
+  if (byCol < 0 || dateCol < 0 || byCol === dateCol) return null;
+  if (snap.header.reserverCol !== byCol || snap.header.reserveDateCol !== dateCol) return null;
+  // forbiddenCols 는 예약 두 칸 자기 자리도 넣음 → 그 자리를 한 번씩만 빼고 남은 금지 칸(오버홀 펼침 포함)·허용 칸과 겹치면 안 됨
+  const others = forbiddenCols(snap.header, snap.category);
+  for (const own of [snap.header.reserverCol, snap.header.reserveDateCol]) {
+    const i = others.indexOf(own);
+    if (i >= 0) others.splice(i, 1);
+  }
+  for (const c of Object.values(writableCols(snap.header, snap.category))) if (typeof c === 'number' && c >= 0) others.push(c);
+  if (others.includes(byCol) || others.includes(dateCol)) return null;
+  return { byCol, dateCol };
+}
+
+/** 예약 칸 쓰기가 구글 쪽에서 실패함. completed = 이 오류 전에 끝난 쓰기 수(0·1) — 순서상 "예약 상태"를 아는 데 씀 */
+export class ReservationWriteError extends Error {
+  readonly completed: number;
+  /** 구글 HTTP 상태(응답이 없었으면 null = 시간 초과·끊김) */
+  readonly status: number | null;
+  /** 읽기·쓰기 한도(429·quota) */
+  readonly quota: boolean;
+  /** 걸기면 쓰려던 예약일(한국 날짜 글자) — 결과를 모를 때 표식에 같은 날짜를 남기려고 */
+  readonly date: string | null;
+  constructor(completed: number, err: unknown, date: string | null) {
+    const plain = plainSheetError(err) as Error & { status?: unknown };
+    super('IT재고 시트 예약 칸 쓰기가 실패했어요.');
+    this.name = 'ReservationWriteError';
+    this.completed = completed;
+    this.status = typeof plain.status === 'number' ? plain.status : null;
+    this.quota = this.status === 429 || /quota|rate ?limit/i.test(plain.message);
+    this.date = date;
+  }
+}
+
+export function isReservationWriteError(err: unknown): err is ReservationWriteError {
+  return err instanceof ReservationWriteError || (err instanceof Error && err.name === 'ReservationWriteError' && 'completed' in err);
+}
+
+/**
+ * 예약 길의 줄 읽기 — 품목 탭 하나만(C3: 기타주변기기는 읽기 전에 거절).
+ * 색인에 없으면, 색인이 15초 넘었을 때만 한 번 새로 만들어(읽기 2) 다시 찾음(방금 시트에 넣은 기기를 "없음"으로 보지 않게).
+ * 던지는 것: SheetWriteRefused — not_found(그 탭에 없음) · row_moved(줄 위치가 바뀜) · invalid(field 'category' = 예약 칸 없는 품목,
+ *   '예약 칸' = 머리줄 이상) / 그 밖 = 구글 오류(plainSheetError — status 만 남김).
+ */
+export async function readReservationRow(category: string, assetId: string): Promise<ReservationTarget> {
+  if (NO_RESERVE_CATEGORIES.has(category)) {
+    throw new SheetWriteRefused('invalid', `${category} 탭에는 예약 칸이 없어요.`, { field: 'category' });
+  }
+  const key = assetId.trim();
+  if (!key) throw new SheetWriteRefused('invalid', '자산번호가 비었어요.', { field: 'assetId' });
+  try {
+    let cache = await getCache(category, CACHE_TTL_MS, RESERVE_REQ);
+    let row = rowOf(cache, key);
+    if (!row && Date.now() - cache.builtAt > RESERVE_INDEX_RETRY_AGE_MS) {
+      cacheByCategory.delete(category);
+      cache = await getCache(category, CACHE_TTL_MS, RESERVE_REQ);
+      row = rowOf(cache, key);
+    }
+    if (!row) throw new SheetWriteRefused('not_found', `IT재고 시트 ${category} 탭에서 그 자산번호를 못 찾았어요.`);
+
+    const snap = await readVerifiedRow(category, key, row, RESERVE_REQ);
+    const cols = reservationCols(snap);
+    if (!cols) {
+      throw new SheetWriteRefused('invalid', `IT재고 시트 ${category} 탭 머리줄에서 예약 칸(예약자·예약일)을 정확히 찾지 못했어요.`, {
+        field: '예약 칸',
+      });
+    }
+    const target: ReservationTarget = {
+      category,
+      rowNumber: snap.rowNumber,
+      assetId: snapText(snap, snap.header.assetIdCol),
+      asset: mapRowToAsset(
+        snap.cells.map((c) => c.text),
+        snap.header,
+        category,
+      ),
+      what: whatFromSnap(snap, category),
+      byText: snapText(snap, cols.byCol),
+      dateText: snapText(snap, cols.dateCol),
+      byFormula: snap.cells[cols.byCol]?.formula ?? false,
+      dateFormula: snap.cells[cols.dateCol]?.formula ?? false,
+    };
+    reservationSnaps.set(target, { snap, byCol: cols.byCol, dateCol: cols.dateCol });
+    return target;
+  } catch (err) {
+    throw plainSheetError(err);
+  }
+}
+
+/** 예약 칸만 바꾼 뒤의 모습(쓰기 응답용 — 시트를 다시 읽지 않음). 다른 칸은 읽은 그대로 */
+export function reservationAssetAfter(target: ReservationTarget, after: { by: string; date: string }): Asset {
+  const inner = reservationSnaps.get(target);
+  if (!inner) return target.asset;
+  const texts = inner.snap.cells.map((c) => c.text);
+  const width = Math.max(texts.length, inner.byCol + 1, inner.dateCol + 1);
+  while (texts.length < width) texts.push('');
+  texts[inner.byCol] = after.by;
+  texts[inner.dateCol] = after.date;
+  return mapRowToAsset(texts, inner.snap.header, target.category);
+}
+
+export type ReservationWriteOp = { kind: 'set'; by: string } | { kind: 'clear'; dateOnly: boolean };
+
+async function putReservationCell(snap: RowSnapshot, col: number, value: string, mode: 'RAW' | 'USER_ENTERED'): Promise<void> {
+  await getSheetsClient().spreadsheets.values.batchUpdate(
+    {
+      spreadsheetId: requireSheetId(),
+      requestBody: {
+        valueInputOption: mode,
+        data: [{ range: `${quoteTab(snap.tab)}!${columnLetter(col)}${snap.rowNumber}`, values: [[value]] }],
+      },
     },
-  });
+    RESERVE_REQ,
+  );
 }
 
-/** 자산번호가 일치하는 행의 예약자/예약일 칸에 기록합니다. 다른 컬럼은 건드리지 않습니다. */
-export async function reserveAssetInSheet(
-  category: string,
-  assetId: string,
-  reserverName: string,
-): Promise<void> {
-  const name = reserverName.trim();
-  if (!name) throw new Error('예약자 이름을 입력해주세요.');
-
-  const found = await findAssetAnywhere(assetId, category);
-  if (!found) {
-    throw new Error(`자산번호 ${assetId}를 ${CATEGORIES.join('/')} 어느 시트에서도 찾지 못했어요.`);
+/**
+ * 예약 칸 쓰기 — readReservationRow 가 돌려준 줄로만(C1). 걸면 쓴 한국 날짜(kstTodayYmd) 글자를 돌려줌(표식 reserved_on 에 그대로).
+ * 쓰기 전에 아무것도 안 쓰고 멈추는 것(SheetWriteRefused): 칸 위치가 머리줄과 다름(invalid) · 예약 칸 수식(formula) ·
+ *   걸기인데 예약자 칸이 이미 차 있음(conflict — 남의 예약을 덮지 않음) · 날짜만 정리인데 예약자가 있음(conflict).
+ * 쓰다가 구글 실패 = ReservationWriteError(completed 0·1). 다시 하지 않음.
+ */
+export async function writeReservation(target: ReservationTarget, op: ReservationWriteOp): Promise<{ date: string | null }> {
+  const inner = reservationSnaps.get(target);
+  if (!inner) throw new Error('예약 칸 쓰기는 readReservationRow 가 방금 읽은 줄로만 해요.');
+  const { snap } = inner;
+  const cols = reservationCols(snap);
+  if (!cols || cols.byCol !== inner.byCol || cols.dateCol !== inner.dateCol) {
+    throw new SheetWriteRefused('invalid', `IT재고 시트 ${target.category} 탭 예약 칸 위치를 확인하지 못해 아무것도 안 썼어요.`, {
+      field: '예약 칸',
+    });
   }
-  const { header } = await getCache(found.category);
-  const today = new Date().toISOString().slice(0, 10);
-  await writeReservationCells(found.category, found.rowNumber, header, name, today);
-}
-
-/** 예약자/예약일 칸을 비웁니다. */
-export async function cancelReservationInSheet(category: string, assetId: string): Promise<void> {
-  const found = await findAssetAnywhere(assetId, category);
-  if (!found) {
-    throw new Error(`자산번호 ${assetId}를 ${CATEGORIES.join('/')} 어느 시트에서도 찾지 못했어요.`);
+  const { byCol, dateCol } = cols;
+  if ((snap.cells[byCol]?.formula ?? false) || (snap.cells[dateCol]?.formula ?? false)) {
+    throw new SheetWriteRefused('formula', '예약 칸이 시트 자동 계산(수식)이라 앱에서 못 써요 — 아무것도 안 썼어요.', { field: '예약 칸' });
   }
-  const { header } = await getCache(found.category);
-  await writeReservationCells(found.category, found.rowNumber, header, '', '');
+  const curBy = snapText(snap, byCol);
+
+  let date: string | null = null;
+  let steps: { col: number; value: string; mode: 'RAW' | 'USER_ENTERED' }[];
+  if (op.kind === 'set') {
+    if (curBy) throw new SheetWriteRefused('conflict', '이미 예약자가 있어 덮어쓰지 않았어요.', { field: RESERVE_BY_HEADER });
+    const by = String(op.by ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    if (!by || by.length > RESERVE_NAME_MAX || RESERVE_CONTROL.test(op.by)) {
+      throw new SheetWriteRefused('invalid', '예약자 이름이 비었거나 너무 길어요.', { field: RESERVE_BY_HEADER });
+    }
+    date = kstTodayYmd();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new SheetWriteRefused('invalid', '오늘 날짜를 만들지 못했어요.', { field: RESERVE_DATE_HEADER });
+    steps = [
+      { col: dateCol, value: date, mode: 'USER_ENTERED' },
+      { col: byCol, value: by, mode: 'RAW' },
+    ];
+  } else if (op.dateOnly) {
+    if (curBy) throw new SheetWriteRefused('conflict', '예약자가 있어 날짜만 지우지 않았어요.', { field: RESERVE_BY_HEADER });
+    steps = [{ col: dateCol, value: '', mode: 'RAW' }];
+  } else {
+    steps = [
+      { col: byCol, value: '', mode: 'RAW' },
+      { col: dateCol, value: '', mode: 'RAW' },
+    ];
+  }
+
+  for (let i = 0; i < steps.length; i++) {
+    try {
+      await putReservationCell(snap, steps[i].col, steps[i].value, steps[i].mode);
+    } catch (err) {
+      throw new ReservationWriteError(i, err, date);
+    }
+  }
+  return { date };
 }
 
 // ───────── 앱이 방금 만든 새 줄에 시트 수식 넣기 — 설계 docs/tasks/2026-12-03-receiving-gubun-stats.md F1~F10 · 연동 규칙 기준 1~9 ─────────

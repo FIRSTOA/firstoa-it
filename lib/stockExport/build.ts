@@ -4,13 +4,16 @@
  *
  * **칸 이름을 적어서 옮겨 담음 — 자산(Asset)·출고 예정 결과(row·ref)를 `...` 로 펼쳐 복사하지 말 것.**
  * 그래야 Asset·ForecastConfirmRef 에 칸이 늘어도(업체명·비고·시리얼 등) 저절로 밖으로 안 나감.
- * 안 보내는 칸(§3-3): history·clientName·endDate·reservedAt·serialNo·location·vendor·purchasePrice·오버홀 상세.
+ * 안 보내는 칸(§3-3): history·clientName·endDate·serialNo·location·vendor·purchasePrice·오버홀 상세.
+ * 예약일은 reservedAt(날짜 꼴만 'YYYY-MM-DD'), 예약 출처는 reservedVia 로만(2026-12-10).
  */
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
 import { splitSpecLabel } from '@/lib/inventory/specLabel';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import type { TabReadFailure } from '@/lib/stocktake';
+import { reservedAtOf, reservedViaFromMarks } from '@/lib/stockReserve/rules';
+import type { ReserveMarkMap } from '@/lib/stockReserve/types';
 import { buildStockForecast, countConfirmBands } from '@/lib/stockForecast/forecast';
 import { buildIncoming, mergeIncoming, type IncomingConfirmRef } from '@/lib/stockForecast/incoming';
 import type { IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
@@ -44,11 +47,14 @@ function specPartsOf(label: string): StockExportSpecParts | null {
   return { cpu: p[0], gen: p[1], ram: p[2], ssd: p[3], hdd: p[4], gpu: p[5] };
 }
 
-function deviceOf(a: Asset): StockExportDevice {
+/** 기기 한 줄 — 읽기 창구 devices[] 와 쓰기 창구(예약) 응답 device 가 같이 씀(설계 2026-12-10-it-stock-reserve RS14·C15) */
+/** marks = 예약 표식 지도(키 = 자산번호 열쇠). null = 표식을 못 읽음 → 예약된 기기는 reservedVia 'unknown' */
+export function deviceOf(a: Asset, marks: ReserveMarkMap | null): StockExportDevice {
   const isPc = PC.has(a.category);
   const label = t(a.specLabel);
   const screen = t(a.screen);
-  const reservedBy = t(a.reservedBy).slice(0, 50);
+  const reservedFull = t(a.reservedBy); // 표식 비교는 50자로 자르기 전 이름으로
+  const reservedBy = reservedFull.slice(0, 50);
   return {
     assetId: t(a.assetId),
     category: a.category,
@@ -67,6 +73,8 @@ function deviceOf(a: Asset): StockExportDevice {
     malicious: a.malicious === true,
     reserved: reservedBy !== '',
     reservedBy,
+    reservedAt: reservedAtOf(reservedFull, a.reservedAt),
+    reservedVia: reservedViaFromMarks(a.assetId, reservedFull, marks),
   };
 }
 
@@ -207,6 +215,8 @@ export type BuildStockExportInput = {
   /** 들어올 예정 자료(incomingLoad.loadIncomingData 결과) */
   incoming: IncomingLoadResult;
   now: number;
+  /** 예약 표식 지도 — 못 읽었으면 null */
+  marks: ReserveMarkMap | null;
 };
 
 export type BuildStockExportResult =
@@ -226,7 +236,7 @@ export function buildStockExport(input: BuildStockExportInput): BuildStockExport
     for (const a of input.assets) {
       if (a.category !== cat) continue;
       if (!internal.has(t(a.status))) continue;
-      devices.push(deviceOf(a));
+      devices.push(deviceOf(a, input.marks));
     }
   }
 

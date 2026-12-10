@@ -85,3 +85,7 @@ export const ITAS_PUSH_TABLE = 'it_itas_push';
 export const OVERHAUL_SPECS_TABLE = 'it_overhaul_specs';
 /** 오버홀 사양 원문(직원 이름·컴퓨터 이름이 섞일 수 있음) — lib/overhaulSpec/rawStore.ts 만 읽고 씀(브라우저·로그로 안 보냄) */
 export const OVERHAUL_SPEC_RAW_TABLE = 'it_overhaul_spec_raw';
+/** IT 기기 예약 걸기·풀기 기록·잠금(supabase/stock_reserve_schema.sql, 설계 docs/tasks/2026-12-10-it-stock-reserve.md RS9·RS11) — lib/stockReserve/store.ts 만 읽고 씀 */
+export const STOCK_RESERVE_LOG_TABLE = 'it_stock_reserve_log';
+/** 지금 걸린 예약 중 앱이 건 것의 표식(자산번호마다 한 줄) — lib/stockReserve/store.ts 만 읽고 씀 */
+export const STOCK_RESERVE_MARKS_TABLE = 'it_stock_reserve_marks';
