@@ -68,7 +68,8 @@ steps (no, label) as (
     (35, 'itas_schema.sql 블록 A2'),
     (36, 'overhaul_specs_schema.sql 본문'),
     (37, 'stock_reserve_schema.sql'),
-    (38, 'overhaul_specs_schema.sql 블록 B')
+    (38, 'overhaul_specs_schema.sql 블록 B'),
+    (39, 'itas_schema.sql 블록 B1')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거
@@ -410,7 +411,39 @@ want (no, kind, tbl, item, needle) as (
     (37, 'trg',   'it_stock_reserve_marks', 'it_stock_reserve_marks_set_updated_at',       null),
     -- 38 overhaul_specs_schema.sql 블록 B
     (38, 'col',   'it_overhaul_specs', 'work_minutes',                       null),
-    (38, 'con',   'it_overhaul_specs', 'it_overhaul_specs_work_minutes_check', null)
+    (38, 'con',   'it_overhaul_specs', 'it_overhaul_specs_work_minutes_check', null),
+    -- 39 itas_schema.sql 블록 B1 (점검표·이관)
+    (39, 'table', 'it_itas_checklists', null,                                       null),
+    (39, 'idx',   'it_itas_checklists', 'it_itas_checklists_ticket_idx',            null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_source_values',         null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_state_values',          null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_template_key_len',      null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_template_rev_nonneg',   null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_title_len',             null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_by_len',                null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_body_shape',            null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_head_shape',            null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_confirmed_has_at',      null),
+    (39, 'con',   'it_itas_checklists', 'it_itas_checklists_void_has_at',           null),
+    (39, 'trg',   'it_itas_checklists', 'it_itas_checklists_set_updated_at',        null),
+    (39, 'table', 'it_itas_transfers',  null,                                       null),
+    (39, 'idx',   'it_itas_transfers',  'it_itas_transfers_live_cs_uq',             null),
+    (39, 'idx',   'it_itas_transfers',  'it_itas_transfers_ticket_idx',             null),
+    (39, 'idx',   'it_itas_transfers',  'it_itas_transfers_requested_at_idx',       null),
+    (39, 'idx',   'it_itas_transfers',  'it_itas_transfers_attention_idx',          null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_target_kind_values',     null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_team_values',            null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cs_has_team',            null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_visit_time_form',        null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cal_state_values',       null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_work_state_values',      null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_codes_form',             null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_text_len',               null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_not_cs_no_channels',     null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_test_no_send',           null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cal_working_has_start',  null),
+    (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cancel_has_reason',      null),
+    (39, 'trg',   'it_itas_transfers',  'it_itas_transfers_set_updated_at',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

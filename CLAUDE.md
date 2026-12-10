@@ -235,7 +235,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   시트 처리여부가 목록 밖 글이면 처리 줄 처리여부는 비우고 cs_base 에 원문 → "안 적음"으로 셀 수 있음(첫 배포 뒤 실데이터로 볼 것). 동시 수정은 DB `updated_at` 문자열 그대로 `.eq`.
 - **로그인 붙일 때 같이 막을 곳**: `/itas`·`/itas/[id]`·`app/itas/actions.ts`·`/api/itas/import`(지금은 같은 사이트 요청 확인만).
 - 화면 `components/itas/*`, CSS `.itas-*`(PC 는 핸드폰 블록 앞, 핸드폰은 파일 끝), 위 메뉴 'ITAS'(통합 캘린더 다음), 홈 ITAS 카드·운영 칸 "ITAS 받기", 설명서 `itas`.
-  남은 단계: ③ 이관·점검표(블록 B).
+  남은 단계: ④⑤ CS 방문 이관(카톡·익일통합as — AS 방 이름 받은 뒤) · ⑥-b AI 초안·편집기 · ③-b AI 정리.
 - **② CS 창구 받기·돌려쓰기**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-window.md` — 맨 위 사용자 답 Q1~Q4 → **§12-4 검사실 조건 C1~C13** → M1~M47 우선. CS 필드앱이 창구 R1 `it-as-feed`·R2 `it-as-handling` 을 열어 줌, 헤더 `x-itas-token`):
   - 사용자 답: Q1 **ITAS 저장하면 저절로 CS 로 보냄** · Q2 누적 'IT AS접수' 시트도 계속 같이 읽음 · Q3 추가대수·연동완료 안 함 · Q4 누적 시트 차이는 숫자에 안 셈(상세만).
   - **스위치** `lib/itas/config.ts`: `ITAS_FEED_SOURCE`('direct' = 예전 공개 키 직접 읽기 / 'feed' = 창구) · `ITAS_PUSH_MODE`('off'/'test' = 업체명에 '시험'·'테스트' 든 접수만/'on') · ledger(누적 시트 읽기).
@@ -253,6 +253,11 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - **처리여부 P4·갈 곳 P6**(검사실 조건): 앱 열쇠 + 키 조회 줄 sheet.seq 빈칸 + 기준 빈칸 + CS 값이 비지 않고 9개 목록 밖이면 처리여부만 보냄(CS 가 순번 못 이은 앱 접수에 시트 줄 값을 섞어 돌려줌 — 실측 MAC 꼴). 앱 줄인데 seq 빈칸 = 갈 곳 'app_only_no_sheet'(CS 앱만, 원격 시트는 CS 가 못 씀). CS 쪽 고칠 것은 사용자가 CS 에 전달.
   - **③-a 비슷한 지난 접수**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-stage3.md` §5 — AI 없음·읽기만·SQL 없음): 상세 오른쪽 `💡 비슷한 지난 접수`(`components/itas/SimilarPanel.tsx`). 읽기 `lib/itas/similarQuery.ts`(server-only — it_itas_tickets·it_itas_work 만 읽음, 필요한 칸만·후보 300줄·지난 365일·증상 원문·연락처·주소 안 읽음, 화면 글은 `maskPhones`),
   순수 `similar.ts`(점수·요약)·`symptomTerms.ts`(태그 사전). 상세 열 때 1번 + 🔄 — **받기·저장·폴링에 붙이지 말 것**. `[처리내용에 넣기]` = 폼 칸에 글만(저장은 사람). 액션 `getItasSimilar`. AI 정리(③-b)는 그 위에 얹을 때 따로.
+  - **⑥-a 점검표**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-stage3.md` §7·§8 블록 B1 — AI 없음, 외부 쓰기 0): 상세 오른쪽 `📋 점검표`(`components/itas/ChecklistBox.tsx` — 열 때 1번 + 🔄 + 쓰기 뒤만, 폴링 없음) → 고르기 창(`ChecklistPickDialog` — 추천 3 = 순수 `checklistPick.ts`, 못 고르면 빈 양식) → draft → [확정](이름 필수) → 인쇄·링크·공유, [지우기] = void(진짜 삭제 없음).
+    표 `it_itas_checklists`(SQL B1 — 이관 표 `it_itas_transfers` 도 같이 만들지만 ④⑤ 전엔 안 씀) 읽고 쓰기는 `lib/itas/checklist.ts` 한 곳, 모든 쓰기는 updated_at 문자열 조건부. 만들 때 양식 body 를 **통째 복사**(양식을 고쳐도 낸 점검표는 그대로). 기본 양식 = `lib/itas/checklists/builtin.ts`(key·rev 겹치면 빌드 멈춤), 모양 검사·꾸밈(`**굵게**`·`!!빨강!!` 만) = 순수 `checklistBody.ts` — DB 에서 읽은 body 도 다시 검사.
+    **공개 링크 `/checklist?id=<uuid>`**(로그인 없이 — 링크 열쇠 = 점검표 id, Shell 없음, noindex): `readPublicChecklist` 가 **id·title·body·head·state·confirmed_at 여섯 칸만**(접수 표 join 0 — 연락처·주소·증상·자산이 구조적으로 못 나감), 확정만 보임 — draft·void·틀린 id·읽기 실패는 같은 "없는 점검표예요". 이 select 에 칸을 더하지 말 것. head 는 업체명·점검일·담당자 세 칸만(DB 검사도 막음).
+    종이 = `ChecklistPaper`(상세 미리 보기·공개·인쇄 공용, hook 없음, `dangerouslySetInnerHTML` 금지), CSS `.ck-paper*`·`.itas-ck*`·`.ck-public*` + `@page ck`(A4·여백 8mm — 다른 화면 인쇄는 안 바뀜). 인쇄 = 공개 주소 `?print=1` 새 탭(`app/checklist/PrintOnOpen.tsx` — PC 폭에서만 1122px 넘으면 1%씩 줄임, 바닥 0.8). 공유폴더 양식 실측 1011px = 한 장. 양식을 더하면 A4 한 장 다시 잴 것.
+    로그인 붙일 때 같이 막을 곳: `app/itas/checklistActions.ts` 전부(같은 사이트 확인만 있음) — `/checklist` 는 예외(링크 열쇠).
 - **로그인 붙일 때 같이 막을 곳(추가)**: `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20

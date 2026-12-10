@@ -118,7 +118,10 @@
 --     (처음 계획의 "it_itas_work 에 push_* 칸" 대신 — 설계 M29). cs_base·cs_unsent_at 은 여기 블록 A 에 이미 있음.
 --     아래 검사 DO 블록은 cs_sheet_key 칸이 있으면(= A2 를 실행한 DB) 열쇠·합친 줄·합친 근거 검사 셋을 A2 모양으로 만듦
 --     → A2 뒤에 파일 전체를 다시 실행해도 검사가 옛 모양으로 돌아가지 않음.
---   블록 B(③ 이관·점검표) = it_itas_transfers · it_itas_checklists(아직 없음).
+--   블록 B1(⑥-a 점검표 · ④⑤ CS 방문 이관 — 2026-12-10, 설계 docs/tasks/2026-12-10-itas-stage3.md §8) = 새 표 둘:
+--     it_itas_checklists(점검표 한 장 — id 가 공개 링크 /checklist?id= 열쇠) · it_itas_transfers(이관 요청 한 건 — 일정·처리여부·카톡 단계).
+--     둘 다 ① 접수를 가리킴(지우기 막음) → B1 을 실행한 DB 에서 위 되돌리기(① 지우기)는 멈춤 — B1 되돌리기(B1 머리 주석)를 먼저.
+--   블록 B2(⑥-b AI·양식)·B3(⑥-c 현장 결과) = 아직 없음(설계 §8).
 -- ==================================================================
 
 
@@ -1302,5 +1305,677 @@ comment on column public.it_itas_push.ack               is '보낸 뒤 CS = 우�
 comment on column public.it_itas_push.pushed_work_at    is '마지막으로 보낸(또는 보낼 것 없다고 본) 처리 줄 updated_at 문자열 — 같으면 저절로 다시 안 보냄(M42)';
 comment on column public.it_itas_push.history           is '최근 20번 [{at, by, trigger, key, fields, held, db, sheet, code}] — 칸 이름·코드만, 값 없음';
 comment on column public.it_itas_push.updated_at        is '트리거가 모든 update 에서 갱신 — 잠금·동시 수정 확인에 쓰지 않음(잠금은 started_at)';
+
+notify pgrst, 'reload schema';
+
+
+
+-- ==================================================================
+-- 블록 B1 (2026-12-10) — ITAS ⑥-a 점검표 · ④⑤ CS 방문 이관: 새 표 두 개(it_itas_checklists · it_itas_transfers)
+--
+-- ※ 위 블록 A(·A2)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(블록 A·A2 도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다.
+--    CS 쪽 Supabase(카톡 outbox·CS 창구가 있는 곳)에서 실행하지 마세요 — 거기엔 아무것도 만들지 않습니다. !!
+--
+-- 사용자 말(12-10, 요지): "접수와 비슷한 증상이 있으면 처리 추천 · CS 로 이관이면 이관요청 카톡 · 익일 A/S 캘린더로 올라감 ·
+--   **점검표가 생성되어 나옴**" → "응 점검표부터 진행해"(⑥-a).
+--   설계: docs/tasks/2026-12-10-itas-stage3.md §8 블록 B1(+ §8 머리 공통 규칙 · §3 S15·S16 · §6-2·6-4 이관 칸 뜻 · §7 점검표).
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   ① it_itas_checklists — 점검표 한 장 = 한 줄. 접수마다 여러 장. 만들 때 양식 내용을 통째로 복사(body — 양식을 나중에 고쳐도
+--        이미 낸 점검표는 그대로, S15). 상태 draft(만드는 중) → confirmed(확정) → void(지움 표시 — 진짜 삭제 없음).
+--        **확정한 것만** 인쇄·공개 링크·(④⑤) 카톡 글로 나감. id(무작위 uuid)가 공개 링크 /checklist?id=<id> 의 열쇠(로그인 없음 — S16).
+--   ② it_itas_transfers  — 이관 요청 한 건 = 한 줄(진짜 삭제 없음 — 취소는 canceled_* 칸). ④⑤ CS 방문 이관 때 씀:
+--        ① 네이버 '익일통합as' 일정(cal_*) → ② 처리여부 '방문이관' 저장(work_*) → ③ 지역 AS 카톡방 글(kakao_*), 그리고 취소(cancel_*).
+--        ⑥-a 에서는 표만 만들어 둠(앱이 아직 안 씀 — 설계가 B1 에 같이 넣음). IT 팀원·그 밖('it'·'other')은 자리만(S12 — 일정·카톡 칸은 늘 빈 값).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표(접수·처리·보내기)는 바꾸지 않습니다 — 새 표 둘이 접수 표를 가리키기만.
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 돌고 있는 앱은 이 표들을 모릅니다(먼저 실행해도 그대로).
+--   ⑥-a 판이 이 블록보다 먼저 배포되면 상세의 "🚚 이관·점검표" 상자만 "SQL B1 먼저" 띠 — 받기·처리 저장·CS 로 보내기는 그대로(설계 §8).
+--
+-- 먼저 있어야 하는 것: 위 블록 A(접수 표 it_itas_tickets · updated_at 함수). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+--   블록 A2 와는 서로 안 기댐(A2 를 안 한 DB 에서도 됨 — 순서표 번호만 A2 뒤).
+-- 여러 번 실행해도 안전합니다: create table if not exists / create index if not exists / drop trigger if exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists) 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 블록 A 가 없음 · updated_at 함수가 없거나 내용이 다름 ·
+--   두 이름이 표가 아닌 것(뷰 등)으로 있음 · 표가 이미 다른 모양(칸·기본 열쇠·연결)으로 있음 · 색인 이름이 다른 것에 쓰여 있음.
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — 두 표 모두 RLS 켜고 정책 없음 + anon·authenticated 권한 회수
+--   → 서버(관리자 키, service_role)로만. 정책·grant·뷰를 만들지 않습니다. 번호 시퀀스 없음(열쇠 = uuid).
+--   공개 링크 /checklist 도 브라우저가 이 표를 직접 읽는 길이 아니라 **서버 페이지**가 관리자 키로 읽어 그립니다(/album 과 같은 방식).
+--   개인정보:
+--     · 점검표의 title·body·head 는 **공개 링크로 그대로 나가는 칸** — 양식 글 + 업체명·점검일·담당자(head 세 칸)뿐.
+--       연락처·주소·자산번호·시리얼·증상 원문을 넣지 말 것(head 는 세 칸 밖의 이름을 검사가 막음 — 아래 it_itas_checklists_head_shape).
+--     · 이관의 kakao_message 에는 현장 주소·접수자 성함·연락처가 들어갑니다(S10 — 현장 방문에 필요, CS [CS 이관] 글과 같은 정도)
+--       → 서버 전용·상세 응답에만·로그 금지(it_itas_tickets.address 와 같은 급). reason·cal_summary 도 상세에만.
+--     · 상태 칸(cal_error·kakao_error·cancel_cal_state·cancel_kakao_error)은 우리 코드만(검사 — 글·방 이름·연락처가 못 들어감, K7).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — lib/itas/checklist.ts · app/checklist/page.tsx · (④⑤) lib/itas/transfer.ts):
+--   · 표 없음 판정은 42P01/PGRST205 **만** → 그 상자만 "SQL B1 먼저" 띠. 권한 오류(42501) 등을 "없음"으로 보지 말 것.
+--     칸 없음(나중 블록 B2 의 ai_run_id·B3 의 answers 를 읽을 때) = 42703/PGRST204 **+ 메시지에 그 칸 이름**이 있을 때만.
+--   · 동시 수정 확인은 DB 가 준 updated_at 문자열 그대로 .eq(JS Date 로 바꾸면 µs 가 잘려 늘 충돌) — 확정·지움·머리 고치기·이관 단계 전부.
+--   · 공개 링크(/checklist?id=)는 id 가 uuid 꼴인지 먼저 보고(아니면 바로 "없는 점검표예요" — 틀린 꼴을 .eq 하면 22P02 오류),
+--     **id·title·body·head·state·confirmed_at 만** select · 접수 표 join 0 · state 가 confirmed 가 아니면 draft·void·없는 id 와 같은 문구.
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에 줄 값 — 점검표 글·이유·카톡 글·주소 — 이 통째로 들어감).
+--   · 진짜 삭제 없음: delete 를 쓰는 코드를 만들지 말 것(점검표 = state 'void' + void_at · 이관 = canceled_at·cancel_reason).
+--   · 점검표·이관은 **흡수되지 않은 접수(merged_into is null)에, 처리 줄을 연 뒤(has_work = true)** 만듦 — 상세 열기가 처리 줄을 먼저 만드므로
+--     보통 저절로 됨. 처리 줄이 있는 접수는 합치기에서 흡수되지 않아(블록 A merged_no_work 검사·합치기 조건) 점검표·이관이 숨은 줄에 남지 않음.
+--   · 문자열 칸은 not null default '' — null 을 보내면 23502. source·target_kind·body 는 기본값 없음(빼먹으면 23502 — 일부러).
+--     글자 수·값 목록·크기(아래 검사)를 넘으면 23514 → 넣기 전에 서버가 먼저 맞춤(checklistBody.validateBody 한도가 이 검사보다 좁음).
+--   · 이관: 접수당 살아 있는 CS 이관 하나(부분 유일 색인 it_itas_transfers_live_cs_uq) — 23505 + 메시지에 그 색인 이름 = "이미 이관 요청이 있어요".
+--     부분 색인이라 upsert(on conflict)로 못 고름(42P10) → insert + 23505. 이관에 붙일 점검표 = **같은 접수의 confirmed 만**
+--     (연결 checklist_id 는 점검표 id 만 봄 — 같은 접수인지·확정인지는 앱이 넣기 전에 확인).
+--   · 이관 상태 칸은 우리 코드만: 소문자·숫자·밑줄 40자('preview'·'sending'·'timeout' 등). 쉬운 말 이유는 화면이 코드로 만듦
+--     (반출·입고 카톡의 kakao_error 쉬운 말 방식을 그대로 옮기면 23514 — 설계 S21·K7).
+--   · 읽기: 접수 하나의 점검표·이관은 몇 줄뿐. 홈·목록 숫자는 count head, 전체가 필요하면 .order().range() 페이지(1000줄 잘림).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   앱을 먼저 ⑥-a 전으로 되돌린 뒤에(앱이 남아 있으면 상자만 "SQL B1 먼저" 띠 — 다른 화면은 그대로).
+--   블록 B2 를 실행한 DB 면 B2 되돌리기를 먼저(B2 의 표·칸이 점검표 표를 가리킴 — 그대로 하면 아래 drop 이 멈춤).
+--   !! 지우면 영구히 사라짐: 만든 점검표 전부(이미 보낸 공개 링크·카톡 속 링크가 "없는 점검표"가 됨),
+--      이관 요청 기록 — 특히 네이버 '익일통합as' 에 올린 일정의 열쇠(uid itas-<이관 id>)와 우리가 쓴 제목·시각(취소 때 비교값)이 사라져
+--      그 일정을 앱에서 취소·지울 길이 없어집니다(네이버에서 사람이 직접). 먼저 셈:
+--        select count(*) from public.it_itas_transfers where target_kind = 'cs' and canceled_at is null and not is_test;
+--      0 이 아니면 멈춤 — 그 이관을 앱에서 먼저 취소. 데이터가 있으면 Table Editor 에서 두 표를 CSV 로 내보내 두세요
+--      (it_itas_transfers CSV 의 kakao_message 에 주소·연락처가 있으니 다 쓴 뒤 지우세요). !!
+--   이관 표가 점검표 표를 가리키므로 이관 표 먼저:
+--   drop table if exists public.it_itas_transfers;
+--   drop table if exists public.it_itas_checklists;
+--   notify pgrst, 'reload schema';
+--   (색인·트리거·검사는 표와 같이 지워짐. public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다.)
+--   ※ 이 블록을 실행한 DB 에서 블록 A 의 되돌리기(접수 표 지우기)는 두 표가 접수 표를 가리켜서 멈춥니다
+--     (데이터가 조용히 지워지지는 않음) → 그때는 이 B1 되돌리기를 먼저.
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- B1 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 블록 A 의 접수 표가 있고 id 가 기본 열쇠인가(두 새 표가 가리킴)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 두 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 표가 이미 있으면(create table if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뜀)
+--        칸 모양(종류 · not null · 기본값 있음/없음 — 둘 다 봄) · 기본 열쇠 · 연결(지우기 막음):
+--        점검표 → 접수 · 이관 → 접수 · 이관 → 점검표
+--   (마) 색인 이름이 다른 것에 쓰였나 · 살아 있는 CS 이관 하나 색인이 이미 있으면 그 모양(유일 · ticket_id 하나 · 조건 셋)
+--   처음 실행이면 표가 없어 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+--   (나중 블록 B2·B3 이 칸을 더해도 그대로 통과 — 여기 목록의 칸만 봄)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  t       text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  ix      record;
+  pred    text;
+begin
+  -- (가) 블록 A 의 접수 표
+  if to_regclass('public.it_itas_tickets') is null then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 아직 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행한 뒤 블록 B1 을 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_tickets');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_itas_tickets'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 표가 아니거나 id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) updated_at 함수(블록 A·A2 의 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  foreach t in array array['it_itas_checklists', 'it_itas_transfers'] loop
+    rk := null;
+    select c.relkind into rk from pg_class c where c.oid = to_regclass('public.' || t);
+    if rk is not null and rk not in ('r', 'p') then
+      raise exception '% 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  -- (라-①) 점검표
+  if to_regclass('public.it_itas_checklists') is not null then
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: source·body 에 기본값이 있으면 빼먹은 값이 조용히 들어감
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'id',           'uuid',                     true,  true ),
+        ( 2, 'ticket_id',    'uuid',                     true,  false),
+        ( 3, 'source',       'text',                     true,  false),
+        ( 4, 'template_key', 'text',                     true,  true ),
+        ( 5, 'template_rev', 'integer',                  true,  true ),
+        ( 6, 'title',        'text',                     true,  true ),
+        ( 7, 'body',         'jsonb',                    true,  false),
+        ( 8, 'head',         'jsonb',                    true,  true ),
+        ( 9, 'state',        'text',                     true,  true ),
+        (10, 'confirmed_at', 'timestamp with time zone', false, false),
+        (11, 'confirmed_by', 'text',                     true,  true ),
+        (12, 'void_at',      'timestamp with time zone', false, false),
+        (13, 'void_by',      'text',                     true,  true ),
+        (14, 'created_by',   'text',                     true,  true ),
+        (15, 'updated_by',   'text',                     true,  true ),
+        (16, 'created_at',   'timestamp with time zone', true,  true ),
+        (17, 'updated_at',   'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_checklists'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 점검표 표(it_itas_checklists)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_checklists'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 점검표 표(it_itas_checklists)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 점검표 → 접수(접수를 지우려 하면 막음 = on delete restrict)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_checklists'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 점검표 표(it_itas_checklists)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (라-②) 이관
+  if to_regclass('public.it_itas_transfers') is not null then
+    bad := null;
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'id',                   'uuid',                     true,  true ),
+        ( 2, 'ticket_id',            'uuid',                     true,  false),
+        ( 3, 'target_kind',          'text',                     true,  false),
+        ( 4, 'team',                 'text',                     true,  true ),
+        ( 5, 'target_name',          'text',                     true,  true ),
+        ( 6, 'reason',               'text',                     true,  true ),
+        ( 7, 'visit_date',           'date',                     false, false),
+        ( 8, 'visit_time',           'text',                     true,  true ),
+        ( 9, 'checklist_id',         'uuid',                     false, false),
+        (10, 'requested_by',         'text',                     true,  true ),
+        (11, 'requested_at',         'timestamp with time zone', true,  true ),
+        (12, 'is_test',              'boolean',                  true,  true ),
+        (13, 'cal_state',            'text',                     true,  true ),
+        (14, 'cal_started_at',       'timestamp with time zone', false, false),
+        (15, 'cal_done_at',          'timestamp with time zone', false, false),
+        (16, 'cal_name',             'text',                     true,  true ),
+        (17, 'cal_summary',          'text',                     true,  true ),
+        (18, 'cal_dtstart',          'text',                     true,  true ),
+        (19, 'cal_error',            'text',                     true,  true ),
+        (20, 'cal_manual_by',        'text',                     true,  true ),
+        (21, 'work_state',           'text',                     true,  true ),
+        (22, 'work_saved_at',        'timestamp with time zone', false, false),
+        (23, 'kakao_room',           'text',                     true,  true ),
+        (24, 'kakao_message',        'text',                     true,  true ),
+        (25, 'kakao_sent_at',        'timestamp with time zone', false, false),
+        (26, 'kakao_error',          'text',                     true,  true ),
+        (27, 'kakao_confirmed_at',   'timestamp with time zone', false, false),
+        (28, 'kakao_confirmed_by',   'text',                     true,  true ),
+        (29, 'canceled_at',          'timestamp with time zone', false, false),
+        (30, 'canceled_by',          'text',                     true,  true ),
+        (31, 'cancel_reason',        'text',                     true,  true ),
+        (32, 'cancel_cal_state',     'text',                     true,  true ),
+        (33, 'cancel_kakao_message', 'text',                     true,  true ),
+        (34, 'cancel_kakao_sent_at', 'timestamp with time zone', false, false),
+        (35, 'cancel_kakao_error',   'text',                     true,  true ),
+        (36, 'created_at',           'timestamp with time zone', true,  true ),
+        (37, 'updated_at',           'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_transfers'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 이관 표(it_itas_transfers)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_transfers'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 이관 표(it_itas_transfers)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 이관 → 접수(지우기 막음)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_transfers'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 이관 표(it_itas_transfers)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 이관 → 점검표(점검표를 지우려 하면 막음). 점검표 표가 없으면 연결도 없음 → 멈춤.
+    if to_regclass('public.it_itas_checklists') is null
+       or not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'checklist_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'           and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_transfers'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = to_regclass('public.it_itas_checklists')
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 이관 표(it_itas_transfers)에 점검표 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (마) 색인 이름: 있으면 그 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  for ix in
+    select * from (values
+      ('it_itas_checklists_ticket_idx',      'it_itas_checklists'),
+      ('it_itas_transfers_live_cs_uq',       'it_itas_transfers'),
+      ('it_itas_transfers_ticket_idx',       'it_itas_transfers'),
+      ('it_itas_transfers_requested_at_idx', 'it_itas_transfers'),
+      ('it_itas_transfers_attention_idx',    'it_itas_transfers')
+    ) as v(name, tbl)
+  loop
+    if to_regclass('public.' || ix.name) is not null
+       and not exists (select 1 from pg_index i
+                        where i.indexrelid = to_regclass('public.' || ix.name)
+                          and i.indrelid   = to_regclass('public.' || ix.tbl)) then
+      raise exception '% 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', ix.name;
+    end if;
+  end loop;
+
+  -- 살아 있는 CS 이관 하나 — 이미 있으면 모양까지(create unique index if not exists 는 이름만 보고 건너뛰어서,
+  --   유일이 아니거나 조건이 다르면 "두 번 이관 막기"가 소리 없이 빠짐)
+  if to_regclass('public.it_itas_transfers_live_cs_uq') is not null then
+    select pg_get_expr(i.indpred, i.indrelid)
+      into pred
+      from pg_index i
+     where i.indexrelid = to_regclass('public.it_itas_transfers_live_cs_uq')
+       and i.indisunique
+       and i.indnatts = 1
+       and i.indexprs is null
+       and i.indkey[0] = (select a.attnum from pg_attribute a
+                           where a.attrelid = i.indrelid and a.attname = 'ticket_id'
+                             and a.attnum > 0 and not a.attisdropped);
+
+    if pred is null
+       or strpos(pred, 'target_kind = ''cs''') = 0
+       or strpos(pred, 'canceled_at IS NULL') = 0
+       or strpos(pred, 'NOT is_test') = 0 then
+      raise exception 'it_itas_transfers_live_cs_uq 색인이 이미 다른 모양으로 있어요(유일 · ticket_id 하나 · 조건 target_kind=cs·취소 안 됨·시험 아님이어야 함) — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- ① 점검표 — 한 장 = 한 줄(접수마다 여러 장). 화면 액션(app/itas/checklistActions.ts → lib/itas/checklist.ts)만 씀.
+--    body = 만들 때 고른 양식 내용 통째 사본(§7-1 ChecklistBody 모양 — 모양 검사는 앱 checklistBody.validateBody, DB 는 객체·크기만).
+--    상태: draft → confirmed(확정 — 인쇄·공개 링크·이관 글에 나감, 그 뒤엔 head 만 고침) → void(지움 표시). 진짜 삭제 없음.
+--    공개 링크는 id·title·body·head·state·confirmed_at 만 읽음 → 이 줄의 title·body·head 는 공개로 나가는 값.
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_checklists (
+  id            uuid not null default gen_random_uuid()
+                constraint it_itas_checklists_pkey primary key,      -- 공개 링크 /checklist?id=<id> 열쇠(무작위 — 순서 번호 아님)
+  ticket_id     uuid not null
+                constraint it_itas_checklists_ticket_id_fkey
+                references public.it_itas_tickets(id) on delete restrict,  -- 접수를 지우려 하면 막음
+
+  source        text not null,                    -- 만든 길: builtin(코드 기본 양식) | template(IT 가 남긴 양식 — B2) | ai(AI 초안 — B2) | blank(빈 양식). 기본값 없음
+  template_key  text not null default '',         -- 고른 양식 열쇠(코드 key 예 'share-folder' 또는 DB 양식 key). AI·빈 양식은 '' 일 수 있음(40자)
+  template_rev  integer not null default 0,       -- 고른 양식 판(rev). 0 = 판 없음
+
+  title         text not null default '',         -- 점검표 제목(120자 — 공개로 나감)
+  body          jsonb not null,                   -- 양식 내용 사본 {v:1, title, subtitle, warning, boxes, flow, record, principle, shortName}. 기본값 없음(32KB 미만 — 공개로 나감)
+  head          jsonb not null default '{}'::jsonb,  -- 머리 칸 {vendor 업체명, date 점검일, person 담당자} 이 세 이름만(2KB 미만 — 공개로 나감)
+
+  state         text not null default 'draft',    -- draft | confirmed | void
+  confirmed_at  timestamptz,                      -- 확정한 때(confirmed 면 꼭 있음 — 검사)
+  confirmed_by  text not null default '',         -- 확정한 사람(20자 — 이름 직접, 브라우저 기억)
+  void_at       timestamptz,                      -- 지움 표시한 때(void 면 꼭 있음 — 검사)
+  void_by       text not null default '',         -- 지움 표시한 사람(20자)
+
+  created_by    text not null default '',         -- 만든 사람(20자)
+  updated_by    text not null default '',         -- 마지막으로 고친 사람(20자)
+  created_at    timestamptz not null default now(),
+  -- 동시 수정 확인용(트리거가 모든 update 에서 갱신). 비교는 DB 가 준 문자열 그대로 .eq
+  updated_at    timestamptz not null default now()
+);
+
+
+-- ------------------------------------------------------------------
+-- ② 이관 요청 — 한 건 = 한 줄(진짜 삭제 없음 — 취소는 canceled_*). ④⑤ 실행기(lib/itas/transfer.ts)만 씀 — ⑥-a 에서는 아무도 안 씀.
+--    단계(설계 §6-2): ① 일정 cal_*(cal_started_at 조건부 차지 — 비었거나 60초 지났을 때) → ② 처리 줄 저장 work_*
+--      → ③ 카톡 kakao_*(kakao_sent_at is null 조건부 차지, kakao_error = 처리 중 코드) → ④ CS 는 ② 보내기 길(이 표 밖).
+--    취소(§6-4): canceled_* 조건부(updated_at) → 일정 지우기 결과 cancel_cal_state → 취소 카톡 cancel_kakao_*(cancel_kakao_sent_at 조건부 차지).
+--    preview 모드 = is_test true(살아 있는 이관 셈·부분 유일 색인에서 빠짐, 카톡·일정 안 감 — 검사).
+--    네이버 일정 uid = 'itas-' || id. 캘린더 id·주소는 저장하지 않음(cal_name 은 이름 글자만).
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_transfers (
+  id                    uuid not null default gen_random_uuid()
+                        constraint it_itas_transfers_pkey primary key,   -- 네이버 uid 'itas-<id>' 의 재료
+  ticket_id             uuid not null
+                        constraint it_itas_transfers_ticket_id_fkey
+                        references public.it_itas_tickets(id) on delete restrict,
+
+  target_kind           text not null,                  -- cs(CS 방문 — ④⑤) | it(IT 팀원 — 자리만) | other(그 밖 — 자리만). 기본값 없음
+  team                  text not null default '',       -- CS 팀 '' | A~E(cs 면 꼭 있음 — 검사)
+  target_name           text not null default '',       -- it·other 용 받는 사람 이름(40자 — 나중)
+  reason                text not null default '',       -- 이관 이유 칩 + 글(500자 — 상세만)
+  visit_date            date,                           -- 방문 날짜(한국 날짜)
+  visit_time            text not null default '',       -- '' 또는 'HH:MM'(팀 시간 — 표시·일정용)
+  checklist_id          uuid
+                        constraint it_itas_transfers_checklist_id_fkey
+                        references public.it_itas_checklists(id) on delete restrict,  -- 붙인 확정 점검표(없으면 null)
+
+  requested_by          text not null default '',       -- 요청한 사람(20자)
+  requested_at          timestamptz not null default now(),
+  is_test               boolean not null default false, -- preview 모드(글·일정을 만들어 보여 주기만 — 밖으로 안 감)
+
+  -- ① 네이버 '익일통합as' 일정
+  cal_state             text not null default '',       -- '' | working | ok | failed | uncertain | manual(사람이 직접 올림) | off | preview
+  cal_started_at        timestamptz,                    -- 차지(비었거나 60초 지나면 다시 잡음)
+  cal_done_at           timestamptz,                    -- 끝난 때
+  cal_name              text not null default '',       -- 캘린더 이름 글자(id·주소 아님, 100자)
+  cal_summary           text not null default '',       -- 우리가 쓴 제목(탭 8칸, 400자 — 취소 때 비교값. preview 는 만들 제목)
+  cal_dtstart           text not null default '',       -- 우리가 쓴 시작 값(60자 — 취소 때 비교값)
+  cal_error             text not null default '',       -- 실패·모름 코드만(소문자·숫자·밑줄 40자)
+  cal_manual_by         text not null default '',       -- [네이버에 직접 올렸어요] 누른 사람(20자)
+
+  -- ② 처리 줄 처리여부 '방문이관' 저장
+  work_state            text not null default '',       -- '' | saved | conflict | waiting
+  work_saved_at         timestamptz,
+
+  -- ③ 지역 AS 카톡방 글
+  kakao_room            text not null default '',       -- 보낸(보낼) 방 이름(100자)
+  kakao_message         text not null default '',       -- 보낸(보낼) 글 그대로(2000자 — 주소·접수자 성함·연락처 들어감: 서버 전용·상세만·로그 금지)
+  kakao_sent_at         timestamptz,                    -- 차지 = 보냄(차지 뒤 다시 안 씀. 확실한 거절 + 내가 차지한 값일 때만 되돌림)
+  kakao_error           text not null default '',       -- '' | preview | 처리 중·실패·모름 코드(소문자·숫자·밑줄 40자)
+  kakao_confirmed_at    timestamptz,                    -- "갔는지 모름"을 사람이 방에서 보고 [확인함]
+  kakao_confirmed_by    text not null default '',       -- (20자)
+
+  -- 취소
+  canceled_at           timestamptz,                    -- 취소한 때(살아 있는 이관 = null)
+  canceled_by           text not null default '',       -- (20자)
+  cancel_reason         text not null default '',       -- 취소 이유 칩 + 글(300자 — 취소했으면 꼭 있음)
+  cancel_cal_state      text not null default '',       -- 일정 지우기 결과 코드(지웠음·이미 없음·CS 가 손대 안 지움 등 — 소문자·숫자·밑줄 40자)
+  cancel_kakao_message  text not null default '',       -- 취소 카톡 글(2000자)
+  cancel_kakao_sent_at  timestamptz,                    -- 취소 카톡 차지 = 보냄(카톡과 같은 규칙)
+  cancel_kakao_error    text not null default '',       -- 취소 카톡 코드(소문자·숫자·밑줄 40자)
+
+  created_at            timestamptz not null default now(),
+  -- 동시 수정 확인용(트리거가 모든 update 에서 갱신 — 단계 차지는 cal_started_at·kakao_sent_at 으로, 이 칸 아님)
+  updated_at            timestamptz not null default now()
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 한도와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1),
+-- jsonb 크기는 pg_column_size(저장 바이트 — 한글 한 글자 ≈ 3바이트).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- ① 점검표 --------------------------------------------------------
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_source_values;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_source_values
+    check (source in ('builtin', 'template', 'ai', 'blank'));
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_state_values;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_state_values
+    check (state in ('draft', 'confirmed', 'void'));
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_template_key_len;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_template_key_len
+    check (char_length(template_key) <= 40);
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_template_rev_nonneg;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_template_rev_nonneg
+    check (template_rev >= 0);
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_title_len;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_title_len
+    check (char_length(title) <= 120);
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_by_len;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_by_len
+    check (char_length(confirmed_by) <= 20 and char_length(void_by) <= 20
+           and char_length(created_by) <= 20 and char_length(updated_by) <= 20);
+
+  -- 양식 사본: 객체({…})만, 32KB 미만. case 로 순서를 정함(객체가 아니면 크기를 보기 전에 거절 — 오류 대신 23514).
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_body_shape;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_body_shape
+    check (case when jsonb_typeof(body) = 'object' then pg_column_size(body) < 32768 else false end);
+
+  -- 머리 칸: 객체, 이름은 vendor·date·person 셋 중에서만(공개 링크로 나가는 칸 — 연락처·주소 같은 칸이 못 붙게), 2KB 미만.
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_head_shape;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_head_shape
+    check (case when jsonb_typeof(head) = 'object'
+                then (head - array['vendor', 'date', 'person']) = '{}'::jsonb and pg_column_size(head) < 2048
+                else false end);
+
+  -- 확정이면 확정한 때가 있음 · 지움 표시면 지운 때가 있음(설계 §8 — 지움 쪽은 같은 꼴로 더함)
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_confirmed_has_at;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_confirmed_has_at
+    check (state <> 'confirmed' or confirmed_at is not null);
+
+  alter table public.it_itas_checklists drop constraint if exists it_itas_checklists_void_has_at;
+  alter table public.it_itas_checklists add constraint it_itas_checklists_void_has_at
+    check (state <> 'void' or void_at is not null);
+
+  -- ② 이관 ----------------------------------------------------------
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_target_kind_values;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_target_kind_values
+    check (target_kind in ('cs', 'it', 'other'));
+
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_team_values;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_team_values
+    check (team in ('', 'A', 'B', 'C', 'D', 'E'));
+
+  -- CS 방문 이관은 팀이 꼭 있음(설계 S7·K3 — 팀 없음 = 거절, 팀 → 방·시간)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_cs_has_team;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_cs_has_team
+    check (target_kind <> 'cs' or team <> '');
+
+  -- 'HH:MM'(00:00~23:59, 두 자리) 또는 ''(처리 표 start_hm 과 같은 꼴)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_visit_time_form;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_visit_time_form
+    check (visit_time = '' or visit_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_cal_state_values;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_cal_state_values
+    check (cal_state in ('', 'working', 'ok', 'failed', 'uncertain', 'manual', 'off', 'preview'));
+
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_work_state_values;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_work_state_values
+    check (work_state in ('', 'saved', 'conflict', 'waiting'));
+
+  -- 상태 코드 칸은 우리 코드만: 소문자·숫자·밑줄 40자(설계 S21·K7 — 오류 글·방 이름·연락처가 못 들어오게)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_codes_form;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_codes_form
+    check (char_length(cal_error) <= 40              and cal_error ~ '^[a-z0-9_]*$'
+           and char_length(kakao_error) <= 40        and kakao_error ~ '^[a-z0-9_]*$'
+           and char_length(cancel_cal_state) <= 40   and cancel_cal_state ~ '^[a-z0-9_]*$'
+           and char_length(cancel_kakao_error) <= 40 and cancel_kakao_error ~ '^[a-z0-9_]*$');
+
+  -- 글자 수(설계 §8: target_name 40 · reason 500 · requested_by 20 · cal_summary 400 · kakao_message 2000 · cancel_reason 300.
+  --   §8 에 숫자가 없는 칸은 넉넉히: cal_name·kakao_room 100 · cal_dtstart 60 · 사람 이름 20 · cancel_kakao_message 2000)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_text_len;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_text_len
+    check (char_length(target_name) <= 40 and char_length(reason) <= 500 and char_length(requested_by) <= 20
+           and char_length(cal_name) <= 100 and char_length(cal_summary) <= 400 and char_length(cal_dtstart) <= 60
+           and char_length(cal_manual_by) <= 20
+           and char_length(kakao_room) <= 100 and char_length(kakao_message) <= 2000 and char_length(kakao_confirmed_by) <= 20
+           and char_length(canceled_by) <= 20 and char_length(cancel_reason) <= 300
+           and char_length(cancel_kakao_message) <= 2000);
+
+  -- CS 방문이 아닌 이관(it·other)은 일정·카톡 칸이 늘 빈 값(설계 §8 · S12 — 일정·카톡은 CS 방문만, 취소 쪽 일정·카톡 칸 포함)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_not_cs_no_channels;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_not_cs_no_channels
+    check (target_kind = 'cs'
+           or (cal_state = '' and cal_started_at is null and cal_done_at is null and cal_name = '' and cal_summary = ''
+               and cal_dtstart = '' and cal_error = '' and cal_manual_by = ''
+               and kakao_room = '' and kakao_message = '' and kakao_sent_at is null and kakao_error = ''
+               and kakao_confirmed_at is null and kakao_confirmed_by = ''
+               and cancel_cal_state = '' and cancel_kakao_message = '' and cancel_kakao_sent_at is null and cancel_kakao_error = ''));
+
+  -- preview(시험) 이관은 카톡이 안 가고 일정도 안 올라감(설계 §8·§6-2 — 코드 실수를 DB 가 한 번 더 막음)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_test_no_send;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_test_no_send
+    check (not is_test or (kakao_sent_at is null and cancel_kakao_sent_at is null and cal_state in ('', 'preview')));
+
+  -- 일정 올리는 중(working)이면 차지한 때가 있음(그래야 60초 지난 차지를 다시 잡을 수 있음)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_cal_working_has_start;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_cal_working_has_start
+    check (cal_state <> 'working' or cal_started_at is not null);
+
+  -- 취소에는 이유가 있어야(설계 §6-4 — 이유 칩 필수)
+  alter table public.it_itas_transfers drop constraint if exists it_itas_transfers_cancel_has_reason;
+  alter table public.it_itas_transfers add constraint it_itas_transfers_cancel_has_reason
+    check (canceled_at is null or cancel_reason <> '');
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인
+-- ------------------------------------------------------------------
+-- 한 접수의 점검표 목록(최근 먼저) + 접수를 지울 때 연결(restrict)이 이 표를 찾는 색인. 공개 링크는 id(기본 열쇠).
+create index if not exists it_itas_checklists_ticket_idx
+  on public.it_itas_checklists (ticket_id, created_at desc);
+
+-- 접수당 살아 있는 CS 이관 하나(설계 S4 ⓑ·K6) — 취소한 것·preview(시험)는 빼고 셈. 두 번째 insert = 23505("이미 이관 요청이 있어요").
+-- 부분 색인이라 upsert(on conflict)로 못 고름 → 앱은 insert + 23505(메시지의 색인 이름으로 구분).
+create unique index if not exists it_itas_transfers_live_cs_uq
+  on public.it_itas_transfers (ticket_id)
+  where target_kind = 'cs' and canceled_at is null and not is_test;
+
+-- 한 접수의 이관 목록(상세 이관 상자) + 접수를 지울 때 연결이 이 표를 찾는 색인
+create index if not exists it_itas_transfers_ticket_idx
+  on public.it_itas_transfers (ticket_id, requested_at desc);
+
+-- 최근 이관(목록 배지·홈)
+create index if not exists it_itas_transfers_requested_at_idx
+  on public.it_itas_transfers (requested_at desc);
+
+-- 문제 세기(홈 "이관 문제 n" — 일정 실패·모름, 카톡 처리 중·실패·모름) — 그런 줄만
+create index if not exists it_itas_transfers_attention_idx
+  on public.it_itas_transfers (ticket_id)
+  where canceled_at is null and (cal_state in ('failed', 'uncertain') or kakao_error not in ('', 'preview'));
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 블록 A 와 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_itas_checklists_set_updated_at on public.it_itas_checklists;
+create trigger it_itas_checklists_set_updated_at
+  before update on public.it_itas_checklists
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists it_itas_transfers_set_updated_at on public.it_itas_transfers;
+create trigger it_itas_transfers_set_updated_at
+  before update on public.it_itas_transfers
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(블록 A 와 같은 방식).
+-- (Supabase 는 public 스키마의 새 표에 anon·authenticated 권한을 자동으로 주므로 명시적으로 회수)
+-- 공개 링크 /checklist 는 서버 페이지가 관리자 키로 읽음 — 정책으로 여는 것이 아님.
+-- ------------------------------------------------------------------
+alter table public.it_itas_checklists enable row level security;
+alter table public.it_itas_transfers  enable row level security;
+
+revoke all on table
+  public.it_itas_checklists,
+  public.it_itas_transfers
+from anon, authenticated;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_itas_checklists              is 'ITAS — 점검표 한 장(접수마다 여러 장, 화면 액션만 씀). id = 공개 링크 /checklist?id= 열쇠. title·body·head 는 공개로 나감(확정만) — 연락처·주소·자산·시리얼 금지. 진짜 삭제 없음(void)';
+comment on column public.it_itas_checklists.id           is '공개 링크 열쇠(무작위 uuid). 공개 페이지는 id·title·body·head·state·confirmed_at 만 읽음';
+comment on column public.it_itas_checklists.source       is '만든 길: builtin(코드 기본 양식) · template(IT 가 남긴 양식) · ai(AI 초안) · blank(빈 양식)';
+comment on column public.it_itas_checklists.template_key is '고른 양식 열쇠(코드 key 또는 DB 양식 key) — 빈 값 가능';
+comment on column public.it_itas_checklists.body         is '만들 때 양식 내용 통째 사본(ChecklistBody — 양식을 고쳐도 그대로, S15). 모양 검사는 앱, DB 는 객체·32KB 미만. 공개로 나감';
+comment on column public.it_itas_checklists.head         is '머리 칸 {vendor 업체명, date 점검일, person 담당자} 이 셋만(검사) — 공개로 나감, 확정 뒤에도 고칠 수 있음';
+comment on column public.it_itas_checklists.state        is 'draft(만드는 중) · confirmed(확정 — 인쇄·링크·이관 글에 나감) · void(지움 표시)';
+comment on column public.it_itas_checklists.updated_at   is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
+
+comment on table  public.it_itas_transfers                      is 'ITAS — 이관 요청 한 건(④⑤ CS 방문: 익일통합as 일정 → 처리여부 방문이관 → 지역 AS 카톡, 진짜 삭제 없음 — 취소는 canceled_*). kakao_message 에 주소·연락처 — 서버 전용·상세만·로그 금지';
+comment on column public.it_itas_transfers.id                   is '네이버 일정 uid itas-<id> 의 재료';
+comment on column public.it_itas_transfers.target_kind          is 'cs(CS 방문 — 일정·카톡) · it(IT 팀원) · other(그 밖) — it·other 는 일정·카톡 칸이 늘 빈 값(검사)';
+comment on column public.it_itas_transfers.is_test              is 'preview 모드 — 글·일정을 만들어 보여 주기만. 살아 있는 이관 셈(부분 유일 색인)에서 빠짐, 카톡·일정 안 감(검사)';
+comment on column public.it_itas_transfers.cal_state            is '일정 단계: 빈 값 · working(차지) · ok · failed · uncertain(올라갔는지 모름) · manual(사람이 직접) · off · preview';
+comment on column public.it_itas_transfers.cal_summary          is '우리가 쓴 일정 제목(취소 때 네이버 지금 값과 비교 — 같을 때만 지움). preview 는 만들 제목';
+comment on column public.it_itas_transfers.cal_dtstart          is '우리가 쓴 일정 시작 값(취소 때 비교값)';
+comment on column public.it_itas_transfers.cal_error            is '일정 실패·모름 코드만(소문자·숫자·밑줄) — 네이버 응답 글 없음';
+comment on column public.it_itas_transfers.work_state           is '처리여부 방문이관 저장: 빈 값 · saved · conflict(다른 사람이 먼저 저장) · waiting(일정 기다림)';
+comment on column public.it_itas_transfers.kakao_message        is '보낸(보낼) 카톡 글 그대로 — 주소·접수자 성함·연락처 포함. 서버 전용·상세 응답에만, 로그 금지. 다시 보내기는 이 글 그대로';
+comment on column public.it_itas_transfers.kakao_sent_at        is '카톡 차지 = 보냄(kakao_sent_at is null 조건부). 차지 뒤 다시 안 씀';
+comment on column public.it_itas_transfers.kakao_error          is '빈 값 · preview · 처리 중·실패·모름 코드(소문자·숫자·밑줄) — 쉬운 말은 화면이 코드로 만듦';
+comment on column public.it_itas_transfers.cancel_cal_state     is '취소 때 일정 지우기 결과 코드(소문자·숫자·밑줄) — 빈 값 = 안 함';
+comment on column public.it_itas_transfers.updated_at           is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq. 단계 차지는 cal_started_at·kakao_sent_at·cancel_kakao_sent_at';
 
 notify pgrst, 'reload schema';

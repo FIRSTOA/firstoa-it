@@ -1814,6 +1814,157 @@ div.sf-plain{padding-left:0;}
 .itas-sim-dev > summary{cursor:pointer; font-size:13px; font-weight:700; color:var(--ink-700); padding:4px 0;}
 .itas-sim-dev[open] > summary{margin-bottom:8px;}
 
+/* =====================================================================================
+   ITAS ⑥-a 점검표 — components/itas/checklist/* · app/checklist/page.tsx
+   (핸드폰은 아래 "핸드폰 화면" 블록 끝, 인쇄는 파일 맨 끝 @media print — .ck-paper 만)
+   종이(.ck-paper) = A4 세로 한 장. 안쪽 단위는 mm/pt(종이 크기 기준), 화면 보기 배율은 --ck-view,
+   한 장 맞추기(넘침 줄이기)는 --ck-zoom 으로 — 둘 다 .ck-paper(또는 부모)에 style 로 넣으면 됨(없으면 1).
+   ===================================================================================== */
+.ck-paper{
+  --ck-navy:#1e3a8a;
+  zoom:calc(var(--ck-zoom,1) * var(--ck-view,1));
+  width:calc(210mm / (var(--ck-zoom,1) * var(--ck-view,1)));
+  max-width:none; margin:0 auto; padding:8mm; box-sizing:border-box;
+  display:flex; flex-direction:column; gap:2.2mm;
+  background:#fff; color:var(--ink-900); border:1px solid var(--ink-200); box-shadow:0 8px 24px -12px rgba(15,23,42,.3);
+  font-size:8pt; line-height:1.35; word-break:keep-all; overflow-wrap:anywhere;
+  -webkit-print-color-adjust:exact; print-color-adjust:exact;
+}
+.ck-paper *{box-sizing:border-box;}
+.ck-paper b, .ck-paper h1, .ck-paper h2, .ck-paper h3, .ck-paper p, .ck-paper ol, .ck-paper dl, .ck-paper dd{margin:0;}
+/* AI 초안 띠(⑥-b) — is-ai-draft 일 때만 보임 */
+.ck-ai-band{display:none;}
+.ck-paper.is-ai-draft .ck-ai-band{display:block; text-align:center; font-weight:800; font-size:8.5pt; padding:1mm 2mm; border-radius:1.2mm; background:var(--amber-100); color:var(--amber-600); border:.3mm dashed var(--amber-600);}
+/* 꾸밈 조각: **굵게** → .ck-b · !!빨강!! → .ck-r */
+.ck-paper .ck-b{font-weight:800;}
+.ck-paper .ck-r{font-weight:800; color:var(--red-600);}
+/* 머리: 제목 + 부제 / 오른쪽 업체명·점검일·담당자 */
+.ck-paper-head{display:flex; align-items:flex-end; justify-content:space-between; gap:4mm; padding-bottom:2mm; border-bottom:.6mm solid var(--ck-navy);}
+.ck-paper-head-main{flex:1 1 auto; min-width:0;}
+.ck-paper-title{font-size:14pt; font-weight:800; line-height:1.25; color:var(--ck-navy);}
+.ck-paper-sub{margin-top:.8mm; font-size:8pt; color:var(--ink-500);}
+.ck-paper-meta{flex:0 0 64mm; display:flex; flex-direction:column; gap:1mm;}
+.ck-meta-item{display:flex; align-items:flex-end; gap:2mm;}
+.ck-meta-item dt{flex:0 0 13mm; font-size:8pt; font-weight:700; color:var(--ink-500);}
+.ck-meta-item dd{flex:1 1 auto; min-width:0; min-height:4.8mm; padding:0 1mm; font-weight:700; border-bottom:.25mm solid var(--ink-700);}
+.ck-meta-item dd.is-blank{font-weight:400;} /* 빈 값 = 손으로 쓸 밑줄 */
+/* 주황 경고 상자 */
+.ck-paper-warn{padding:1.8mm 2.5mm; border-radius:1.2mm; background:var(--amber-50); border:.25mm solid var(--amber-100); border-left:1.2mm solid var(--amber-600); line-height:1.45;}
+/* 번호 상자 2열 격자 */
+.ck-paper-grid{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:2.2mm; align-items:stretch;}
+.ck-paper-box{display:flex; flex-direction:column; min-width:0; border:.25mm solid var(--ink-300); border-radius:1.5mm; overflow:hidden; break-inside:avoid; page-break-inside:avoid;}
+.ck-paper-box-head{display:flex; align-items:center; gap:1.6mm; padding:1mm 2mm; background:var(--blue-100); color:var(--ck-navy); font-size:9pt; font-weight:800; line-height:1.25;}
+.ck-paper-num{flex:0 0 4.6mm; width:4.6mm; height:4.6mm; display:grid; place-items:center; border-radius:50%; background:var(--ck-navy); color:#fff; font-size:7.5pt; font-weight:800; line-height:1;}
+.ck-paper-box-title{min-width:0;}
+.ck-paper-box-body{flex:1 1 auto; display:flex; flex-direction:column; gap:.9mm; padding:1.6mm 2mm 1.8mm;}
+.ck-paper-lines{flex:1 1 auto; display:flex; flex-direction:column; gap:.9mm;}
+.ck-l{margin:0;}
+.ck-l-bullet{position:relative; padding-left:3mm;}
+.ck-l-bullet::before{content:"•"; position:absolute; left:.6mm; top:0; color:var(--ck-navy); font-weight:800;}
+.ck-l-code{padding:.6mm 1.5mm; border-radius:1mm; background:var(--ink-100); border:.2mm solid var(--ink-200); font-family:Consolas,'D2Coding',ui-monospace,monospace; font-size:8pt; font-weight:700; word-break:break-all;}
+.ck-l-note{font-size:7pt; color:var(--ink-500);}
+.ck-l-head{margin-top:.6mm; font-weight:800; color:var(--ck-navy);}
+.ck-l-quote{padding:.8mm 1.8mm; border-left:.8mm solid var(--blue-600); background:var(--slate-50); color:var(--ink-700);}
+/* 결과 뜻(구분선 아래): 색 ok 초록 · bad 빨강 · warn 주황 */
+.ck-paper-out{margin-top:.6mm; padding-top:1mm; border-top:.25mm dashed var(--ink-300); display:flex; flex-direction:column; gap:.4mm; font-size:7.5pt;}
+.ck-out{display:flex; align-items:baseline; gap:1.2mm;}
+.ck-out-when{flex:0 0 auto; max-width:46%; font-weight:800;}
+.ck-out-arrow{flex:0 0 auto; font-weight:800;}
+.ck-out-then{flex:1 1 auto; min-width:0; color:var(--ink-900);}
+.ck-out.is-ok .ck-out-when, .ck-out.is-ok .ck-out-arrow{color:var(--green-600);}
+.ck-out.is-bad .ck-out-when, .ck-out.is-bad .ck-out-arrow{color:var(--red-600);}
+.ck-out.is-warn .ck-out-when, .ck-out.is-warn .ck-out-arrow{color:var(--amber-600);}
+/* 상자 바닥 글: info 파랑 / bad 빨강 */
+.ck-paper-foot{margin-top:.6mm; padding:1mm 1.8mm; border-radius:1mm; font-size:7.5pt; line-height:1.35;}
+.ck-paper-foot.is-info{background:var(--blue-50); border:.2mm solid var(--blue-100); color:var(--ck-navy);}
+.ck-paper-foot.is-bad{background:var(--red-50); border:.2mm solid var(--red-100); color:var(--red-600);}
+/* 한 줄 작업 순서 */
+.ck-paper-flow{display:flex; align-items:center; gap:2.5mm; padding:1.4mm 2mm; border:.25mm solid var(--ink-300); border-radius:1.5mm; break-inside:avoid;}
+.ck-paper-sect{flex:0 0 auto; font-size:8pt; font-weight:800; color:var(--ck-navy); white-space:nowrap;}
+.ck-flow-list{flex:1 1 auto; min-width:0; list-style:none; padding:0; display:flex; flex-wrap:wrap; align-items:center; gap:1mm 0;}
+.ck-flow-list li{display:inline-flex; align-items:center;}
+.ck-flow-list li:not(:last-child)::after{content:"→"; margin:0 1.2mm; color:var(--ink-500); font-weight:800;}
+.ck-flow-chip{padding:.4mm 1.8mm; border-radius:5mm; background:var(--blue-50); border:.2mm solid var(--blue-100); color:var(--ck-navy); font-size:7.5pt; font-weight:700; white-space:nowrap;}
+/* 현장 결과 기록 표(남색 머리) */
+.ck-paper-rec{break-inside:avoid;}
+.ck-rec-table{width:100%; border-collapse:collapse; table-layout:fixed;}
+.ck-rec-table th, .ck-rec-table td{border:.25mm solid var(--ink-300); padding:1mm 2mm; text-align:left; vertical-align:middle; font-size:8pt;}
+.ck-rec-table .ck-rec-head{background:var(--ck-navy); border-color:var(--ck-navy); color:#fff; font-size:8.5pt; font-weight:800; padding:1mm 2mm;}
+.ck-rec-label{width:16%; background:var(--ink-100); font-weight:700; color:var(--ink-700);}
+.ck-rec-val{height:7mm;}
+.ck-opt{display:inline-block; margin-right:2.6mm; white-space:nowrap;}
+.ck-opt:last-child{margin-right:0;}
+.ck-box{font-style:normal; font-size:10pt; line-height:1; vertical-align:-.08em;}
+.ck-blank{display:inline-block; min-width:16mm; height:4.2mm; vertical-align:bottom; border-bottom:.25mm solid var(--ink-500);}
+.ck-blank.is-full{display:block; width:100%; min-width:0; height:4.6mm; border-bottom:.25mm dotted var(--ink-400);}
+/* 바닥: 원칙 한 줄 + 오른쪽 짧은 이름 */
+.ck-paper-end{display:flex; align-items:baseline; justify-content:space-between; gap:4mm; margin-top:auto; padding-top:1.4mm; border-top:.25mm solid var(--ink-200); font-size:7.5pt; color:var(--ink-500);}
+.ck-end-principle{font-weight:700; color:var(--ink-700);}
+.ck-end-name{flex:0 0 auto; text-align:right;}
+
+/* 공개 페이지(/checklist — Shell 없음) */
+.ck-public{min-height:100%; padding:14px 12px 40px; background:var(--ink-100); display:flex; flex-direction:column; align-items:center; gap:12px;}
+.ck-public-bar{width:100%; max-width:210mm; display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 4px;}
+.ck-public-name{flex:1 1 auto; min-width:0; font-size:14px; font-weight:800; color:var(--ink-900);}
+.ck-public-actions{display:flex; gap:8px; flex-wrap:wrap;}
+.ck-public-sheet{width:100%; display:flex; justify-content:center; overflow-x:auto;}
+.ck-public-sheet .ck-paper{flex:0 0 auto;}
+.ck-public-hint{width:100%; max-width:210mm; font-size:12.5px; color:var(--ink-500); line-height:1.55;}
+.ck-public-empty{margin:10vh auto 0; max-width:420px; text-align:center; background:#fff; border:1px solid var(--ink-200); border-radius:14px; padding:28px 20px; color:var(--ink-700); font-size:14px; line-height:1.6;}
+.ck-public-empty b{display:block; font-size:16px; margin-bottom:6px; color:var(--ink-900);}
+
+/* 상세 "🚚 이관·점검표" 안 점검표 목록 줄(.itas-ck) */
+.itas-ck{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-ck-title{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.itas-ck-title h3{margin:0; font-size:14px;}
+.itas-ck-title .btn{padding:4px 10px; font-size:12.5px;}
+.itas-ck-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-ck-item{display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding:9px 12px; background:#fff; border:1px solid var(--ink-200); border-radius:10px; min-width:0;}
+.itas-ck-item.is-void{opacity:.6;}
+.itas-ck-name{flex:1 1 160px; min-width:0; font-size:13.5px; font-weight:700; overflow-wrap:anywhere;}
+.itas-ck-meta{flex:1 1 100%; font-size:12px; color:var(--ink-500); overflow-wrap:anywhere;}
+/* 상태 글자: 만드는 중 회색 / 확정 초록 / AI 초안 주황 */
+.itas-ck-state{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:0 9px; border-radius:999px; background:var(--ink-100); color:var(--ink-500); white-space:nowrap;}
+.itas-ck-state.is-ok{background:var(--green-50); color:var(--green-600);}
+.itas-ck-state.is-ai{background:var(--amber-100); color:var(--amber-600);}
+.itas-ck-actions{display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;}
+.itas-ck-actions .btn{padding:4px 10px; font-size:12px;}
+.itas-ck-note{font-size:12.5px; color:var(--ink-500); line-height:1.55;}
+.itas-ck-empty{padding:14px 12px; text-align:center; font-size:13px; color:var(--ink-500); background:var(--ink-100); border:1px dashed var(--ink-300); border-radius:10px;}
+.itas-ck-err{padding:9px 12px; font-size:12.5px; font-weight:600; line-height:1.55; color:var(--amber-600); background:var(--amber-50); border:1px solid var(--amber-100); border-left:4px solid var(--amber-600); border-radius:10px;}
+.itas-ck-loading{padding:12px; font-size:13px; color:var(--ink-500);}
+
+/* 점검표 만들기 창(.modal.itas-ck-dialog): 왼쪽 고르기·머리 칸 / 오른쪽 종이 미리 보기 */
+.modal.itas-ck-dialog{width:1000px; max-width:96vw;}
+.itas-ck-dialog-grid{display:grid; grid-template-columns:320px minmax(0,1fr); gap:16px; align-items:start;}
+.itas-ck-side{display:flex; flex-direction:column; gap:12px; min-width:0;}
+.itas-ck-side h3{margin:0; font-size:13px; color:var(--ink-700);}
+.itas-ck-recs{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px;}
+.itas-ck-card{display:flex; flex-direction:column; gap:5px; width:100%; text-align:left; font-family:inherit; padding:10px 12px; background:#fff; border:1px solid var(--ink-200); border-radius:10px; color:var(--ink-900); cursor:pointer; min-width:0;}
+.itas-ck-card:hover{border-color:var(--ink-300);}
+.itas-ck-card:focus-visible{outline:2px solid var(--indigo-600); outline-offset:2px;}
+.itas-ck-card.is-on{border-color:var(--indigo-600); background:var(--indigo-50); box-shadow:0 0 0 1px var(--indigo-600) inset;}
+.itas-ck-card-head{display:flex; align-items:center; gap:8px; min-width:0;}
+.itas-ck-card-title{flex:1 1 auto; min-width:0; font-size:13.5px; font-weight:700; overflow-wrap:anywhere;}
+.itas-ck-card-rank{flex:0 0 auto; font-size:11px; font-weight:700; color:var(--ink-500);}
+.itas-ck-card-why{display:flex; flex-wrap:wrap; gap:6px; align-items:center;}
+.itas-ck-card-sub{font-size:12px; color:var(--ink-500); overflow-wrap:anywhere;}
+.itas-ck-all > summary{cursor:pointer; font-size:13px; font-weight:700; color:var(--ink-700); padding:4px 0;}
+.itas-ck-all[open] > summary{margin-bottom:8px;}
+.itas-ck-heads{display:flex; flex-direction:column; gap:8px;}
+.itas-ck-heads label{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:var(--ink-700); min-width:0;}
+.itas-ck-heads input{width:100%; min-width:0; font:inherit; font-size:14px; font-weight:500; padding:8px 10px; border:1px solid var(--ink-300); border-radius:8px; background:#fff; color:var(--ink-900);}
+.itas-ck-heads small{font-weight:500; color:var(--ink-500); font-size:12px;}
+/* 미리 보기 틀: 종이를 --ck-view 배율로 줄여 보여 줌(스크롤은 틀 안) */
+.itas-ck-preview{--ck-view:.68; min-width:0; max-height:calc(88vh - 190px); overflow:auto; padding:10px; background:var(--ink-100); border:1px solid var(--ink-200); border-radius:10px;}
+.itas-ck-preview .ck-paper{margin:0 auto;}
+.itas-ck-preview-empty{padding:40px 12px; text-align:center; font-size:13px; color:var(--ink-500);}
+.itas-ck-preview-over{margin-bottom:8px; padding:7px 10px; font-size:12.5px; font-weight:600; color:var(--amber-600); background:var(--amber-50); border:1px solid var(--amber-100); border-radius:8px;}
+@media (max-width:900px) and (min-width:641px){
+  .itas-ck-dialog-grid{grid-template-columns:minmax(0,1fr);}
+  .itas-ck-preview{--ck-view:.8; max-height:none;}
+}
+
 /* ITAS ② CS 로 보내기 상자(.itas-push-*) · 안 보낸 칸(.itas-held-*) · 목록 'CS 반영'(.itas-reflect) · 저장 이름 필수(.itas-req) */
 .itas-push{display:flex; flex-direction:column; gap:8px; min-width:0;}
 .itas-push-line{display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--ink-200); border-left-width:4px; border-radius:10px; background:var(--ink-100); color:var(--ink-700); font-size:13px; line-height:1.55; min-width:0;}
@@ -3635,4 +3786,112 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 최근 기록 */
   .oh-recent > summary{min-height:44px; display:flex; align-items:center;}
   .oh-recent-table td .btn{min-height:44px;}
+}
+
+/* ITAS ⑥-a 점검표(.ck-paper·.ck-public·.itas-ck) 핸드폰 — PC 규칙은 위 "ITAS ⑥-a 점검표".
+   핸드폰에선 A4 모양을 버리고 한 열 카드(글자는 px, 배율 zoom 은 1 고정) */
+@media (max-width:640px){
+  .ck-paper{zoom:1; width:100%; max-width:100%; padding:12px; gap:10px; font-size:14px; line-height:1.5; box-shadow:none; border-radius:12px;}
+  .ck-paper-head{flex-direction:column; align-items:stretch; gap:10px; padding-bottom:10px;}
+  .ck-paper-title{font-size:18px;}
+  .ck-paper-sub{font-size:13px;}
+  .ck-paper-meta{flex:0 0 auto; width:100%;}
+  .ck-meta-item dt{flex-basis:60px; font-size:13px;}
+  .ck-meta-item dd{min-height:30px; font-size:14px;}
+  .ck-paper-warn{padding:10px 12px; border-radius:8px;}
+  .ck-paper-grid{grid-template-columns:minmax(0,1fr); gap:12px;}
+  .ck-paper-box{border-radius:10px;}
+  .ck-paper-box-head{padding:9px 12px; gap:8px; font-size:15px;}
+  .ck-paper-num{flex-basis:24px; width:24px; height:24px; font-size:13px;}
+  .ck-paper-box-body{gap:6px; padding:10px 12px 12px;}
+  .ck-paper-lines{gap:6px;}
+  .ck-l-bullet{padding-left:16px;}
+  .ck-l-bullet::before{left:3px;}
+  .ck-l-code{font-size:14px; padding:6px 8px; border-radius:6px;}
+  .ck-l-note{font-size:12.5px;}
+  .ck-l-quote{padding:7px 10px; border-left-width:3px;}
+  .ck-paper-out{gap:5px; padding-top:8px; font-size:13.5px;}
+  .ck-out{flex-wrap:wrap; gap:2px 6px;}
+  .ck-out-when{max-width:none;}
+  .ck-paper-foot{padding:8px 10px; border-radius:8px; font-size:13.5px;}
+  .ck-paper-flow{flex-direction:column; align-items:flex-start; gap:8px; padding:10px 12px; border-radius:10px;}
+  .ck-paper-sect{font-size:14px;}
+  .ck-flow-list{gap:6px 0;}
+  .ck-flow-chip{font-size:13px; padding:3px 10px; white-space:normal;}
+  /* 결과 기록 표: 칸 이름 위 · 값 아래로 한 줄씩 */
+  .ck-rec-table, .ck-rec-table tbody, .ck-rec-table thead, .ck-rec-table tr, .ck-rec-table th, .ck-rec-table td{display:block; width:100%;}
+  .ck-rec-table{border:1px solid var(--ink-300); border-radius:10px; overflow:hidden;}
+  .ck-rec-table th, .ck-rec-table td{border-width:0 0 1px; font-size:14px; padding:8px 12px;}
+  .ck-rec-table .ck-rec-head{font-size:15px; padding:10px 12px; border-radius:0;}
+  .ck-rec-label{width:100%; padding-bottom:2px; font-size:13px;}
+  .ck-rec-val{height:auto; min-height:44px;}
+  .ck-opt{margin-right:14px; min-height:32px; display:inline-flex; align-items:center; gap:4px;}
+  .ck-box{font-size:18px;}
+  .ck-blank{min-width:110px; height:28px;}
+  .ck-blank.is-full{height:30px;}
+  .ck-paper-end{flex-direction:column; align-items:flex-start; gap:4px; font-size:13px;}
+  .ck-end-name{text-align:left;}
+  .ck-paper.is-ai-draft .ck-ai-band{font-size:13.5px; padding:8px 10px;}
+  /* 공개 페이지 */
+  .ck-public{padding:8px 8px calc(32px + env(safe-area-inset-bottom)); gap:10px;}
+  .ck-public-bar{padding:6px 2px;}
+  .ck-public-name{flex-basis:100%; font-size:15px;}
+  .ck-public-actions{width:100%;}
+  .ck-public-actions .btn{flex:1 1 0; min-height:44px; font-size:15px; justify-content:center;}
+  .ck-public-sheet{overflow-x:visible;}
+  .ck-public-hint{font-size:13px;}
+  /* 상세 점검표 줄 */
+  .itas-ck-title .btn{min-height:44px; min-width:44px; font-size:15px;}
+  .itas-ck-item{padding:12px;}
+  .itas-ck-name{flex-basis:100%; font-size:15px;}
+  .itas-ck-meta{font-size:13px;}
+  .itas-ck-state{font-size:12.5px;}
+  .itas-ck-actions{margin-left:0; width:100%;}
+  .itas-ck-actions .btn{flex:1 1 auto; min-height:44px; font-size:14px; justify-content:center;}
+  .itas-ck-note, .itas-ck-err, .itas-ck-empty{font-size:14px;}
+  /* 만들기 창: 아래 시트, 고르기 → 머리 칸 → 미리 보기 순서 한 열 */
+  .modal.itas-ck-dialog{width:100%; max-width:100%;}
+  .itas-ck-dialog-grid{grid-template-columns:minmax(0,1fr); gap:14px;}
+  .itas-ck-card{padding:12px; min-height:44px;}
+  .itas-ck-card-title{font-size:15px;}
+  .itas-ck-card-sub{font-size:13px;}
+  .itas-ck-all > summary{min-height:44px; display:flex; align-items:center; font-size:14px;}
+  .itas-ck-heads label{font-size:13.5px;}
+  .itas-ck-heads input{min-height:44px; font-size:16px;}
+  .itas-ck-preview{--ck-view:1; max-height:none; padding:6px; overflow:visible;}
+  .itas-ck-preview-over{font-size:13.5px;}
+}
+
+/* =====================================================================================
+   ITAS ⑥-a 점검표 인쇄 — .ck-paper 만(다른 화면 인쇄 규칙은 안 건드림). 파일 맨 끝에 둠(핸드폰 블록보다 뒤 = 인쇄가 이김).
+   인쇄할 때: 상세에서는 종이를 body 바로 아래 #ck-print-root 에 포털로 붙이고 [인쇄] → window.print().
+   공개 페이지(/checklist)는 그 페이지가 그대로 인쇄됨(.ck-public-bar 등 안내는 숨김).
+   종이 이름 있는 쪽 `ck`(A4·여백 8mm) — 이름 없는 쪽(다른 인쇄)은 그대로.
+   ===================================================================================== */
+@page ck{size:A4; margin:8mm;}
+#ck-print-root{position:fixed; left:-20000px; top:0; visibility:hidden; pointer-events:none;}
+#ck-print-root .ck-paper{--ck-view:1;}
+@media print{
+  /* 상세(포털) 인쇄: body 의 다른 것 전부 숨김 */
+  body:has(> #ck-print-root){height:auto!important; overflow:visible!important; padding:0!important;}
+  body:has(> #ck-print-root) > :not(#ck-print-root){display:none!important;}
+  #ck-print-root{page:ck; position:static!important; left:auto!important; visibility:visible!important; pointer-events:auto;}
+  /* 공개 페이지 인쇄 */
+  html:has(.ck-public), body:has(.ck-public){height:auto!important; overflow:visible!important;}
+  .ck-public{page:ck; display:block; min-height:0; padding:0; background:#fff;}
+  .ck-public-bar, .ck-public-hint, .ck-noprint{display:none!important;}
+  .ck-public-sheet{display:block; overflow:visible;}
+  /* 종이: 한 장 = 여백 안쪽 194mm × 281mm. 줄이기(--ck-zoom)는 넓이를 같이 늘려 오른쪽이 안 비게 */
+  .ck-paper{
+    --ck-view:1!important;
+    zoom:var(--ck-zoom,1); width:calc(194mm / var(--ck-zoom,1)); max-width:none;
+    margin:0; padding:0; border:0; border-radius:0; box-shadow:none; background:#fff;
+    font-size:8pt; line-height:1.35; gap:2.2mm;
+    break-inside:avoid; page-break-inside:avoid; page-break-after:avoid;
+  }
+  .ck-paper *{-webkit-print-color-adjust:exact; print-color-adjust:exact;}
+  /* 핸드폰 규칙이 인쇄에 섞여 들어와도 A4 모양 유지 */
+  .ck-paper-grid{grid-template-columns:repeat(2, minmax(0,1fr)); gap:2.2mm;}
+  .ck-paper-head{flex-direction:row; align-items:flex-end; padding-bottom:2mm;}
+  .ck-paper-meta{flex:0 0 64mm; width:auto;}
 }

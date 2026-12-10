@@ -4,6 +4,8 @@ import { kstYmd, shiftYmd } from './normalize';
 import { maskPhones } from './rules';
 import { isSkippedResult, pickFirst, scoreCase, summarizeSimilar, termsOf, type SimilarCand, type SimilarHit, type SimilarSummary } from './similar';
 import { SYMPTOM_TAGS } from './symptomTerms';
+import { pickChecklists } from './checklistPick';
+import { CHECKLIST_TEMPLATES } from './checklists';
 
 /*
  * ITAS ③-a 비슷한 지난 접수 읽기 — 읽기만(쓰기·CS·시트·카톡·네이버 호출 0). 설계 docs/tasks/2026-12-10-itas-stage3.md §5-2.
@@ -29,6 +31,8 @@ export type ItasSimilarResult =
       device: SimilarHit[];
       symptom: SimilarHit[];
       summary: SimilarSummary;
+      /** 추천 점검표(⑥-a) — 문턱을 넘은 양식만(빈 양식은 안 넣음), 최대 3 */
+      templates: { key: string; rev: number; title: string; why: string[] }[];
       scanned: number;
       days: number;
     }
@@ -196,6 +200,7 @@ export async function loadItasSimilar(ticketId: string): Promise<ItasSimilarResu
       device,
       symptom: symptom.slice(0, SHOW_MAX),
       summary,
+      templates: pickChecklists(text, CHECKLIST_TEMPLATES).filter((t) => t.score > 0).map((t) => ({ key: t.key, rev: t.rev, title: t.title, why: t.why })),
       scanned: sympCands.length + devCands.length,
       days: DAYS,
     };

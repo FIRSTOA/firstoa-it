@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "64dac63f43",
+    "date": "2026-12-10",
+    "time": "19:38",
+    "subject": "영업웹 창구 · 시트 읽기가 늦으면 15초에 503(1분 뒤 다시)으로 답함 — 영업웹 신고(\"18:45~18:49 it-stock/1 재고 읽기가 6번 연속으로 20초 안에 답이 없었습니다\")",
+    "crew": [
+      "ops-monitor",
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "46941b6955",
     "date": "2026-12-10",
     "time": "19:01",

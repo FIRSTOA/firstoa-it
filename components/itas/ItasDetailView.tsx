@@ -14,6 +14,7 @@ import CopyHelper from './CopyHelper';
 import CsTicketPanel from './CsTicketPanel';
 import HandlingForm, { draftDiffers, draftFromWork, type HandlingDraft } from './HandlingForm';
 import PushPanel from './PushPanel';
+import ChecklistBox from './ChecklistBox';
 import SimilarPanel from './SimilarPanel';
 
 /** 상세 자동 받기 5분(M35 — CS 가 원격 시트를 바로 읽어 주므로 목록보다 느리게) */
@@ -394,6 +395,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
             </>
           )}
           <SimilarPanel ticketId={id} onUseHandled={addHandledText} />
+          <ChecklistBox ticketId={id} />
           {csCopyWhy && work && ticket.csHandling && <CopyHelper work={work} side="app" dirty={dirty} csSheetRow={ticket.csSheetRow} why={csCopyWhy} />}
           {work && ticket.sheetHandling && <CopyHelper work={work} side="sheet" dirty={dirty} sheetUrl={ticket.sheetUrl} />}
         </div>
