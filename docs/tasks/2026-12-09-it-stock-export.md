@@ -113,6 +113,7 @@ type StockExportOk = {
   summary: StockExportSummary;
   devices: StockExportDevice[];
   forecast: StockExportForecast;
+  incoming: StockExportIncoming;   // (더함 2026-12-10) 들어올 예정 — 아래 3-5b. 새 칸만 더함 → schema 'it-stock/1' 그대로
 };
 ```
 
@@ -190,6 +191,27 @@ type StockExportForecast =
 ```
 - 순서·숫자·label 은 `buildStockForecast` 그대로(다시 정렬·계산 안 함). `selfCheck`·`selfCheckStats`·`confirms`(brief 목록)는 안 보냄(`bands` 로 대신).
 - **옮겨 담기는 칸 이름을 적어서**(`{ salesId: r.id, deliveryDate: r.deliveryDate, … }`) — `...r` 펼치기 금지. 그래야 ForecastConfirmRef 에 칸이 늘어도 company 같은 게 저절로 안 나감.
+
+### 3-5b 들어올 예정 `incoming` (더함 2026-12-10 — 설계 `2026-12-10-incoming-forecast.md` IN22, 사용자 Q3 "예")
+
+철수·교체 확인서로 회수하는데 아직 IT재고로 안 들어온 기기(데스크탑·노트북·모니터)를 **구분별 숫자**로. IT 재고 리스트 상자의 "들어오면 n"과 같은 계산(`buildIncoming`·`mergeIncoming`). **업체명·문서번호·자산번호·S/N·위치·비고·details 는 안 보냄**(`build.ts` 가 칸 이름을 적어 옮김 — 펼치기 금지).
+
+```ts
+type IncomingRef = { salesId: string; deliveryDate: string | null; type: '철수' | '교체'; count: number; when: 'dated' | 'late' | 'nextTime' };
+// dated = 철수·교체 날짜가 오늘 이후 · late = 날짜가 지났는데(2주 안) 아직 안 들어옴 · nextTime = 반출 보고에 '다음에 회수'로 남김
+
+type StockExportIncoming =
+  | {
+      ok: true;
+      warnings: ('reports_unknown' | 'report_columns_missing' | 'modes_unknown')[]; // 반출 보고 못 읽음(분실·고객 보관이 섞였을 수 있음) · 반출 보고 칸 없음 · 위탁·직송 못 읽음
+      categories: { category: '데스크탑' | '노트북' | '모니터'; incoming: number; unknown: number; afterIncoming: number; unreadable: boolean }[]; // incoming = 구분 모름 포함, afterIncoming = free + incoming
+      rows: { category: string; code: string; free: number; incoming: number; afterIncoming: number; incomingOnly: boolean; confirms: IncomingRef[] }[]; // 들어올 예정이 있는 구분만. code = forecast.rows[].code 와 같은 글자
+      unknown: { category: string; count: number; confirms: IncomingRef[] }[]; // 구분 모름(자산번호·S/N 없음)
+    }
+  | { ok: false; code: 'no_table' | 'read_failed' | 'forecast_unavailable' }; // forecast_unavailable = 출고 예정을 못 읽어 들어올 예정도 안 셈(안전하게 숨김)
+```
+- 들어온 PC 는 오버홀대기(상품화준비중 = 내부재고)로 잡히지만 **바로 나갈 수 있는 상태는 아님** — 영업 화면 문구에 "들어올 예정(오버홀 뒤 가능)" 정도로.
+- `serve.ts` 가 `loadIncomingData()` 를 Promise.all 에 하나 더 넣음(60초 재사용 그대로). 못 읽어도 기기·출고 예정은 그대로 나감.
 
 ### 3-6 실패 응답
 
@@ -414,6 +436,13 @@ IT 웹앱(firstoa-it)이 영업웹에 **IT 내부재고**와 **출고 예정 빼
     "rows": [{ "category": "데스크탑", "code": "I5고사데", "stock": 0, "today": 0, "next": 0, "later": 0, "remaining": 0, "reserved": 0, "free": 0, "newPending": 0,
                "confirms": [{ "salesId": "abc123def456ghij", "deliveryDate": "2026-12-10", "type": "납품", "count": 1, "how": "guess" }] }],
     "unsure": [], "newPending": [], "excluded": [{ "label": "납품일 없음", "count": 1, "unit": "건" }]
+  },
+  "incoming": {
+    "ok": true, "warnings": [],
+    "categories": [{ "category": "데스크탑", "incoming": 0, "unknown": 0, "afterIncoming": 0, "unreadable": false }],
+    "rows": [{ "category": "데스크탑", "code": "I5고사데", "free": 0, "incoming": 1, "afterIncoming": 1, "incomingOnly": false,
+               "confirms": [{ "salesId": "abc123def456ghij", "deliveryDate": "2026-12-11", "type": "철수", "count": 1, "when": "dated" }] }],
+    "unknown": []
   }
 }
 ```
@@ -440,6 +469,12 @@ IT 웹앱(firstoa-it)이 영업웹에 **IT 내부재고**와 **출고 예정 빼
   - `importedAt`·`importAgeMin`·`importStale`: IT 가 영업 확인서를 마지막으로 받아 온 때. **방금 저장한 확인서는 아직 안 들어 있을 수 있어요** — 화면에 "확인서 반영: n분 전"을 보여 주세요. `importStale: true`(10분 넘음)면 IT 가 응답 뒤에 새로 받아 오니 **1분 뒤 🔄** 하면 반영됩니다.
   - `warnings`: `direct_ship_unknown`(직송 여부를 못 읽어 직송도 섞였을 수 있음) · `units_unknown`(IT 배정 기기를 못 읽어 짐작으로 셈) · `added_lines_unknown` — 있으면 작은 주황 글로.
   - `forecast.ok: false`(`no_table`·`read_failed`)면 출고 예정만 못 읽은 것 — 기기 목록·요약은 그대로 보여 주고 "출고 예정을 지금 못 읽었어요"만.
+- **`incoming`** (2026-12-10 더함 — 모르면 무시해도 되는 새 칸): 철수·교체로 **회수하는데 아직 IT재고로 안 들어온** 기기를 구분별 숫자로. 들어오면 남는 수 = `afterIncoming`(= `free` + `incoming`).
+  - `when`: `dated` 날짜가 오늘 이후 · `late` 날짜가 지났는데(2주 안) 아직 안 들어옴 · `nextTime` 반출 보고에 "다음에 회수"로 남김. 날짜는 밀릴 수 있어요 — "확정"이 아니라 "예정".
+  - 들어온 PC 는 오버홀대기(`상품화준비중`)로 잡혀 **바로 나갈 수 있는 상태는 아닙니다**(오버홀 뒤).
+  - `rows[].code` 는 `forecast.rows[].code`·`devices[].bucket` 과 같은 글자 — `incomingOnly: true` 는 지금 내부재고·출고 예정이 없고 들어올 것만 있는 구분. `unknown[]` = 구분을 모르는 것(자산번호·S/N 없음).
+  - `incoming.ok: false`(`no_table`·`read_failed`·`forecast_unavailable`)면 들어올 예정만 못 읽은 것 — 나머지는 그대로. `warnings` 가 있으면 작은 주황 글로.
+  - 업체명·자산번호는 안 보냅니다 — `salesId` 로 영업웹이 자기 확인서에서 찾아 보여 주세요.
 
 ## 4. 실패 응답
 | HTTP | `code` | 영업웹 화면 |

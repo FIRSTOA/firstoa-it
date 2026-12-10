@@ -15,6 +15,7 @@ import {
 } from '@/lib/salesConfirms/types';
 import DeliveryBadges from '@/components/DeliveryBadges';
 import { returnBadgeLabel, type ReturnDone } from '@/lib/withdrawal/returnProgress';
+import type { ReturnSummary } from '@/lib/stockForecast/incoming';
 import { addDays, fmtDate, fmtDateTime, headAndMore, statusClass } from './format';
 
 /** "시트" 칸 상태 — 부모(SalesConfirmListPage)가 들고 있음 */
@@ -41,6 +42,8 @@ interface Props {
   prepBadges?: Record<string, PrepLinkState>;
   /** 반출 보고 끝 표시(확인서 id → 진행, 시험 보고 제외). 목록을 열 때·새로고침 때만 채움. 없으면 표시 없음 */
   wdProgress?: Record<string, ReturnDone>;
+  /** 철수·교체 줄 '품목 · 사양' 칸의 회수 요약(확인서 id → 요약). 없으면 칸은 예전 그대로 */
+  returnSummaries?: Record<string, ReturnSummary>;
   /** 📄 시트와 비교 를 켰는지(PC 만 — 핸드폰에선 칸이 숨음) */
   showSheet: boolean;
   sheet: SheetColumnState;
@@ -84,7 +87,7 @@ function prepChip(st: PrepLinkState | undefined) {
   }
 }
 
-export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, wdProgress, showSheet, sheet, busyIds, onOpen, onStatus, onProcessors }: Props) {
+export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, wdProgress, returnSummaries, showSheet, sheet, busyIds, onOpen, onStatus, onProcessors }: Props) {
   const tomorrow = addDays(today, 1);
   const widths = other ? OTHER_COL_WIDTHS : COL_WIDTHS;
   return (
@@ -131,6 +134,7 @@ export default function SalesConfirmTable({ rows, people, today, other = false, 
               other={other}
               prep={other ? undefined : (prepBadges?.[row.id] ?? row.prepBadge)}
               wd={wdProgress?.[row.id]}
+              returnSummary={returnSummaries?.[row.id]}
               showSheet={showSheet}
               sheet={sheet}
               busy={busyIds.has(row.id)}
@@ -153,6 +157,7 @@ function Row({
   other,
   prep,
   wd,
+  returnSummary,
   showSheet,
   sheet,
   busy,
@@ -167,6 +172,7 @@ function Row({
   other: boolean;
   prep: PrepLinkState | undefined;
   wd: ReturnDone | undefined;
+  returnSummary?: ReturnSummary;
   showSheet: boolean;
   sheet: SheetColumnState;
   busy: boolean;
@@ -316,7 +322,21 @@ function Row({
         })()}
       </td>
       <td>
-        {row.itemSummary ? <div className="sc-item">{row.itemSummary}</div> : <Dash />}
+        {row.itemSummary || (returnSummary && returnSummary.type === '철수' && returnSummary.itCount > 0) ? null : <Dash />}
+        {row.itemSummary ? <div className="sc-item">{row.itemSummary}</div> : null}
+        {returnSummary && returnSummary.itCount > 0 && (
+          <div className={`sc-ret-sum${returnSummary.type === '교체' ? ' swap' : ''}`}>
+            {returnSummary.sheet === 'failed' ? (
+              <span className="sc-ret-sum-warn">{returnSummary.type === '철수' ? returnSummary.head : returnSummary.head || '회수'} · 사양 못 읽음</span>
+            ) : (
+              <>
+                <div className="sc-ret-sum-head">{returnSummary.head}</div>
+                {returnSummary.detail && <div className="sc-subline sc-ret-sum-detail">{returnSummary.detail}</div>}
+                {returnSummary.sheet === 'partial' && <div className="sc-ret-sum-warn">일부 사양 못 읽음</div>}
+              </>
+            )}
+          </div>
+        )}
         {row.specSummary && (
           <div className="sc-subline" title={row.specSummary}>
             {row.specSummary}

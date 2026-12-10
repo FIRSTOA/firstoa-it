@@ -10,6 +10,7 @@ import 'server-only';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { loadIncomingData, type IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
 import { loadStockForecastData } from '@/lib/stockForecast/load';
 import { buildStockExport } from './build';
 import {
@@ -53,9 +54,17 @@ let last: Cached | null = null;
 let inflight: Promise<Cached> | null = null;
 
 async function readAndBuild(): Promise<Cached> {
-  const [inv, forecast] = await Promise.all([listAllAssets(), loadStockForecastData()]);
+  const [inv, forecast, incoming] = await Promise.all([
+    listAllAssets(),
+    loadStockForecastData(),
+    // 들어올 예정(IN22) — 못 읽어도 기기·출고 예정은 그대로 나감(incoming 칸만 { ok:false, code:'read_failed' }). 로그엔 code 만
+    loadIncomingData().catch((e: unknown): IncomingLoadResult => {
+      console.warn('[it-stock-export] 들어올 예정 읽기 실패', (e as { code?: string } | null)?.code ?? 'unknown');
+      return { ok: false, error: 'read_failed' };
+    }),
+  ]);
   const at = Date.now();
-  const result = buildStockExport({ assets: inv.assets, failed: inv.failed, forecast, now: at });
+  const result = buildStockExport({ assets: inv.assets, failed: inv.failed, forecast, incoming, now: at });
   return { at, result };
 }
 
@@ -96,6 +105,7 @@ export function okBody(core: StockExportCore, served: { reused: boolean; at: num
     summary: core.summary,
     devices: core.devices,
     forecast: core.forecast,
+    incoming: core.incoming,
   };
 }
 

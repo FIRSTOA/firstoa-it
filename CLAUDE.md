@@ -506,7 +506,13 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   시트 직접 수정·IT재고에 없는 번호로 보낸 완료 보고 기기는 안 셈(화면 안내). 판매·폐기는 나감 아님.
 - **출고 예정 빼고 남는 재고**(C — IT 재고 리스트 `components/StockForecastBox.tsx`, 사용자: 영업이 이 앱 IT 재고 리스트를 보고 오늘 나갈 것을 생각 못 하고 다음 날 납품을 잡음): 남음 = 내부재고(INTERNAL_STOCK_STATUSES) − 확실 예정(구분 못 함 포함), 새기기 미정은 따로.
   **예약 칸(2026-12-10 사용자 "예약건도 표시해서 남은게 몇개인지")**: 화면 '남음' = `free` = remaining − 예약(내부재고 중 reservedBy 있는 기기, 숫자에 넣은 확인서 칸에 이미 '배정'된 기기는 빼서 한 번만). `remaining` 은 예약 빼기 전 그대로(영업웹 창구 호환).
-  들어올 예정(철수·교체 회수 — 설계 `docs/tasks/2026-12-10-incoming-forecast.md`, 사용자 답 Q1~Q3 추천안)은 다음 작업.
+  **들어올 예정(2026-12-10, 설계 `docs/tasks/2026-12-10-incoming-forecast.md` IN1~IN24 — 사용자 답 Q1~Q3 추천안)**: 철수·교체 확인서 회수 기기를 IT재고(화면이 가진 assets — 시트 추가 읽기 0)에서
+  자산번호 → S/N 하나로 찾아 **지금 임대중인 것만** 구분별(`bucketOf`)로 셈. 계산 = 순수 `lib/stockForecast/incoming.ts`(buildIncoming·**mergeIncoming — forecast.ts 는 안 고침, 출고 숫자 글자까지 그대로**),
+  읽기 = `incomingLoad.ts`(Supabase 만, 반출 보고는 confirm_ids·missing_units·report_date 세 칸 — `pendingConfirmIds` 와 같은 근거). 화면 "들어오면 m" = free + 들어옴.
+  빼는 것: 이미 재고 · 비고 회수 토막 뒤 다시 나감 · 다른 출고에 배정 · 중복 · 분실/고객 보관 · notOurs/직송 · 고장 교체. 늦음 = 지난 2주, 다음에 회수 = 보고 이유.
+  확인서 목록 철수·교체 줄 구분 요약 = `returnDeviceActions.listReturnDeviceSummaries`(listAllAssets batchGet 1회) — **열 때 1번 + 새 id·ver 오른 줄만 0.45초 뒤 + 🔄 — 60초 가져오기·폴링·필터에 붙이지 말 것**.
+  상세 '회수할 기기'(`ReturnDevicesPanel`) = 열 때·ver 바뀜·🔄 만. 영업웹 창구 `incoming` 칸(구분별 숫자·salesId·날짜·when 만 — 업체명·자산번호 없음, it-stock/1 그대로).
+  로그인 붙일 때 같이 막을 곳: `app/confirm-form/returnDeviceActions.ts`(상세에 자산번호·S/N).
   확인서 읽기 = `app/forecastActions.ts`(revalidatePath 없음, `lib/stockForecast/load.ts` — ①은 items·`replace_info->after` 만, ④ `extra->added` 만, 연락처·payload 안 읽음, 쓰기 0) · 계산은 화면(`buildStockForecast` 순수 — InventoryPage 가 가진 assets, **시트 추가 읽기 0**).
   `/` page 에서 확인서를 읽지 말 것(app/actions.ts 가 revalidatePath('/') 를 많이 부름). 상자가 펼쳐 있을 때만 읽고 3분 sessionStorage, importedAt 10분 넘으면 import 1번 — 자동 새로 고침 없음.
   **`lib/inventory/gubunRule.ts` = IT재고 시트 A칸 `구분` 수식 사본**(9세대부터 고사 등 — 사용자 결정 "시트 수식대로"). 시트 수식이 바뀌면 같이 고칠 것 — 맞는지 = 서비스계정 읽기 전용으로 두 탭 A칸 값과 gubunFromLabel 전부 비교(2026-12-03 1169/1169, 스크래치 verify-gubun.cjs 방식).

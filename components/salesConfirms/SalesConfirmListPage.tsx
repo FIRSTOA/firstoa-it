@@ -12,6 +12,8 @@ import {
 } from '@/app/confirm-form/salesActions';
 import { listConfirmPrepBadges } from '@/app/confirm-form/prepLinkActions';
 import { getWithdrawalProgress } from '@/app/confirm-form/withdrawalBadgeActions';
+import { listReturnDeviceSummaries } from '@/app/confirm-form/returnDeviceActions';
+import type { ReturnSummary } from '@/lib/stockForecast/incoming';
 import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import {
   SALES_CONFIRM_ACTOR_KEY,
@@ -212,6 +214,10 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   // 반출 보고 끝 표시(시험 보고 제외) — 열 때·🔄·날짜 받기·다시 읽은 뒤에만 읽음(1분 가져오기 고리엔 절대 안 넣음 — 전송량)
   const [wdProgress, setWdProgress] = useState<Record<string, ReturnDone>>({});
   const [wdFail, setWdFail] = useState('');
+  // 회수 기기 구분·사양(철수·교체 줄 '품목 · 사양' 칸) — 열 때 1번 · 새 확인서/ver 오른 줄만 · 🔄 만(60초 가져오기·필터엔 안 붙임 — IT재고 batchGet 1회씩)
+  const [returnSummaries, setReturnSummaries] = useState<Record<string, ReturnSummary>>({});
+  const [retFail, setRetFail] = useState('');
+  const [retReading, setRetReading] = useState(false);
 
   // 가져오기
   const [importing, setImporting] = useState(false);
@@ -246,6 +252,46 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   const badgeBusyRef = useRef(false);
   const wdBusyRef = useRef(false);
   const wdAgainRef = useRef(false);
+  // 회수 기기 읽기: 이미 물어본 (확인서 id → 영업 판) — 같은 판은 다시 안 물음. 순번(retSeqRef) = 안 겹치게, 늦게 온 응답이 새 것을 덮지 않게
+  const retAskedRef = useRef<Map<string, number>>(new Map());
+  const retSeqRef = useRef(0);
+  const retTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ───────── 회수 기기 구분·사양 읽기(읽기만 — 확인서 줄 + IT재고 batchGet 1회) ─────────
+  /** 철수·교체 줄(영업에서 안 지움, 날짜 오늘−30일 이후 또는 없음) id·판 — 최대 200(IN18) */
+  const returnTargets = useCallback((): { id: string; ver: number }[] => {
+    const since = addDays(kstToday(), -30);
+    return rowsRef.current
+      .filter((r) => (r.type === '철수' || r.type === '교체') && !isSalesDeletedRow(r) && (!r.deliveryDate || r.deliveryDate >= since))
+      .slice(0, 200)
+      .map((r) => ({ id: r.id, ver: r.ver }));
+  }, []);
+
+  const readReturnSummaries = useCallback(async (targets: { id: string; ver: number }[]) => {
+    if (targets.length === 0) return;
+    const seq = ++retSeqRef.current;
+    for (const t of targets) retAskedRef.current.set(t.id, t.ver);
+    setRetReading(true);
+    try {
+      const res = await listReturnDeviceSummaries(targets.map((t) => t.id));
+      if (res.ok) {
+        // 늦게 온 응답이라도 ver 가 더 새로운 것만 덮음(요약마다 ver 가 있음)
+        setReturnSummaries((prev) => {
+          const next = { ...prev };
+          for (const [id, s] of Object.entries(res.summaries)) if (!next[id] || next[id].ver <= s.ver) next[id] = s;
+          return next;
+        });
+        if (seq === retSeqRef.current) setRetFail('');
+      } else {
+        // 실패 = 같은 판을 자동으로 다시 안 읽음(물어본 기록 그대로 — 🔄 가 기록을 지우고 다시 읽음)
+        if (seq === retSeqRef.current) setRetFail(res.error);
+      }
+    } catch (e) {
+      if (seq === retSeqRef.current) setRetFail(e instanceof Error ? e.message : '회수 기기를 못 읽었어요.');
+    } finally {
+      if (seq === retSeqRef.current) setRetReading(false);
+    }
+  }, []);
 
   // ───────── 반출 보고 끝 표시 읽기(읽기만 — 아무것도 안 씀) ─────────
   const loadWithdrawalProgress = useCallback(async () => {
@@ -492,6 +538,21 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 회수 기기 읽기 — 열 때 1번 + 새 확인서 id·ver 가 오른 줄만 0.45초 뒤 1번. rows 가 바뀔 때만 보고(필터·60초 가져오기 자체는 안 붙음 —
+  // 가져와도 목록이 안 바뀌면 rows 가 그대로라 부르지 않고, 바뀌어도 이미 물어본 같은 판은 건너뜀)
+  useEffect(() => {
+    const need = returnTargets().filter((t) => retAskedRef.current.get(t.id) !== t.ver);
+    if (need.length === 0) return;
+    const timer = window.setTimeout(() => void readReturnSummaries(need), 450);
+    return () => window.clearTimeout(timer);
+  }, [rows, returnTargets, readReturnSummaries]);
+
+  function reloadReturnSummaries() {
+    retAskedRef.current.clear();
+    setRetFail('');
+    void readReturnSummaries(returnTargets());
+  }
+
   // 자동 가져오기(1분) — 탭이 보이고 15분 안에 사람이 손댔을 때만. 멈춘 뒤 다시 손대거나 탭이 보이면 바로 한 번.
   // 예전엔 보이기만 하면 돌아서, 켜 둔 PC 가 밤새 1분마다 영업 웹앱을 불렀음(2026-12-01 Supabase 전송량). 🔄·열 때 가져오기도 lastRunRef 로 같이 셈
   const { paused: autoPaused } = useAttentivePolling(() => void runImport({ trigger: 'interval' }), INTERVAL_MS, {
@@ -511,6 +572,8 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
 
   // ───────── 보이는 줄 계산 ─────────
   const today = useMemo(() => kstToday(nowMs), [nowMs]);
+  const hasReturnRows = useMemo(() => rows.some((r) => (r.type === '철수' || r.type === '교체') && !isSalesDeletedRow(r)), [rows]);
+  const retSheetBad = useMemo(() => Object.values(returnSummaries).some((s) => s.sheet !== 'ok'), [returnSummaries]);
 
   // 세 항목 나누기 — 아래 칩·숫자·필터는 고른 항목 안에서만
   const groupCounts = useMemo(() => {
@@ -1086,6 +1149,11 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                   🔁 다시 비교
                 </button>
               )}
+              {hasReturnRows && (
+                <button type="button" className="chip" disabled={retReading} onClick={reloadReturnSummaries} title="철수·교체 확인서의 회수 기기 구분·사양을 IT재고에서 다시 읽어요(읽기만 해요)">
+                  {retReading ? '회수 기기 읽는 중…' : '🔄 회수 기기 다시 읽기'}
+                </button>
+              )}
               <span className="sc-who">
                 이름: <b>{actor || '아직 없어요'}</b>{' '}
                 <button type="button" className="sc-link" onClick={() => void askName(actor)}>
@@ -1098,6 +1166,17 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
           {wdFail && (group === 'other' || isShipGroup) && (
             <div className="ct-band warn" role="status">
               <span>{wdFail} (반출 끝 표시만 빠져요 — 목록은 그대로 보여요.)</span>
+            </div>
+          )}
+
+          {(retFail || retSheetBad) && (
+            <div className="ct-band warn" role="status">
+              <span>
+                {retFail || '회수 기기 사양을 IT재고에서 다 읽지 못했어요(시트 읽기 한도·끊김일 수 있어요).'} 1분쯤 뒤 [🔄 회수 기기 다시 읽기]를 눌러 보세요. (목록은 그대로 보여요.)
+              </span>
+              <button type="button" className="btn btn-ghost" disabled={retReading} onClick={reloadReturnSummaries}>
+                🔄 회수 기기 다시 읽기
+              </button>
             </div>
           )}
 
@@ -1123,6 +1202,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                 direct={isDirectGroup}
                 prepBadges={prepBadges}
                 wdProgress={wdProgress}
+                returnSummaries={returnSummaries}
                 showSheet={showSheet}
                 sheet={sheet}
                 busyIds={busyIds}
@@ -1142,6 +1222,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                   direct={isDirectGroup}
                   prepBadges={prepBadges}
                   wdProgress={wdProgress}
+                  returnSummaries={returnSummaries}
                   showSheet={false}
                   sheet={sheet}
                   busyIds={busyIds}
@@ -1163,6 +1244,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                   direct={isDirectGroup}
                   prepBadges={prepBadges}
                   wdProgress={wdProgress}
+                  returnSummaries={returnSummaries}
                   showSheet={false}
                   sheet={sheet}
                   busyIds={busyIds}

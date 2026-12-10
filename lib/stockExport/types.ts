@@ -91,6 +91,52 @@ export type StockExportForecastOk = {
 
 export type StockExportForecast = StockExportForecastOk | { ok: false; code: 'no_table' | 'read_failed' };
 
+/**
+ * (더함 2026-12-10, 설계 2026-12-10-incoming-forecast IN22) 들어올 예정 = 철수·교체로 회수하는데 아직 IT재고로 안 들어온 기기.
+ * **새 칸 하나만 더함 → schema 'it-stock/1' 그대로**(기존 칸은 하나도 안 바뀜). 구분별 숫자·영업 확인서 id·날짜·when 만 — 업체명·문서번호·자산번호·S/N·위치·비고 없음.
+ * when: dated = 철수·교체 날짜가 오늘 이후 · late = 날짜가 지났는데(2주 안) 아직 안 들어옴 · nextTime = 반출 보고에 '다음에 회수'로 남김.
+ * 들어오면 = free + incoming(구분 줄은 그 구분의 free, 품목은 품목의 free). 들어온 PC 는 오버홀대기(내부재고)로 잡히지만 바로 나갈 수 있는 상태는 아님.
+ */
+export type StockExportIncomingRef = {
+  salesId: string;
+  deliveryDate: string | null;
+  type: '철수' | '교체';
+  count: number;
+  when: 'dated' | 'late' | 'nextTime';
+};
+
+export type StockExportIncomingOk = {
+  ok: true;
+  /** reports_unknown = 반출 보고를 못 읽어 분실·고객 보관이 섞였을 수 있음 · report_columns_missing = 반출 보고 칸(SQL 블록 C) 없음 · modes_unknown = 위탁·직송 못 읽음 */
+  warnings: ('reports_unknown' | 'report_columns_missing' | 'modes_unknown')[];
+  categories: {
+    category: '데스크탑' | '노트북' | '모니터';
+    /** 들어올 예정 합(구분 모름 포함) */
+    incoming: number;
+    /** 그중 구분 모름(구분 줄엔 안 들어감) */
+    unknown: number;
+    /** free + incoming */
+    afterIncoming: number;
+    unreadable: boolean;
+  }[];
+  /** 들어올 예정이 있는 구분만 */
+  rows: {
+    category: string;
+    code: string;
+    free: number;
+    incoming: number;
+    afterIncoming: number;
+    /** 내부재고·출고 예정이 0인 구분(들어옴만 있음) */
+    incomingOnly: boolean;
+    confirms: StockExportIncomingRef[];
+  }[];
+  /** 구분 모름 — 품목별 확인서 */
+  unknown: { category: string; count: number; confirms: StockExportIncomingRef[] }[];
+};
+
+/** forecast_unavailable = 출고 예정을 못 읽어 들어올 예정도 안 셈(안전하게 숨김) */
+export type StockExportIncoming = StockExportIncomingOk | { ok: false; code: 'no_table' | 'read_failed' | 'forecast_unavailable' };
+
 /** build.ts 가 만드는 본문 재료(시각 칸 빼고) */
 export type StockExportCore = {
   complete: boolean;
@@ -98,6 +144,8 @@ export type StockExportCore = {
   summary: StockExportSummary;
   devices: StockExportDevice[];
   forecast: StockExportForecast;
+  /** (더함 2026-12-10) 들어올 예정 — 영업웹이 아직 안 읽어도 안 깨짐 */
+  incoming: StockExportIncoming;
 };
 
 /** 성공 200 본문 */

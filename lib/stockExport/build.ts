@@ -12,6 +12,8 @@ import { splitSpecLabel } from '@/lib/inventory/specLabel';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import type { TabReadFailure } from '@/lib/stocktake';
 import { buildStockForecast, countConfirmBands } from '@/lib/stockForecast/forecast';
+import { buildIncoming, mergeIncoming, type IncomingConfirmRef } from '@/lib/stockForecast/incoming';
+import type { IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
 import type { ForecastConfirmRef } from '@/lib/stockForecast/types';
 import type { ForecastLoadResult } from '@/lib/stockForecast/load';
 import { CATEGORIES, type Asset } from '@/lib/types';
@@ -21,6 +23,9 @@ import type {
   StockExportDevice,
   StockExportFailedTab,
   StockExportForecast,
+  StockExportIncoming,
+  StockExportIncomingOk,
+  StockExportIncomingRef,
   StockExportRef,
   StockExportSpecParts,
   StockExportSummary,
@@ -151,10 +156,56 @@ function forecastOf(assets: readonly Asset[], failedTabs: readonly string[], loa
   };
 }
 
+function incRefsOf(list: readonly IncomingConfirmRef[]): StockExportIncomingRef[] {
+  return list.map((r) => ({ salesId: r.id, deliveryDate: r.deliveryDate, type: r.type, count: r.count, when: r.when }));
+}
+
+/** 들어올 예정(IN22) — 상자와 같은 buildIncoming·mergeIncoming. 업체명·문서번호·자산번호(details)·excluded 는 안 옮김 */
+function incomingOf(assets: readonly Asset[], failedTabs: readonly string[], load: ForecastLoadResult, inc: IncomingLoadResult): StockExportIncoming {
+  if (!inc.ok) return { ok: false, code: inc.missingTable ? 'no_table' : 'read_failed' };
+  if (!load.ok) return { ok: false, code: 'forecast_unavailable' };
+  const f = buildStockForecast({ assets, failedCategories: failedTabs, data: load.data });
+  const built = buildIncoming({ assets, failedCategories: failedTabs, data: inc.data, forecastData: load.data });
+  const m = mergeIncoming(f, built);
+  const warnings: StockExportIncomingOk['warnings'] = [];
+  for (const w of built.warnings) {
+    if (w.key === 'reports') warnings.push('reports_unknown');
+    else if (w.key === 'reportColumns') warnings.push('report_columns_missing');
+    else if (w.key === 'modes') warnings.push('modes_unknown');
+  }
+  return {
+    ok: true,
+    warnings,
+    categories: m.categories.map((c) => ({
+      category: c.category,
+      incoming: c.incoming,
+      unknown: c.incomingUnknown,
+      afterIncoming: c.afterIncoming,
+      unreadable: c.unreadable === true,
+    })),
+    rows: m.rows
+      .filter((r) => r.incoming > 0)
+      .map((r) => ({
+        category: r.category,
+        code: r.code,
+        free: r.free,
+        incoming: r.incoming,
+        afterIncoming: r.afterIncoming,
+        incomingOnly: r.incomingOnly,
+        confirms: incRefsOf(r.incomingRefs),
+      })),
+    unknown: m.categories
+      .filter((c) => c.incomingUnknown > 0)
+      .map((c) => ({ category: c.category, count: c.incomingUnknown, confirms: incRefsOf(c.incomingUnknownRefs) })),
+  };
+}
+
 export type BuildStockExportInput = {
   assets: readonly Asset[];
   failed: readonly TabReadFailure[];
   forecast: ForecastLoadResult;
+  /** 들어올 예정 자료(incomingLoad.loadIncomingData 결과) */
+  incoming: IncomingLoadResult;
   now: number;
 };
 
@@ -217,6 +268,7 @@ export function buildStockExport(input: BuildStockExportInput): BuildStockExport
       summary,
       devices,
       forecast: forecastOf(input.assets, Array.from(failedTabs), input.forecast, input.now),
+      incoming: incomingOf(input.assets, Array.from(failedTabs), input.forecast, input.incoming),
     },
   };
 }

@@ -19,7 +19,14 @@ import {
 } from './confirmLines';
 import { isConfirmId } from './confirmMatch';
 import { confirmCategoryOf } from './confirmSource';
-import { computeReturnProgress, type ProgressConfirm, type ProgressReport, type ReturnDone } from './returnProgress';
+import {
+  computeReturnProgress,
+  latestMissingByConfirm,
+  type LatestMissing,
+  type ProgressConfirm,
+  type ProgressReport,
+  type ReturnDone,
+} from './returnProgress';
 import { isMissingConfirmColumns, isMissingWithdrawalTable } from './store';
 import type { ConfirmLineRef, ReturnConfirmView } from './types';
 
@@ -154,4 +161,67 @@ export async function returnProgressForConfirms(ids: readonly string[]): Promise
 
   console.info(`[withdrawal] 반출 끝 계산 — 보고 ${stats.reports}건·확인서 ${stats.confirms}장(약 ${Math.ceil(stats.bytes / 1024)}KB)`);
   return { progress: computeReturnProgress(confirms, ordered), columnsMissing: false, stats };
+}
+
+// ── (2026-12-10 들어올 예정 — 설계 docs/tasks/2026-12-10-incoming-forecast.md IN4·§5-3) 세 칸만 읽기 ──────────────
+
+export type ReturnStateResult = {
+  /** 확인서 id → 가장 늦은 보고의 안 들어옴 줄(보고가 있는 확인서만) */
+  map: Map<string, LatestMissing>;
+  /** 블록 C 칸(또는 반출 표)이 아직 없음 — 빈 결과(= 보고 없음으로 봄) */
+  columnsMissing: boolean;
+  /** 읽은 양(로그용 — 값 없음) */
+  stats: { reports: number; bytes: number };
+};
+
+/**
+ * 확인서 id 들의 반출 보고 상태 — 시험 아닌 보고의 **id·report_date·confirm_ids·missing_units 만**(units jsonb 안 읽음 — 전송량).
+ * id 100개씩 겹침(&&)으로 찾고 저장된 순서(created_at, id)로 페이지 끝까지. 한 확인서의 보고는 모두 그 확인서가 든 묶음 질의에 나오므로
+ * 묶음마다 latestMissingByConfirm(가장 늦게 저장된 보고)을 따로 계산해도 결과가 같음. 취소된 보고는 confirm_ids 가 비어 안 잡힘.
+ * 블록 C 칸·반출 표 없음(42703/PGRST204 + 칸 이름 · 42P01/PGRST205)이면 빈 결과 + columnsMissing. 그 밖 실패는 throw(code 만).
+ */
+export async function returnStateForConfirms(ids: readonly string[]): Promise<ReturnStateResult> {
+  const want = [...new Set(ids)].filter(isConfirmId);
+  const stats = { reports: 0, bytes: 0 };
+  const map = new Map<string, LatestMissing>();
+  if (!want.length) return { map, columnsMissing: false, stats };
+  const supabase = createAdminClient();
+  for (const part of chunks(want, CHUNK)) {
+    const partSet = new Set(part);
+    const reports: { id: string; reportDate: string; confirmIds: string[]; missing: ReturnType<typeof readStoredMissing> }[] = [];
+    const seen = new Set<string>();
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from(WITHDRAWAL_REPORTS_TABLE)
+        .select('id,report_date,confirm_ids,missing_units')
+        .overlaps('confirm_ids', part)
+        .eq('is_test', false)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) {
+        if (isMissingConfirmColumns(error as PgErr) || isMissingWithdrawalTable(error)) {
+          console.warn('[withdrawal] 들어올 예정 — 블록 C 칸(또는 표) 없음', error.code ?? 'unknown');
+          return { map: new Map(), columnsMissing: true, stats };
+        }
+        throw readError('반출 보고(들어올 예정) 읽기 실패', error);
+      }
+      stats.bytes += sizeOf(data);
+      const page = (data ?? []) as { id: string; report_date: string | null; confirm_ids: unknown; missing_units: unknown }[];
+      for (const r of page) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        reports.push({
+          id: r.id,
+          reportDate: String(r.report_date ?? ''),
+          confirmIds: (Array.isArray(r.confirm_ids) ? r.confirm_ids : []).filter((x): x is string => typeof x === 'string' && partSet.has(x)),
+          missing: readStoredMissing(r.missing_units),
+        });
+      }
+      if (page.length < PAGE) break;
+    }
+    stats.reports += reports.length;
+    for (const [cid, v] of latestMissingByConfirm(reports)) map.set(cid, v);
+  }
+  return { map, columnsMissing: false, stats };
 }

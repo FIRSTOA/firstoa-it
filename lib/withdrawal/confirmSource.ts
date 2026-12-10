@@ -23,7 +23,10 @@ import {
   readStoredMissing,
   RETURN_CONFIRM_DOC_SELECT,
   RETURN_CONFIRM_HEAD_SELECT,
+  RETURN_CONFIRM_LINES_SELECT,
+  RETURN_CONFIRM_SWAP_LINES_SELECT,
   seqTokens,
+  withRawDefaults,
   type ReturnConfirmRawRow,
 } from './confirmLines';
 import { confirmFreshness, findInConfirm, isConfirmId, sortReturnConfirms, type ConfirmFindQuery } from './confirmMatch';
@@ -437,4 +440,61 @@ export async function importFreshness(nowMs: number = Date.now()): Promise<Confi
   }
   const row = data as { last_success_at: string | null; last_error_code: string | null } | null;
   return confirmFreshness({ lastSuccessAt: row?.last_success_at ?? null, lastErrorCode: row?.last_error_code ?? null }, nowMs);
+}
+
+// ── (2026-12-10 들어올 예정 — 설계 docs/tasks/2026-12-10-incoming-forecast.md IN1·§5-3) 줄만 읽기 — 기존 함수 결과는 안 바뀜 ──────────────
+
+/** 철수·교체 따로 읽는 칸 — 교체는 p_items(교체 후 품목)를 안 읽음 */
+const LINES_SELECT_OF: Record<'철수' | '교체', string> = { 철수: RETURN_CONFIRM_LINES_SELECT, 교체: RETURN_CONFIRM_SWAP_LINES_SELECT };
+
+/**
+ * 기간으로 ① 철수·교체 확인서 줄 재료 읽기(IT 재고 상자 들어올 예정). 쓰기 0.
+ * 날짜 ≥ from(YYYY-MM-DD) — noDateSeenSince(ISO)를 주면 납품일 없는 건도 처음 받은 때가 그 뒤면 같이.
+ * 철수·교체를 따로 읽음(교체는 p_items 안 읽음) → 1000줄 넘으면 페이지로 끝까지 → needsDocLines 인 것만 doc 2차.
+ * 돌려주는 줄은 withRawDefaults 로 채운 원문 조각(parseReturnConfirmRow 에 그대로) — 서버 안에서만(p_items 원소 안 rent 등이 있을 수 있음).
+ * 못 읽으면 throw(code 만).
+ */
+export async function readReturnLinesByRange(range: {
+  from: string;
+  noDateSeenSince?: string;
+}): Promise<{ rows: ReturnConfirmRawRow[]; stats: ConfirmReadStats }> {
+  const stats = newStats();
+  const supabase = createAdminClient();
+  const rows: ReturnConfirmRawRow[] = [];
+  for (const type of WITHDRAWAL_CONFIRM_TYPES) {
+    for (let from = 0; ; from += PAGE) {
+      let q = supabase.from(SALES_CONFIRMS_TABLE).select(LINES_SELECT_OF[type]).eq('type', type);
+      q = range.noDateSeenSince
+        ? q.or(`delivery_date.gte.${range.from},and(delivery_date.is.null,first_seen_at.gte.${range.noDateSeenSince})`)
+        : q.gte('delivery_date', range.from);
+      const { data, error } = await q.order('id', { ascending: true }).range(from, from + PAGE - 1);
+      if (error) throw readError('영업 확인서(회수 기기) 읽기 실패', error);
+      stats.bytes += sizeOf(data);
+      const page = (data ?? []) as unknown as (Partial<ReturnConfirmRawRow> & { id: string })[];
+      rows.push(...page.map(withRawDefaults));
+      if (page.length < PAGE) break;
+    }
+  }
+  return { rows: await withDocLines(rows, stats), stats };
+}
+
+/**
+ * id 로 ① 철수·교체 확인서 줄 재료 읽기(확인서 목록 회수 요약·상세 회수할 기기). 기간 제한 없음, 철수·교체 아닌 id 는 결과에 없음.
+ * 같은 칸 규칙(교체는 p_items 안 읽음). 꼴이 맞는 id 만·중복 없이. 못 읽으면 throw(code 만).
+ */
+export async function readReturnLinesByIds(ids: readonly string[]): Promise<{ rows: ReturnConfirmRawRow[]; stats: ConfirmReadStats }> {
+  const stats = newStats();
+  const want = [...new Set(ids)].filter(isConfirmId);
+  if (!want.length) return { rows: [], stats };
+  const supabase = createAdminClient();
+  const rows: ReturnConfirmRawRow[] = [];
+  for (const part of chunks(want, CHUNK)) {
+    for (const type of WITHDRAWAL_CONFIRM_TYPES) {
+      const { data, error } = await supabase.from(SALES_CONFIRMS_TABLE).select(LINES_SELECT_OF[type]).eq('type', type).in('id', part);
+      if (error) throw readError('영업 확인서(회수 기기) 읽기 실패', error);
+      stats.bytes += sizeOf(data);
+      rows.push(...((data ?? []) as unknown as (Partial<ReturnConfirmRawRow> & { id: string })[]).map(withRawDefaults));
+    }
+  }
+  return { rows: await withDocLines(rows, stats), stats };
 }

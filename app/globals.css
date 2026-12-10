@@ -828,6 +828,31 @@ tbody tr:hover{background:var(--indigo-50);}
 .sc-pill-gray{background:var(--ink-100); color:var(--ink-500);}
 .sc-flags{display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;}
 .sc-flags .sc-pill{margin-left:0;}
+/* 회수 요약(목록 '품목 · 사양' 칸) + 상세 '회수할 기기' 상자 — components/salesConfirms/{SalesConfirmTable,ReturnDevicesPanel}.tsx */
+.sc-ret-sum{margin-top:3px; font-size:12.5px; line-height:1.4;}
+.sc-ret-sum-head{font-weight:700; color:var(--teal-600);}
+.sc-ret-sum.swap .sc-ret-sum-head{font-weight:600;}
+.sc-ret-sum-detail{margin-top:1px;}
+.sc-ret-sum-warn{font-size:12px; color:var(--ink-500); font-weight:600;}
+.sc-ret-box{padding:12px 14px; margin-top:12px; display:flex; flex-direction:column; gap:8px; min-width:0;}
+.sc-ret-head{display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;}
+.sc-ret-title{margin:0; font-size:14px; font-weight:800; color:var(--ink-900);}
+.sc-ret-reload{padding:4px 10px; font-size:12.5px;}
+.sc-ret-band{margin:0;}
+.sc-ret-skeleton{height:64px; border-radius:10px; background:var(--ink-100);}
+.sc-ret-empty{font-size:12.5px; color:var(--ink-500);}
+.sc-ret-note{margin:0; font-size:12px; color:var(--ink-500);}
+.sc-ret-scroll{overflow-x:auto;}
+.sc-ret-table{width:100%; border-collapse:collapse; font-size:13px;}
+.sc-ret-table th{text-align:left; font-size:12px; color:var(--ink-500); font-weight:700; padding:6px 8px; border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.sc-ret-table td{padding:7px 8px; border-bottom:1px solid var(--ink-100); vertical-align:top; line-height:1.45; overflow-wrap:anywhere;}
+.sc-ret-model{font-weight:700;}
+.sc-ret-spec{color:var(--ink-700);}
+.sc-ret-sn{word-break:break-all;}
+.sc-ret-st{display:inline-block; border-radius:6px; padding:1px 8px; font-size:12px; font-weight:700; line-height:1.5;}
+.sc-ret-st.green{background:var(--green-50); color:var(--green-600);}
+.sc-ret-st.amber{background:var(--amber-100); color:var(--amber-600);}
+.sc-ret-st.gray{background:var(--ink-100); color:var(--ink-500);}
 .sc-region{font-size:12px; color:var(--ink-500); font-weight:500;}
 .sc-name{font-size:13px;}
 .sc-tel{color:var(--indigo-600); text-decoration:none; font-weight:600;}
@@ -1659,6 +1684,23 @@ div.sf-plain{padding-left:0;}
 .sf-fix-done{font-size:12.5px; font-weight:700; color:var(--green-600);}
 .sf-fix-warn{display:block; margin-top:4px; padding:6px 8px; border-radius:8px; background:var(--amber-50); border:1px solid var(--amber-100); color:var(--amber-600); font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
 .sf-fix-btn{padding:4px 10px; font-size:12.5px; white-space:nowrap;}
+/* 들어올 예정(회수 기기) — 청록 계열(빨강 = 모자람, 초록 = 남음과 안 겹치게) */
+.sf-in{margin-top:6px; font-size:12.5px; line-height:1.5; color:var(--teal-600); font-weight:700; overflow-wrap:anywhere;}
+.sf-in b{font-size:14px; font-weight:800;}
+.sf-in-sub{font-weight:500; color:var(--ink-500); font-size:12px;}
+.sf-in-btn{border:0; background:transparent; padding:0 2px; font-family:inherit; font-size:12.5px; font-weight:700; color:var(--teal-600); cursor:pointer; text-decoration:underline; text-decoration-style:dotted;}
+.sf-line.has-in{grid-template-columns:minmax(0,1fr) auto auto auto auto;}
+.sf-ln-in{text-align:right; min-width:36px; font-variant-numeric:tabular-nums; color:var(--teal-600); font-weight:700;}
+.sf-in-num{border:0; background:transparent; padding:0 2px; font-family:inherit; font-size:13px; font-weight:700; color:var(--teal-600); cursor:pointer; text-decoration:underline;}
+.sf-line.sf-in-only{opacity:.7;}
+.sf-in-only-tag{display:inline-block; font-size:11px; font-weight:600; color:var(--teal-600); background:var(--teal-50); border-radius:6px; padding:0 6px; margin-left:2px; white-space:nowrap;}
+.sf-in-date{color:var(--ink-500); font-size:12px;}
+.sf-in-tag{display:inline-block; border-radius:6px; padding:0 6px; margin-left:4px; font-size:11px; font-weight:700; white-space:nowrap;}
+.sf-in-tag.late{background:var(--amber-100); color:var(--amber-600);}
+.sf-in-tag.next{background:var(--ink-100); color:var(--ink-500);}
+.sf-in-chip{border-color:var(--teal-100); background:var(--teal-50); color:var(--teal-600); font-weight:700;}
+.sf-in-chip-n{margin-left:4px; font-size:11.5px; font-weight:700; color:var(--teal-600);}
+.sf-in-band{margin:0;}
 
 /* =====================================================================================
    ITAS(/itas) — components/itas/*  (핸드폰 덮어쓰기는 아래 "핸드폰 화면" 블록 끝, 접두 .itas-*)
@@ -2236,6 +2278,18 @@ div.sf-plain{padding-left:0;}
   .sf-fix-btn{min-height:40px; font-size:14px;}
   .sf-fix-done{font-size:13.5px;}
   .sf-fix-warn{font-size:13px;}
+  /* 들어올 예정 */
+  .sf-in{font-size:13.5px;}
+  .sf-in-btn, .sf-in-num{min-height:40px; display:inline-flex; align-items:center;}
+  .sf-line.has-in{grid-template-columns:minmax(0,1fr) auto auto auto auto; column-gap:8px;}
+  .sf-ln-in{min-width:30px;}
+  .sf-in-tag{font-size:11.5px;}
+  /* 회수할 기기 상자·목록 회수 요약 */
+  .sc-ret-box{padding:12px;}
+  .sc-ret-reload{min-height:40px;}
+  .sc-ret-scroll{overflow-x:visible;}
+  .sc-ret-sum{font-size:13px;}
+  .sc-ret-st{font-size:12.5px; padding:2px 8px;}
 }
 
 /* =====================================================================================

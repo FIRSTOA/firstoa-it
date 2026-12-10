@@ -4,6 +4,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { acknowledgeSalesConfirmChange } from '@/app/confirm-form/salesActions';
+import { getReturnDevices } from '@/app/confirm-form/returnDeviceActions';
+import type { ReturnDevicesResult } from '@/lib/stockForecast/returnDeviceLoad';
+import ReturnDevicesPanel from './ReturnDevicesPanel';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import ConsignPrepButtons from '@/components/ConsignPrepButtons';
 import DeliveryBadges from '@/components/DeliveryBadges';
@@ -876,6 +879,44 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
     lastRunAt: () => lastSyncAt.current,
   });
 
+  // ───── 회수 기기(철수·교체 — 구분·사양·IT재고·반출 상태, IN19) ─────
+  // 열 때 1번 + 🔄 + 영업 판(ver)이 올라 화면이 새로 읽었을 때 1번. 한 건 받기 60초·탭 복귀(syncFromSales)·저장에는 안 붙임(IT재고 batchGet 1회씩)
+  const wantsReturn = c.type === '철수' || c.type === '교체';
+  const [ret, setRet] = useState<{ loading: boolean; res: Extract<ReturnDevicesResult, { ok: true }> | null; error: string | null }>({
+    loading: false,
+    res: null,
+    error: null,
+  });
+  const retSeq = useRef(0);
+  const readReturn = useCallback(async () => {
+    const seq = ++retSeq.current;
+    setRet((p) => ({ ...p, loading: true }));
+    try {
+      const r = await getReturnDevices(confirmId);
+      if (seq !== retSeq.current) return; // 더 새로 부른 읽기가 있음
+      if (r.ok) setRet({ loading: false, res: r, error: null });
+      else setRet((p) => ({ loading: false, res: p.res, error: r.error }));
+    } catch (e) {
+      if (seq !== retSeq.current) return;
+      setRet((p) => ({ loading: false, res: p.res, error: e instanceof Error ? e.message : '회수 기기를 못 읽었어요.' }));
+    }
+  }, [confirmId]);
+  useEffect(() => {
+    if (wantsReturn) void readReturn();
+  }, [wantsReturn, c.ver, readReturn]);
+  const returnPanel = (title?: string) =>
+    wantsReturn ? (
+      <ReturnDevicesPanel
+        devices={ret.res?.devices ?? []}
+        loading={ret.loading}
+        sheet={ret.res && ret.res.sheet.state !== 'skipped' ? ret.res.sheet.state : 'ok'}
+        reports={ret.res?.reports === 'failed' ? 'failed' : 'ok'}
+        error={ret.error}
+        onReload={() => void readReturn()}
+        title={title}
+      />
+    ) : null;
+
   async function showSalesUpdate() {
     const fresh = await serial(() => reload());
     if (fresh) toast.show('영업이 고친 내용을 불러왔어요.');
@@ -1165,7 +1206,10 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
 
       {/* ── 품목별 카드(따로 보는 종류는 영업 품목 보기만) ── */}
       {isOther ? (
-        <OtherItemsPanel items={c.items} />
+        <>
+          <OtherItemsPanel items={c.items} />
+          {c.type === '철수' && returnPanel()}
+        </>
       ) : data.lines.length === 0 ? (
         <div className="panel">
           <div className="empty-state">
@@ -1191,7 +1235,12 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
                   </button>
                 </div>
               )}
-              {isSwap && c.replaceInfo && line.itemIndex === data.lines[0]?.itemIndex && <SwapBeforeBox before={c.replaceInfo.before} />}
+              {isSwap && c.replaceInfo && line.itemIndex === data.lines[0]?.itemIndex && (
+                <>
+                  <SwapBeforeBox before={c.replaceInfo.before} />
+                  {returnPanel('교체 전 기기 — IT재고 구분·사양')}
+                </>
+              )}
               {/* 예전 방식 모양 — 왼쪽 작성시(요청) · 오른쪽 출고시(제조사 한 칸 + 표). 한 줄 = ④ 한 행, 저장 길은 그대로 */}
               <SlotLineBlock
                 line={line}

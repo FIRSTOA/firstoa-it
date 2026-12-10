@@ -239,3 +239,47 @@ export function unreturnedLines(reports: readonly UnreturnedSourceReport[]): { l
   }
   return { lines: rows.map((x) => x.row), byReport };
 }
+
+// ── (2026-12-10 들어올 예정 — 설계 docs/tasks/2026-12-10-incoming-forecast.md IN4) 확인서마다 가장 늦은 보고의 안 들어옴 줄 ──────────────
+
+/** 확인서 하나의 반출 보고 상태(confirm_ids·missing_units·report_date 만으로 — units 안 읽음) */
+export type LatestMissing = {
+  /** 이 확인서가 든 가장 늦게 저장된 보고 */
+  reportId: string;
+  /** 그 보고의 회수일 'YYYY-MM-DD' */
+  reportDate: string;
+  /** 이 확인서가 든 보고 수 */
+  reports: number;
+  /** 그 보고의 이 확인서 안 들어옴 줄(이유 포함). 비면 = 그 밖 줄은 전부 들어옴 */
+  missing: MissingUnit[];
+};
+
+/**
+ * pendingConfirmIds 와 같은 근거(가장 늦게 **저장된** 보고 = reports 배열 뒤쪽)로, 확인서마다 그 보고의 안 들어옴 줄을 이유까지 돌려줌.
+ * reports = 시험 아닌 보고·저장된 순서(오래된 것 먼저) — 읽는 쪽이 거름. 결과 열쇠 = 확인서 id(보고에 든 것만).
+ * 그 보고의 안 들어옴에 없는 IT 줄 = 들어옴(보낼 때 남은 줄 검사 — 모든 IT 줄은 들어옴 ∪ 이미 들어옴 ∪ 안 들어옴+이유).
+ * 보고 뒤 영업이 더한 줄은 들어옴으로 보임(덜 세는 쪽 — 설계 §7). 아무것도 쓰지 않음.
+ */
+export function latestMissingByConfirm(
+  reports: readonly { id: string; reportDate: string; confirmIds: readonly string[]; missing: readonly MissingUnit[] }[],
+): Map<string, LatestMissing> {
+  const latest = new Map<string, number>();
+  const count = new Map<string, number>();
+  reports.forEach((r, i) => {
+    for (const cid of new Set(r.confirmIds)) {
+      latest.set(cid, i);
+      count.set(cid, (count.get(cid) ?? 0) + 1);
+    }
+  });
+  const out = new Map<string, LatestMissing>();
+  for (const [cid, i] of latest) {
+    const r = reports[i];
+    out.set(cid, {
+      reportId: r.id,
+      reportDate: r.reportDate,
+      reports: count.get(cid) ?? 1,
+      missing: r.missing.filter((m) => m.confirmId === cid).map((m) => ({ ...m })),
+    });
+  }
+  return out;
+}

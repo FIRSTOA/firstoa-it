@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "c779f2bba8",
+    "date": "2026-12-10",
+    "time": "13:36",
+    "subject": "출고 준비 · 판매납품 일정이 '철수'로 잡혀 완료 보고 때 IT재고 임대중 반영이 빠질 뻔한 것 고침 — 배포 화면 확인에서 발견(12/11 판매납품 일정, 품목 메모 \"(회수X / 제공)\"·\"(무상회수)\")",
+    "crew": [
+      "debugger",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "b129691559",
     "date": "2026-12-10",
     "time": "13:08",

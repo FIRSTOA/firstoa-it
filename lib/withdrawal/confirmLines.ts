@@ -67,6 +67,37 @@ export const RETURN_CONFIRM_HEAD_SELECT = RETURN_CONFIRM_SELECT.split(',')
   .join(',');
 export const RETURN_CONFIRM_DOC_SELECT = 'id,d_units:payload->doc->units,d_before:payload->doc->before';
 
+/**
+ * (2026-12-10 들어올 예정 — 설계 docs/tasks/2026-12-10-incoming-forecast.md IN1·§5-3) 줄·lineKey 를 만드는 데 드는 칸만 —
+ * RETURN_CONFIRM_SELECT 에서 별칭 그대로 골라 냄(그래서 parseReturnConfirmRow 가 같은 줄·같은 lineKey 를 만듦).
+ * lineKey 재료(type·p_items·r_before·p_lease·d_lease) + 머리(id·doc_no·ver·company·delivery_date·sales_state) + 사유(p_reason·d_reason — 고장 교체 판정).
+ * region·saved_at·sales_rep·d_requester·d_type 은 안 읽음. doc.units·doc.before 는 needsDocLines 인 것만 RETURN_CONFIRM_DOC_SELECT 로 2차.
+ * 철수용. 교체는 RETURN_CONFIRM_SWAP_LINES_SELECT(p_items = 교체 후 품목이라 안 읽음).
+ */
+const LINES_ALIASES: ReadonlySet<string> = new Set([
+  'id',
+  'doc_no',
+  'ver',
+  'type',
+  'company',
+  'delivery_date',
+  'sales_state',
+  'r_before',
+  'p_lease',
+  'p_reason',
+  'p_items',
+  'd_lease',
+  'd_reason',
+]);
+const aliasOf = (col: string): string => col.split(':')[0];
+export const RETURN_CONFIRM_LINES_SELECT = RETURN_CONFIRM_SELECT.split(',')
+  .filter((c) => LINES_ALIASES.has(aliasOf(c)))
+  .join(',');
+/** 교체용 — RETURN_CONFIRM_LINES_SELECT 에서 p_items 만 뺌 */
+export const RETURN_CONFIRM_SWAP_LINES_SELECT = RETURN_CONFIRM_LINES_SELECT.split(',')
+  .filter((c) => aliasOf(c) !== 'p_items')
+  .join(',');
+
 /** RETURN_CONFIRM_SELECT 로 읽은 한 줄(값 모양은 영업 원문 그대로라 unknown 으로 받음) */
 export type ReturnConfirmRawRow = {
   id: string;
@@ -99,6 +130,35 @@ export type ReturnConfirmRawRow = {
   /** payload->doc->>reason(철수사유 / 교체 사유) */
   d_reason: unknown;
 };
+
+/**
+ * (2026-12-10 더함) 칸을 덜 읽은 줄(RETURN_CONFIRM_LINES_SELECT 등) → ReturnConfirmRawRow 모양. 안 읽은 칸은 null(parseReturnConfirmRow 가 빈 글로 읽음).
+ * 읽은 칸 값은 그대로 둠.
+ */
+export function withRawDefaults(row: Partial<ReturnConfirmRawRow> & { id: string }): ReturnConfirmRawRow {
+  return {
+    doc_no: null,
+    ver: null,
+    type: null,
+    company: null,
+    region: null,
+    delivery_date: null,
+    saved_at: null,
+    sales_rep: null,
+    sales_state: null,
+    r_before: null,
+    p_lease: null,
+    p_reason: null,
+    p_items: null,
+    d_units: null,
+    d_before: null,
+    d_lease: null,
+    d_requester: null,
+    d_type: null,
+    d_reason: null,
+    ...row,
+  };
+}
 
 /** 품목 판정(서버가 rentalItemToCategory + isWithdrawalCategory 로 만들어 넘김) */
 export type CategoryOf = (item: string, model: string) => WithdrawalCategory | '';
