@@ -223,7 +223,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **② CS 창구 받기·돌려쓰기**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-window.md` — 맨 위 사용자 답 Q1~Q4 → **§12-4 검사실 조건 C1~C13** → M1~M47 우선. CS 필드앱이 창구 R1 `it-as-feed`·R2 `it-as-handling` 을 열어 줌, 헤더 `x-itas-token`):
   - 사용자 답: Q1 **ITAS 저장하면 저절로 CS 로 보냄** · Q2 누적 'IT AS접수' 시트도 계속 같이 읽음 · Q3 추가대수·연동완료 안 함 · Q4 누적 시트 차이는 숫자에 안 셈(상세만).
   - **스위치** `lib/itas/config.ts`: `ITAS_FEED_SOURCE`('direct' = 예전 공개 키 직접 읽기 / 'feed' = 창구) · `ITAS_PUSH_MODE`('off'/'test' = 업체명에 '시험'·'테스트' 든 접수만/'on') · ledger(누적 시트 읽기).
-    **②-a 커밋 = direct · push off**. 올리는 순서 feed(②-b — 이때 CS DB 공개 키 읽기 0, CS 에 알림) → test(CS 와 시험 접수 1건) → on — **값을 올리는 커밋은 사용자 승인 뒤, 그때마다 integration-rules**. 비상 끄기 = `ITAS_PUSH_MODE='off'` 한 줄.
+    **②-a 커밋 = direct · push off** → **2026-12-10 ②-b 'feed' 켬**(사용자 "바로 전부 켜기" — CS 시험 접수 단계 ②-c 건너뜀, 검사실 조건 B1~B3: 보내기 켜기 전에 저장한 접수도 [📤 CS 로 보내기] · feed 뒤 받기 숫자가 가라앉은 걸 보고 on · 중복 줄은 지우지 말고 둠). 올리는 순서 feed(②-b — 이때 CS DB 공개 키 읽기 0, CS 에 알림) → test(CS 와 시험 접수 1건) → on — **값을 올리는 커밋은 사용자 승인 뒤, 그때마다 integration-rules**. 비상 끄기 = `ITAS_PUSH_MODE='off'` 한 줄.
     feed 에서 창구가 실패해도 **direct 로 되돌아가지 않음**(M7 — 일부러). 진단(`runItasDiag`)만 스위치와 상관없이 창구를 부름(R2 는 빈 본문 `{}` → 400 = 열쇠 맞음, CS 가 본문 검사를 먼저 해서 아무것도 안 씀).
   - 창구 부르기 = `lib/itas/window.ts` 한 곳(환경값 `FIELD_ITAS_TOKEN`·`FIELD_ITAS_BASE_URL` — **주소도 저장소에 적지 않음**, https·`.supabase.co`·경로 없음 검사 실패면 토큰 싣기 전에 no_key, `redirect:'error'`). CS 오류 글(error·message)은 읽을 때 버리고 code 만(C10).
   - 보내기 = `lib/itas/push.ts`(+ 순수 `pushPlan.ts`): 시작점은 **저장 성공 뒤 after() 와 [다시 보내기] 단추 둘뿐**, 자동 재시도 0(C7). 보내기 직전 키 조회 → before. 칸 판정: 우리==CS 같음 먼저(C2) → 빈칸으로 지움 = 보류(C1) → CS 모름+우리 바꿈 = 보냄 → CS 가 기준과 다름 = 보류(cs_changed) → 보냄, 가린 번호·8,000바이트는 막음(C6).

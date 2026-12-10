@@ -9,7 +9,7 @@
  *  - ITAS_PUSH_MODE: CS 로 돌려쓰기(R2). off = 안 보냄 / test = 업체 이름에 ITAS_PUSH_TEST_WORDS 가 든 접수만 / on = 전부.
  *                    'feed' 일 때만 켜짐(보내기 판단은 lib/itas/push.ts·pushPlan.ts).
  */
-export const ITAS_FEED_SOURCE: 'direct' | 'feed' = 'direct';
+export const ITAS_FEED_SOURCE: 'direct' | 'feed' = 'feed';
 export const ITAS_LEDGER_SHEET_ENABLED: boolean = true;
 export const ITAS_PUSH_MODE: 'off' | 'test' | 'on' = 'off';
 export const ITAS_PUSH_TEST_WORDS = ['시험', '테스트'] as const;

@@ -115,10 +115,12 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
     else if (view.sheetResult === 'skipped') parts.push({ label: '원격 시트 · 안 씀', tone: 'is-off' });
   }
 
+  // 보낸 줄이 아직 없는 접수(보내기를 켜기 전에 저장한 것 등)도 [CS 로 보내기]로 보낼 수 있게 — 이 상자는 처리 줄이 있을 때만 그려짐(검사실 B1)
+  const firstSend = noLine && !off && code !== 'no_table' && code !== 'db_error';
   const showRetry =
     mode !== 'off' &&
     !sending &&
-    (state === 'failed' || state === 'partial' || state === 'refused' || view.stuck || (view.unsentSave && state !== ''));
+    (state === 'failed' || state === 'partial' || state === 'refused' || view.stuck || (view.unsentSave && state !== '') || firstSend);
 
   const when = whenText(state === 'ok' || state === 'partial' ? view.okAt : view.attemptedAt);
   const meta = [view.pushedBy, when].filter(Boolean).join(' · ');
@@ -152,7 +154,7 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
         </div>
         {showRetry && (
           <button type="button" className="btn btn-ghost itas-push-retry" disabled={busy} onClick={onRetry}>
-            🔁 CS 로 다시 보내기
+            {firstSend ? '📤 CS 로 보내기' : '🔁 CS 로 다시 보내기'}
           </button>
         )}
       </div>
