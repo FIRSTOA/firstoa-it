@@ -51,7 +51,7 @@
 
 | # | 사실 | 위치 / 방법 |
 |---|---|---|
-| F1 | **`IT확인서리스트`·`출고체크리스트` 탭은 영업 확인서리스트 워크북**(`1seFubCF…` = `CONFIRM_SHEET_ID`, 업체별 확인서 탭과 같은 곳)에 있음. 코드는 확인서 목록에서 이 두 탭을 건너뛰기만 함 | lib/confirmSheetServer.ts:9,13 |
+| F1 | **`IT확인서리스트`·`출고체크리스트` 탭은 영업 확인서리스트 워크북**(`CONFIRM_SHEET_ID` — 환경값 `GOOGLE_CONFIRM_SHEET_ID`, 업체별 확인서 탭과 같은 곳)에 있음. 코드는 확인서 목록에서 이 두 탭을 건너뛰기만 함 | lib/confirmSheetServer.ts:9,13 |
 | F2 | **`/dispatch`(출고/접수 대장, 표 `it_dispatch_log`)가 이미 "구 IT확인서리스트를 웹으로 옮긴 것"** — 칸 이름이 시트 머리줄과 1:1. 손으로 한 줄씩 적는 대장. `/confirm-form`의 간단 등록·정식 납품확인서도 여기 씀. 목록은 `.limit` 없이 읽음(1000줄 잘림 위험 — 이번 범위 밖) | lib/dispatch.ts:1-9, supabase/dispatch_schema.sql, app/dispatch/page.tsx:19-23 |
 | F3 | 그런데 **시트 `IT확인서리스트`는 지금도 매일 씀**(11-26 접수 줄 있음) → `/dispatch`로는 안 넘어갔음 | 아래 실측 |
 | F4 | 앱 전체 로그인 없음(미들웨어 없음). 잠금은 계약관리 소프트웨어 탭 비밀번호뿐 — 연락처엔 D7로 안 씀, **라이선스 키엔 씀(D29)** | lib/contracts/secrets.ts |

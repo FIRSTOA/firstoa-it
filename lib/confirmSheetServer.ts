@@ -3,11 +3,24 @@ import { getSheetsClient } from '@/lib/googleAuth';
 import { blockCells, parseConfirmGrid, REQUEST_CELL, type CellMode, type ConfirmBlock, type ConfirmDoc } from '@/lib/confirmSheet';
 
 /**
- * 확인서리스트 구글시트 읽기/쓰기 — 영업이 업체별 탭(예: "지니소프1118")으로 만든 확인서를 읽고,
+ * 확인서리스트 구글시트 읽기/쓰기 — 영업이 업체별 탭(예: "OO상사1118")으로 만든 확인서를 읽고,
  * IT가 채운 출고시(기재사항) 칸(제조사·자산번호·S/N·[납품사양])만 써넣습니다. 다른 칸은 안 건드려요.
  */
-export const CONFIRM_SHEET_ID = process.env.GOOGLE_CONFIRM_SHEET_ID || '1seFubCF5rLa8yH81TYiNEXo4zj_MNHKglrMR-8vvbsA';
-export const CONFIRM_SHEET_URL = `https://docs.google.com/spreadsheets/d/${CONFIRM_SHEET_ID}/edit`;
+// 시트 ID 는 환경값만(Vercel GOOGLE_CONFIRM_SHEET_ID) — 공개 저장소라 코드에 적지 않음(2026-12-10). 비면 시트를 읽거나 쓰기 전에 멈춤.
+export const CONFIRM_SHEET_ID = (process.env.GOOGLE_CONFIRM_SHEET_ID ?? '').trim();
+export const CONFIRM_SHEET_URL = CONFIRM_SHEET_ID ? `https://docs.google.com/spreadsheets/d/${CONFIRM_SHEET_ID}/edit` : '';
+
+export function isConfirmSheetConfigured(): boolean {
+  return CONFIRM_SHEET_ID !== '';
+}
+
+/** 시트를 부르기 전 맨 위에서 — ID 가 없으면 아무것도 읽거나 쓰지 않고 멈춤(문구에 값·주소 없음) */
+function sheetId(): string {
+  if (!CONFIRM_SHEET_ID) {
+    throw new Error('확인서리스트 시트 설정(GOOGLE_CONFIRM_SHEET_ID)이 없어서 시트를 읽거나 쓰지 않았어요. 개발 담당에게 알려 주세요.');
+  }
+  return CONFIRM_SHEET_ID;
+}
 
 // 확인서가 아닌 목록/템플릿 탭
 const SKIP_TABS = new Set(['확인서', 'IT확인서리스트', '출고체크리스트', '복합기확인서리스트', '장비반출확인서', '지우지마시요']);
@@ -41,16 +54,17 @@ export function invalidateConfirmCache() {
 /** 모든 확인서 탭(30초 캐시) — 탭 목록 1번 + 칸 값 한 번에(batchGet) = 읽기 2회. */
 export async function readConfirmDocs(force = false): Promise<ConfirmDoc[]> {
   if (!force && cache && Date.now() - cache.at < 30_000) return cache.docs;
+  const id = sheetId();
   const sheets = getSheetsClient();
   const meta = await withRetry(() =>
-    sheets.spreadsheets.get({ spreadsheetId: CONFIRM_SHEET_ID, fields: 'sheets.properties(title,sheetId)' }),
+    sheets.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties(title,sheetId)' }),
   );
   const props = (meta.data.sheets ?? []).map((s) => s.properties!).filter((p) => p?.title && !SKIP_TABS.has(p.title));
   const tabs = props.map((p) => p.title as string);
   const docs: ConfirmDoc[] = [];
   if (tabs.length) {
     const res = await withRetry(() =>
-      sheets.spreadsheets.values.batchGet({ spreadsheetId: CONFIRM_SHEET_ID, ranges: tabs.map((t) => `${q(t)}!${RANGE}`) }),
+      sheets.spreadsheets.values.batchGet({ spreadsheetId: id, ranges: tabs.map((t) => `${q(t)}!${RANGE}`) }),
     );
     (res.data.valueRanges ?? []).forEach((vr, i) => {
       const doc = parseConfirmGrid((vr.values ?? []) as unknown[][], tabs[i]);
@@ -62,8 +76,9 @@ export async function readConfirmDocs(force = false): Promise<ConfirmDoc[]> {
 }
 
 export async function readConfirmDoc(tab: string): Promise<ConfirmDoc | null> {
+  const id = sheetId();
   const res = await withRetry(() =>
-    getSheetsClient().spreadsheets.values.get({ spreadsheetId: CONFIRM_SHEET_ID, range: `${q(tab)}!${RANGE}` }),
+    getSheetsClient().spreadsheets.values.get({ spreadsheetId: id, range: `${q(tab)}!${RANGE}` }),
   );
   return parseConfirmGrid((res.data.values ?? []) as unknown[][], tab);
 }
@@ -74,8 +89,9 @@ export async function readConfirmDoc(tab: string): Promise<ConfirmDoc | null> {
  * 하드웨어 칸의 요청 부분([납품사양] 앞)은 방금 읽은 시트 값을 그대로 둡니다.
  */
 export async function writeConfirmBlocks(tab: string, blocks: ConfirmBlock[], mode: CellMode = 'full'): Promise<void> {
+  const id = sheetId();
   const sheets = getSheetsClient();
-  const res = await withRetry(() => sheets.spreadsheets.values.get({ spreadsheetId: CONFIRM_SHEET_ID, range: `${q(tab)}!${RANGE}` }));
+  const res = await withRetry(() => sheets.spreadsheets.values.get({ spreadsheetId: id, range: `${q(tab)}!${RANGE}` }));
   const grid = ((res.data.values ?? []) as unknown[][]).map((r) => (r ?? []).map((c) => String(c ?? '').trim()));
   const fresh = parseConfirmGrid(grid, tab);
   const data: { range: string; values: string[][] }[] = [];
@@ -95,7 +111,7 @@ export async function writeConfirmBlocks(tab: string, blocks: ConfirmBlock[], mo
   }
   if (!data.length) return;
   await withRetry(() =>
-    sheets.spreadsheets.values.batchUpdate({ spreadsheetId: CONFIRM_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } }),
+    sheets.spreadsheets.values.batchUpdate({ spreadsheetId: id, requestBody: { valueInputOption: 'RAW', data } }),
   );
   invalidateConfirmCache();
 }
@@ -106,9 +122,10 @@ export async function writeConfirmBlocks(tab: string, blocks: ConfirmBlock[], mo
  */
 export async function deleteConfirmTab(tab: string): Promise<void> {
   if (!tab || SKIP_TABS.has(tab)) throw new Error(`"${tab}" 탭은 지울 수 없어요.`);
+  const id = sheetId();
   const sheets = getSheetsClient();
   const meta = await withRetry(() =>
-    sheets.spreadsheets.get({ spreadsheetId: CONFIRM_SHEET_ID, fields: 'sheets.properties(title,sheetId)' }),
+    sheets.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties(title,sheetId)' }),
   );
   const all = (meta.data.sheets ?? []).map((s) => s.properties!);
   const target = all.find((p) => p?.title === tab);
@@ -117,7 +134,7 @@ export async function deleteConfirmTab(tab: string): Promise<void> {
   if (!(await readConfirmDoc(tab))) throw new Error(`"${tab}" 탭은 확인서 양식이 아니라서 지우지 않았어요.`);
   await withRetry(() =>
     sheets.spreadsheets.batchUpdate({
-      spreadsheetId: CONFIRM_SHEET_ID,
+      spreadsheetId: id,
       requestBody: { requests: [{ deleteSheet: { sheetId: target.sheetId! } }] },
     }),
   );
@@ -151,9 +168,10 @@ function hex(c?: { red?: number | null; green?: number | null; blue?: number | n
 
 /** 인쇄용 — 탭의 칸 값·배경색·굵기·병합·폭을 그대로 가져와 같은 모양으로 그립니다. */
 export async function readPrintGrid(tab: string): Promise<PrintGrid> {
+  const id = sheetId();
   const res = await withRetry(() =>
     getSheetsClient().spreadsheets.get({
-      spreadsheetId: CONFIRM_SHEET_ID,
+      spreadsheetId: id,
       ranges: [`${q(tab)}!${RANGE}`],
       fields:
         'sheets(merges,data(rowMetadata(pixelSize),columnMetadata(pixelSize),rowData(values(formattedValue,effectiveFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat(bold,fontSize,foregroundColor))))))',

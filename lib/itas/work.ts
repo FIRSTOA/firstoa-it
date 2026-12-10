@@ -363,7 +363,7 @@ export async function loadItasDetail(
       sheetCompare,
       csSheetRow: Number.isInteger(t.cs_sheet_row) ? (t.cs_sheet_row as number) : null,
       sheetRowNo,
-      sheetUrl: hasLedger ? `${AS_SHEET_URL}${sheetRowNo ? `&range=A${sheetRowNo}` : ''}` : null,
+      sheetUrl: hasLedger && AS_SHEET_URL ? `${AS_SHEET_URL}${sheetRowNo ? `&range=A${sheetRowNo}` : ''}` : null,
       linkRule,
       push,
       csFreshAt: hasWindow ? stored._freshAt : null,

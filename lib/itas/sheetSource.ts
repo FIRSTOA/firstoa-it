@@ -25,7 +25,7 @@ export type ItasSheetResult =
   | Fail;
 
 export function itasSheetReady(): boolean {
-  return isGoogleServiceAccountConfigured();
+  return isGoogleServiceAccountConfigured() && AS_SHEET_ID !== '';
 }
 
 const fail = (code: ItasSheetErrorCode, error: string): Fail => ({ ok: false, code, error });
@@ -70,7 +70,7 @@ function runsOf(cols: number[]): Array<[number, number]> {
  * 월 열이 A:F 밖이면 그 열 하나를 더 읽음(3번). 실패하면 아무 줄도 안 돌려줌(0건으로 만들지 않음).
  */
 export async function fetchItasSheet(w: { months: string[] }): Promise<ItasSheetResult> {
-  if (!itasSheetReady()) return fail('no_key', '구글 서비스계정이 설정되지 않았어요.');
+  if (!itasSheetReady()) return fail('no_key', '구글 서비스계정 또는 IT AS접수 시트 설정이 없어요.');
   const wanted = new Set(w.months.map((m) => String(m).trim()).filter((m) => /^\d{4}$/.test(m)));
   if (wanted.size === 0) return fail('unreachable', '읽을 달이 없어요.');
   try {

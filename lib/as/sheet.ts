@@ -6,9 +6,10 @@ import { getSheetsClient, isGoogleServiceAccountConfigured } from '@/lib/googleA
  * AS접수 구글시트("IT AS접수" 탭) 읽기 전용. AS 접수는 아직 구글시트로 받고 있어서
  * 앱에 별도 테이블 없이 조회 시점에 시트를 직접 읽습니다(약 2,500행, 5분 메모리 캐시).
  */
-export const AS_SHEET_ID = process.env.GOOGLE_AS_SHEET_ID || '1nbV1F-ayOtrWaUcsC_HmnSSBTmXw_MMdgZT4dFOdIRg';
+// 시트 ID 는 환경값만(Vercel GOOGLE_AS_SHEET_ID) — 공개 저장소라 코드에 적지 않음(2026-12-10). 비면 읽지 않음.
+export const AS_SHEET_ID = (process.env.GOOGLE_AS_SHEET_ID ?? '').trim();
 export const AS_SHEET_TAB = 'IT AS접수';
-export const AS_SHEET_URL = `https://docs.google.com/spreadsheets/d/${AS_SHEET_ID}/edit#gid=585820864`;
+export const AS_SHEET_URL = AS_SHEET_ID ? `https://docs.google.com/spreadsheets/d/${AS_SHEET_ID}/edit#gid=585820864` : '';
 
 export type AsRecord = {
   receivedDate: string; // YYYY-MM-DD (못 읽으면 원문)
@@ -69,7 +70,7 @@ function parseRow(row: string[]): AsRecord {
 }
 
 export function isAsSheetConfigured(): boolean {
-  return isGoogleServiceAccountConfigured();
+  return isGoogleServiceAccountConfigured() && AS_SHEET_ID !== '';
 }
 
 function isQuotaError(err: unknown): boolean {

@@ -569,7 +569,7 @@ async function runSheet(
     await recordFail(sb, 'sheet', code, error);
     return { part: { state: 'failed', code, error }, touched: false };
   };
-  if (!itasSheetReady()) return failed('no_key', '구글 서비스계정이 설정되지 않았어요 — 개발 담당에게 알려 주세요');
+  if (!itasSheetReady()) return failed('no_key', '구글 서비스계정 또는 IT AS접수 시트 설정이 없어요 — 개발 담당에게 알려 주세요');
 
   const nowIso = new Date(nowMs).toISOString();
   const today = kstYmd(nowMs);

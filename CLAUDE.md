@@ -37,6 +37,8 @@
 - qa-checker가 실패를 내면 끝난 게 아님 — 고치고 다시 검사. 직원 결과는 그대로 믿지 말고 팀장이 diff를 직접 본다(특히 시트·DB·카톡).
 - **작업 끝**: 사람이 알아야 할 변화는 `lib/releases.ts` 맨 위에 쉬운 말로, 새 규칙·주의는 이 파일 해당 절에.
   커밋 본문 끝(Co-Authored-By 위)에 `투입: 이름, 이름` — **실제로 부른 직원만**(팀장 혼자 한 일이면 줄 없음). 홈 카드의 '한 일'이 이 줄로 집계됨.
+- **SQL 순서표**(2026-12-10 사용자 "순서대로 정리해 줘, 자꾸 찾아야 하잖아"): 새 SQL·블록을 만들면 `supabase/README.md` 맨 아래 새 번호 한 줄 + `supabase/check_applied.sql`(읽기만 점검 — 카탈로그만, 표 줄 읽기 금지) `steps`·`want` 에 같은 번호.
+  사용자에게는 **그 블록만**(대화 코드 블록 + 클립보드) 주고 "순서표 n번"이라고 말함, 실행했다고 들으면 순서표 상태 ✅(날짜). 기존 .sql 파일 이름·블록 이름은 바꾸지 말 것(코드 64곳이 가리킴).
 - **명단 바꾸기**: `.claude/agents/<key>.md`(머리 name·model, 본문 첫 줄 `이름 X · 부서 Y · 캐릭터 Z`)와 `lib/agentTeam.ts`를 같이 고침.
   다르면 `npm run build`의 prebuild(`scripts/gen-commit-log.mjs`)가 빌드를 멈춤. 새 직원 파일은 Claude Code를 다시 시작해야 Agent 목록에 잡힐 수 있음.
 - **커밋 기록 파일** `lib/generated/commitLog.ts`: prebuild가 git 기록에서 만듦(홈 업데이트의 "개발 기록" + AI 카드 '한 일'). 직접 고치지 말 것.
@@ -221,7 +223,7 @@
 처리 기록은 ITAS 에만, CS·시트엔 사람이 [붙일 값 복사](Q6), 이관 = CS 방문 / IT 팀원 / 그 밖, 점검표 = 추천 양식 + AI 초안을 IT 가 골라 검증(③).
 CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤 — 사용자가 CS 담당자에게 부탁하거나 직접 만듦. **그 전엔 CS 쪽에 쓰는 코드를 만들지 말 것.**
 - **읽는 길 두 개(쓰기 0)**: ⓐ CS 앱 `service_receptions`(type 'IT' 또는 한조에 'IT') = `lib/itas/source.ts` 한 곳, 키 `MESSENGER_SUPABASE_URL`·`MESSENGER_SUPABASE_ANON_KEY`(server-only — 브라우저로 안 감, CS service_role 키는 받지 말 것).
-  ⓑ 'IT AS접수' 시트 = `lib/itas/sheetSource.ts` 한 곳(batchGet 만·캐시 0, 시트 ID·탭은 `lib/as/sheet.ts` 상수만 가져옴 — 그 파일은 안 고침). 읽기가 실패한 갈래는 우리 표에 아무것도 안 씀.
+  ⓑ 'IT AS접수' 시트 = `lib/itas/sheetSource.ts` 한 곳(batchGet 만·캐시 0, 시트 ID·탭은 `lib/as/sheet.ts` 상수만 가져옴 — ID 는 환경값 `GOOGLE_AS_SHEET_ID`). 읽기가 실패한 갈래는 우리 표에 아무것도 안 씀.
 - 표 `supabase/itas_schema.sql` 블록 A(it_itas_tickets·it_itas_work·it_itas_import_state — **IT 웹앱 Supabase** 에서 실행, CS 쪽 아님). 접수 사본은 `importer.ts` 만 씀(has_work 한 칸만 `work.ts`), 처리 기록은 화면만.
 - **합치기**(같은 접수가 앱·시트 둘 다): 확실할 때만(시각 ±2분 + 상호 또는 자산, 그날 자산이 양쪽 하나씩) 한 줄 — 흡수된 줄은 안 지우고 `merged_into`. 후보 둘·처리 기록 있는 줄은 안 합침,
   애매하면 두 줄 + "같은 건일 수 있어요"(계산값, 저장 안 함). 잘못 합친 것 되돌리기 = SQL 파일 머리 주석 예시(**실행 금지 예시** — 팀장이 두 줄 id 확인 뒤).
@@ -433,7 +435,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 
 ## 확인서 출고 기재 (/confirm-form?view=legacy 첫 탭 — 예전 방식) — 2026-11-18
 
-영업이 확인서리스트 시트(ID 는 `lib/confirmSheetServer.ts` `CONFIRM_SHEET_ID` — 문서에 적지 말 것, 서비스계정 편집 권한 있음)에
+영업이 확인서리스트 시트(ID 는 Vercel 환경값 `GOOGLE_CONFIRM_SHEET_ID` — 코드·문서에 적지 말 것, 서비스계정 편집 권한 있음)에
 업체별 탭(예: `OO상사1118`)으로 만든 **납품 확인서**에 IT가 실제 내보낸 장비를 적는 기능.
 
 - 칸 위치(`lib/confirmSheet.ts`): 품목 묶음 6줄, r = "구 분|…|제조사" 줄 → F{r} 제조사, H{r} 자산번호(줄바꿈),
@@ -505,6 +507,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - **입고완료 창 사진 스캔**(2026-12-02 신고 "20개 골라 스캔하면 잘 안 들어감"): 사진→줄 자리 정하기는 `lib/receivingScan.ts` `applyPhotoScans` 한 곳(순수 — 사진마다 처음부터 다시 계산: 같은 번호 한 번·이미 적힌 줄·S/N·모델 섞이면 모델로·나머지 위에서부터). **setState 함수 안에서 커서로 넣지 말 것**(StrictMode 두 번 부름·한 장 실패면 뒤가 밀림), 못 넣은 사진은 번호·이유로 보여 줌. 사진으로 일괄 등록(`PhotoBatchImportModal`)은 OCR 실패 사진이 조용히 사라지는 같은 모양이 남음(안 고침).
   - IT 재고 표는 앞 120줄 먼저 그리고 나머지는 이어서(`InventoryTable`).
 - 메뉴 누르면 `Shell`이 맨 위 진행 막대 + 누른 메뉴 빙글 표시.
+- **시트 ID 는 Vercel 환경값만**(2026-12-10 — 공개 저장소): `GOOGLE_INVENTORY_SHEET_ID`·`GOOGLE_CONSUMABLES_SHEET_ID`·`GOOGLE_RENTAL_SHEET_ID`·`GOOGLE_OVERHAUL_SPEC_SHEET_ID`·`GOOGLE_CONFIRM_SHEET_ID`·`GOOGLE_AS_SHEET_ID`. 코드에 `|| '<ID>'` 기본값으로 적지 말 것 — 비면 시트를 부르기 전에 멈춤(`isConfirmSheetConfigured`·`isAsSheetConfigured`·`itasSheetReady`). 로컬 `.env.local` 에 없으면 그 화면은 "설정 없음"이 정상. 예전 커밋 기록엔 ID 가 남아 있음 → 막는 것은 시트 공유 설정.
 - **Supabase 전송량(egress) — 조직 한도 250GB/월을 영업웹·택배 등과 같이 씀**(2026-12-01 87% 신고): 출고 준비·확인서 목록을 켜 둔 PC 가 밤새 1분마다 돌아 우리 몫의 ~60% 가 밤이었음.
   - **자동 새로 고침은 `lib/useAttentivePolling.ts` 로만**(탭이 보이고 15분 안에 사람이 손댔을 때만, 멈추면 `AutoRefreshPausedNote` 띠) — `setInterval` 로 서버·DB 를 직접 부르지 말 것. 시계 표시용 interval 은 괜찮음.
   - 큰 표 통째 읽기는 바뀌었을 때만(네이버 동기화는 ctag 를 먼저 보고 처리할 캘린더가 없으면 `it_naver_sync_state` 를 안 읽음). 새 select 는 필요한 칸만(jsonb 통째 금지).
@@ -521,6 +524,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 화면 `components/overhaul/*`(열 때 1번 + 🔄, 자동 새로 고침 없음), CSS `.oh-*`, 메뉴 '반출 보고' 다음, 설명서 `overhaul`. 로그 `[overhaul-spec]` code·건수만.
 - **로그인 붙일 때 같이 막을 곳**: `app/overhaul/actions.ts`(원문·자산번호·시리얼).
 - 시트 끊는 순서는 설계 §12(자산 상세가 앱 DB 최근 기록을 읽게 바꾼 뒤 거울 끔).
+- **옛 판(`--- PC 정보 보고서 ---`)도 부품을 읽음**(2026-12-10 사용자 신고 "CPU부터 세대 RAM SSD HDD 전부 못읽어", parse_version 2): 머리말 = 값 없는 `이름:` 줄(`paste.OLD_SECTION_HEAD_RE` 한 곳)·보드 Product·빈 줄 무시(`\r\r\n` 복사)·USB 저장장치 뺌, 호스트네임은 다음 줄 값(자산번호 꼴일 때만).
+  새·호스트네임 판 결과는 글자까지 그대로(시트 1,047줄 전·후 비교 — 지문·asset_key 변화 0). HDD 2TB = `(1863GB)` 그대로(사용자 결정 — 새 판 관례).
 - **소요시간**(2026-12-10 사용자 "얼마나 걸렸는지 쓰는 란이 없네"): `work_minutes`(분, SQL 블록 B — 1~4320) = 사람이 적음(미리보기 줄 ⏱ · 최근 기록 `setOverhaulWorkTime`). 글 읽기 = 순수 `workTime.ts` 한 곳(화면·서버 공용).
   **`LIST_COLS` 에 넣지 말 것** — store 의 `readOverhaulWorkMinutes`·`setOverhaulWorkMinutes` 만 읽고 씀(블록 B 전이면 그 둘만 no_column → 칸 숨김, 나머지 읽기는 그대로). 시트 O 거울·들여오기는 아직 안 함(거울 켤 때 integration-rules 와 같이 정할 것).
 

@@ -4,7 +4,7 @@ import 'server-only';
  * 시트와 비교(전환 기간, 읽기만 — 설계 §3-8). 확인서리스트 워크북 'IT확인서리스트' 탭을 batchGet 1회로
  * B·C·D, G~J, M, O~Q, T 칸만 읽음(연락처 N 은 읽지 않음). 쓰기 코드 없음, 재시도 반복 없음.
  */
-import { CONFIRM_SHEET_ID } from '@/lib/confirmSheetServer';
+import { CONFIRM_SHEET_ID, isConfirmSheetConfigured } from '@/lib/confirmSheetServer';
 import { getSheetsClient, isGoogleServiceAccountConfigured } from '@/lib/googleAuth';
 import { matchSheet, type MatchConfirm, type SheetRow } from './sheetMatch';
 import type { SheetCompareResult } from './types';
@@ -23,6 +23,7 @@ function isQuota(err: unknown): boolean {
 
 export async function compareConfirmsWithSheet(confirms: MatchConfirm[]): Promise<SheetCompareResult> {
   if (!isGoogleServiceAccountConfigured()) return { ok: false, error: '구글시트 연결 설정이 없어서 비교할 수 없어요.' };
+  if (!isConfirmSheetConfigured()) return { ok: false, error: '확인서리스트 시트 설정이 없어서 비교할 수 없어요.' };
   let ranges: { values?: unknown[][] | null }[];
   try {
     const res = await getSheetsClient().spreadsheets.values.batchGet({ spreadsheetId: CONFIRM_SHEET_ID, ranges: RANGES });

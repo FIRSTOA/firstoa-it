@@ -154,9 +154,11 @@ export default function AssetLifecycleLookup({ initialQuery = '', asSheetUrl }: 
 
           <div className="detail-section-title">
             AS 접수 이력 {data.asRecords.length}건{' '}
-            <a href={asSheetUrl} target="_blank" rel="noreferrer" style={{ fontSize: '12px', fontWeight: 400 }}>
-              AS접수 시트 ↗
-            </a>
+            {asSheetUrl && (
+              <a href={asSheetUrl} target="_blank" rel="noreferrer" style={{ fontSize: '12px', fontWeight: 400 }}>
+                AS접수 시트 ↗
+              </a>
+            )}
           </div>
           {data.asError && <div style={{ color: 'var(--red-600)', fontSize: '12.5px' }}>{data.asError}</div>}
           {data.asRecords.length === 0 ? (
