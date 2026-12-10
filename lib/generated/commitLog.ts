@@ -3,6 +3,41 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "c77cefb59d",
+    "date": "2026-12-10",
+    "time": "16:23",
+    "subject": "ITAS ②-d · 처리를 저장하면 CS 필드앱으로 저절로 보내기 켬(push 'on') — 사용자 신고(\"웹앱에서 IT처리 눌렀는데 CS 필드앱에 적용이 안 되네\") · 답 \"바로 전부 켜기\"(CS 시험 접수 단계 건너뜀)",
+    "crew": [
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "358b14441a",
+    "date": "2026-12-10",
+    "time": "16:18",
+    "subject": "ITAS ②-b · 접수 받기를 CS 창구로(feed — CS DB 공개 키 읽기 멈춤) + 보내기 켜기 전에 저장한 접수도 [📤 CS 로 보내기] 단추 — 사용자 신고(\"웹앱에서 IT처리 눌렀는데 CS 필드앱에 적용이 안 되네\") · 답 \"바로 전부 켜기\"(CS 시험 접수 단계 건너뜀)",
+    "crew": [
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "02e96eecf7",
+    "date": "2026-12-10",
+    "time": "16:12",
+    "subject": "영업웹 IT 기기 예약 쓰기 창구 POST /api/export/it-stock/reserve + IT 화면 예약을 같은 한 길로(덮어쓰기 막음·한국 날짜·자산 이력) — 사용자 전달(영업웹 요청 \"영업웹에서 IT 기기 예약 걸기·풀기 창구\", 답: 영업웹이 IT 가 건 예약도 풂 · 상품화완료+상품화준비중 · reservedAt·reservedVia 보냄 · 기한 없음)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "10048ff525",
     "date": "2026-12-10",
     "time": "16:06",
