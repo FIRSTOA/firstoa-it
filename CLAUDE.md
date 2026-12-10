@@ -477,6 +477,18 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - 큰 표 통째 읽기는 바뀌었을 때만(네이버 동기화는 ctag 를 먼저 보고 처리할 캘린더가 없으면 `it_naver_sync_state` 를 안 읽음). 새 select 는 필요한 칸만(jsonb 통째 금지).
   - 남은 후보(안 함): `listPrepEvents` 가 ★ 일정 description·보고 photos/units 를 통째로 읽음, 사진 미리보기가 원본(장당 ~400KB), 실재고 조사 results 통째 읽기, 캘린더 화면 열 때마다 동기화.
 
+## 오버홀 사양 (/overhaul) — 2026-12-10, 1단계(미리보기)
+
+설계 `docs/tasks/2026-12-10-spec-paste-overhaul.md`(맨 위 사용자 답 Q1~Q6 → §A M1~M20 이 V 표보다 우선). 사용자 결정: **"구글시트는 임시방편 — 결국 웹앱만"** → **앱 DB 가 원본, 시트 '오버홀사양'은 거울**(전환기 들여오기·거울만).
+- **원본** = Supabase `it_overhaul_specs`(기기·하루 한 기록 — 부분 유일 (asset_key, overhaul_date) 취소 안 된 것, sheet_fingerprint 유일) + 원문 `it_overhaul_spec_raw`(**`rawStore.ts` 한 곳만** 읽고 씀 — 직원·호스트 이름이 섞일 수 있어 브라우저·로그·mirror_note 금지). SQL `supabase/overhaul_specs_schema.sql`(사용자 실행함). 넣기 = insert + 23505(부분 색인이라 upsert 불가), 어느 색인인지는 message 의 색인 이름.
+- **시트** = 환경값 `GOOGLE_OVERHAUL_SPEC_SHEET_ID`(시트 ID 를 저장소에 쓰지 말 것), 탭 `오버홀사양` A~S(머리줄 A1~S1 다르면 쓰기 전부 막음). IT재고 노트북·데스크탑 O~Y 상세 사양이 이 시트를 `오버홀상세사양` IMPORTRANGE + XLOOKUP(아래 줄부터)으로 끌어다 씀 → 시트 끊기 전까지 거울 필요.
+- **스위치** `lib/overhaulSpec/config.ts`: `OVERHAUL_SHEET_IMPORT=true`(시트 → 앱 DB 들여오기만) · `OVERHAUL_SHEET_MIRROR=false` · `OVERHAUL_STOCK_WRITE=false`. **거울·IT재고 쓰기를 켜는 커밋은 사용자 승인 뒤, 그때 integration-rules — 첫날 새 줄 1건·기기 1~2대로 시험**(검사실 조건).
+- 순수 = `paste`(조각 나누기 40·400KB)·`parse`·`summary`(6조각 — SSD 는 급 128~2048, E 칸 꼬리 F/K 뗌, 그래픽 외장 우선 하나)·`judge`(시리얼·기준일 = 반출 회수일 → 비고 회수 → 비고 출고 → 자산 이력, 같은 날 노랑, 임대중+끝은 `lists.rentedLater` 참고만)·`mirrorPlan`(지문 = `sheetRowFingerprint` 한 곳). 관례 실측 6조각 전부 같음 841/907.
+- 거울(`sheetMirror.ts`) = 마지막 값 줄 바로 아래 `A{n}:Q{n}` RAW 한 번, O 빈칸·R·S 안 씀, 기존 줄은 빈 칸이거나 `mirror_written` 과 같은 칸만, `mirror_state` 조건부 차지·응답 모름 'writing' 5분 뒤 재확인. `values.append`·줄 넣기 금지(appendDimension 만). IT재고(`apply.ts`) = `updateAssetInSheet` 로 B(사양)·J(위치)만, 위치는 상품화완료 선반만.
+- 화면 `components/overhaul/*`(열 때 1번 + 🔄, 자동 새로 고침 없음), CSS `.oh-*`, 메뉴 '반출 보고' 다음, 설명서 `overhaul`. 로그 `[overhaul-spec]` code·건수만.
+- **로그인 붙일 때 같이 막을 곳**: `app/overhaul/actions.ts`(원문·자산번호·시리얼).
+- 시트 끊는 순서는 설계 §12(자산 상세가 앱 DB 최근 기록을 읽게 바꾼 뒤 거울 끔).
+
 ## IT재고 시트 쓰기 — 앱이 쓰는 칸·수식 칸 (2026-11-30)
 
 설계 `docs/tasks/2026-11-27-pc-spec-edit.md`(맨 위 "사용자 답" → G1~G16 → 맨 끝 "연동 규칙 기준" A~E — 시트 쓰기를 고치면 이 기준으로 integration-rules 전후 검사).

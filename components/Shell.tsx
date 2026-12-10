@@ -17,6 +17,7 @@ const SIDEBAR_SECTIONS = [
       { label: '확인서/출고및반출준비', href: '/confirm-form' },
       { label: '출고 준비 리스트', href: '/shipment-prep' },
       { label: '반출 보고', href: '/withdrawal' },
+      { label: '오버홀 사양', href: '/overhaul' },
       { label: '판매리스트', href: '/sales' },
       { label: '자산 이력', href: '/asset-history' },
       { label: '실재고 조사', href: '/stocktake' },

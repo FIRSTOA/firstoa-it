@@ -3,6 +3,23 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "d48d265139",
+    "date": "2026-12-10",
+    "time": "15:03",
+    "subject": "ITAS ②-a · CS 창구 받기·저장하면 CS 로 보내기 코드(스위치 꺼짐 — direct·push off) + 미처리 판정 바로잡음 — 사용자 요청(CS 필드앱이 IT 창구 R1·R2 를 열어 줌, 답: 저장할 때 저절로 보내기 · 누적 시트 계속 읽기 · 누적 차이는 숫자에 안 셈) + 신고(\"11월 10일부터 미처리 건이 시트도 미처리가 맞아?\", 답: 재접수 = 끝남 · 열기만 한 건은 CS·시트 따라감 · 두 줄 정리 · '대기' 우선)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "ui-designer",
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "492a797a70",
     "date": "2026-12-10",
     "time": "14:27",

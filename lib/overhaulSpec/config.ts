@@ -1,0 +1,418 @@
+/**
+ * 오버홀 사양 — 스위치·시트 칸 지도·시트 칸 ↔ 앱 DB 칸 짝·거울이 쓰는 칸·기본값 시리얼·한도·DB 값 목록.
+ * 순수(import 없음 — 화면·서버·Node 시험 같이 읽음, 비밀 없음).
+ * 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md — 맨 위 사용자 답 → §A M1~M20(앱 DB 가 원본, 시트는 거울) → §3-1·§3-2 → §4 V.
+ *
+ * ── 원본은 앱 DB ──
+ *   it_overhaul_specs(기록 — 한 줄 = 기기 하나·하루 한 번의 측정) + it_overhaul_spec_raw(원문만 — lib/overhaulSpec/rawStore.ts 만).
+ *   SQL = supabase/overhaul_specs_schema.sql. 아래 OVERHAUL_* 값 목록·길이는 그 파일의 검사(check)와 **같아야** 함(고치면 둘 다).
+ *   구글시트 '오버홀사양' 탭은 전환기에만 — ① 들여오기(시트에 붙인 줄 → 앱 DB) ② 거울(앱 기록 → 시트, IT재고 O~Y 가 끊기기 전까지).
+ *
+ * ── 시트 ID ──
+ *   환경값 GOOGLE_OVERHAUL_SPEC_SHEET_ID 에서만 읽음(overhaulSheetId). **코드·주석·문서·로그·응답·화면 어디에도 ID 를 적지 말 것**(공개 저장소).
+ *   대신 쓸 ID 없음 — 비면 들여오기·거울이 저절로 꺼짐(overhaulSheetSwitches). NEXT_PUBLIC_ 이 아니라 브라우저에서는 늘 null.
+ *
+ * ── 시트 칸(2026-12-10 실측, 서비스계정 읽기 전용 — 머리줄 1행, 19칸 A~S, 수식·데이터 확인 규칙·보호 범위 0) ──
+ *   A 날자(글자 `yyyy. m. d` — 앞 0 없음·끝 점 없음, 1,046/1,047줄) · B 자산번호 · C 구분 · D OS · E CPU · F 메인보드 · G 메모리
+ *   H 그래픽카드 · I SSD · J HDD · K POWER/배터리 · L 케이스 · M 작업자 · N 사양원본 붙여넣기 · O 소요시간 · P 사양(6조각)
+ *   Q 시리얼번호 · R 작업내역 · S 난이도
+ *   IT재고 파일 `오버홀상세사양` 탭이 IMPORTRANGE 로 A2:M·P2:P 를 가져가 IT재고 O~Y(오버홀 상세)를 펼침(XLOOKUP 아래 줄부터 — M12)
+ *   → 탭 이름·칸 자리가 바뀌면 IT재고 상세 사양이 어긋남. 머리줄 A1~S1 이 아래와 같을 때만 들여오기·거울(V4★).
+ *
+ * ── 거울이 쓰는 칸(M10·M11) ──
+ *   새 줄: OVERHAUL_NEW_ROW_COLS(A~N·P·Q, O 는 비움, R·S 는 범위 밖) — 마지막 값 있는 줄 바로 아래, A~S 가 다 빈 줄에만.
+ *   이미 있는 줄: OVERHAUL_FILL_COLS 만, 칸마다 "지금 빈 칸 또는 앱이 지난번에 쓴 값(mirror_written)과 글자까지 같을 때"만.
+ *   O·R·S 는 어떤 경우에도 안 씀. 이미 있는 줄의 N(원문)도 안 씀. 줄 넣기(중간)·지우기·정렬·서식·탭 조작 금지(sheetMirror.ts 규칙 — §8 A).
+ *
+ * ── 쓰는 곳 ──
+ *   store.ts·rawStore.ts(DB 값·길이), sheetSource.ts(머리줄·들여오기·칸 짝), sheetMirror.ts·mirrorPlan.ts(거울 칸·지문), apply.ts(IT재고 스위치),
+ *   paste.ts(원문 정리·한도), judge.ts(시리얼 기본값), 화면(스위치·글자).
+ */
+
+// ───────── 스위치(M14) ─────────
+
+/**
+ * 시트 → 앱 DB 들여오기(전환기 — M7·M8·M9). 시트에는 쓰지 않고 앱 DB 만 씀. ① 단계부터 켬(M20·V18★).
+ * 시트를 끊는 날(§12) false 로.
+ */
+export const OVERHAUL_SHEET_IMPORT = true;
+
+/**
+ * 앱 기록 → 시트 '오버홀사양' 거울(M10·M11·M13 — lib/overhaulSpec/sheetMirror.ts). false 면 시트 쓰기 호출 0(서버가 확인 — 화면 값 안 믿음),
+ * 꺼진 동안 만든 기록은 mirror_state 'off'(나중에 켜도 안 붙임 — M14). 켜는 커밋은 사용자 확인 + integration-rules 후 검사 통과 뒤 이 줄만.
+ */
+export const OVERHAUL_SHEET_MIRROR = false;
+
+/**
+ * IT재고 노트북·데스크탑 B 사양·J 위치 쓰기(lib/overhaulSpec/apply.ts — V15·V16). false 면 updateAssetInSheet 호출 0.
+ * 켜는 커밋은 위와 같은 조건 뒤 이 줄만.
+ */
+export const OVERHAUL_STOCK_WRITE = false;
+
+// ───────── 시트 ID(환경값) ─────────
+
+/** 환경값 이름 — 값은 Vercel Production + 로컬 .env.local 에만 */
+export const OVERHAUL_SHEET_ID_ENV = 'GOOGLE_OVERHAUL_SPEC_SHEET_ID';
+
+/** 시트 ID 꼴(영문·숫자·_·-). 주소(https://…)를 통째로 넣은 경우 등은 "설정 안 됨"으로 봄 */
+const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,100}$/;
+
+/**
+ * 오버홀 시트 ID — 환경값이 없거나 꼴이 아니면 null. **서버에서만 부를 것**.
+ * 돌려받은 값은 로그·오류 문구·응답·화면에 넣지 말 것(V2·V21).
+ */
+export function overhaulSheetId(): string | null {
+  const v = String(process.env.GOOGLE_OVERHAUL_SPEC_SHEET_ID ?? '').trim();
+  return SHEET_ID_RE.test(v) ? v : null;
+}
+
+/** 지금 실제로 켜진 시트 일(M14 — 환경값이 없으면 들여오기·거울 둘 다 꺼짐). 서버에서만 */
+export function overhaulSheetSwitches(): { import: boolean; mirror: boolean } {
+  const configured = overhaulSheetId() !== null;
+  return { import: OVERHAUL_SHEET_IMPORT && configured, mirror: OVERHAUL_SHEET_MIRROR && configured };
+}
+
+// ───────── 탭·칸 지도 ─────────
+
+/** 탭 이름(사용자에게 "바꾸지 말아 주세요" 안내함 — IT재고 IMPORTRANGE 가 이 이름을 봄) */
+export const OVERHAUL_TAB = '오버홀사양';
+
+/** 칸 글자 A~S(0-based 위치 = 배열 순서) */
+export const OVERHAUL_COLUMNS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S'] as const;
+export type OverhaulCol = (typeof OVERHAUL_COLUMNS)[number];
+
+/** 머리줄 1행 예상 글자(A~S, 2026-12-10 실측 그대로 — '날자'는 시트 표기 그대로) */
+export const OVERHAUL_HEADER: Readonly<Record<OverhaulCol, string>> = {
+  A: '날자',
+  B: '자산번호',
+  C: '구분',
+  D: 'OS',
+  E: 'CPU',
+  F: '메인보드',
+  G: '메모리',
+  H: '그래픽카드',
+  I: 'SSD',
+  J: 'HDD',
+  K: 'POWER/배터리',
+  L: '케이스',
+  M: '작업자',
+  N: '사양원본 붙여넣기',
+  O: '소요시간',
+  P: '사양',
+  Q: '시리얼번호',
+  R: '작업내역',
+  S: '난이도',
+};
+
+/** 머리줄 확인 범위(V4★) — A1~S1 전부 */
+export const OVERHAUL_HEADER_CHECK_COLS: readonly OverhaulCol[] = OVERHAUL_COLUMNS;
+
+/** 읽는 범위 마지막 칸(V3★ — 요청당 values.get 1번, A1:S — 머리줄 포함) */
+export const OVERHAUL_READ_LAST_COL: OverhaulCol = 'S';
+
+/**
+ * 시트 칸 ↔ 앱 DB 칸 짝(§3-2 — 이 표는 여기 한 곳). 값 = it_overhaul_specs 칸 이름.
+ *  A = overhaul_date(date ↔ 글자 `yyyy. m. d` — overhaulDateText / parseOverhaulDateText)
+ *  N = it_overhaul_spec_raw.raw_text(다른 표 — rawStore.ts 만 읽고 씀)
+ *  O·R·S = null(앱과 무관 — 들여오지도 쓰지도 않음)
+ */
+export const OVERHAUL_SHEET_DB_MAP = {
+  A: 'overhaul_date',
+  B: 'asset_id',
+  C: 'gubun',
+  D: 'os',
+  E: 'cpu',
+  F: 'board',
+  G: 'memory',
+  H: 'gpu',
+  I: 'ssd',
+  J: 'hdd',
+  K: 'power',
+  L: 'case_name',
+  M: 'worker',
+  N: 'raw_text',
+  O: null,
+  P: 'spec_label',
+  Q: 'serial_raw',
+  R: null,
+  S: null,
+} as const satisfies Record<OverhaulCol, string | null>;
+
+/** 들여올 때 "사람이 적은 시트 값이 있으면 그 값"(M8)·되받기(M9) 대상 칸 — D~M·P·Q(A·B 는 열쇠 재료라 따로, C 는 아래) */
+export const OVERHAUL_IMPORT_VALUE_COLS: readonly OverhaulCol[] = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q'];
+
+/** 거울 새 줄(M10)에 쓰는 칸 — O 는 빈 글자, R·S 는 범위 밖(안 건드림). 범위 = A{줄}:Q{줄} 한 덩어리 */
+export const OVERHAUL_NEW_ROW_COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P', 'Q'] as const;
+export type OverhaulNewRowCol = (typeof OVERHAUL_NEW_ROW_COLS)[number];
+
+/**
+ * 거울 — 이미 있는 줄 칸 채우기(M11) 대상. N·O·R·S 는 없음(원문·사람 칸).
+ * A·B 도 뺌: 시트 줄 지문(sheet_fingerprint)의 재료라, 이미 연결된 줄에서 바꾸면 그 줄을 다시 못 찾음(빈 A·B 는 사람이 채움).
+ */
+export const OVERHAUL_FILL_COLS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q'] as const;
+export type OverhaulFillCol = (typeof OVERHAUL_FILL_COLS)[number];
+
+/** 어떤 경우에도 안 쓰는 칸 */
+export const OVERHAUL_NEVER_WRITE_COLS: readonly OverhaulCol[] = ['O', 'R', 'S'];
+
+/** 칸 글자 → 0-based 위치(values 배열 index) */
+export function overhaulColIndex(col: OverhaulCol): number {
+  return OVERHAUL_COLUMNS.indexOf(col);
+}
+
+/** 탭 이름을 A1 표기용으로 감쌈(작은따옴표 겹치기) */
+function quotedTab(): string {
+  return `'${OVERHAUL_TAB.replace(/'/g, "''")}'`;
+}
+
+/** 읽기 범위 `'오버홀사양'!A1:S` */
+export function overhaulReadRange(): string {
+  return `${quotedTab()}!A1:${OVERHAUL_READ_LAST_COL}`;
+}
+
+/**
+ * 거울 쓰기 방어(§8 A3·A5 — IT재고 assertWritable 과 같은 생각): 계획에 든 칸이 그 쓰기 종류에 허용된 칸이 아니면 throw.
+ * mode 'new_row' = 새 줄(OVERHAUL_NEW_ROW_COLS) / 'fill' = 이미 있는 줄 칸 채우기(OVERHAUL_FILL_COLS).
+ */
+export function assertOverhaulMirrorCol(col: string, mode: 'new_row' | 'fill'): void {
+  const allowed: readonly string[] = mode === 'new_row' ? OVERHAUL_NEW_ROW_COLS : OVERHAUL_FILL_COLS;
+  if (!allowed.includes(col)) {
+    throw new Error(`오버홀 시트 ${String(col).slice(0, 3)} 칸은 앱이 ${mode === 'new_row' ? '새 줄에' : '이미 있는 줄에'} 쓰지 않는 칸이에요`);
+  }
+}
+
+function assertRowNumber(rowNumber: number): void {
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) throw new Error('오버홀 시트 쓰기 줄 번호가 올바르지 않아요');
+}
+
+/** 이미 있는 줄 한 칸 범위 `'오버홀사양'!D1048`(M11 — fill 칸만) */
+export function overhaulFillCellA1(col: OverhaulFillCol, rowNumber: number): string {
+  assertOverhaulMirrorCol(col, 'fill');
+  assertRowNumber(rowNumber);
+  return `${quotedTab()}!${col}${rowNumber}`;
+}
+
+/**
+ * 새 줄 범위 `'오버홀사양'!A1048:Q1048`(M10). 값 배열은 A~Q 17칸 순서(O 자리는 '' — newRowValues 로 만들 것).
+ * R·S 는 범위 밖이라 안 건드림.
+ */
+export function overhaulNewRowA1(rowNumber: number): string {
+  assertRowNumber(rowNumber);
+  return `${quotedTab()}!A${rowNumber}:Q${rowNumber}`;
+}
+
+/** 새 줄 값 배열(A~Q 17칸) — 칸 이름 → 값. 빠진 칸·O 는 ''. 허용 밖 칸이 들어 있으면 throw */
+export function newRowValues(values: Partial<Record<OverhaulCol, string>>): string[] {
+  for (const k of Object.keys(values)) assertOverhaulMirrorCol(k, 'new_row');
+  return OVERHAUL_COLUMNS.slice(0, overhaulColIndex('Q') + 1).map((c) =>
+    c === 'O' ? '' : String((values as Record<string, string | undefined>)[c] ?? ''),
+  );
+}
+
+/**
+ * 머리줄 확인(V4★) — 1행 값 배열(A부터)을 받아 A1~S1 이 OVERHAUL_HEADER 와 글자까지(앞뒤 공백 무시) 같으면 null,
+ * 다르면 쉬운 말 문구(화면 빨간 띠). 다르면 들여오기·거울 둘 다 멈춤(앱 붙여넣기·저장·IT재고 쓰기는 됨).
+ */
+export function checkOverhaulHeader(headerRow: readonly unknown[] | null | undefined): string | null {
+  const row = headerRow ?? [];
+  const bad: string[] = [];
+  for (const col of OVERHAUL_HEADER_CHECK_COLS) {
+    const got = String(row[overhaulColIndex(col)] ?? '').trim();
+    if (got !== OVERHAUL_HEADER[col]) bad.push(`${col}1 '${OVERHAUL_HEADER[col]}'`);
+  }
+  if (!bad.length) return null;
+  const head = bad.slice(0, 3).join(', ') + (bad.length > 3 ? ` 외 ${bad.length - 3}칸` : '');
+  return `오버홀 시트 머리줄이 예상과 달라요(${head}) — 시트 칸 순서가 바뀌었으면 IT재고 상세 사양 연결도 같이 확인해 주세요. 그동안 앱은 시트를 들여오지도, 시트에 적지도 않아요`;
+}
+
+// ───────── 날짜 칸 A ↔ overhaul_date ─────────
+
+/** A칸 글자 꼴(실측 `yyyy. m. d` — 앞 0 없음, 점 뒤 띄어쓰기 한 칸). 읽을 때는 앞 0·끝 점·띄어쓰기 차이도 받음 */
+export const OVERHAUL_DATE_RE = /^\s*(\d{4})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.?\s*$/;
+
+/** 'YYYY-MM-DD' → 시트 A 글자 `yyyy. m. d`(앞 0 없음). 꼴이 아니면 '' */
+export function overhaulDateText(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd ?? '').trim());
+  return m ? `${m[1]}. ${Number(m[2])}. ${Number(m[3])}` : '';
+}
+
+/** 시트 A 글자 → 'YYYY-MM-DD'(달력에 없는 날·꼴 아님은 null — 기록 overhaul_date 도 null) */
+export function parseOverhaulDateText(text: string): string | null {
+  const m = OVERHAUL_DATE_RE.exec(String(text ?? ''));
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return null;
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate(); // 그 달 마지막 날(UTC 계산 — 시간대 영향 없음)
+  if (d > last) return null;
+  const ymd = `${m[1]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return ymd >= OVERHAUL_DATE_MIN && ymd <= OVERHAUL_DATE_MAX ? ymd : null;
+}
+
+/** DB 검사와 같은 날짜 범위(이 밖이면 null — 연도 오타 막기는 화면 "날짜 이상"이 따로) */
+export const OVERHAUL_DATE_MIN = '2015-01-01';
+export const OVERHAUL_DATE_MAX = '2099-12-31';
+
+// ───────── 열쇠·지문(M5) ─────────
+
+/**
+ * 찾기 열쇠 asset_key — NFKC(전각 → 반각) · 모든 띄어쓰기 없앰 · 대문자. '' = 번호 없음.
+ * DB 검사: 영문 소문자·띄어쓰기 없음. 같은 기기·같은 날 하나(취소 안 된 것) = (asset_key, overhaul_date) 부분 유일 색인.
+ */
+export function overhaulAssetKey(raw: string | null | undefined): string {
+  return String(raw ?? '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+}
+
+/**
+ * 원문 정리 — raw_hash(= sha256 hex of 이 글자)와 원문 표(raw_text)에 넣는 글자. 시트를 한 바퀴 돌아와도 같은 글자가 되게:
+ * 맨 앞 BOM 뗌 · CRLF/CR → LF(실측: 시트 N 칸 128줄에 CR 이 남아 있음) · 줄마다 끝 공백·탭 뗌 · 전체 앞뒤 공백 뗌.
+ * 줄 안 글자·빈 줄 수는 안 바꿈. 이 규칙을 바꾸면 이미 저장된 raw_hash·sheet_fingerprint 와 안 맞으므로 바꾸지 말 것.
+ */
+export function overhaulRawCanonical(text: string): string {
+  return String(text ?? '')
+    .replace(/^﻿/, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t ]+$/, ''))
+    .join('\n')
+    .trim();
+}
+
+/**
+ * 시트 줄 지문 sheet_fingerprint 의 재료 글자 — sha256(hex) 는 서버가(node:crypto).
+ * assetKey = overhaulAssetKey(B 가 비면 원문 번호) · dateText = A 칸 글자 그대로(앞뒤 공백만 뗌) · rawHash = sha256(overhaulRawCanonical(N)).
+ * 앱이 만든 기록을 거울로 새 줄에 쓸 때도 같은 글자(dateText = overhaulDateText(overhaul_date))로 미리 계산해 둠.
+ */
+export function overhaulFingerprintInput(assetKey: string, dateText: string, rawHash: string): string {
+  return `${assetKey}|${String(dateText ?? '').trim()}|${rawHash}`;
+}
+
+// ───────── DB 값 목록·길이(supabase/overhaul_specs_schema.sql 검사와 같음) ─────────
+
+export const OVERHAUL_SOURCES = ['app', 'sheet'] as const;
+export type OverhaulSource = (typeof OVERHAUL_SOURCES)[number];
+
+export const OVERHAUL_CATEGORIES = ['', '노트북', '데스크탑'] as const;
+export type OverhaulCategory = (typeof OVERHAUL_CATEGORIES)[number];
+
+/** 원문 판 — new `[자산번호]` · hostname `[호스트네임]` · old `--- PC 정보 보고서 ---` · other 그 밖 · none 원문 없음 */
+export const OVERHAUL_RAW_FORMATS = ['new', 'hostname', 'old', 'other', 'none'] as const;
+export type OverhaulRawFormat = (typeof OVERHAUL_RAW_FORMATS)[number];
+
+/** 거울 상태(M13·M14) — 기본 'off'(DB 기본값도 'off': 코드가 빼먹어도 시트에 붙지 않게). 거울을 켠 채 만든 기록만 'pending' 으로 넣음 */
+export const OVERHAUL_MIRROR_STATES = ['pending', 'writing', 'done', 'conflict', 'error', 'off'] as const;
+export type OverhaulMirrorState = (typeof OVERHAUL_MIRROR_STATES)[number];
+
+/** 저장 때 시리얼 판정(V10) — '' = 판정 안 함, not_found = IT재고에서 기기를 못 찾음 */
+export const OVERHAUL_SERIAL_CHECKS = ['', 'same', 'close', 'generic', 'stock_empty', 'paste_empty', 'different', 'not_found'] as const;
+export type OverhaulSerialCheck = (typeof OVERHAUL_SERIAL_CHECKS)[number];
+
+/** spec_unknown 에 들어갈 수 있는 조각 이름(lib/inventory/specLabel.ts SPEC_SLOTS 와 같은 글자) */
+export const OVERHAUL_SPEC_SLOT_NAMES = ['CPU', '세대', 'RAM', 'SSD', 'HDD', '그래픽'] as const;
+
+/** 거울 mirror_written 에 넣으면 안 되는 칸(원문 N 은 앱 DB 기록 표에 두지 않음 — M15, O·R·S 는 안 씀). DB 검사도 같음 */
+export const OVERHAUL_MIRROR_WRITTEN_FORBIDDEN: readonly OverhaulCol[] = ['N', 'O', 'R', 'S'];
+
+/**
+ * 칸 글자 최대(DB 검사와 같음 — 넘으면 23514). 실측 최대(2026-12-10): B 40 · C 5 · D 16 · E 56 · F 62 · G 62 · H 44 · I 70 · J 50
+ * · K 95(줄바꿈 있음) · L 89(줄바꿈 있음) · M 9 · P 23 · Q 22 · N 원문 2,319자. 들여오기·붙여넣기는 넣기 전에 이 값으로 검사(넘으면 그 줄만 "너무 김").
+ */
+export const OVERHAUL_FIELD_MAX = {
+  asset_id: 60,
+  asset_key: 60,
+  raw_asset_id: 60,
+  gubun: 60,
+  os: 100,
+  cpu: 200,
+  board: 200,
+  memory: 300,
+  gpu: 300,
+  ssd: 300,
+  hdd: 300,
+  power: 300,
+  case_name: 300,
+  worker: 40,
+  spec_label: 60,
+  serial_raw: 100,
+  mirror_note: 300,
+  placed_location: 30,
+  created_by: 40,
+  voided_by: 40,
+  void_reason: 200,
+  raw_text: 20_000,
+} as const;
+
+// ───────── 시리얼 기본값(V10 — 조립PC 보드 BIOS 기본 글자) ─────────
+
+/**
+ * 원본 [시리얼 번호 (S/N)] 줄·시트 Q·IT재고 시리얼이 이 글자면 "시리얼 확인 불가(조립PC)" = generic 회색, 막지 않음.
+ * 실측(2026-12-10, 원본 S/N 있는 836줄): 'Default string' 276 · 'System Serial Number' 61 · 'To Be Filled By O.E.M.' 55(끝 점 없는 1 포함),
+ *   Q 칸은 앞 둘을 첫 낱말만 'Default' 275 · 'System' 63 으로 적음(O.E.M. 줄은 Q 빈칸). 데스크탑 513줄 중 371줄이 기본값, 노트북 345줄 중 1줄.
+ * 그 밖 줄은 흔한 BIOS 기본 글자(실측엔 없음 — 미리 넣음). 비교 = isGenericSerial(대소문자·앞뒤 공백·겹친 띄어쓰기·끝 점 무시, 통째 같음).
+ */
+export const OVERHAUL_GENERIC_SERIALS: readonly string[] = [
+  'Default string',
+  'System Serial Number',
+  'To Be Filled By O.E.M.',
+  'Default',
+  'System',
+  'Chassis Serial Number',
+  'Base Board Serial Number',
+  'System Product Name',
+  'Not Applicable',
+  'Not Specified',
+  'Not Available',
+  'None',
+  'N/A',
+  'NA',
+  'OEM',
+  'O.E.M.',
+  'Invalid',
+  'Unknown',
+  '0123456789',
+  '123456789',
+  '1234567890',
+];
+
+function serialCompare(raw: string): string {
+  return String(raw ?? '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\.+$/, '')
+    .toLowerCase();
+}
+const GENERIC_SET: ReadonlySet<string> = new Set(OVERHAUL_GENERIC_SERIALS.map(serialCompare));
+
+/** 기본값 시리얼인지 — 빈 글자는 false(빈 것은 paste_empty·stock_empty 로 따로). 같은 글자 반복(0000·XXXX — 영숫자 4자 이상)도 기본값 */
+export function isGenericSerial(raw: string | null | undefined): boolean {
+  const t = serialCompare(String(raw ?? ''));
+  if (!t) return false;
+  if (GENERIC_SET.has(t)) return true;
+  const an = t.replace(/[^a-z0-9]/g, '');
+  return an.length >= 4 && /^(.)\1+$/.test(an);
+}
+
+// ───────── 한도(M2·M7·M13·V15·V20·V21) ─────────
+
+/** 붙여넣기 한 번(M2): 조각 40개 · 전체 400KB · 조각 하나 20,000자(= raw_text 최대) · 오버홀 날짜 30일 전~오늘 */
+export const OVERHAUL_PASTE_MAX_BLOCKS = 40;
+export const OVERHAUL_PASTE_MAX_BYTES = 400 * 1024;
+export const OVERHAUL_PASTE_DATE_PAST_DAYS = 30;
+/** 들여오기(M7): 모르는 줄이 이보다 많으면 저절로 안 하고 📥 버튼 · 버튼 한 번에 이 줄 수씩 이어서 */
+export const OVERHAUL_IMPORT_AUTO_MAX = 50;
+export const OVERHAUL_IMPORT_BATCH = 300;
+/** 거울 차지(M13): 'writing' 이 이보다 오래되면 다음 실행이 시트를 다시 읽어 판단 */
+export const OVERHAUL_MIRROR_RECLAIM_MS = 5 * 60_000;
+/** [반영] 한 번에 IT재고 기기 최대(V20) */
+export const OVERHAUL_STOCK_MAX_DEVICES = 30;
+/** 이 대수를 넘으면 기기 사이 쉼(앱 전체 시트 분당 60회 한도) */
+export const OVERHAUL_STOCK_PAUSE_AFTER = 12;
+export const OVERHAUL_STOCK_PAUSE_MS = 3_000;
+/** 요청 남은 시간이 이보다 적으면 남은 기기 멈추고 다시 누르게(page maxDuration 300) */
+export const OVERHAUL_MIN_REMAINING_MS = 30_000;
+/** 추천 선반 칩 수(V15) */
+export const OVERHAUL_SHELF_HINT_COUNT = 3;
+/** 로그 머리(V21 — 뒤에는 단계·건수·code 만, 자산번호·시리얼·원문·작업자 이름·시트 ID 금지) */
+export const OVERHAUL_LOG_TAG = '[overhaul-spec]';

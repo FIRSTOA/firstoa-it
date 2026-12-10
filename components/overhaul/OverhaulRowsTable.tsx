@@ -1,0 +1,319 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { PART_LABELS, SLOT_NAMES, shortDate, verdictShort, type BlockEdit, type PasteBlockView, type Tone } from './ohTypes';
+
+export function OhBadge({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
+  return (
+    <span className={`oh-badge tone-${tone}`} title={title}>
+      {children}
+    </span>
+  );
+}
+
+function hasTypedParts(edit: BlockEdit | undefined): boolean {
+  return Object.values(edit?.parts ?? {}).some((v) => typeof v === 'string' && v.trim() !== '');
+}
+
+/** 이 조각을 저장 대상으로 칠지(화면 규칙 — 서버가 다시 확인함) */
+export function blockSavable(b: PasteBlockView, edit: BlockEdit | undefined, skipped: boolean): boolean {
+  if (skipped || b.format === 'headless' || b.problem === 'headless' || b.problem === 'too_long') return false;
+  if (!(edit?.assetId ?? b.assetId).trim()) return false;
+  // 부품을 못 읽은 글은 칸을 직접 적어야 저장돼요(서버도 같은 규칙)
+  if (b.problem === 'unreadable' && !hasTypedParts(edit)) return false;
+  if (b.duplicateInPaste) return false;
+  if (b.existing === 'same') return false;
+  if (b.existing === 'different_raw' && !edit?.replaceSameDay) return false;
+  return true;
+}
+
+/** IT재고 사양도 바꾸기 기본값 — 오버홀 끝 + 재고에 있음 + 6조각이 다 정해졌고 재고 B 와 다를 때 */
+export function specToStockDefault(b: PasteBlockView, edit: BlockEdit | undefined): boolean {
+  const slots = edit?.slots ?? b.slots;
+  if (!b.stock || slots.length !== 6 || slots.some((s) => !s.trim() || s === '?')) return false;
+  if (b.serial.blocksStock) return false;
+  if (b.verdict.state !== 'done') return false;
+  return b.stock.specLabel.trim() !== slots.join('/');
+}
+
+const PROBLEM_TEXT: Record<string, string> = {
+  headless: '[자산번호]·[호스트네임] 머리말 앞 글이라 저장하지 않아요.',
+  too_long: '원문이 너무 길어서 저장하지 않아요.',
+  no_asset_id: '자산번호를 적어 주세요.',
+  unreadable: '부품을 못 읽었어요 — ✎ 고치기에서 칸을 직접 적으면 저장돼요.',
+};
+
+const FORMAT_TEXT: Record<string, string> = {
+  new: '새 판',
+  hostname: '호스트네임 판',
+  old: '옛 판',
+  other: '그 밖 글',
+  headless: '머리 없는 글',
+};
+
+/**
+ * 붙여넣기 미리보기 표(한 줄 = 기기 하나). 핸드폰은 m-cards 카드.
+ * 고칠 수 있는 칸: 자산번호·`?` 조각·(✎ 고치기) 6조각·부품 글·POWER/배터리·케이스. 서버는 [저장] 때 원문을 다시 읽어 고친 칸만 덮음.
+ */
+export default function OverhaulRowsTable({
+  blocks,
+  edits,
+  skip,
+  stockWriteOn,
+  onEdit,
+  onToggleSkip,
+}: {
+  blocks: PasteBlockView[];
+  edits: Record<number, BlockEdit>;
+  skip: Set<number>;
+  stockWriteOn: boolean;
+  onEdit: (index: number, patch: BlockEdit) => void;
+  onToggleSkip: (index: number) => void;
+}) {
+  if (!blocks.length) {
+    return (
+      <div className="empty-state">
+        <div>📋</div>
+        읽을 수 있는 기기가 없어요. 원문이 [자산번호] 또는 [호스트네임]으로 시작하는지 확인해 주세요.
+      </div>
+    );
+  }
+
+  return (
+    <table className="m-cards oh-table oh-rows">
+      <thead>
+        <tr>
+          <th data-m="check" data-label="저장" className="oh-th-check">
+            저장
+          </th>
+          <th data-m="title">자산번호</th>
+          <th data-m="badge">오버홀 판정</th>
+          <th data-m="inline" data-label="기기">
+            기기
+          </th>
+          <th data-m="inline" data-label="시리얼">
+            시리얼
+          </th>
+          <th data-m="full" data-label="사양">
+            사양 (CPU/세대/RAM/SSD/HDD/그래픽)
+          </th>
+          <th data-m="full" data-label="상태">
+            상태
+          </th>
+          <th data-m="full nolabel" data-label="고치기">
+            고치기
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {blocks.map((b) => {
+          const e = edits[b.index];
+          const headless = b.format === 'headless';
+          const skipped = skip.has(b.index);
+          const savable = blockSavable(b, e, skipped);
+          const assetId = e?.assetId ?? b.assetId;
+          const slots = e?.slots ?? b.slots;
+          const v = b.verdict;
+          const sInfo = b.serial;
+          const base = b.base?.label ?? '';
+          const idChanged = !!b.assetId && assetId.trim() !== b.assetId.trim();
+          const unknownSlots = slots.map((s, i) => (!s.trim() || s === '?' ? i : -1)).filter((i) => i >= 0);
+          // 처음 자신 없던 조각 자리(적는 중에도 입력칸이 사라지지 않게 원래 값으로 정함)
+          const origUnknown = b.slots.map((s, i) => (!s.trim() || s === '?' ? i : -1)).filter((i) => i >= 0);
+          const specDefault = specToStockDefault(b, e);
+          const showSpecToStock = !!b.stock && !b.serial.blocksStock && (specDefault || e?.specToStock !== undefined);
+          const specToStock = e?.specToStock ?? specDefault;
+
+          const setSlot = (i: number, val: string) => {
+            const next = [...slots];
+            while (next.length < 6) next.push('?');
+            next[i] = val.trim() === '' ? '?' : val;
+            onEdit(b.index, { slots: next });
+          };
+
+          return (
+            <tr key={b.index} className={`oh-row${savable ? '' : ' is-off'}${b.serial.blocksStock ? ' is-serial-bad' : ''}`}>
+              <td className="oh-td-check">
+                <input
+                  type="checkbox"
+                  aria-label={`${b.index + 1}번째 저장`}
+                  checked={savable}
+                  disabled={headless || b.existing === 'same' || b.duplicateInPaste || (b.existing === 'different_raw' && !e?.replaceSameDay)}
+                  onChange={() => onToggleSkip(b.index)}
+                />
+              </td>
+              <td>
+                {headless ? (
+                  <span className="oh-dim">머리 없는 글</span>
+                ) : (
+                  <>
+                    <input
+                      className="oh-input oh-id"
+                      value={assetId}
+                      maxLength={60}
+                      onChange={(ev) => onEdit(b.index, { assetId: ev.target.value })}
+                      aria-label="자산번호"
+                      placeholder="자산번호"
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                    {idChanged ? (
+                      <div className="oh-line">
+                        <OhBadge tone="warn">원문 번호와 다름</OhBadge>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </td>
+              <td>
+                {headless ? (
+                  <OhBadge tone="muted">못 읽음</OhBadge>
+                ) : (
+                  <>
+                    <OhBadge tone={v.tone} title={v.text}>
+                      {verdictShort(v.state)}
+                    </OhBadge>
+                    {b.reshipped ? (
+                      <div className="oh-line">
+                        <OhBadge tone="muted">오버홀 뒤 다시 나감 {shortDate(b.reshipped)}</OhBadge>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </td>
+              <td>
+                {headless ? null : b.device === 'found' && b.stock ? (
+                  <span>
+                    {b.stock.category}
+                    {b.stock.model ? ` · ${b.stock.model}` : ''}
+                    {b.stock.gubun ? ` · ${b.stock.gubun}` : ''}
+                    {b.stock.location ? <span className="oh-dim"> · {b.stock.location}</span> : null}
+                  </span>
+                ) : b.device === 'not_found' ? (
+                  <OhBadge tone="muted">IT재고에 없음</OhBadge>
+                ) : b.device === 'not_pc' ? (
+                  <OhBadge tone="muted">노트북·데스크탑 아님</OhBadge>
+                ) : (
+                  <OhBadge tone="warn">재고 못 읽음</OhBadge>
+                )}
+              </td>
+              <td>
+                {headless ? null : (
+                  <>
+                    <OhBadge tone={sInfo.tone}>{sInfo.text}</OhBadge>
+                    {b.serial.blocksStock ? <div className="oh-line oh-bad">이 기기는 IT재고에 아무것도 안 써요</div> : null}
+                  </>
+                )}
+              </td>
+              <td>
+                {headless ? (
+                  <span className="oh-dim">[자산번호]·[호스트네임]으로 시작하는 글만 읽어요</span>
+                ) : (
+                  <>
+                    <div className="oh-spec">
+                      {slots.length ? (
+                        slots.map((s, i) => (
+                          <span key={i}>
+                            {i > 0 ? '/' : ''}
+                            <span className={!s.trim() || s === '?' ? 'oh-q' : undefined}>{s.trim() || '?'}</span>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="oh-q">못 읽음</span>
+                      )}
+                    </div>
+                    {origUnknown.length ? (
+                      <div className="oh-fill">
+                        {origUnknown.map((i) => (
+                          <label key={i} className="oh-fill-one">
+                            <span className={unknownSlots.includes(i) ? 'oh-bad' : 'oh-good'}>{SLOT_NAMES[i]}{unknownSlots.includes(i) ? '?' : ' ✓'}</span>
+                            <input
+                              className="oh-input"
+                              value={(slots[i] ?? '?') === '?' ? '' : slots[i]}
+                              placeholder="직접 적기"
+                              aria-label={`${SLOT_NAMES[i]} 직접 적기`}
+                              onChange={(ev) => setSlot(i, ev.target.value)}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                    {unknownSlots.length ? <div className="oh-hint is-warn">? 를 다 채워야 사양이 저장돼요(비우면 사양 없이 저장).</div> : null}
+                  </>
+                )}
+              </td>
+              <td>
+                {headless ? null : (
+                  <>
+                    <div className="oh-line oh-dim">
+                      {FORMAT_TEXT[b.format] ?? ''}
+                      {base ? ` · 기준 ${base}` : ''}
+                    </div>
+                    {b.problem && b.problem !== 'headless' ? <div className="oh-line oh-bad">{PROBLEM_TEXT[b.problem]}</div> : null}
+                    {b.duplicateInPaste ? <div className="oh-line oh-bad">같은 번호가 두 번 있어요 — 저장 안 해요</div> : null}
+                    {b.existing === 'same' ? (
+                      <div className="oh-line">
+                        <OhBadge tone="cyan">이미 저장됨</OhBadge>
+                      </div>
+                    ) : null}
+                    {b.existing === 'different_raw' ? (
+                      <label className="oh-check">
+                        <input type="checkbox" checked={!!e?.replaceSameDay} onChange={(ev) => onEdit(b.index, { replaceSameDay: ev.target.checked })} />
+                        <span>오늘 이미 있음(다른 원문) — 나중 것으로 바꾸기</span>
+                      </label>
+                    ) : null}
+                    {showSpecToStock ? (
+                      <label className="oh-check">
+                        <input type="checkbox" checked={specToStock} onChange={(ev) => onEdit(b.index, { specToStock: ev.target.checked })} />
+                        <span>IT재고 사양도 바꾸기{stockWriteOn ? '' : ' (아직 꺼져 있어요)'}</span>
+                      </label>
+                    ) : null}
+                  </>
+                )}
+              </td>
+              <td>
+                {headless ? null : (
+                  <details className="oh-more">
+                    <summary>✎ 고치기</summary>
+                    <div className="oh-more-grid">
+                      {SLOT_NAMES.map((name, i) => (
+                        <label key={name} className="oh-field">
+                          <span>{name}</span>
+                          <input
+                            className="oh-input"
+                            value={(slots[i] ?? '?') === '?' ? '' : slots[i]}
+                            placeholder="?"
+                            onChange={(ev) => setSlot(i, ev.target.value)}
+                          />
+                        </label>
+                      ))}
+                      {PART_LABELS.map(({ key, label }) => (
+                        <label key={key} className="oh-field oh-wide">
+                          <span>{label}</span>
+                          <input
+                            className="oh-input"
+                            value={e?.parts?.[key] ?? b.parts[key]}
+                            onChange={(ev) => onEdit(b.index, { parts: { ...(e?.parts ?? {}), [key]: ev.target.value } })}
+                          />
+                        </label>
+                      ))}
+                      <label className="oh-field oh-wide">
+                        <span>POWER/배터리 (선택)</span>
+                        <input className="oh-input" value={e?.power ?? ''} onChange={(ev) => onEdit(b.index, { power: ev.target.value })} />
+                      </label>
+                      <label className="oh-field oh-wide">
+                        <span>케이스 (선택)</span>
+                        <input className="oh-input" value={e?.caseName ?? ''} onChange={(ev) => onEdit(b.index, { caseName: ev.target.value })} />
+                      </label>
+                    </div>
+                  </details>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}

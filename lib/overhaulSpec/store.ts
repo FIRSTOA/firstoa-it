@@ -1,0 +1,708 @@
+import 'server-only';
+/**
+ * 오버홀 사양 기록 표(it_overhaul_specs) 읽기·쓰기 — **이 파일 한 곳만**(설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §3-2·M1·M5·M6·M13·M19).
+ * 원문(it_overhaul_spec_raw)은 rawStore.ts 만 — 여기서는 rawStore 함수를 부르기만 함.
+ *
+ * 지킬 것(supabase/overhaul_specs_schema.sql 머리 '앱이 지킬 것'):
+ *  - 넣기 = insert 만, 23505 = "이미 있음"(upsert·on conflict 안 씀 — 부분 유일 색인이라 42P10). 어느 열쇠인지는 message 속 색인 이름으로만.
+ *  - 여러 줄 넣다가 23505·23514(검사 — 날짜 범위 등)·22001·23502 가 나면 그 묶음만 한 줄씩 다시.
+ *  - 오류는 code 만 로그·응답(details 에 자산번호 등 행 값이 들어감). 로그 머리 `[overhaul-spec]`.
+ *  - 1000줄 넘는 읽기는 .range 페이지로 끝까지. 칸은 필요한 것만(mirror_written 은 거울 때만, 원문은 여기서 안 읽음).
+ *  - 동시 수정 확인은 DB 가 준 updated_at 문자열 그대로 .eq(JS Date 로 바꾸지 않음).
+ *  - 표 없음(SQL 전) = 42P01/PGRST205 만 → OverhaulStoreError.missingTable("SQL 먼저" 띠).
+ */
+import { createAdminClient, isSupabaseConfigured, OVERHAUL_SPECS_TABLE } from '@/lib/supabase/server';
+import {
+  OVERHAUL_DATE_MAX,
+  OVERHAUL_DATE_MIN,
+  OVERHAUL_FIELD_MAX,
+  OVERHAUL_LOG_TAG,
+  OVERHAUL_MIRROR_RECLAIM_MS,
+  OVERHAUL_MIRROR_WRITTEN_FORBIDDEN,
+  OVERHAUL_SPEC_SLOT_NAMES,
+  type OverhaulCategory,
+  type OverhaulMirrorState,
+  type OverhaulRawFormat,
+  type OverhaulSerialCheck,
+  type OverhaulSource,
+} from './config';
+import { insertOverhaulRaws, replaceOverhaulRaw } from './rawStore';
+
+const T = OVERHAUL_SPECS_TABLE;
+const PAGE = 1000;
+const KEY_CHUNK = 100;
+const ASSET_DAY_INDEX = 'it_overhaul_specs_asset_day_uq';
+const SHEET_FP_INDEX = 'it_overhaul_specs_sheet_fp_uq';
+
+// ───────── 칸 ─────────
+
+/** 사람·원문에서 오는 값 칸(시트 C~M·P·Q 와 짝 — config OVERHAUL_SHEET_DB_MAP) */
+export const OVERHAUL_VALUE_FIELDS = [
+  'gubun',
+  'os',
+  'cpu',
+  'board',
+  'memory',
+  'gpu',
+  'ssd',
+  'hdd',
+  'power',
+  'case_name',
+  'worker',
+  'spec_label',
+  'serial_raw',
+] as const;
+export type OverhaulValueField = (typeof OVERHAUL_VALUE_FIELDS)[number];
+export type OverhaulValues = Record<OverhaulValueField, string>;
+
+/** 기록 한 줄(목록·판정용 — 원문·mirror_written 없음) */
+export type OverhaulSpecRow = OverhaulValues & {
+  id: string;
+  asset_id: string;
+  asset_key: string;
+  raw_asset_id: string;
+  overhaul_date: string | null;
+  category: OverhaulCategory;
+  spec_unknown: string[];
+  serial_check: OverhaulSerialCheck;
+  raw_format: OverhaulRawFormat;
+  raw_hash: string;
+  parse_version: number;
+  source: OverhaulSource;
+  sheet_fingerprint: string | null;
+  sheet_row_hint: number | null;
+  mirror_state: OverhaulMirrorState;
+  mirror_claimed_at: string | null;
+  mirror_note: string;
+  mirrored_at: string | null;
+  stock_spec_at: string | null;
+  placed_location: string;
+  placed_at: string | null;
+  created_by: string;
+  voided_at: string | null;
+  voided_by: string;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+};
+
+/** 거울 실행 때만 — 앱이 시트에 마지막으로 쓴 값 {칸 글자: 값} */
+export type OverhaulSpecMirrorRow = OverhaulSpecRow & { mirror_written: Record<string, string> };
+
+const LIST_COLS = [
+  'id',
+  'asset_id',
+  'asset_key',
+  'raw_asset_id',
+  'overhaul_date',
+  'category',
+  ...OVERHAUL_VALUE_FIELDS,
+  'spec_unknown',
+  'serial_check',
+  'raw_format',
+  'raw_hash',
+  'parse_version',
+  'source',
+  'sheet_fingerprint',
+  'sheet_row_hint',
+  'mirror_state',
+  'mirror_claimed_at',
+  'mirror_note',
+  'mirrored_at',
+  'stock_spec_at',
+  'placed_location',
+  'placed_at',
+  'created_by',
+  'voided_at',
+  'voided_by',
+  'void_reason',
+  'created_at',
+  'updated_at',
+].join(',');
+const MIRROR_COLS = `${LIST_COLS},mirror_written`;
+
+/** 들여오기 계획용 가벼운 칸(옛 기록 ~1,050줄 × 지문 — 판을 열 때 1번) */
+export type OverhaulIndexRow = {
+  id: string;
+  asset_key: string;
+  overhaul_date: string | null;
+  raw_hash: string;
+  sheet_fingerprint: string | null;
+  voided_at: string | null;
+  updated_at: string;
+};
+const INDEX_COLS = 'id,asset_key,overhaul_date,raw_hash,sheet_fingerprint,voided_at,updated_at';
+
+/** 새 기록(id·시각은 DB 가) */
+export type NewOverhaulRecord = OverhaulValues & {
+  asset_id: string;
+  asset_key: string;
+  raw_asset_id: string;
+  overhaul_date: string | null;
+  category: OverhaulCategory;
+  spec_unknown: string[];
+  serial_check: OverhaulSerialCheck;
+  raw_format: OverhaulRawFormat;
+  raw_hash: string;
+  parse_version: number;
+  source: OverhaulSource;
+  sheet_fingerprint: string | null;
+  sheet_row_hint: number | null;
+  mirror_state: OverhaulMirrorState;
+  mirror_written: Record<string, string>;
+  mirrored_at: string | null;
+  created_by: string;
+};
+
+// ───────── 오류 ─────────
+
+type PgErr = { code?: string | null; message?: string | null } | null | undefined;
+
+/** 표 오류 — message 는 쉬운 말(값 없음), code 는 DB code 만 */
+export class OverhaulStoreError extends Error {
+  readonly code: string;
+  readonly missingTable: boolean;
+  constructor(code: string, message: string, missingTable = false) {
+    super(message);
+    this.name = 'OverhaulStoreError';
+    this.code = code;
+    this.missingTable = missingTable;
+  }
+}
+
+export function isOverhaulStoreError(err: unknown): err is OverhaulStoreError {
+  return err instanceof OverhaulStoreError || (err instanceof Error && err.name === 'OverhaulStoreError' && 'code' in err);
+}
+
+/** 표가 아직 없음(SQL 전) — 42P01·PGRST205 만. 권한 오류 등은 오류로 */
+export function isMissingOverhaulTable(err: PgErr): boolean {
+  return err?.code === '42P01' || err?.code === 'PGRST205';
+}
+
+export const OVERHAUL_MISSING_TABLE_MESSAGE =
+  '오버홀 사양 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/overhaul_specs_schema.sql 을 먼저 실행해 주세요. 그동안은 미리보기만 돼요.';
+
+function storeFail(step: string, err: PgErr): OverhaulStoreError {
+  const code = String(err?.code ?? 'unknown');
+  if (isMissingOverhaulTable(err)) return new OverhaulStoreError(code, OVERHAUL_MISSING_TABLE_MESSAGE, true);
+  console.warn(`${OVERHAUL_LOG_TAG} store ${step} 실패`, code);
+  return new OverhaulStoreError(code, `오버홀 기록을 ${step.startsWith('read') ? '읽지' : '저장하지'} 못했어요(${code}) — 잠시 뒤 다시 해 주세요.`);
+}
+
+/** 한 줄 값 때문에 묶음이 거절된 오류(그 묶음만 한 줄씩 다시) — 유일·검사·길이·not null·날짜 꼴 */
+const ROW_LEVEL_CODES = new Set(['23505', '23514', '22001', '23502', '22007', '22008', '22P02']);
+
+function duplicateIndexOf(err: PgErr): 'asset_day' | 'sheet_fp' | 'unknown' {
+  const m = String(err?.message ?? '');
+  if (m.includes(ASSET_DAY_INDEX)) return 'asset_day';
+  if (m.includes(SHEET_FP_INDEX)) return 'sheet_fp';
+  return 'unknown';
+}
+
+function admin() {
+  if (!isSupabaseConfigured()) throw new OverhaulStoreError('no_config', 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+  return createAdminClient();
+}
+
+async function readPages<R>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: PgErr }>, step: string): Promise<R[]> {
+  const out: R[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await page(from, from + PAGE - 1);
+    if (error) throw storeFail(step, error);
+    const rows = (Array.isArray(data) ? data : []) as R[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+
+function chunks<V>(list: readonly V[], size: number): V[][] {
+  const out: V[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+const uniq = (list: readonly string[]) => [...new Set(list.filter(Boolean))];
+
+// ───────── 값 검사(넣기 전 — DB 검사와 같은 기준, 넘으면 그 줄만) ─────────
+
+const LENGTH_FIELDS = [
+  'asset_id',
+  'asset_key',
+  'raw_asset_id',
+  ...OVERHAUL_VALUE_FIELDS,
+  'created_by',
+] as const satisfies readonly (keyof typeof OVERHAUL_FIELD_MAX)[];
+
+const SLOT_NAME_SET: ReadonlySet<string> = new Set(OVERHAUL_SPEC_SLOT_NAMES);
+
+/** 화면 문구용 칸 이름(값 없음) */
+const FIELD_LABEL: Record<(typeof LENGTH_FIELDS)[number], string> = {
+  asset_id: '자산번호',
+  asset_key: '자산번호',
+  raw_asset_id: '원문 자산번호',
+  gubun: '구분',
+  os: 'OS',
+  cpu: 'CPU',
+  board: '메인보드',
+  memory: '메모리',
+  gpu: '그래픽카드',
+  ssd: 'SSD',
+  hdd: 'HDD',
+  power: 'POWER/배터리',
+  case_name: '케이스',
+  worker: '작업자',
+  spec_label: '사양',
+  serial_raw: '시리얼',
+  created_by: '저장한 사람',
+};
+
+/** 날짜가 DB 범위 안인지(밖이면 null 로 넣어야 함 — 23514 막기) */
+export function overhaulDateInRange(ymd: string | null | undefined): ymd is string {
+  return typeof ymd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ymd) && ymd >= OVERHAUL_DATE_MIN && ymd <= OVERHAUL_DATE_MAX;
+}
+
+/** 넣을 수 없는 값이면 칸 이름(쉬운 말) — 값은 안 담음 */
+export function overhaulRecordProblem(r: Partial<NewOverhaulRecord>): string | null {
+  for (const f of LENGTH_FIELDS) {
+    const v = (r as Record<string, unknown>)[f];
+    if (typeof v === 'string' && v.length > OVERHAUL_FIELD_MAX[f]) return `${FIELD_LABEL[f]} 칸이 너무 길어요(${OVERHAUL_FIELD_MAX[f]}자까지)`;
+  }
+  if (r.overhaul_date != null && !overhaulDateInRange(r.overhaul_date)) return '오버홀 날짜가 범위 밖이에요';
+  if (r.spec_unknown && r.spec_unknown.some((s) => !SLOT_NAME_SET.has(s))) return '자신 없는 조각 이름이 이상해요';
+  if (r.raw_hash !== undefined && !/^([0-9a-f]{64})?$/.test(r.raw_hash)) return '원문 지문이 이상해요';
+  if (r.sheet_fingerprint != null && !/^[0-9a-f]{64}$/.test(r.sheet_fingerprint)) return '시트 줄 지문이 이상해요';
+  if (r.mirror_written && OVERHAUL_MIRROR_WRITTEN_FORBIDDEN.some((c) => c in (r.mirror_written as object))) return '거울 기록에 넣을 수 없는 칸이 있어요';
+  if (r.asset_id !== undefined && r.asset_key !== undefined && (r.asset_id === '') !== (r.asset_key === '')) return '자산번호와 찾기 열쇠가 안 맞아요';
+  return null;
+}
+
+// ───────── 읽기 ─────────
+
+/** 그 열쇠들의 취소 안 된 기록 전부(같은 기기·같은 날 확인 — M6). 열쇠 100개씩 */
+export async function readOverhaulActiveByKeys(keys: readonly string[]): Promise<OverhaulSpecRow[]> {
+  const list = uniq(keys);
+  if (!list.length) return [];
+  const supabase = admin();
+  const out: OverhaulSpecRow[] = [];
+  for (const part of chunks(list, KEY_CHUNK)) {
+    out.push(
+      ...(await readPages<OverhaulSpecRow>(
+        (from, to) =>
+          supabase
+            .from(T)
+            .select(LIST_COLS)
+            .in('asset_key', part)
+            .is('voided_at', null)
+            .order('asset_key', { ascending: true })
+            .order('overhaul_date', { ascending: false, nullsFirst: false })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to),
+        'read_by_keys',
+      )),
+    );
+  }
+  return out;
+}
+
+/** 기기마다 가장 최근 기록(오버홀 날짜 → 같으면 나중에 만든 것 — M17). 열쇠 → 기록 */
+export async function readOverhaulLatestByKeys(keys: readonly string[]): Promise<Map<string, OverhaulSpecRow>> {
+  const out = new Map<string, OverhaulSpecRow>();
+  for (const r of await readOverhaulActiveByKeys(keys)) {
+    if (!out.has(r.asset_key)) out.set(r.asset_key, r); // 정렬이 열쇠마다 최근 것 먼저
+  }
+  return out;
+}
+
+/** 최근 기록 목록(취소 안 된 것 — 날짜 → 만든 순). sinceYmd 가 있으면 그 날 이후만 */
+export async function readOverhaulRecent(opts: { limit: number; sinceYmd?: string }): Promise<OverhaulSpecRow[]> {
+  const limit = Math.max(1, Math.min(500, Math.floor(opts.limit)));
+  let q = admin().from(T).select(LIST_COLS).is('voided_at', null);
+  if (opts.sinceYmd && /^\d{4}-\d{2}-\d{2}$/.test(opts.sinceYmd)) q = q.gte('overhaul_date', opts.sinceYmd);
+  const { data, error } = await q
+    .order('overhaul_date', { ascending: false, nullsFirst: false })
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw storeFail('read_recent', error);
+  return (data ?? []) as unknown as OverhaulSpecRow[];
+}
+
+/** id 로 읽기(취소된 것도) — withMirror 면 mirror_written 도 */
+export async function readOverhaulByIds(ids: readonly string[], opts: { withMirror?: boolean } = {}): Promise<OverhaulSpecMirrorRow[]> {
+  const list = uniq(ids);
+  if (!list.length) return [];
+  const supabase = admin();
+  const out: OverhaulSpecMirrorRow[] = [];
+  for (const part of chunks(list, KEY_CHUNK)) {
+    const { data, error } = await supabase.from(T).select(opts.withMirror ? MIRROR_COLS : LIST_COLS).in('id', part);
+    if (error) throw storeFail('read_by_ids', error);
+    for (const r of (data ?? []) as unknown as OverhaulSpecMirrorRow[]) out.push({ ...r, mirror_written: obj(r.mirror_written) });
+  }
+  return out;
+}
+
+/** 들여오기 계획용 — 전부(취소한 것도: 그 줄을 다시 안 들여오게). 가벼운 칸만 */
+export async function readOverhaulIndex(): Promise<OverhaulIndexRow[]> {
+  const supabase = admin();
+  return readPages<OverhaulIndexRow>(
+    (from, to) => supabase.from(T).select(INDEX_COLS).order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to),
+    'read_index',
+  );
+}
+
+/**
+ * 거울 할 일(M13) — pending · error · 5분 넘은 writing(+ includeConflict 면 conflict). ids 를 주면 그 기록만.
+ * 한 번에 limit 개까지(오래된 것부터).
+ */
+export async function readOverhaulMirrorTodo(opts: { ids?: readonly string[]; includeConflict?: boolean; limit: number }): Promise<OverhaulSpecMirrorRow[]> {
+  const states: OverhaulMirrorState[] = ['pending', 'error', 'writing'];
+  if (opts.includeConflict) states.push('conflict');
+  const limit = Math.max(1, Math.min(200, Math.floor(opts.limit)));
+  let q = admin().from(T).select(MIRROR_COLS).in('mirror_state', states).is('voided_at', null);
+  if (opts.ids) {
+    const ids = uniq(opts.ids);
+    if (!ids.length) return [];
+    q = q.in('id', ids.slice(0, 200));
+  }
+  const { data, error } = await q.order('created_at', { ascending: true }).limit(limit);
+  if (error) throw storeFail('read_mirror_todo', error);
+  const staleBefore = Date.now() - OVERHAUL_MIRROR_RECLAIM_MS;
+  return ((data ?? []) as unknown as OverhaulSpecMirrorRow[])
+    .map((r) => ({ ...r, mirror_written: obj(r.mirror_written) }))
+    .filter((r) => r.mirror_state !== 'writing' || !r.mirror_claimed_at || Date.parse(r.mirror_claimed_at) < staleBefore);
+}
+
+/**
+ * 지금 시트에 쓰는 중인 차지(writing, 5분 안) — 두 거울 실행이 같은 "맨 아래 빈 줄"에 새 줄을 겹쳐 쓰지 않게(sheetMirror 가 차지 뒤 확인).
+ * 칸 id·mirror_claimed_at 만.
+ */
+export async function readOverhaulActiveClaims(): Promise<{ id: string; claimedAt: string }[]> {
+  const since = new Date(Date.now() - OVERHAUL_MIRROR_RECLAIM_MS).toISOString();
+  const { data, error } = await admin()
+    .from(T)
+    .select('id,mirror_claimed_at')
+    .eq('mirror_state', 'writing')
+    .gt('mirror_claimed_at', since)
+    .limit(500);
+  if (error) throw storeFail('read_claims', error);
+  return ((data ?? []) as { id: string; mirror_claimed_at: string | null }[])
+    .filter((r) => r.mirror_claimed_at)
+    .map((r) => ({ id: String(r.id), claimedAt: String(r.mirror_claimed_at) }));
+}
+
+/** 시트에 아직 못 적은 기록 수(pending·writing·error — 취소 안 된 것). count head */
+export async function countOverhaulMirrorPending(): Promise<number> {
+  const { count, error } = await admin()
+    .from(T)
+    .select('id', { count: 'exact', head: true })
+    .in('mirror_state', ['pending', 'writing', 'error'])
+    .is('voided_at', null);
+  if (error) throw storeFail('read_count', error);
+  return count ?? 0;
+}
+
+function obj(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) if (typeof val === 'string') out[k] = val;
+  return out;
+}
+
+// ───────── 넣기(insert + 23505) ─────────
+
+export type OverhaulInsertOutcome =
+  | { kind: 'inserted'; id: string; updatedAt: string }
+  | { kind: 'duplicate'; index: 'asset_day' | 'sheet_fp' | 'unknown' }
+  | { kind: 'invalid'; code: string; problem?: string }
+  | { kind: 'failed'; code: string };
+
+/** 새 기록 + 원문(rawText 가 비면 원문 없음 — raw_format 'none' 시트 줄) */
+export type OverhaulCreateItem = { record: NewOverhaulRecord; rawText: string };
+
+/** 한 줄 넣기 — 23505 는 어느 열쇠인지, 값 문제(23514 등)는 invalid. 그 밖은 throw */
+async function insertOne(rec: NewOverhaulRecord): Promise<OverhaulInsertOutcome> {
+  const problem = overhaulRecordProblem(rec);
+  if (problem) return { kind: 'invalid', code: 'precheck', problem };
+  const { data, error } = await admin().from(T).insert(rec).select('id,updated_at').single();
+  if (error) {
+    if (error.code === '23505') return { kind: 'duplicate', index: duplicateIndexOf(error) };
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) {
+      console.warn(`${OVERHAUL_LOG_TAG} store insert 한 줄 거절`, error.code);
+      return { kind: 'invalid', code: String(error.code) };
+    }
+    throw storeFail('insert', error);
+  }
+  const row = data as { id: string; updated_at: string };
+  return { kind: 'inserted', id: String(row.id), updatedAt: String(row.updated_at) };
+}
+
+/** 묶음 넣기 — 모두 sheet_fingerprint 가 있어야 돌려받은 줄을 짝지을 수 있음. 한 줄 값 문제면 그 묶음만 한 줄씩 */
+async function insertBatch(recs: NewOverhaulRecord[]): Promise<OverhaulInsertOutcome[]> {
+  const fps = recs.map((r) => r.sheet_fingerprint);
+  const pairable = fps.every((f): f is string => typeof f === 'string' && f.length === 64) && new Set(fps).size === fps.length;
+  if (recs.length <= 1 || !pairable) {
+    const out: OverhaulInsertOutcome[] = [];
+    for (const r of recs) out.push(await insertOne(r));
+    return out;
+  }
+  const { data, error } = await admin().from(T).insert(recs).select('id,updated_at,sheet_fingerprint');
+  if (error) {
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) {
+      console.warn(`${OVERHAUL_LOG_TAG} store 묶음 넣기 거절 → 한 줄씩`, error.code, recs.length);
+      const out: OverhaulInsertOutcome[] = [];
+      for (const r of recs) out.push(await insertOne(r));
+      return out;
+    }
+    throw storeFail('insert', error);
+  }
+  const byFp = new Map<string, { id: string; updated_at: string }>();
+  for (const r of (data ?? []) as { id: string; updated_at: string; sheet_fingerprint: string | null }[]) {
+    if (r.sheet_fingerprint) byFp.set(r.sheet_fingerprint, r);
+  }
+  return recs.map((r): OverhaulInsertOutcome => {
+    const got = byFp.get(r.sheet_fingerprint as string);
+    return got ? { kind: 'inserted', id: String(got.id), updatedAt: String(got.updated_at) } : { kind: 'failed', code: 'no_return' };
+  });
+}
+
+/** 방금 만든 기록 되돌리기(원문을 못 넣었을 때만 — 원문 없는 기록이 남지 않게). 실패는 로그만 */
+async function undoInserted(ids: string[]): Promise<boolean> {
+  if (!ids.length) return true;
+  const { error } = await admin().from(T).delete().in('id', ids);
+  if (error) {
+    console.error(`${OVERHAUL_LOG_TAG} store 원문 실패 뒤 기록 되돌리기도 실패`, error.code ?? 'unknown', ids.length);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 기록 여러 개 만들기 — 기록 insert(묶음, 한 줄 문제면 한 줄씩) → 원문 insert(같은 id).
+ * 원문을 못 넣으면 그 묶음에서 방금 만든 기록을 지워 되돌림(원문 없는 기록·"이미 저장됨"인데 원문 없는 상태 방지) → failed 'raw'.
+ * opts.batch = 들여오기(지문 있는 줄 여러 개) / 없으면 한 줄씩(앱 붙여넣기).
+ */
+export async function createOverhaulRecords(items: readonly OverhaulCreateItem[], opts: { batch?: boolean } = {}): Promise<OverhaulInsertOutcome[]> {
+  if (!items.length) return [];
+  const recs = items.map((it) => it.record);
+  const outcomes = opts.batch ? await insertBatch(recs) : await Promise.all(recs.map((r) => insertOne(r)));
+  const made = outcomes
+    .map((o, i) => (o.kind === 'inserted' ? { i, id: o.id } : null))
+    .filter((x): x is { i: number; id: string } => x !== null);
+  if (!made.length) return outcomes;
+  try {
+    await insertOverhaulRaws(made.map((m) => ({ specId: m.id, text: items[m.i].rawText })));
+  } catch {
+    const undone = await undoInserted(made.map((m) => m.id));
+    for (const m of made) outcomes[m.i] = { kind: 'failed', code: undone ? 'raw' : 'raw_orphan' };
+  }
+  return outcomes;
+}
+
+// ───────── 고치기 ─────────
+
+/** "나중 것으로 바꾸기"(M6)로 덮는 칸 */
+export type OverhaulReplacePatch = OverhaulValues & {
+  asset_id: string;
+  raw_asset_id: string;
+  category: OverhaulCategory;
+  spec_unknown: string[];
+  serial_check: OverhaulSerialCheck;
+  raw_format: OverhaulRawFormat;
+  raw_hash: string;
+  parse_version: number;
+  mirror_state: OverhaulMirrorState;
+  created_by: string;
+};
+
+/**
+ * 같은 기기·같은 날 기록을 새 원문·값으로(M6 ☑). 기록 update(updated_at 조건) → 원문 upsert.
+ * 원문을 못 바꾸면 기록을 원래 값으로 되돌림(updated_at 조건) → 'failed'. 그 사이 바뀌었으면 'conflict'.
+ * 시트 줄 지문(sheet_fingerprint)은 안 바꿈 — 이미 연결된 시트 줄은 M11 칸 채우기로만(원문 N 은 안 씀).
+ */
+export async function replaceOverhaulRecord(
+  current: OverhaulSpecRow,
+  patch: OverhaulReplacePatch,
+  rawText: string,
+): Promise<{ kind: 'updated'; updatedAt: string } | { kind: 'conflict' } | { kind: 'invalid'; problem: string } | { kind: 'failed'; code: string }> {
+  const problem = overhaulRecordProblem(patch);
+  if (problem) return { kind: 'invalid', problem };
+  const supabase = admin();
+  const { data, error } = await supabase
+    .from(T)
+    .update(patch)
+    .eq('id', current.id)
+    .eq('updated_at', current.updated_at)
+    .is('voided_at', null)
+    .select('id,updated_at');
+  if (error) {
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) return { kind: 'invalid', problem: `값을 저장할 수 없어요(${error.code})` };
+    throw storeFail('update_replace', error);
+  }
+  const got = ((data ?? []) as { id: string; updated_at: string }[])[0];
+  if (!got) return { kind: 'conflict' };
+  try {
+    await replaceOverhaulRaw(current.id, rawText);
+  } catch {
+    const back: Record<string, unknown> = {};
+    for (const k of Object.keys(patch)) back[k] = (current as unknown as Record<string, unknown>)[k];
+    const { error: e2 } = await supabase.from(T).update(back).eq('id', current.id).eq('updated_at', got.updated_at);
+    if (e2) console.error(`${OVERHAUL_LOG_TAG} store 바꾸기 — 원문 실패 뒤 되돌리기도 실패`, e2.code ?? 'unknown');
+    return { kind: 'failed', code: e2 ? 'raw_mismatch' : 'raw' };
+  }
+  return { kind: 'updated', updatedAt: String(got.updated_at) };
+}
+
+/**
+ * 시트 줄 지문 이어 붙이기(M7 — 앱에서 먼저 붙인 것을 사람이 시트에도 붙인 경우). 지문이 빈 기록에만.
+ * 'taken' = 다른 기록이 이미 그 지문(23505).
+ */
+export async function linkOverhaulFingerprint(id: string, fingerprint: string, rowHint: number | null): Promise<'linked' | 'already' | 'taken'> {
+  const { data, error } = await admin()
+    .from(T)
+    .update({ sheet_fingerprint: fingerprint, sheet_row_hint: rowHint })
+    .eq('id', id)
+    .is('sheet_fingerprint', null)
+    .select('id');
+  if (error) {
+    if (error.code === '23505') return 'taken';
+    throw storeFail('update_link', error);
+  }
+  return ((data ?? []) as unknown[]).length ? 'linked' : 'already';
+}
+
+/**
+ * 시트 → 앱 빈 칸 되받기(M9) — 앱 칸이 빈 것만(부른 쪽이 고른 칸). updated_at 조건 — 그 사이 바뀌었으면 false.
+ * 칸 이름은 값 칸만 허용.
+ */
+export async function backfillOverhaulBlanks(row: Pick<OverhaulSpecRow, 'id' | 'updated_at'> & Partial<OverhaulValues>, patch: Partial<OverhaulValues>): Promise<boolean> {
+  const clean: Partial<OverhaulValues> = {};
+  for (const f of OVERHAUL_VALUE_FIELDS) {
+    const v = patch[f];
+    if (typeof v !== 'string' || !v) continue;
+    if (row[f] !== undefined && row[f] !== '') continue; // 앱 값이 있으면 안 바꿈(앱이 이김)
+    if (v.length > OVERHAUL_FIELD_MAX[f]) continue;
+    clean[f] = v;
+  }
+  if (!Object.keys(clean).length) return false;
+  const { data, error } = await admin().from(T).update(clean).eq('id', row.id).eq('updated_at', row.updated_at).select('id');
+  if (error) {
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) return false;
+    throw storeFail('update_backfill', error);
+  }
+  return ((data ?? []) as unknown[]).length > 0;
+}
+
+/** 기록 취소(M19 — 진짜 삭제 없음). 이유 필수. updated_at 조건 */
+export async function voidOverhaulRecordRow(input: {
+  id: string;
+  updatedAt: string;
+  by: string;
+  reason: string;
+}): Promise<{ kind: 'voided'; row: OverhaulSpecRow } | { kind: 'conflict' } | { kind: 'not_found' }> {
+  const reason = input.reason.trim().slice(0, OVERHAUL_FIELD_MAX.void_reason);
+  const by = input.by.trim().slice(0, OVERHAUL_FIELD_MAX.voided_by);
+  if (!reason) throw new OverhaulStoreError('no_reason', '취소 이유를 적어 주세요.');
+  const supabase = admin();
+  const { data, error } = await supabase
+    .from(T)
+    .update({ voided_at: new Date().toISOString(), voided_by: by, void_reason: reason })
+    .eq('id', input.id)
+    .eq('updated_at', input.updatedAt)
+    .is('voided_at', null)
+    .select(LIST_COLS);
+  if (error) throw storeFail('update_void', error);
+  const row = ((data ?? []) as unknown as OverhaulSpecRow[])[0];
+  if (row) return { kind: 'voided', row };
+  const { data: exists, error: e2 } = await supabase.from(T).select('id').eq('id', input.id).maybeSingle();
+  if (e2) throw storeFail('read_void', e2);
+  return exists ? { kind: 'conflict' } : { kind: 'not_found' };
+}
+
+// ───────── 거울 차지(M13) ─────────
+
+/**
+ * 거울 차지 — 읽은 상태 그대로일 때만 'writing' + mirror_claimed_at = 지금(조건부 update, 이긴 실행 하나).
+ * pending·error·conflict 는 상태가 같을 때, writing 은 5분 넘었고 차지 시각이 읽은 값 그대로일 때만.
+ * 돌려준 token(DB 가 준 mirror_claimed_at 문자열)으로만 finishOverhaulMirror.
+ */
+export async function claimOverhaulMirror(row: Pick<OverhaulSpecRow, 'id' | 'mirror_state' | 'mirror_claimed_at'>): Promise<string | null> {
+  const now = new Date().toISOString();
+  let q = admin().from(T).update({ mirror_state: 'writing', mirror_claimed_at: now }).eq('id', row.id).is('voided_at', null);
+  if (row.mirror_state === 'writing') {
+    if (!row.mirror_claimed_at || Date.parse(row.mirror_claimed_at) >= Date.now() - OVERHAUL_MIRROR_RECLAIM_MS) return null;
+    q = q.eq('mirror_state', 'writing').eq('mirror_claimed_at', row.mirror_claimed_at);
+  } else if (row.mirror_state === 'pending' || row.mirror_state === 'error' || row.mirror_state === 'conflict') {
+    q = q.eq('mirror_state', row.mirror_state);
+  } else {
+    return null; // off·done 은 차지 안 함
+  }
+  const { data, error } = await q.select('id,mirror_claimed_at');
+  if (error) throw storeFail('update_claim', error);
+  const got = ((data ?? []) as { id: string; mirror_claimed_at: string | null }[])[0];
+  return got?.mirror_claimed_at ? String(got.mirror_claimed_at) : null;
+}
+
+export type OverhaulMirrorFinish = {
+  state: Extract<OverhaulMirrorState, 'done' | 'conflict' | 'error' | 'pending'>;
+  /** done 이면 꼭(DB 검사 — done 은 시트 줄 지문 있음). 이미 있으면 그대로 넘김 */
+  sheetFingerprint?: string | null;
+  sheetRowHint?: number | null;
+  /** 앱이 지금까지 쓴 값 전부(이번 것 합친 것) — N·O·R·S 금지 */
+  written?: Record<string, string>;
+  /** code·칸 이름만(값 금지) */
+  note: string;
+  /** 시트에 실제로 썼거나 연결을 끝냈으면 true → mirrored_at */
+  touched?: boolean;
+};
+
+/** 거울 끝 기록 — 내 차지(writing + 내 token)일 때만. false = 그 사이 다른 실행이 가져감 */
+export async function finishOverhaulMirror(id: string, token: string, f: OverhaulMirrorFinish): Promise<'ok' | 'lost' | 'fp_taken'> {
+  const patch: Record<string, unknown> = {
+    mirror_state: f.state,
+    mirror_note: f.note.slice(0, OVERHAUL_FIELD_MAX.mirror_note),
+  };
+  if (f.sheetFingerprint !== undefined) patch.sheet_fingerprint = f.sheetFingerprint;
+  if (f.sheetRowHint !== undefined && f.sheetRowHint !== null && f.sheetRowHint >= 2) patch.sheet_row_hint = f.sheetRowHint;
+  if (f.written) {
+    const w: Record<string, string> = {};
+    for (const [k, v] of Object.entries(f.written)) if (!OVERHAUL_MIRROR_WRITTEN_FORBIDDEN.includes(k as never)) w[k] = v;
+    patch.mirror_written = w;
+  }
+  if (f.touched) patch.mirrored_at = new Date().toISOString();
+  const { data, error } = await admin()
+    .from(T)
+    .update(patch)
+    .eq('id', id)
+    .eq('mirror_state', 'writing')
+    .eq('mirror_claimed_at', token)
+    .select('id');
+  if (error) {
+    if (error.code === '23505') return 'fp_taken';
+    throw storeFail('update_mirror', error);
+  }
+  return ((data ?? []) as unknown[]).length ? 'ok' : 'lost';
+}
+
+// ───────── IT재고 쓰기 결과(참고) ─────────
+
+/** IT재고 B·J 를 쓴 뒤 참고 칸(판정은 늘 IT재고 지금 값으로). 실패는 로그만 → false */
+export async function recordOverhaulStock(id: string, r: { specWritten?: boolean; placedLocation?: string }): Promise<boolean> {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {};
+  if (r.specWritten) patch.stock_spec_at = now;
+  if (r.placedLocation) {
+    patch.placed_location = r.placedLocation.slice(0, OVERHAUL_FIELD_MAX.placed_location);
+    patch.placed_at = now;
+  }
+  if (!Object.keys(patch).length) return true;
+  try {
+    const { error } = await admin().from(T).update(patch).eq('id', id);
+    if (error) {
+      console.warn(`${OVERHAUL_LOG_TAG} store IT재고 결과 기록 실패`, error.code ?? 'unknown');
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,627 @@
+/**
+ * 오버홀 사양 — 타입만(실행 코드 없음, `import type` 만 → 화면·서버·Node 시험 같이 읽음).
+ * 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md — 맨 위 사용자 답 → §A M1~M20 → §3-3 액션 모양 → §4 V.
+ *
+ * ── 누가 무엇을 쓰나 ──
+ *   순수(developer A): paste.ts(조각 나누기) · parse.ts(원문 → 부품) · summary.ts(부품 → 6조각·D~J 글자) · judge.ts(시리얼·기준일·판정·위치 검사) · mirrorPlan.ts(거울 계획)
+ *   서버(developer B): store.ts · rawStore.ts · sheetSource.ts · sheetMirror.ts · apply.ts · source.ts · app/overhaul/actions.ts
+ *   화면(디자인실): components/overhaul/* — 아래 "액션 입출력" 절의 타입만 보면 됨(원문·시트 ID·mirror_written 은 화면으로 안 감 — M15).
+ *
+ * 예시 값은 전부 가짜(A0001·OO상사·홍길동·S/N ABC0000000).
+ */
+import type {
+  OverhaulCategory,
+  OverhaulCol,
+  OverhaulMirrorState,
+  OverhaulRawFormat,
+  OverhaulSerialCheck,
+  OverhaulSource,
+} from './config';
+
+// ═════════════════════════ 공통 ═════════════════════════
+
+/** 표시 색 — good 초록 · warn 노랑 · bad 빨강 · muted 회색 */
+export type OverhaulTone = 'good' | 'warn' | 'bad' | 'muted';
+
+/** 사양 6조각 이름(lib/inventory/specLabel.ts SPEC_SLOTS 와 같은 글자) */
+export type OverhaulSlotName = 'CPU' | '세대' | 'RAM' | 'SSD' | 'HDD' | '그래픽';
+
+/**
+ * 사양 6조각 — 길이 6 배열(CPU·세대·RAM·SSD·HDD·그래픽 순서). 자신 없는 조각 = '?'(summary.ts UNKNOWN_SLOT).
+ * '?' 가 하나라도 있으면 spec_label 은 ''(IT재고 B 안 씀 — M4).
+ */
+export type OverhaulSlots = string[];
+
+/** 부품 글자(시트 D~J = it_overhaul_specs os·cpu·board·memory·gpu·ssd·hdd). 못 읽은 칸은 '' */
+export type OverhaulParts = {
+  /** D `Windows 11 Pro` */
+  os: string;
+  /** E `인텔 코어 i5-12400F (12세대) 6코어 12스레드` */
+  cpu: string;
+  /** F 메인보드(제조사 및 모델) `OO전자 B660M-A` */
+  board: string;
+  /** G `삼성 DDR4-3200 8GB × 2 (총 16GB)` */
+  memory: string;
+  /** H 실제 그래픽 하나(외장 우선, 가상 어댑터 뺌) */
+  gpu: string;
+  /** I 첫 디스크 `모델 (표기 용량)` */
+  ssd: string;
+  /** J 둘째 디스크(하나뿐이면 '') */
+  hdd: string;
+};
+export type OverhaulPartKey = keyof OverhaulParts;
+
+// ═════════════════════════ paste.ts — 조각 나누기(M2·M3) ═════════════════════════
+
+/** 조각 판 — DB raw_format 4종 + 'headless'(첫 머리말 앞 글 — 저장 안 함, 보여 주기만) */
+export type PasteFormat = Exclude<OverhaulRawFormat, 'none'> | 'headless';
+
+/** 조각 하나 — **서버 안에서만**(text 는 원문 — 브라우저·로그로 안 감) */
+export type PasteBlock = {
+  /** 붙인 글 안 순서(0~) — 화면·저장의 edits/skip 열쇠 */
+  index: number;
+  format: PasteFormat;
+  /** 조각 원문(overhaulRawCanonical 적용 — raw_hash·raw_text 재료) */
+  text: string;
+  /** 원문 속 자산번호(`[자산번호]` 블록 첫 줄, 호스트네임 판은 호스트네임이 자산번호 꼴일 때만) — 없으면 '' */
+  rawAssetId: string;
+  /** 조각이 OVERHAUL_FIELD_MAX.raw_text(20,000자)를 넘음 — 저장 안 함 */
+  tooLong: boolean;
+};
+
+/** 나누기 결과 — 전체 한도(400KB·40조각)를 넘거나 글이 비면 ok:false(쉬운 말 message) */
+export type PasteSplitResult =
+  | { ok: true; blocks: PasteBlock[] }
+  | { ok: false; code: 'empty' | 'too_big' | 'too_many'; message: string };
+
+// ═════════════════════════ parse.ts — 원문 → 읽은 값 ═════════════════════════
+
+export type ParsedCpu = {
+  /** WMI Name 그대로(공백 정리) */
+  name: string;
+  cores: number | null;
+  threads: number | null;
+};
+
+export type ParsedMemoryModule = {
+  /** 용량 GB(소수 가능 — 바이트로 적힌 판은 GiB 로 바꿈) */
+  gb: number;
+  /** 원문 제조사 글자(Samsung·SK Hynix·0x00CE … — 한글 바꾸기는 summary) */
+  maker: string;
+  /** 속도 MHz/MT(s) — 없으면 null */
+  speed: number | null;
+};
+
+export type ParsedDisk = {
+  model: string;
+  /** Size(GB) 값(GiB 소수) — 못 읽으면 null */
+  gib: number | null;
+  /** 이름으로 본 종류 — 'hdd' 회전 디스크 · 'ssd' 그 밖 · 'excluded' USB·카드 리더·가상·외장 `SCSI Disk Device`(NVMe 아닌 것 — 칸에 안 셈) */
+  kind: 'ssd' | 'hdd' | 'excluded';
+};
+
+export type ParsedGpu = {
+  name: string;
+  /** dgpu 외장 · igpu 내장 · arc 인텔 Arc 내장 · basic 기본 디스플레이 어댑터 · virtual 가상·원격 · unknown 모름 */
+  kind: 'dgpu' | 'igpu' | 'arc' | 'basic' | 'virtual' | 'unknown';
+  /** 외장이면 6조각 글자(3060·1660S·2060TI·A2000) */
+  slot: string;
+};
+
+/** 원문 하나를 읽은 결과(서버 안 — hostname 같은 값은 안 담음) */
+export type ParsedRaw = {
+  format: OverhaulRawFormat;
+  /** 원문 속 자산번호(PasteBlock.rawAssetId 와 같은 규칙) */
+  rawAssetId: string;
+  /** `[시리얼 번호 (S/N)]` 첫 줄 그대로(앞뒤 공백만 뗌) — 없으면 '' */
+  serialRaw: string;
+  /** 새 판·호스트네임 판만 부품을 읽음(옛 판·그 밖 = false — "칸을 직접 적어 주세요") */
+  readable: boolean;
+  boardMaker: string;
+  boardModel: string;
+  osCaption: string;
+  osArch: string;
+  cpu: ParsedCpu | null;
+  memory: ParsedMemoryModule[];
+  /** 메모리 합계 GB(정수로 떨어질 때만) — 못 읽으면 null */
+  memoryTotalGb: number | null;
+  gpus: ParsedGpu[];
+  disks: ParsedDisk[];
+  /** 맥(Apple 칩) — 6조각 뜻이 달라 전부 '?' */
+  mac: boolean;
+};
+
+// ═════════════════════════ summary.ts — 부품·6조각 ═════════════════════════
+
+export type OverhaulSummary = {
+  parts: OverhaulParts;
+  slots: OverhaulSlots;
+  /** '?' 조각 이름(DB spec_unknown) */
+  unknown: OverhaulSlotName[];
+  /** 6조각 글자('?' 있으면 '') — normalizeSlot 통과값 */
+  specLabel: string;
+  /** 구분(시트 C) — 품목을 알 때만 gubunFromLabel, 아니면 '' */
+  gubun: string;
+};
+
+// ═════════════════════════ judge.ts — 입력(서버가 채움) ═════════════════════════
+
+/** IT재고 줄에서 판정에 쓰는 칸 — lib/types.ts Asset 이 그대로 맞음(구조 타입) */
+export type JudgeStockRow = {
+  assetId: string;
+  category: string;
+  model: string;
+  location: string;
+  history: string;
+  serialNo: string;
+  specLabel: string;
+  gubunCode: string;
+};
+
+/**
+ * 반출 보고 기기 한 대(it_withdrawal_reports.units 의 한 항목 + 보고 회수일).
+ * **보냄·시험 아님·취소 아님 보고만** 넣을 것(source.ts 가 거름). 같은 기기 판정 = 자산번호 열쇠 같음 또는 S/N 열쇠(serialKey 5자 이상·기본값 아님) 같음.
+ */
+export type JudgeWithdrawalUnit = {
+  /** 보고 회수일 'YYYY-MM-DD'(report_date) */
+  reportDate: string;
+  assetId: string;
+  serial: string;
+};
+
+/** 자산 이력 한 줄(asset_movements — 그 기기 번호 줄만) */
+export type JudgeMovement = {
+  /** moved_at(ISO, 시간대 있음) — 한국 날짜로 바꿔 씀 */
+  movedAt: string;
+  fromLocation: string | null;
+  toLocation: string | null;
+  memo: string;
+};
+
+/** 판정에 쓰는 오버홀 기록(그 기기의 가장 최근 것 하나 — M17) */
+export type JudgeRecord = {
+  overhaulDate: string | null;
+  serialRaw: string;
+  /** 기록 spec_label('' = 못 정함) */
+  specLabel: string;
+  /** 기록 asset_id(사람이 고친 번호 포함 — 저장된 값) */
+  assetId: string;
+  /** 원문 속 번호(미리보기·저장 때만 — 저장된 기록은 '' 로 넘겨도 됨) */
+  rawAssetId?: string;
+};
+
+/** judge.ts judgeDevice 입력 — 한 기기(그 기기 가장 최근 기록 + 방금 읽은 IT재고 줄 + 반출 보고 기기들 + 자산 이력) */
+export type JudgeDeviceInput = {
+  record: JudgeRecord;
+  /** IT재고 노트북·데스크탑 탭에서 찾은 줄(null = 없음·다른 탭·못 읽음 — 화면 구분은 OverhaulDeviceFind 로 따로) */
+  stock: JudgeStockRow | null;
+  /** 이 기기 후보 반출 기기(자산번호·S/N 으로 미리 좁혀도 되고 넓게 넣어도 됨 — 함수가 다시 맞춰 봄) */
+  withdrawals: readonly JudgeWithdrawalUnit[];
+  /** 이 기기 자산 이력 줄 */
+  movements: readonly JudgeMovement[];
+  /** 한국 날짜 오늘 'YYYY-MM-DD'(kstTodayOf) */
+  today: string;
+};
+
+// ═════════════════════════ judge.ts — 결과 ═════════════════════════
+
+/** 시리얼 판정(V10) */
+export type SerialCheck = {
+  /** DB serial_check 값과 같은 글자('' 는 쓰지 않음 — not_found 로) */
+  state: Exclude<OverhaulSerialCheck, ''>;
+  tone: OverhaulTone;
+  /** different 면 true — 그 기기 IT재고 쓰기(B·J) 전부 막음 */
+  blocksStock: boolean;
+  /** 화면 짧은 글 `시리얼 같음` `시리얼 확인 불가(조립PC 기본값)` … */
+  text: string;
+};
+
+/** 원문 번호 ↔ 쓰는 번호(V9·R3) — 다르면 노랑(저장은 됨) */
+export type AssetIdCheck = {
+  state: 'same' | 'edited' | 'no_raw';
+  tone: OverhaulTone;
+  text: string;
+};
+
+/** 기준일(들어온 날) 근거 — V12 + Q3 */
+export type BaseDateSource =
+  /** 반출 보고 회수일(자산번호 또는 S/N 열쇠 같음) */
+  | 'withdrawal'
+  /** IT재고 비고 `yy.mm.dd … 회수` 토막 */
+  | 'recovery_tail'
+  /** IT재고 비고 마지막 출고 토막 `yy.mm.dd 업체`(회수 아님) */
+  | 'ship_tail'
+  /** 자산 이력: 임대중 → 다른 곳 이동 · '신규 등록'(한국 날짜) */
+  | 'movement';
+
+export type BaseDate = {
+  /** 'YYYY-MM-DD' — 아래 후보 중 가장 늦은 날 */
+  date: string;
+  source: BaseDateSource;
+  /** 화면 글 `반출 12-02 보고` `비고 회수 12-02` `비고 출고 11-20` `이력 입고 11-20` */
+  label: string;
+  /** 같은 날이거나 앞선 다른 근거들(늦은 순, 최대 4) — 화면 펼침용 */
+  others: { date: string; source: BaseDateSource; label: string }[];
+};
+
+/**
+ * 오버홀 끝 판정(V13 + V11 날짜 이상)
+ *  done = 오버홀일 > 기준일 · same_day = 같은 날(노랑, 위치 적기에 넣음) · before = 오버홀이 기준일보다 앞(오버홀 기다림 — 숫자만)
+ *  unknown_base = 기준일 모름(확인 필요) · no_date = 오버홀 날짜 없음 · bad_date = 오늘보다 뒤(날짜 이상)
+ */
+export type VerdictState = 'done' | 'same_day' | 'before' | 'unknown_base' | 'no_date' | 'bad_date';
+export type Verdict = {
+  state: VerdictState;
+  tone: OverhaulTone;
+  /** `반출 12-02 보고 → 오버홀 12-09 = 오버홀 끝` 같은 한 줄 */
+  text: string;
+};
+
+/**
+ * 위치 적기 대상인지(V14). place = 대상.
+ * reason(대상 아님 이유): not_pc 노트북·데스크탑 아님 · rented 임대중 · sold 판매 · disposed 폐기 · shelf 이미 선반 · other_location 그 밖 위치 글자
+ *   · reshipped 오버홀 뒤 다시 나감 · serial_different 시리얼 다름 · waiting 오버홀 기다림(before) · bad_verdict no_date·bad_date · not_found IT재고에 없음
+ */
+export type PlaceReason =
+  | 'ok'
+  | 'not_found'
+  | 'not_pc'
+  | 'rented'
+  | 'sold'
+  | 'disposed'
+  | 'shelf'
+  | 'other_location'
+  | 'reshipped'
+  | 'serial_different'
+  | 'waiting'
+  | 'bad_verdict';
+export type PlaceCheck = {
+  place: boolean;
+  reason: PlaceReason;
+  /** parseLocationStatus_ 결과 상태(상품화준비중·수리중·미정·임대중·상품화완료·판매·폐기·기타) */
+  locationStatus: string;
+  text: string;
+};
+
+/** 판 목록 나눔(§5 칩) — 한 기기가 place 와 specDiff 에 같이 들 수 있음 */
+export type DeviceLists = {
+  /** 위치 적기 */
+  place: boolean;
+  /** 사양 다름(기록 6조각 ≠ IT재고 B — 시리얼 다름 빼고) */
+  specDiff: boolean;
+  /** 확인 필요(시리얼 다름 · 재고 쪽 위치인데 오버홀 뒤 출고 기록 · 재고 쪽 위치인데 날짜 없음/이상) */
+  check: boolean;
+  /** 오버홀 기다림(before — 목록 말고 숫자만) */
+  waiting: boolean;
+  /**
+   * 참고만(사람이 할 일 없음 — 팀장 결정 2026-12-10): 지금 임대중인데 오버홀 기록이 기준일보다 늦음(done).
+   * 예전에 손으로 출고해 비고 꼬리가 없는 기기들 — 화면은 접힌 "참고: 임대중인데 오버홀 기록이 더 늦음 n대"로만. check 에는 안 넣음.
+   */
+  rentedLater: boolean;
+};
+
+/** judge.ts judgeDevice 결과 — 판(OverhaulDeviceView)·미리보기(PasteBlockView)가 같이 씀 */
+export type DeviceJudgement = {
+  serial: SerialCheck;
+  assetId: AssetIdCheck;
+  base: BaseDate | null;
+  verdict: Verdict;
+  /** 비고에 오버홀일 이상 날짜의 회수 아닌 토막 날짜('YYYY-MM-DD', 가장 늦은 것) — '' = 없음 */
+  reshipped: string;
+  placeCheck: PlaceCheck;
+  /** 기록 사양이 6조각 다 있고 IT재고 B 와 다름 */
+  specDiffers: boolean;
+  /** `☑ IT재고 사양도 바꾸기` 기본값(V16·R10): done·사양 다름·IT재고 B 가 6조각(또는 빔)·시리얼 다름 아님 */
+  specToStockDefault: boolean;
+  lists: DeviceLists;
+  /** 확인 필요 이유 짧은 글(화면 그대로) */
+  checkReasons: string[];
+};
+
+/** 위치 값 검사(V15) */
+export type PlaceLocationCheck = { ok: true; location: string } | { ok: false; error: string };
+
+// ═════════════════════════ mirrorPlan.ts — 거울 계획(M10·M11·M13) ═════════════════════════
+
+/** 시트 줄 하나(values.get A1:S 결과 — rowNumber 는 시트 줄 번호 1-based, cells 는 A~S 글자 19칸, 모자라면 '') */
+export type SheetRow = {
+  rowNumber: number;
+  cells: string[];
+};
+
+/** 시트 줄 지문 재료(mirrorPlan.sheetRowFingerprint) */
+export type SheetRowFingerprint = {
+  rowNumber: number;
+  /** overhaulAssetKey(B, 비면 원문 번호) */
+  assetKey: string;
+  /** A 글자(앞뒤 공백 뗌) */
+  dateText: string;
+  rawHash: string;
+  fingerprint: string;
+};
+
+/** 거울에 쓸 기록(앱 DB 기록 + 원문) — 서버 안에서만 */
+export type MirrorRecord = {
+  id: string;
+  assetId: string;
+  overhaulDate: string | null;
+  gubun: string;
+  os: string;
+  cpu: string;
+  board: string;
+  memory: string;
+  gpu: string;
+  ssd: string;
+  hdd: string;
+  power: string;
+  caseName: string;
+  worker: string;
+  specLabel: string;
+  serialRaw: string;
+  /** 원문(N) — 새 줄에만 씀. 이미 있는 줄 N 은 안 씀(M11) */
+  rawText: string;
+  /** sha256(overhaulRawCanonical(rawText)) */
+  rawHash: string;
+  /** 이미 연결된 시트 줄 지문(없으면 null) */
+  sheetFingerprint: string | null;
+  /** 앱이 시트에 마지막으로 쓴 값(mirror_written — N·O·R·S 없음) */
+  mirrorWritten: Partial<Record<OverhaulCol, string>>;
+};
+
+/** 칸 하나 쓰기 */
+export type MirrorCellWrite = { col: OverhaulCol; value: string };
+
+/**
+ * 기록 하나의 거울 계획.
+ *  new_row  = 맨 아래 빈 줄에 새 줄(values = A~Q 17칸, config newRowValues) — fingerprint = 새 줄 지문(쓴 뒤 sheet_fingerprint)
+ *  fill     = 이미 있는 줄 칸 채우기(cells 가 빈 배열이면 쓸 것 없음 = 그대로 done) — link = 지문 없이 같은 기기·날짜·원문 줄을 찾아 이은 것
+ *  refuse   = 안 씀(code — mirror_note 에 그대로, 값 없음)
+ * written = 쓴 뒤 mirror_written 에 넣을 값(이전 값 + 이번에 쓴 칸, N 없음).
+ * conflicts = 사람이 다른 글자를 적어 안 쓴 칸 이름(M11 — 값은 안 남김).
+ */
+export type MirrorPlan =
+  | {
+      kind: 'new_row';
+      recordId: string;
+      rowNumber: number;
+      values: string[];
+      fingerprint: string;
+      written: Partial<Record<OverhaulCol, string>>;
+    }
+  | {
+      kind: 'fill';
+      recordId: string;
+      rowNumber: number;
+      link: boolean;
+      fingerprint: string;
+      cells: MirrorCellWrite[];
+      conflicts: OverhaulCol[];
+      written: Partial<Record<OverhaulCol, string>>;
+      /** 같은 지문 줄이 둘 이상(맨 아래 줄에 씀) */
+      duplicateRows: boolean;
+    }
+  | {
+      kind: 'refuse';
+      recordId: string;
+      /** no_key 번호·날짜 없음 · no_raw 원문 없음(새 줄 못 만듦) · row_gone 이어 둔 줄이 시트에서 사라짐 · too_long 칸이 시트 한 칸 한도(50,000자) 넘음 */
+      code: 'no_key' | 'no_raw' | 'row_gone' | 'too_long';
+    };
+
+/** 여러 기록 한 번에 계획 — 새 줄은 맨 아래부터 차례로. appendRows = 격자에 더해야 할 줄 수(appendDimension) */
+export type MirrorBatchPlan = {
+  plans: MirrorPlan[];
+  /** 새 줄이 들어갈 첫 줄 번호(마지막 값 있는 줄 + 1) */
+  firstNewRow: number;
+  appendRows: number;
+};
+
+// ═════════════════════════ 액션 입출력(§3-3 — app/overhaul/actions.ts, 화면이 이것만 봄) ═════════════════════════
+
+/** IT재고에서 찾은 기기(노트북·데스크탑 탭만 — V9) */
+export type OverhaulStockView = {
+  category: '노트북' | '데스크탑';
+  model: string;
+  /** IT재고 A 구분 */
+  gubun: string;
+  location: string;
+  /** IT재고 B */
+  specLabel: string;
+};
+
+/** IT재고 찾기 결과 — read_failed = 그 품목 탭을 못 읽음(없음으로 안 봄) */
+export type OverhaulDeviceFind = 'found' | 'not_found' | 'not_pc' | 'read_failed';
+
+/** 같은 기기·같은 날 기록(M6) — same = 같은 원문(이미 저장됨) · different_raw = 다른 원문(`☐ 나중 것으로 바꾸기`) */
+export type OverhaulExisting = 'none' | 'same' | 'different_raw';
+
+/** ① 미리보기 입력 — 원문은 화면이 들고 있다가 저장 때 다시 보냄 */
+export type OverhaulPreviewInput = { text: string; date: string; worker: string };
+
+/** 미리보기 조각 하나(원문 없음 — M15) */
+export type PasteBlockView = {
+  index: number;
+  format: PasteFormat;
+  /** 원문 속 번호(사람이 고칠 수 있음 — 처음 값) */
+  assetId: string;
+  parts: OverhaulParts;
+  slots: OverhaulSlots;
+  /** '?' 조각 이름 */
+  unknown: OverhaulSlotName[];
+  /** 구분(품목 알 때만) */
+  gubun: string;
+  /** 원문 S/N 줄(시리얼은 화면에 보여도 됨 — 사람이 대조) */
+  serialRaw: string;
+  device: OverhaulDeviceFind;
+  stock?: OverhaulStockView;
+  serial: SerialCheck;
+  existing: OverhaulExisting;
+  /** 한 번에 붙인 것끼리 번호 겹침(M3 — 뒤 것만 true, 저장 안 함) */
+  duplicateInPaste: boolean;
+  verdict: Verdict;
+  base: BaseDate | null;
+  reshipped: string;
+  specDiffers: boolean;
+  specToStockDefault: boolean;
+  /** 저장 못 하는 조각 이유: headless 머리 없는 글 · too_long 20,000자 넘음 · no_asset_id 번호 없음 · unreadable 부품 못 읽음(칸을 직접 적으면 저장됨) */
+  problem: '' | 'headless' | 'too_long' | 'no_asset_id' | 'unreadable';
+};
+
+export type OverhaulPreviewResult =
+  | { ok: true; blocks: PasteBlockView[]; inventoryFailed: string[] }
+  | { ok: false; error: string };
+
+/** ② 저장 — 사람이 고친 칸(index 별) */
+export type OverhaulSaveEdit = {
+  index: number;
+  assetId?: string;
+  slots?: string[];
+  parts?: Partial<OverhaulParts>;
+  power?: string;
+  caseName?: string;
+  /** 같은 날 다른 원문 기록을 이 값으로 바꾸기(M6) */
+  replaceSameDay?: boolean;
+  /** IT재고 B 도 바꾸기(스위치 켜졌을 때만 실제로 씀) */
+  specToStock?: boolean;
+};
+
+export type OverhaulSaveInput = {
+  text: string;
+  date: string;
+  worker: string;
+  edits: OverhaulSaveEdit[];
+  /** 저장 안 할 조각 index */
+  skip: number[];
+};
+
+/** 시트 거울 결과(기록 하나) — off = 스위치 꺼짐(앱에만 저장) */
+export type MirrorResult = {
+  state: 'done' | 'off' | 'pending' | 'writing' | 'conflict' | 'error';
+  /** conflict 칸 이름(값 없음) */
+  conflicts?: OverhaulCol[];
+  text: string;
+};
+
+/** IT재고 쓰기 결과(기기 하나, B 또는 J) — off = 스위치 꺼짐 */
+export type StockResult = {
+  state: 'written' | 'same' | 'off' | 'skipped' | 'refused' | 'error' | 'stopped';
+  text: string;
+};
+
+export type OverhaulSaveRow = {
+  index: number;
+  saved: 'new' | 'updated' | 'already' | 'skipped' | 'failed';
+  recordId?: string;
+  reason?: string;
+  mirror?: MirrorResult;
+  stockSpec?: StockResult;
+};
+
+export type OverhaulSaveResult = { ok: true; results: OverhaulSaveRow[] } | { ok: false; error: string };
+
+/** 시트 상태 줄(§5-5) */
+export type OverhaulSheetStatus = {
+  /** off = 스위치·환경값 꺼짐 · ok · header = 머리줄 다름(V4★ — 들여오기·거울 멈춤) · failed = 읽기 실패 */
+  state: 'off' | 'ok' | 'header' | 'failed';
+  message: string;
+  /** 시트 데이터 줄 수(머리줄 뺌) */
+  rows: number;
+  /** 모르는 줄(들여올 줄) 수 */
+  importable: number;
+  /** 이번에 저절로 들여온 줄 수 */
+  imported: number;
+  /** 시트와 앱이 같은 날 다른 원문(들여오지 않음 — 확인 필요) */
+  rawConflicts: number;
+};
+
+/** 판 기기 한 대(노트북·데스크탑 — 그 기기 가장 최근 기록 기준) */
+export type OverhaulDeviceView = {
+  assetId: string;
+  category: '노트북' | '데스크탑';
+  model: string;
+  gubun: string;
+  location: string;
+  /** IT재고 B */
+  stockSpecLabel: string;
+  recordId: string;
+  overhaulDate: string | null;
+  worker: string;
+  /** 기록 6조각('' = 못 정함) */
+  specLabel: string;
+  serialRaw: string;
+  serial: SerialCheck;
+  base: BaseDate | null;
+  verdict: Verdict;
+  reshipped: string;
+  placeCheck: PlaceCheck;
+  specDiffers: boolean;
+  specToStockDefault: boolean;
+  lists: DeviceLists;
+  checkReasons: string[];
+  /** 시트 거울 전환기 — IT재고 O~Y 가 다른(더 아래) 시트 줄을 봄(M12) */
+  sheetBottomDiffers: boolean;
+  /** 추천 선반(최대 3) */
+  shelfHints: string[];
+};
+
+/** 최근 기록 한 줄(원문·mirror_written 없음) */
+export type OverhaulRecordView = {
+  id: string;
+  assetId: string;
+  overhaulDate: string | null;
+  category: OverhaulCategory;
+  gubun: string;
+  specLabel: string;
+  specUnknown: string[];
+  worker: string;
+  source: OverhaulSource;
+  rawFormat: OverhaulRawFormat;
+  serialCheck: OverhaulSerialCheck;
+  mirrorState: OverhaulMirrorState;
+  /** code·칸 이름만 */
+  mirrorNote: string;
+  placedLocation: string;
+  placedAt: string | null;
+  stockSpecAt: string | null;
+  voidedAt: string | null;
+  voidReason: string;
+  createdAt: string;
+  /** DB updated_at 글자 그대로(취소할 때 .eq) */
+  updatedAt: string;
+};
+
+export type OverhaulBoardResult =
+  | {
+      ok: true;
+      readAt: string;
+      sheet: OverhaulSheetStatus;
+      inventoryFailed: string[];
+      devices: OverhaulDeviceView[];
+      recent: OverhaulRecordView[];
+      mirrorPending: number;
+      counts: { place: number; specDiff: number; check: number; waiting: number; importable: number };
+    }
+  | { ok: false; error: string };
+
+/** 📥 시트 기록 들여오기(한 번에 OVERHAUL_IMPORT_BATCH 줄씩) */
+export type OverhaulImportResult =
+  | { ok: true; imported: number; linked: number; rawConflicts: number; failed: number; remaining: number }
+  | { ok: false; error: string };
+
+/** ④ 위치 적기 */
+export type OverhaulPlaceInput = { devices: { assetId: string; location: string; spec?: boolean }[] };
+export type OverhaulPlaceRow = { assetId: string; location: StockResult; spec?: StockResult };
+export type OverhaulPlaceResult =
+  | { ok: true; results: OverhaulPlaceRow[]; /** 429·시간 부족으로 멈춤 — 남은 기기 수 */ stopped: number }
+  | { ok: false; error: string };
+
+/** ⑤ 거울 다시 */
+export type OverhaulRetryMirrorInput = { ids?: string[] };
+export type OverhaulRetryMirrorResult =
+  | { ok: true; done: number; conflict: number; error: number; pending: number }
+  | { ok: false; error: string };
+
+/** ⑤ 기록 취소(진짜 삭제 없음 — M19) */
+export type OverhaulVoidInput = { id: string; updatedAt: string; reason: string; by: string };
+export type OverhaulVoidResult =
+  | { ok: true; /** 시트에 이미 쓴 줄이 있음 — "시트 줄은 사람이 지워 주세요" */ sheetRowLeft: boolean }
+  | { ok: false; error: string; conflict?: boolean };

@@ -1,0 +1,530 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  importOverhaulSheet,
+  loadOverhaulBoard,
+  placeOverhaulDevices,
+  previewOverhaulPaste,
+  retryOverhaulMirror,
+  saveOverhaulPaste,
+  voidOverhaulRecord,
+} from '@/app/overhaul/actions';
+import {
+  OVERHAUL_PASTE_DATE_PAST_DAYS,
+  OVERHAUL_SHEET_MIRROR,
+  OVERHAUL_STOCK_WRITE,
+} from '@/lib/overhaulSpec/config';
+import OverhaulApplyDialog, { type ApplyPhase } from './OverhaulApplyDialog';
+import OverhaulPasteBox from './OverhaulPasteBox';
+import OverhaulPlaceList, { isStockShelf, type PlaceItem, type PlaceOutcome } from './OverhaulPlaceList';
+import OverhaulRecentList from './OverhaulRecentList';
+import OverhaulRowsTable, { OhBadge, blockSavable, specToStockDefault } from './OverhaulRowsTable';
+import {
+  WORKER_KEY,
+  addDaysYmd,
+  inGroup,
+  kstToday,
+  stockInfo,
+  stockOk,
+  type BlockEdit,
+  type BoardView,
+  type DeviceGroup,
+  type DeviceView,
+  type PasteBlockView,
+  type SaveRow,
+} from './ohTypes';
+
+const TABS: { key: DeviceGroup; label: string }[] = [
+  { key: 'place', label: '위치 적기' },
+  { key: 'specDiff', label: '사양 다름' },
+  { key: 'check', label: '확인 필요' },
+  { key: 'waiting', label: '오버홀 기다림' },
+];
+
+function timeLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+}
+
+/**
+ * 오버홀 사양(/overhaul) — 원본 붙여넣기 → 미리보기 → 저장(앱 DB) + 위치 적기 목록 + 시트 옛 기록 들여오기.
+ * 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §5. 열 때 판을 1번 읽고(🔄 로만 다시), 자동 새로 고침 없음.
+ * PC = 작업대(붙여넣기 칸 항상 보임) / 핸드폰 = 창고(위치 적기가 먼저, 붙여넣기는 `＋ 원본 붙여넣기` 로 펼침).
+ */
+export default function OverhaulPage() {
+  const today = useMemo(() => kstToday(), []);
+  const minDate = useMemo(() => addDaysYmd(today, -OVERHAUL_PASTE_DATE_PAST_DAYS), [today]);
+
+  // 붙여넣기 입력
+  const [text, setText] = useState('');
+  const [date, setDate] = useState(today);
+  const [worker, setWorker] = useState('');
+  const [pasteOpen, setPasteOpen] = useState(true);
+
+  // 미리보기
+  const [blocks, setBlocks] = useState<PasteBlockView[] | null>(null);
+  const [previewKey, setPreviewKey] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [edits, setEdits] = useState<Record<number, BlockEdit>>({});
+  const [skip, setSkip] = useState<Set<number>>(new Set());
+
+  // 저장 창
+  const [dlgOpen, setDlgOpen] = useState(false);
+  const [phase, setPhase] = useState<ApplyPhase>('confirm');
+  const [saveResults, setSaveResults] = useState<SaveRow[] | null>(null);
+  const [saveError, setSaveError] = useState('');
+  // 창을 연 순간의 저장 대상(저장 뒤 칸을 비워도 결과 표가 자산번호를 보여 주게)
+  const [dlgRows, setDlgRows] = useState<{ index: number; assetId: string }[]>([]);
+
+  // 판(위치 적기·시트 상태)
+  const [board, setBoard] = useState<BoardView | null>(null);
+  const [boardLoading, setBoardLoading] = useState(true);
+  const [boardError, setBoardError] = useState('');
+  const [tab, setTab] = useState<DeviceGroup>('place');
+  const [placedCount, setPlacedCount] = useState(0);
+  const [boardKey, setBoardKey] = useState(0);
+  // 표가 없음(SQL 먼저) - 어느 액션 응답이든 missingTable 이면 글자를 담음
+  const [sqlMissing, setSqlMissing] = useState('');
+  const [retryBusy, setRetryBusy] = useState(false);
+  const [retryMsg, setRetryMsg] = useState('');
+
+  // 들여오기
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState('');
+  const importLock = useRef(false);
+
+  // 브라우저 기억(작업자) · 핸드폰은 붙여넣기 칸을 접어 둠
+  useEffect(() => {
+    try {
+      setWorker(window.localStorage.getItem(WORKER_KEY) ?? '');
+    } catch {
+      // 저장소를 못 쓰는 브라우저 — 매번 적으면 됨
+    }
+    if (window.matchMedia('(max-width: 640px)').matches) setPasteOpen(false);
+  }, []);
+
+  const loadBoard = useCallback(async () => {
+    setBoardLoading(true);
+    setBoardError('');
+    try {
+      const res = await loadOverhaulBoard();
+      if (res.ok) {
+        setBoard(res);
+        setPlacedCount(0);
+        setSqlMissing('');
+      } else if ('missingTable' in res && res.missingTable) {
+        setSqlMissing(res.error);
+      } else {
+        setBoardError(res.error || '목록을 못 읽었어요');
+      }
+    } catch {
+      setBoardError('목록을 읽다가 끊겼어요. 잠시 뒤 🔄 다시 읽기를 눌러 주세요.');
+    } finally {
+      setBoardLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBoard();
+  }, [loadBoard, boardKey]);
+
+  // 서버가 스위치 값을 안 보냄 - 상수(config)로 보고, 시트가 꺼져 있으면(sheet.state 'off') 거울도 꺼진 것으로
+  const sheetOff = board?.sheet.state === 'off';
+  const stockWriteOn = OVERHAUL_STOCK_WRITE;
+  const mirrorOn = OVERHAUL_SHEET_MIRROR && !sheetOff;
+  const tableMissing = !!sqlMissing;
+
+  const inputKey = `${text}\u0001${date}\u0001${worker.trim()}`;
+  const stale = !!blocks && previewKey !== inputKey;
+
+  const runPreview = async () => {
+    if (previewBusy) return;
+    setPreviewBusy(true);
+    setPreviewError('');
+    try {
+      const res = await previewOverhaulPaste({ text, date, worker: worker.trim() });
+      if (res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error ?? 'SQL 먼저');
+        setBlocks(res.blocks);
+        setPreviewKey(inputKey);
+        setEdits({});
+        setSkip(new Set());
+        try {
+          window.localStorage.setItem(WORKER_KEY, worker.trim());
+        } catch {
+          // 무시
+        }
+      } else {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        setPreviewError(res.error || '읽지 못했어요');
+      }
+    } catch {
+      setPreviewError('읽다가 끊겼어요. 다시 [미리보기]를 눌러 주세요.');
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const patchEdit = (index: number, patch: BlockEdit) =>
+    setEdits((p) => ({ ...p, [index]: { ...(p[index] ?? {}), ...patch } }));
+  const toggleSkip = (index: number) =>
+    setSkip((p) => {
+      const n = new Set(p);
+      if (n.has(index)) n.delete(index);
+      else n.add(index);
+      return n;
+    });
+
+  const savableRows = useMemo(
+    () => (blocks ?? []).filter((b) => blockSavable(b, edits[b.index], skip.has(b.index))).map((b) => ({ index: b.index, assetId: (edits[b.index]?.assetId ?? b.assetId).trim() })),
+    [blocks, edits, skip],
+  );
+  const replaceCount = (blocks ?? []).filter((b) => b.existing === 'different_raw' && edits[b.index]?.replaceSameDay && savableRows.some((r) => r.index === b.index)).length;
+  const specCount = (blocks ?? []).filter(
+    (b) => savableRows.some((r) => r.index === b.index) && (edits[b.index]?.specToStock ?? specToStockDefault(b, edits[b.index])),
+  ).length;
+
+  const doSave = async () => {
+    if (!blocks) return;
+    setPhase('saving');
+    setSaveError('');
+    setSaveResults(null);
+    const ok = new Set(savableRows.map((r) => r.index));
+    try {
+      const res = await saveOverhaulPaste({
+        text,
+        date,
+        worker: worker.trim(),
+        edits: blocks
+          .filter((b) => ok.has(b.index))
+          .map((b) => ({
+            index: b.index,
+            ...(edits[b.index] ?? {}),
+            specToStock: edits[b.index]?.specToStock ?? specToStockDefault(b, edits[b.index]),
+          })),
+        skip: blocks.filter((b) => !ok.has(b.index)).map((b) => b.index),
+      });
+      if (res.ok) {
+        const rows: SaveRow[] = res.results;
+        setSaveResults(rows);
+        if (rows.every((r) => r.saved !== 'failed')) {
+          // 다 저장됨 — 다음 기기를 붙일 수 있게 칸을 비움(결과는 창에 남음)
+          setText('');
+          setBlocks(null);
+          setEdits({});
+          setSkip(new Set());
+        }
+        void loadBoard();
+      } else {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        setSaveError(res.error || '저장하지 못했어요');
+      }
+    } catch {
+      setSaveError('저장 중에 끊겼어요. 저장됐는지 모르니 [미리보기]를 다시 눌러 "이미 저장됨"인지 확인해 주세요.');
+    } finally {
+      setPhase('done');
+    }
+  };
+
+  const place = async (items: PlaceItem[]): Promise<PlaceOutcome[] | { error: string }> => {
+    const res = await placeOverhaulDevices({ devices: items.map((i) => ({ assetId: i.assetId, location: i.location, spec: i.spec })) });
+    if (!res.ok) {
+      if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+      return { error: res.error || '저장하지 못했어요' };
+    }
+    const out: PlaceOutcome[] = res.results.map((r) => {
+      const ok = stockOk(r.location);
+      return {
+        assetId: r.assetId,
+        ok,
+        reason: ok ? undefined : r.location.text,
+        location: items.find((i) => i.assetId === r.assetId)?.location,
+        specNote: r.spec ? stockInfo(r.spec) : undefined,
+      };
+    });
+    setPlacedCount((n) => n + out.filter((o) => o.ok).length);
+    return out;
+  };
+
+  const runImport = async () => {
+    if (importLock.current) return;
+    importLock.current = true;
+    setImporting(true);
+    setImportMsg('');
+    let total = 0;
+    let linked = 0;
+    let failedTotal = 0;
+    const doneText = (remaining: number, conflicts: number) =>
+      `${total}줄 옮겼어요${linked ? ` · 이미 있던 줄 ${linked}줄 이어 붙임` : ''}${remaining > 0 ? ` · 남은 ${remaining}줄` : ''}${
+        failedTotal ? ` · 못 옮긴 줄 ${failedTotal}` : ''
+      }${conflicts ? ` · 확인 필요 ${conflicts}줄(같은 날 다른 원문 — 옮기지 않았어요)` : ''}`;
+    try {
+      for (let round = 0; round < 12; round++) {
+        const res = await importOverhaulSheet();
+        if (!res.ok) {
+          if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+          setImportMsg(`${total ? `${total}줄 옮긴 뒤 ` : ''}멈췄어요 — ${res.error || '시트를 못 읽었어요'}`);
+          return;
+        }
+        total += res.imported;
+        linked += res.linked;
+        failedTotal += res.failed;
+        if (res.remaining <= 0 || res.imported + res.linked === 0) {
+          setImportMsg(`${res.remaining <= 0 ? '다 옮겼어요 ✓ 이번에 ' : '더는 못 옮겼어요 — '}${doneText(res.remaining, res.rawConflicts)}`);
+          return;
+        }
+        setImportMsg(doneText(res.remaining, res.rawConflicts));
+      }
+      setImportMsg(`${total}줄 옮겼어요 — 아직 남았으니 한 번 더 눌러 주세요`);
+    } catch {
+      setImportMsg(`${total ? `${total}줄 옮긴 뒤 ` : ''}끊겼어요. 다시 눌러도 같은 줄이 두 번 들어가지 않아요.`);
+    } finally {
+      importLock.current = false;
+      setImporting(false);
+      void loadBoard();
+    }
+  };
+
+  /** 시트에 다시 적기 - ids 없으면 못 적은 기록 전부. 결과 글을 돌려줌 */
+  const retryMirror = async (ids?: string[]): Promise<string> => {
+    try {
+      const res = await retryOverhaulMirror({ ids });
+      if (!res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        return res.error;
+      }
+      void loadBoard();
+      const rest = res.conflict + res.error + res.pending;
+      return `시트에 ${res.done}건 적었어요${rest ? ` · 아직 못 적은 것 ${rest}건(칸이 달라 안 쓴 것 ${res.conflict})` : ''}.`;
+    } catch {
+      return '끊겼어요. 🔄 다시 읽기로 확인해 주세요.';
+    }
+  };
+
+  const runRetryAll = async () => {
+    if (retryBusy) return;
+    setRetryBusy(true);
+    setRetryMsg('');
+    setRetryMsg(await retryMirror());
+    setRetryBusy(false);
+  };
+
+  // 목록 나누기 - 서버가 준 lists 표시로(한 기기가 위치 적기와 사양 다름에 같이 들 수 있음). 기다림은 숫자만
+  const groups = useMemo(() => {
+    const g: Record<'place' | 'specDiff' | 'check', DeviceView[]> = { place: [], specDiff: [], check: [] };
+    const rented: DeviceView[] = [];
+    for (const d of board?.devices ?? []) {
+      for (const k of ['place', 'specDiff', 'check'] as const) if (inGroup(d, k)) g[k].push(d);
+      if (d.lists.rentedLater) rented.push(d);
+    }
+    return { ...g, rented };
+  }, [board]);
+  const tabCount = (k: DeviceGroup) =>
+    k === 'waiting' ? (board?.counts.waiting ?? 0) : k === 'place' ? Math.max(0, groups.place.length - placedCount) : groups[k].length;
+
+  const sheet = board?.sheet;
+  const importable = board?.counts.importable ?? sheet?.importable ?? 0;
+  const importOn = !!sheet && !sheetOff;
+
+  return (
+    <div className="oh-page">
+      {/* 시트 상태 띠 */}
+      <section className="panel oh-sheetbar" aria-label="시트 상태">
+        {tableMissing ? (
+          <div className="oh-band is-bad">SQL 먼저 — {sqlMissing} 지금은 [미리보기]만 되고 저장·들여오기는 막혀 있어요.</div>
+        ) : null}
+        {sheet?.state === 'header' ? <div className="oh-band is-bad">{sheet.message || '오버홀 시트 머리줄이 달라서 시트 들여오기·거울을 멈췄어요.'}</div> : null}
+        {sheet?.state === 'failed' ? (
+          <div className="oh-band is-warn">{sheet.message || '오버홀 시트를 못 읽었어요'} — 시트 들여오기는 건너뛰었어요(앱에 붙여넣는 것은 돼요).</div>
+        ) : null}
+        {sheet?.state === 'ok' && sheet.message ? <div className="oh-band">{sheet.message}</div> : null}
+        {sheet?.state === 'ok' && !sheet.message && sheet.rawConflicts > 0 ? (
+          <div className="oh-band is-warn">시트와 앱에 같은 기기·같은 날 다른 원문이 {sheet.rawConflicts}줄 있어요 — 확인이 필요해요(들여오지 않았어요).</div>
+        ) : null}
+        {sheet?.state === 'ok' && sheet.imported > 0 ? <div className="oh-band is-good">시트 옛 기록 {sheet.imported}줄을 앱으로 저절로 옮겼어요.</div> : null}
+        {board?.inventoryFailed?.length ? (
+          <div className="oh-band is-warn">IT재고 {board.inventoryFailed.join('·')} 탭을 못 읽었어요 — 그 탭 기기는 "재고 못 읽음"으로 보여요. 🔄 다시 읽기로 한 번 더 읽어 보세요.</div>
+        ) : null}
+        <div className="oh-status">
+          <OhBadge tone={importOn ? 'good' : 'muted'}>시트 들여오기 {sheet ? (importOn ? '켜짐' : '꺼짐') : '…'}</OhBadge>
+          <OhBadge tone={mirrorOn ? 'good' : 'muted'}>시트 거울 {mirrorOn ? '켜짐' : '꺼짐'}</OhBadge>
+          <OhBadge tone={stockWriteOn ? 'good' : 'muted'}>IT재고 쓰기 {stockWriteOn ? '켜짐' : '꺼짐'}</OhBadge>
+          {board && board.mirrorPending > 0 ? <OhBadge tone="warn">시트에 아직 못 적은 기록 {board.mirrorPending}</OhBadge> : null}
+          {board && board.mirrorPending > 0 && mirrorOn ? (
+            <button type="button" className="btn btn-ghost oh-btn" onClick={runRetryAll} disabled={retryBusy || tableMissing}>
+              {retryBusy ? '적는 중…' : '🔁 시트에 다시 적기'}
+            </button>
+          ) : null}
+          <span className="oh-status-end">
+            {board?.readAt ? <span className="oh-sub">{timeLabel(board.readAt)} 기준</span> : null}
+            <button type="button" className="btn btn-ghost oh-btn" onClick={() => setBoardKey((k) => k + 1)} disabled={boardLoading}>
+              {boardLoading ? '읽는 중…' : '🔄 다시 읽기'}
+            </button>
+          </span>
+        </div>
+        {!mirrorOn && !stockWriteOn && board ? (
+          <p className="oh-hint">지금은 <b>미리보기 단계</b>예요 — 저장하면 앱에만 기록되고, 시트·IT재고엔 아직 안 써요.</p>
+        ) : null}
+        {importOn && sheet?.state === 'ok' && importable > 0 ? (
+          <div className="oh-import">
+            <button type="button" className="btn oh-btn oh-btn-cyan" onClick={runImport} disabled={importing || tableMissing}>
+              {importing ? '옮기는 중…' : `📥 시트 옛 기록 들여오기 (${importable}줄)`}
+            </button>
+            <span className="oh-sub">시트는 안 바뀌고, 앱으로 복사만 해요. 여러 번 눌러도 중복되지 않아요.</span>
+          </div>
+        ) : null}
+        {retryMsg ? <p className="oh-hint">{retryMsg}</p> : null}
+        {importMsg ? <p className={`oh-hint${/멈췄|끊겼/.test(importMsg) ? ' is-bad' : ' is-good'}`}>{importMsg}</p> : null}
+      </section>
+
+      {/* 붙여넣기 */}
+      <section className="panel oh-sec">
+        <h2 className="oh-sec-title">
+          <span className="oh-step">1</span> 원본 붙여넣기
+          <button type="button" className="oh-paste-toggle" aria-expanded={pasteOpen} onClick={() => setPasteOpen((o) => !o)}>
+            {pasteOpen ? '접기 ▴' : '＋ 원본 붙여넣기'}
+          </button>
+        </h2>
+        <div className={`oh-paste-body${pasteOpen ? ' open' : ''}`}>
+          <OverhaulPasteBox
+            text={text}
+            onText={setText}
+            date={date}
+            onDate={setDate}
+            minDate={minDate}
+            maxDate={today}
+            worker={worker}
+            onWorker={setWorker}
+            busy={previewBusy}
+            onPreview={runPreview}
+            onClear={() => {
+              setText('');
+              setBlocks(null);
+              setPreviewError('');
+            }}
+          />
+          {previewError ? <div className="oh-band is-bad">{previewError}</div> : null}
+        </div>
+      </section>
+
+      {/* 미리보기 결과 */}
+      {previewBusy && !blocks ? <div className="oh-loading">원문을 읽고 있어요…</div> : null}
+      {blocks ? (
+        <section className="panel oh-sec">
+          <h2 className="oh-sec-title">
+            <span className="oh-step">2</span> 읽은 결과 <span className="oh-sec-sub">{blocks.length}대 · 저장할 것 {savableRows.length}대</span>
+          </h2>
+          {stale ? <div className="oh-band is-warn">원문·날짜·작업자가 바뀌었어요 — [미리보기]를 다시 눌러야 저장할 수 있어요.</div> : null}
+          {!mirrorOn && !stockWriteOn ? <div className="oh-band">미리보기 단계 — 시트·IT재고엔 아직 안 써요(앱에만 저장).</div> : null}
+          <OverhaulRowsTable blocks={blocks} edits={edits} skip={skip} stockWriteOn={stockWriteOn} onEdit={patchEdit} onToggleSkip={toggleSkip} />
+          <div className="oh-savebar">
+            <span className="oh-sub">저장 전에 자산번호·? 조각을 확인해 주세요.</span>
+            <button
+              type="button"
+              className="btn btn-primary oh-btn"
+              disabled={savableRows.length === 0 || stale || tableMissing || !worker.trim()}
+              onClick={() => {
+                setPhase('confirm');
+                setDlgRows(savableRows);
+                setSaveResults(null);
+                setSaveError('');
+                setDlgOpen(true);
+              }}
+            >
+              저장 ({savableRows.length}대)
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* 기기 목록 */}
+      <section className="panel oh-sec">
+        <h2 className="oh-sec-title">
+          <span className="oh-step">3</span> 오버홀 기기 목록
+        </h2>
+        <div className="oh-tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              className={`chip oh-tab${tab === t.key ? ' active' : ''}${t.key === 'waiting' ? ' is-muted' : ''}`}
+              onClick={() => setTab(t.key)}
+            >
+              {t.label} <span className="oh-tab-n">{board ? tabCount(t.key) : '-'}</span>
+            </button>
+          ))}
+        </div>
+        {boardLoading && !board ? <div className="oh-loading">목록을 읽고 있어요…</div> : null}
+        {boardError && !board ? (
+          <div className="oh-band is-bad">
+            {boardError}
+            <button type="button" className="oh-link" onClick={() => setBoardKey((k) => k + 1)}>
+              다시 읽기
+            </button>
+          </div>
+        ) : null}
+        {boardError && board ? <div className="oh-band is-warn">{boardError}</div> : null}
+        {board && tab !== 'waiting' ? (
+          <OverhaulPlaceList key={`${tab}-${board.readAt}`} mode={tab} devices={groups[tab]} stockWriteOn={stockWriteOn} onPlace={tab === 'place' ? place : undefined} />
+        ) : null}
+        {board && tab === 'waiting' ? (
+          <div className="empty-state">
+            <div>⏳</div>
+            오버홀을 기다리는 기기 <b>{board.counts.waiting}대</b> — 반출 뒤 아직 오버홀 기록이 안 맞는 기기예요. 숫자만 알려 드리고 할 일은 없어요.
+          </div>
+        ) : null}
+        {board && groups.rented.length > 0 ? (
+          <details className="oh-recent oh-rented">
+            <summary>참고: 임대중인데 오버홀 기록이 더 늦음 {groups.rented.length}대</summary>
+            <p className="oh-hint">예전에 손으로 출고해 비고에 날짜가 없는 기기들이에요. 할 일은 없고 참고만 하세요.</p>
+            <OverhaulPlaceList key={`rented-${board.readAt}`} mode="rented" devices={groups.rented} stockWriteOn={stockWriteOn} />
+          </details>
+        ) : null}
+      </section>
+
+      {/* 최근 기록 */}
+      {board ? (
+        <section className="panel oh-sec">
+          <h2 className="oh-sec-title">
+            <span className="oh-step">4</span> 최근 기록
+          </h2>
+          <OverhaulRecentList
+            records={board.recent}
+            mirrorOn={mirrorOn}
+            defaultName={worker}
+            onVoid={async (input) => {
+              try {
+                const res = await voidOverhaulRecord(input);
+                if (!res.ok && 'missingTable' in res && res.missingTable) setSqlMissing(res.error);
+                return res;
+              } catch {
+                return { ok: false as const, error: '끊겼어요. 🔄 다시 읽기로 취소됐는지 확인해 주세요.' };
+              }
+            }}
+            onRetry={(id) => retryMirror([id])}
+            onChanged={() => setBoardKey((k) => k + 1)}
+          />
+        </section>
+      ) : null}
+
+      <OverhaulApplyDialog
+        open={dlgOpen}
+        phase={phase}
+        rows={dlgRows}
+        replaceCount={replaceCount}
+        specCount={specCount}
+        mirrorOn={mirrorOn}
+        stockWriteOn={stockWriteOn}
+        results={saveResults}
+        error={saveError}
+        onConfirm={doSave}
+        onClose={() => setDlgOpen(false)}
+      />
+    </div>
+  );
+}
