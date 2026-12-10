@@ -11,7 +11,7 @@
  */
 export const ITAS_FEED_SOURCE: 'direct' | 'feed' = 'feed';
 export const ITAS_LEDGER_SHEET_ENABLED: boolean = true;
-export const ITAS_PUSH_MODE: 'off' | 'test' | 'on' = 'off';
+export const ITAS_PUSH_MODE: 'off' | 'test' | 'on' = 'on';
 export const ITAS_PUSH_TEST_WORDS = ['시험', '테스트'] as const;
 
 /** M13 — 창구 키 조회(바로 읽은 값)가 목록 받기보다 이기는 시간(목록의 원격 시트 값은 최대 1시간 늦음) */
