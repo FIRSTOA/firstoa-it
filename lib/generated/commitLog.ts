@@ -3,6 +3,13 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "b429ec4d05",
+    "date": "2026-12-10",
+    "time": "16:29",
+    "subject": "개발 기록 파일 갱신(오버홀·예약·ITAS 커밋 반영) — 환경값 GOOGLE_OVERHAUL_SPEC_SHEET_ID·IT_STOCK_RESERVE_KEY 넣은 뒤 재배포",
+    "crew": []
+  },
+  {
     "hash": "c77cefb59d",
     "date": "2026-12-10",
     "time": "16:23",

@@ -2,7 +2,7 @@ import 'server-only';
 import { createAdminClient, isSupabaseConfigured, ITAS_PUSH_TABLE, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
 import { ITAS_FEED_SOURCE, ITAS_PUSH_LOCK_MS, ITAS_PUSH_MODE, ITAS_PUSH_WAIT_MS } from './config';
 import { applyPushedHandling, refreshFromWindowRow } from './importer';
-import { isSeqSheetKey, kstYmd } from './normalize';
+import { kstYmd } from './normalize';
 import {
   PUSH_FIELDS,
   baseFor,
@@ -246,12 +246,15 @@ async function readTicketForPush(sb: Supa, id: string): Promise<TicketForPush | 
   };
 }
 
-/** 보낼 창구 열쇠 — 앱 > 창구 원격 탭 > 누적(순번 꼴만). 없으면 null(M28 못 씀) */
+/**
+ * 보낼 창구 열쇠 — 앱 > 창구 원격 탭. 없으면 null(M28 못 씀 → 붙일 값).
+ * 누적 시트 열쇠(sheet_key)는 **쓰지 않음**(2026-12-10 원인규): 누적 '순2'(I열 '순')는 임대 순번이라 CS 원격 탭 열쇠(A열 순번)와
+ * 재료가 달라(진단 sameAsLedgerKey 0/36) 우연히 글자가 같으면 다른 고객 접수에 우리 처리를 쓸 수 있음.
+ */
 function pushKeyOf(t: TicketForPush): string | null {
   if (t.merged_into) return null;
   if (t.app_key) return t.app_key;
   if (t.cs_sheet_key) return t.cs_sheet_key;
-  if (isSeqSheetKey(t.sheet_key)) return t.sheet_key; // 누적 열쇠는 순번 꼴만('h<지문>' 은 CS 'h:' 와 글자가 다름)
   return null;
 }
 
