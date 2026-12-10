@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { createAdminClient, isSupabaseConfigured, ITAS_IMPORT_STATE_TABLE, ITAS_TICKETS_TABLE } from '@/lib/supabase/server';
 import { ITAS_FEED_SOURCE, ITAS_KEY_FRESH_MS, ITAS_LEDGER_SHEET_ENABLED } from './config';
-import { csLinkPlan, matchCases, windowSheetMatch, type CsLinkAction, type LinkCand, type WindowTicketLite } from './link';
+import { csLinkPlan, feedLinkPairs, matchCases, windowSheetMatch, type CsLinkAction, type FeedLinkRow, type LinkCand, type WindowTicketLite } from './link';
 import {
   appHashInput,
   cleanWindowHandling,
@@ -68,7 +68,8 @@ import { diagWindow, fetchWindowKey, fetchWindowList, itasWindowReady, windowFai
  *   'direct' = 위 그대로(CS DB 공개 키 읽기 — source.ts 를 부르는 곳은 runAppMain·runAppOne·runItasDiag 의 direct 분기 안뿐).
  *             새 칸(cs_sheet_key)은 select·쓰기에 안 넣음(A2 전 DB 에서도 그대로 돎).
  *   'feed'   = CS 창구(window.ts)로 앱 줄 + 원격 탭 줄('main'·'one' 같은 상태 줄). 공개 키 읽기 0번, 창구가 실패해도 direct 로 되돌아가지 않음.
- *             우리 추측 합치기(runLink) 안 함 — 열쇠로만 이음(M16~M18). A2 전(칸 없음)이면 원격 탭 줄은 건너뛰고 앱 줄만(needSql).
+ *             열쇠로 먼저 이음(M16~M18). 그 뒤 열쇠로 안 이어진 누적 사본·원격 탭 줄은 runFeedLink(같은 규칙 matchCases — 2026-12-10 M19 고침).
+ *             A2 전(칸 없음)이면 원격 탭 줄은 건너뛰고 앱 줄만(needSql), runFeedLink 도 안 함.
  *   누적 시트 받기(runSheet)는 두 길 모두 돎(Q2). 'feed' 에선 창구 열쇠로 이어진 접수에 누적 열쇠를 붙이고, 내용은 빈 칸만 채움(M46).
  */
 
@@ -1084,6 +1085,71 @@ async function runLink(sb: Supa, nowMs: number, days: number): Promise<number> {
   return linked;
 }
 
+/**
+ * 'feed' 받기 뒤 같은 접수 합치기(2026-12-10 고침 — 설계 M19 를 바꿈, 디버거 조사). 우리 표만 씀(CS·시트 쓰기 0).
+ * 까닭: 누적 'IT AS접수' 열쇠(월+I열 '순')와 창구 원격 탭 열쇠가 글자로 안 맞고(진단 sameAsLedgerKey 0/36), CS 앱 접수 줄엔 지문(sheet_fp)도 없어
+ *   원격팀이 옮겨 적은 누적 사본·CS 가 안 이은 원격 탭 줄이 앱 접수와 영영 안 이어짐 → 같은 접수가 두 줄('접수'로 남는 사본 + 거기서 처리하면 CS 로 못 감).
+ * 규칙 = link.ts feedLinkPairs(matchCases 그대로 — 시각 ±2분 + 상호·자산, 1:1, 둘 다 처리 기록이면 안 합침). 누적 사본 먼저, 그다음 원격 탭 줄(합친 결과를 다시 읽고).
+ * 합치기는 mergePair(hasCs) — 열쇠 셋을 다 옮김, 처리 기록 있는 줄은 흡수 안 됨. 돌려주는 값 = 합친 수.
+ */
+async function runFeedLink(sb: Supa, nowMs: number, days: number): Promise<number> {
+  const since = shiftYmd(kstYmd(nowMs), -days);
+  type Cand = {
+    id: string;
+    app_key: string | null;
+    sheet_key: string | null;
+    cs_sheet_key: string | null;
+    received_at: string;
+    receipt_date: string;
+    vendor: string;
+    asset_no: string;
+    serial: string;
+    has_work: boolean;
+    cs_deleted: boolean;
+    cs_not_it: boolean;
+    sheet_gone: boolean;
+  };
+  const readCands = async (): Promise<FeedLinkRow[]> => {
+    const rows = await readAllPages<Cand>(
+      (from, to) =>
+        sb
+          .from(ITAS_TICKETS_TABLE)
+          .select('id, app_key, sheet_key, cs_sheet_key, received_at, receipt_date, vendor, asset_no, serial, has_work, cs_deleted, cs_not_it, sheet_gone')
+          .is('merged_into', null)
+          .gte('receipt_date', since)
+          .or('app_key.is.null,sheet_key.is.null,cs_sheet_key.is.null')
+          .order('id')
+          .range(from, to),
+      '창구 합치기 후보',
+      5000,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      app_key: r.app_key,
+      sheet_key: r.sheet_key,
+      cs_sheet_key: r.cs_sheet_key ?? null,
+      date: r.receipt_date,
+      appTime: linkTimeOf('app', r.received_at),
+      sheetTime: linkTimeOf('sheet', r.received_at),
+      vendor: r.vendor ?? '',
+      asset: r.asset_no ?? '',
+      serial: r.serial ?? '',
+      has_work: r.has_work === true,
+      out: r.cs_deleted === true || r.cs_not_it === true || r.sheet_gone === true,
+    }));
+  };
+  const nowIso = new Date(nowMs).toISOString();
+  let linked = 0;
+  for (const pass of ['ledger', 'remote'] as const) {
+    const pairs = feedLinkPairs(await readCands(), pass);
+    for (const p of pairs) {
+      if (await mergePair(sb, p.keepId, p.absorbId, p.rule, nowIso, true)) linked += 1;
+    }
+  }
+  if (linked > 0) console.warn(`[itas-import] 창구 같은 접수 합침 ${linked}건(${days}일)`);
+  return linked;
+}
+
 // ───────── ② CS 창구 갈래('feed' — 설계 docs/tasks/2026-12-10-itas-window.md §5) ─────────
 
 const WINDOW_DEEP_DAYS = 90; // 그날 첫 성공 전(deep) — 창구 상한 92일 안(M10)
@@ -1903,7 +1969,17 @@ export async function runItasImport(opts: { trigger: ItasImportTrigger; force?: 
 
   let linked = 0;
   if (feed) {
-    linked = a.linked ?? 0; // 창구는 열쇠로만 이음(M18·M19) — 우리 추측 합치기 안 함
+    linked = a.linked ?? 0; // 창구 열쇠로 이은 수(M18)
+    // 열쇠로 안 이어지는 누적 사본·CS 가 안 이은 원격 탭 줄 — 같은 규칙으로 합침(2026-12-10 고침 — M19). A2 전(칸 없음)이면 안 함.
+    // 🔄(force)도 부름 — 이미 갈라져 생긴 줄을 사람이 다시 받기로 정리할 수 있게.
+    if (hasCs && (a.touched || s.touched || force)) {
+      const deepToday = (a.part.state === 'done' && a.part.deep) || (s.part.state === 'done' && s.part.deep);
+      try {
+        linked += await runFeedLink(sb, nowMs, deepToday ? LINK_DEEP_DAYS : LINK_DAYS);
+      } catch (err) {
+        if (!(err instanceof DbFailure)) console.warn(`[itas-import] 창구 합치기 예외(${err instanceof Error ? err.name : '?'})`);
+      }
+    }
   } else if (a.touched || s.touched) {
     const deepToday = (a.part.state === 'done' && a.part.deep) || (s.part.state === 'done' && s.part.deep);
     try {

@@ -276,9 +276,9 @@ export async function loadItasDetail(
 
     const workBrief = work ? { status: work.status, handler: work.handler, result: work.result, updatedAt: work.updatedAt } : null;
 
-    // "같은 건일 수 있어요" — 같은 접수일의 반대쪽만 줄(계산값, 저장 안 함)
+    // "같은 건일 수 있어요" — 같은 접수일의 반대쪽 줄(앱 열쇠 있는 줄 ↔ 없는 줄 — 2026-12-10 묶음 줄도, 목록 listQuery 와 같게). 계산값, 저장 안 함
     let maybeSame: string[] = [];
-    if (sources !== 'both' && flag === '') {
+    if (flag === '') {
       const { data: sameDay, error: sdErr } = await sb
         .from(ITAS_TICKETS_TABLE)
         .select('id, app_key, sheet_key, receipt_date, received_at, vendor, asset_no, serial, has_work, cs_deleted, cs_not_it, sheet_gone')
@@ -303,7 +303,6 @@ export async function loadItasDetail(
       const cands: LinkCand[] = [];
       for (const d of (sameDay ?? []) as unknown as Day[]) {
         if (d.cs_deleted || d.cs_not_it || (!d.app_key && d.sheet_gone)) continue;
-        if (d.app_key && d.sheet_key) continue;
         const side = d.app_key ? 'app' : 'sheet';
         cands.push({
           id: d.id,

@@ -10,7 +10,8 @@
  *      ⑤ CS == 기준 + 우리가 바꿈 → 보냄
  *      보낼 칸은 값 검사(가린 번호 꼴·처리여부 9개·시각 꼴·길이 — M27·C6) → 걸리면 보류 blocked.
  *      [그래도 보내기](include) 는 화면이 본 CS 값(seen)이 지금 CS 와 같을 때만 보냄, 다르면 cs_moved.
- *  - pushTargetOf: 갈 곳(M28)
+ *      P4(2026-12-10 검사실 조건): ④ 중 처리여부만 — 앱 열쇠 + 시트 순번 없음 + 기준 빈칸 + CS 값이 9개 목록 밖이면 보냄(planPush 안 주석).
+ *  - pushTargetOf: 갈 곳(M28). P6 — 앱 줄인데 이어진 시트 줄 순번이 비면 '앱만'
  *  - buildHandlingBody: R2 본문 {key, set, before, by} + 8,000바이트(본문 전체 직렬화 UTF-8 — C6). before = 키 조회 원문(null 은 '' — C1·C3)
  *  - pushOutcome: R2 응답 → state·code(§6-3 — CS 의 error·message 글은 안 씀)
  *  - baseFor·nextBaseOnSave·mergeAck: 기준값(M31·C5) — 칸 단위, "더 나중" 비교는 baseFor 한 곳
@@ -103,6 +104,13 @@ export function blockReasonOf(f: PushField, v: string): string {
 const NOTE_CS_CHANGED = 'CS 에서 바뀌어 안 보냈어요';
 const NOTE_CLEAR = 'ITAS 에서 비웠어요 — 저절로는 안 지워요(그래도 보내면 CS 앱에서만 지워지고 원격 시트는 직접 지워야 해요)';
 const NOTE_CS_MOVED = '그 사이 CS 가 또 바뀌었어요 — 다시 확인해 주세요';
+/** 앱 열쇠인데 CS 처리여부가 9개 목록 밖(= CS 앱 값이 아니라 CS 가 이어 둔 원격 시트 줄 값) — CS 값 글자는 note 에 안 넣음(상자 'CS 지금 값' 칸에만) */
+const NOTE_CS_SHEET_ODD = 'CS 앱은 비어 있고 CS 가 이어 둔 시트 줄 값이 처리여부 꼴이 아니에요';
+
+/** 처리여부가 CS 9개 목록 안의 값인가 — blockReasonOf 와 같은 정규화(sendValue) 뒤 정확히 같음 */
+export function isResultOption(v: string | null | undefined): boolean {
+  return (ITAS_RESULT_OPTIONS as readonly string[]).includes(sendValue('result', v));
+}
 
 export type PushPlanInput = {
   ours: PushValues;
@@ -115,6 +123,10 @@ export type PushPlanInput = {
   seen?: Partial<Record<PushField, string | null>>;
   /** C3 — CS 값이 원격 시트의 가린 값(원격 탭 줄·stale) */
   fromSheet?: boolean;
+  /** 보낼 열쇠 종류(키 조회 열쇠 — 'app:' / 'sheet:'). P4 완화는 'app' 일 때만 */
+  keyKind?: 'app' | 'sheet';
+  /** 키 조회 줄 cur.sheet.seq 가 빈칸(cur.sheet 없음 포함) = CS 가 원격 시트 줄을 못 찾음(시트엔 못 씀) */
+  sheetSeqEmpty?: boolean;
 };
 export type PushPlan = {
   send: PushField[];
@@ -147,10 +159,19 @@ export function planPush(input: PushPlanInput): PushPlan {
       continue;
     }
     let want: 'send' | 'cs_changed' | 'clear' | 'none';
+    let note = NOTE_CS_CHANGED;
     if (isEmpty(f, o) && changedByUs) want = 'clear'; // ② C1 — CS 를 몰라도 지우기는 저절로 안 보냄
     else if (c === null) want = changedByUs ? 'send' : 'none'; // ③ 모름 — 우리가 바꾼 칸만(R2 가 다시 확인)
-    else if (!sameHandlingValue(f, c, b, fs)) want = 'cs_changed'; // ④ CS 에서 바뀜(우리도 바꿨든 안 바꿨든)
-    else want = changedByUs ? 'send' : 'none'; // ⑤
+    else if (!sameHandlingValue(f, c, b, fs)) {
+      want = 'cs_changed'; // ④ CS 에서 바뀜(우리도 바꿨든 안 바꿨든)
+      // P4(2026-12-10 검사실 조건): 처리여부만 · 앱 열쇠 · CS 가 원격 시트 줄을 못 찾음(seq 빈칸 — 시트엔 못 씀) · 기준 빈칸(CS 와 맞춘 적 없음) ·
+      //   CS 값이 9개 목록 밖(CS 앱 값일 수 없음 = 이어 둔 시트 줄 대체값) · 우리가 바꿈 · [그래도 보내기] 칸 아님 → 보냄.
+      //   before 는 받은 원문 그대로(buildHandlingBody) — CS 가 그새 바꾸면 409 로 막힘. 목록 안 값·기준 있음은 보류 그대로.
+      if (f === 'result' && input.keyKind === 'app' && sendValue(f, c) !== '' && !isResultOption(c)) {
+        note = NOTE_CS_SHEET_ODD;
+        if (input.sheetSeqEmpty === true && sendValue(f, b) === '' && changedByUs && !include.has(f)) want = 'send';
+      }
+    } else want = changedByUs ? 'send' : 'none'; // ⑤
 
     // [그래도 보내기] — 보류 칸만, 화면이 본 CS 값이 지금과 같을 때만
     if ((want === 'cs_changed' || want === 'clear') && include.has(f)) {
@@ -163,7 +184,7 @@ export function planPush(input: PushPlanInput): PushPlan {
     }
     if (want === 'none') continue;
     if (want === 'cs_changed') {
-      held[f] = { reason: 'cs_changed', cs: c, note: NOTE_CS_CHANGED };
+      held[f] = { reason: 'cs_changed', cs: c, note };
       continue;
     }
     if (want === 'clear') {
@@ -191,7 +212,8 @@ export function pushTargetOf(
   todayMonth: string,
 ): PushTarget {
   if (row.kind === 'app') {
-    if (!row.sheet) return 'app_only_no_sheet';
+    // P6(2026-12-10): CS 가 이은 원격 시트 줄에 순번이 없으면 CS 도 그 줄을 못 찾음(CS 앱 "순번이 없어 시트 반영은 생략") — 앱만
+    if (!row.sheet || (row.sheet.seq ?? '').trim() === '') return 'app_only_no_sheet';
     return row.sheet.month === todayMonth ? 'app_and_sheet' : 'app_only_past_month';
   }
   const m = SHEET_KEY_RE.exec(row.key ?? '');
@@ -331,6 +353,8 @@ export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet'): PushO
   return { ...none, state: 'failed', code: 'cs_error' };
 }
 
+const NO_SHEET_ROW_TEXT = 'CS 앱에만 보냈어요 — 이어진 원격 시트 줄이 없어요(필요하면 붙일 값)';
+
 /** 상자 글(우리 글만 — CS 글 안 씀). code 는 it_itas_push.code */
 export function pushMessage(code: string, sheetRow?: number | null, target?: PushTarget | ''): string {
   switch (code) {
@@ -342,8 +366,10 @@ export function pushMessage(code: string, sheetRow?: number | null, target?: Pus
     case 'empty_skipped':
       return 'CS 에 보냈어요 — 빈칸으로 바꾼 칸은 원격 시트에서 직접 지워 주세요';
     case 'no_sheet_row':
-      return 'CS 앱에만 보냈어요 — 이어진 원격 시트 줄이 없어요(필요하면 붙일 값)';
+      return NO_SHEET_ROW_TEXT;
     case 'past_month':
+      // P6 — 갈 곳이 '앱만(이어진 시트 줄 없음)'이면 CS 가 시트를 건너뛴 까닭은 지난달이 아님
+      if (target === 'app_only_no_sheet') return NO_SHEET_ROW_TEXT;
       return '원격 시트가 지난달 줄이라 시트엔 안 썼어요(필요하면 붙일 값)';
     case 'sheet_edit_off':
     case 'sheet_locate':

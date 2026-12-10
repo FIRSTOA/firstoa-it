@@ -468,6 +468,8 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
     include: T === 'manual' ? o.include : [],
     seen: T === 'manual' ? o.seen : {},
     fromSheet,
+    keyKind,
+    sheetSeqEmpty: !cur.sheet || (cur.sheet.seq ?? '').trim() === '', // P4 — 키 조회 줄 기준(cur.sheet 없으면 빈칸)
   });
   const sameNow: Partial<Record<PushField, string>> = {};
   for (const f of plan.same) {

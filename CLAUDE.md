@@ -231,6 +231,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - SQL 블록 A2(사용자 실행함): `it_itas_tickets.cs_sheet_key`(창구 원격 탭 열쇠 — 누적 시트 sheet_key 와 따로) · `it_itas_push` · link_rule 'cs'. 블록 A 검사 DO 블록은 cs_sheet_key 칸이 있으면 A2 모양으로 만듦(파일 전체를 다시 실행해도 됨).
   - **미처리 판정(사용자 2026-12-10)**: 시트 '재접수' = 끝남 · 처리여부에 '대기'·"…중"(확인중·진행중 등 — `SHEET_PENDING_RE`) 이 있으면 끝남 낱말보다 먼저 안 끝남 · 처리 줄 '대기'(열기만, 아무것도 안 적음)는 CS·시트가 끝나면 미처리에서 뺌 · direct 합치기 30일(deep 90일) + CS 앱 상호 앞 숫자 머리 떼고 비교.
   - 위험(알고 감): 원격 시트 처리자 칸을 사람이 따로 고쳐도 CS 창구가 앱 값만 보여 줘 우리가 못 봄 → 보내면 덮을 수 있음.
+  - **누적 열쇠 ≠ CS 열쇠**(2026-12-10 디버거 — 진단 sameAsLedgerKey 0/36): 누적 'IT AS접수' 열쇠(월 + I열 '순' = 임대 순번)는 CS 원격 탭 열쇠(A열 순번)와 재료가 다름 → **누적 열쇠를 CS 로 보내는 열쇠로 쓰지 말 것**(`pushKeyOf` = app_key > cs_sheet_key 만, 누적만 줄은 nowhere → 붙일 값).
+    feed 에서도 열쇠로 안 이어진 누적 사본·CS 가 안 이은 원격 탭 줄은 `runFeedLink`(link.ts `feedLinkPairs` — matchCases 규칙: 같은 날·±2분·상호/자산, 1:1, 둘 다 처리 기록이면 안 합침)로 **우리 DB 만** 합침(🔄 force 도). 목록 CS 비교·숫자는 창구 열쇠 있는 줄만(누적만 줄은 '-'), '대기'+다섯 칸 빈 처리 줄은 비교 안 함.
+    둘 다 처리 기록이 있는 중복은 사람이 한쪽을 '중복접수'로. 합친 줄 되돌리기 SQL 예시는 앱 줄이 남은 경우만 됨(원격 탭 줄 흡수·누적 줄이 남은 경우는 따로 SQL — sql-review).
+  - **처리여부 P4·갈 곳 P6**(검사실 조건): 앱 열쇠 + 키 조회 줄 sheet.seq 빈칸 + 기준 빈칸 + CS 값이 비지 않고 9개 목록 밖이면 처리여부만 보냄(CS 가 순번 못 이은 앱 접수에 시트 줄 값을 섞어 돌려줌 — 실측 MAC 꼴). 앱 줄인데 seq 빈칸 = 갈 곳 'app_only_no_sheet'(CS 앱만, 원격 시트는 CS 가 못 씀). CS 쪽 고칠 것은 사용자가 CS 에 전달.
   - **로그인 붙일 때 같이 막을 곳(추가)**: `saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20

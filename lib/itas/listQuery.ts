@@ -5,7 +5,7 @@ import { maybeSameCases, type LinkCand } from './link';
 import { kstYmd, linkTimeOf, shiftYmd, storedCsHandlingOf } from './normalize';
 import { readItasPushAck, type ItasPushAckInfo } from './push';
 import { baseFor, csReflectOf, type ItasListRowFull } from './pushPlan';
-import { compareHandling, csSideOf, isHiddenByDefault, isMissingCsSheetKeyError, isOpenForIt } from './rules';
+import { compareHandling, csSideOf, isHiddenByDefault, isMissingCsSheetKeyError, isOpenForIt, normSpace } from './rules';
 import type { CsCompare, CsHandling, ItasImportState, ItasListFilter, ItasListRow, ItasStatus, ItasWork, SheetHandling } from './types';
 
 /*
@@ -13,7 +13,8 @@ import type { CsCompare, CsHandling, ItasImportState, ItasListFilter, ItasListRo
  * 목록 응답(ItasListRow)에는 연락처·주소·증상 원문·사진 주소가 없음(타입에 칸이 없고 select 에도 안 넣음). 요약은 가져올 때 전화 꼴을 가린 summary.
  * 흡수된 줄(merged_into 있음)은 목록에 없음. Supabase 는 한 번에 1000줄 → 페이지로(목록 3000줄 상한 → truncated).
  * 비교(✓·✎·↔·⚠)는 처리 줄이 있는 접수만 — 그 접수들만 CS·시트 처리 칸을 따로 읽음(전송량).
- * ②: CS 쪽 = 창구 열쇠(앱·원격 탭)가 있으면 cs_handling(null = 모름 칸은 비교에서 뺌), 없으면 누적 시트(M37). 기준값 = baseFor(처리 줄, 보내기 ack).
+ * ②: CS 쪽 = 창구 열쇠(앱·원격 탭)가 있으면 cs_handling(null = 모름 칸은 비교에서 뺌). 기준값 = baseFor(처리 줄, 보내기 ack).
+ *     창구 열쇠 없는 누적만 줄·열기만 한 '대기' 줄은 비교 없음(2026-12-10 — compareOf 머리 주석).
  *     보내기 상태는 목록에 state·끊김만(push — held·ack 는 안 실음, C10). 숫자(M33): "CS 에 안 보냄" = ✎, "CS 에서 바뀜·못 보냄" = ↔·⚠(csReflectOf 한 곳).
  *     누적 시트와 다름은 숫자에 안 셈(Q4). A2 전 DB(cs_sheet_key 칸 없음)도 그대로 돎(그 칸 없이 읽음).
  */
@@ -172,9 +173,26 @@ async function readWorkAndHandling(
   return { work, handling, push };
 }
 
-/** CS 쪽(창구 열쇠가 있으면 cs_handling, 없으면 누적 시트 — M37) 비교. 기준값 = baseFor(처리 줄 cs_base.app, 보내기 ack) */
+/** 창구 열쇠(앱·원격 탭)가 있나 = CS 로 보낼 길이 있나(push.ts pushKeyOf 와 같은 기준 — 누적 열쇠는 CS 열쇠가 아님) */
+function hasCsKey(keys: KeysOf): boolean {
+  return !!keys.app_key || !!keys.cs_sheet_key;
+}
+
+/** '대기'(열기만 함)이고 IT 가 다섯 칸 중 아무것도 안 적은 처리 줄 — 비교할 우리 값이 없음 */
+function isBlankWaiting(w: WorkDbRow): boolean {
+  if (statusOf(w.status) !== '대기') return false;
+  return [w.handler, w.result, w.handled, w.start_hm, w.end_hm].every((v) => normSpace(v) === '');
+}
+
+/**
+ * CS 쪽 비교(창구 열쇠가 있을 때만 — cs_handling). 기준값 = baseFor(처리 줄 cs_base.app, 보내기 ack).
+ * 'none'(2026-12-10 고침): ① 창구 열쇠 없음(누적만 줄 — CS 로 보낼 길이 없고, 누적 차이는 숫자에 안 셈 Q4 — 예전엔 누적 값과 비교해 "CS 에 안 보냄"으로 셌음)
+ *                         ② '대기'이고 다섯 칸이 다 빈 처리 줄(열기만 함 — CS 쪽 값이 생기면 "CS 가 다름"으로 셌음).
+ * 상세는 따로(work.ts — 누적 상자 비교는 그대로).
+ */
 function compareOf(keys: KeysOf, w: WorkDbRow | undefined, h: HandlingCols | undefined, p: ItasPushAckInfo | undefined): CsCompare {
   if (!w || !h) return { state: 'none', fields: {} };
+  if (!hasCsKey(keys) || isBlankWaiting(w)) return { state: 'none', fields: {} };
   const ours = { handler: w.handler ?? '', result: w.result ?? '', handled: w.handled ?? '', startHm: w.start_hm ?? '', endHm: w.end_hm ?? '' };
   const base = baseOf(w.cs_base);
   const side = csSideOf({
@@ -188,7 +206,6 @@ function compareOf(keys: KeysOf, w: WorkDbRow | undefined, h: HandlingCols | und
     const appBase = baseFor({ csBase: { app: base.app }, updatedAt: w.updated_at }, p ? { ack: p.ack, ackAt: p.ackAt } : null);
     return compareHandling(ours, side.handling, appBase, 'app', { fromSheet: side.fromSheet });
   }
-  if (side.side === 'sheet') return compareHandling(ours, side.handling, base.sheet, 'sheet');
   return { state: 'none', fields: {} };
 }
 
@@ -278,7 +295,8 @@ export async function loadItasList(f: ItasListFilter): Promise<
         maybeSame: [],
         work: workBrief,
         compare: compareOf(t, w, handling.get(t.id), p),
-        push: p ? p.brief : null,
+        // 창구 열쇠 없는 줄(누적만)은 CS 로 보낼 길이 없음 — 옛 보내기 결과(예: 누적 열쇠로 물어 404)로 "못 보냄"을 세지 않음(상세 상자엔 그대로)
+        push: p && hasCsKey(t) ? p.brief : null,
         srcKeys: { app: !!t.app_key, remote: hasRemote, ledger: !!t.sheet_key },
       };
       row.isNew = (!w || !w.first_opened_at) && isOpenForIt(row, workBrief);
@@ -286,11 +304,10 @@ export async function loadItasList(f: ItasListFilter): Promise<
     }
     const visible = all.filter((x) => !x.hidden);
 
-    // "같은 건일 수 있어요" — 앱만 줄 ↔ 시트만 줄(계산값 — 저장 안 함)
+    // "같은 건일 수 있어요" — 앱 열쇠 있는 줄(묶음 포함 — 2026-12-10: 누적 사본·원격 탭 줄이 따로 남은 묶음 줄도) ↔ 앱 열쇠 없는 줄(계산값 — 저장 안 함)
     const cands: LinkCand[] = visible
-      .filter((x) => x.row.sources !== 'both')
       .map((x) => {
-        const side = x.row.sources === 'app' ? 'app' : 'sheet';
+        const side = x.t.app_key ? 'app' : 'sheet';
         return {
           id: x.t.id,
           side,
@@ -393,7 +410,7 @@ export async function loadItasCounts(): Promise<
         if (!t) continue;
         const p = push.get(w.ticket_id);
         const c = compareOf(t, w, { app: t.cs_handling, sheet: t.sheet_handling }, p);
-        if (csReflectOf(c.state, p ? p.brief : null) === 'unsent') ours += 1;
+        if (csReflectOf(c.state, p && hasCsKey(t) ? p.brief : null) === 'unsent') ours += 1;
       }
     }
     return { ok: true, new: newRes.count ?? 0, doing: doingRes.count ?? 0, ours, state };

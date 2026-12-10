@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "4354276553",
+    "date": "2026-12-10",
+    "time": "17:07",
+    "subject": "자산 이력 · 나간 기기 집계 — 사양 없이 출고된 PC 가 구분 대신 모델명 줄로 나오던 것 고침 — 사용자 신고(\"해당 장비는 U7고설노로 되어 있는데 왜 자산 이력 통계에서는 구분을 못 하지?\")",
+    "crew": [
+      "debugger",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "179dabce23",
     "date": "2026-12-10",
     "time": "16:43",

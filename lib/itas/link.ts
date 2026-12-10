@@ -169,6 +169,71 @@ export function maybeSameCases(rows: LinkCand[]): Map<string, string[]> {
   return out;
 }
 
+// ───────── ② 'feed' 에서도 같은 접수 합치기(2026-12-10 고침 — M19 를 바꿈) ─────────
+
+/**
+ * 합치기 후보 한 줄(importer 가 필요한 칸만 읽어 넘김). 시각은 부르는 쪽이 normalize.linkTimeOf 로 미리(앱 쪽·시트 쪽 규칙이 다름).
+ * out = CS 에서 지움·IT 아님·누적에서 사라짐 — 합치지 않음(합치면 살아 있는 쪽까지 숨겨짐).
+ */
+export type FeedLinkRow = {
+  id: string;
+  app_key: string | null;
+  sheet_key: string | null;
+  cs_sheet_key: string | null;
+  date: string;
+  appTime: string;
+  sheetTime: string;
+  vendor: string;
+  asset: string;
+  serial: string;
+  has_work: boolean;
+  out: boolean;
+};
+
+/**
+ * 'feed' 받기 뒤 같은 접수 합치기 — 규칙은 matchCases 그대로(같은 날 + 시각 ±2분 + 상호 앞 5자·자산, 또는 그날 하나뿐인 자산 / 1:1 / 둘 다 처리 기록이면 안 냄).
+ * 누적 시트 열쇠(월+I열 '순')와 창구 원격 탭 열쇠가 글자로 안 맞아(진단 sameAsLedgerKey 0/36) 열쇠로는 영영 안 이어지는 줄을 잇는 길.
+ *  - pass 'ledger': 앱 접수(누적 열쇠 없음) ↔ 누적만 줄(앱·창구 열쇠 없음)
+ *  - pass 'remote': 앱 접수(창구 열쇠 없음 — CS 가 이어 준 줄이 있으면 CS 판단을 따름) ↔ 앱 열쇠 없는 창구 원격 탭 줄(누적 열쇠는 있어도 됨)
+ * 열쇠가 겹치는 짝(양쪽 다 누적 열쇠 등)은 뺌 — 합치면 열쇠 하나를 버려야 해서(mergePair 도 다시 막음).
+ */
+export function feedLinkPairs(
+  rows: readonly FeedLinkRow[],
+  pass: 'ledger' | 'remote',
+): Array<{ keepId: string; absorbId: string; rule: 'time' | 'asset' }> {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const cand = (r: FeedLinkRow, side: 'app' | 'sheet'): LinkCand => ({
+    id: r.id,
+    side,
+    date: r.date,
+    time: side === 'app' ? r.appTime : r.sheetTime,
+    vendor: r.vendor,
+    asset: r.asset,
+    serial: r.serial,
+    hasWork: r.has_work,
+  });
+  const live = rows.filter((r) => !r.out);
+  const app =
+    pass === 'ledger'
+      ? live.filter((r) => r.app_key && !r.sheet_key)
+      : live.filter((r) => r.app_key && !r.cs_sheet_key);
+  const sheet =
+    pass === 'ledger'
+      ? live.filter((r) => !r.app_key && r.sheet_key && !r.cs_sheet_key)
+      : live.filter((r) => !r.app_key && r.cs_sheet_key);
+  if (app.length === 0 || sheet.length === 0) return [];
+  const clash = (x: FeedLinkRow, y: FeedLinkRow) =>
+    (!!x.app_key && !!y.app_key) || (!!x.sheet_key && !!y.sheet_key) || (!!x.cs_sheet_key && !!y.cs_sheet_key);
+  return matchCases(
+    app.map((r) => cand(r, 'app')),
+    sheet.map((r) => cand(r, 'sheet')),
+  ).filter((p) => {
+    const k = byId.get(p.keepId);
+    const a = byId.get(p.absorbId);
+    return !!k && !!a && !clash(k, a);
+  });
+}
+
 // ───────── ② CS 창구 — 열쇠로 잇기(M16~M20) ─────────
 
 /** 열쇠 맞추기에 쓰는 접수 줄(가벼운 모양 — importer 가 필요한 칸만 읽어 넘김) */
