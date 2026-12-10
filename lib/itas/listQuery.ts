@@ -2,24 +2,20 @@ import 'server-only';
 import { createAdminClient, isSupabaseConfigured, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
 import { readItasImportState } from './importer';
 import { maybeSameCases, type LinkCand } from './link';
-import { kstYmd, linkTimeOf, shiftYmd } from './normalize';
-import { compareHandling, isHiddenByDefault, isOpenForIt } from './rules';
-import type {
-  CsCompare,
-  CsHandling,
-  ItasImportState,
-  ItasListFilter,
-  ItasListRow,
-  ItasStatus,
-  ItasWork,
-  SheetHandling,
-} from './types';
+import { kstYmd, linkTimeOf, shiftYmd, storedCsHandlingOf } from './normalize';
+import { readItasPushAck, type ItasPushAckInfo } from './push';
+import { baseFor, csReflectOf, type ItasListRowFull } from './pushPlan';
+import { compareHandling, csSideOf, isHiddenByDefault, isMissingCsSheetKeyError, isOpenForIt } from './rules';
+import type { CsCompare, CsHandling, ItasImportState, ItasListFilter, ItasListRow, ItasStatus, ItasWork, SheetHandling } from './types';
 
 /*
- * ITAS 목록·홈 숫자 읽기 — 읽기만(쓰기 0). 설계 「①'-8」·J16.
+ * ITAS 목록·홈 숫자 읽기 — 읽기만(쓰기 0). 설계 「①'-8」·J16 + ② 창구(docs/tasks/2026-12-10-itas-window.md M33·M37).
  * 목록 응답(ItasListRow)에는 연락처·주소·증상 원문·사진 주소가 없음(타입에 칸이 없고 select 에도 안 넣음). 요약은 가져올 때 전화 꼴을 가린 summary.
  * 흡수된 줄(merged_into 있음)은 목록에 없음. Supabase 는 한 번에 1000줄 → 페이지로(목록 3000줄 상한 → truncated).
  * 비교(✓·✎·↔·⚠)는 처리 줄이 있는 접수만 — 그 접수들만 CS·시트 처리 칸을 따로 읽음(전송량).
+ * ②: CS 쪽 = 창구 열쇠(앱·원격 탭)가 있으면 cs_handling(null = 모름 칸은 비교에서 뺌), 없으면 누적 시트(M37). 기준값 = baseFor(처리 줄, 보내기 ack).
+ *     보내기 상태는 목록에 state·끊김만(push — held·ack 는 안 실음, C10). 숫자(M33): "CS 에 안 보냄" = ✎, "CS 에서 바뀜·못 보냄" = ↔·⚠(csReflectOf 한 곳).
+ *     누적 시트와 다름은 숫자에 안 셈(Q4). A2 전 DB(cs_sheet_key 칸 없음)도 그대로 돎(그 칸 없이 읽음).
  */
 
 type Supa = ReturnType<typeof createAdminClient>;
@@ -77,10 +73,6 @@ function isObj(v: unknown): v is Record<string, unknown> {
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
 }
-function handlingOf(v: unknown): Partial<CsHandling> | null {
-  if (!isObj(v)) return null;
-  return { handler: str(v.handler), result: str(v.result), handled: str(v.handled), start: str(v.start), end: str(v.end) };
-}
 function sheetHandlingOf(v: unknown): Partial<SheetHandling> | null {
   if (!isObj(v)) return null;
   return { handler: str(v.handler), result: str(v.result), handled: str(v.handled) };
@@ -88,7 +80,10 @@ function sheetHandlingOf(v: unknown): Partial<SheetHandling> | null {
 function baseOf(v: unknown): ItasWork['csBase'] {
   if (!isObj(v)) return {};
   const out: ItasWork['csBase'] = {};
-  if (isObj(v.app)) out.app = handlingOf(v.app) ?? undefined;
+  if (isObj(v.app)) {
+    const a = v.app;
+    out.app = { handler: str(a.handler), result: str(a.result), handled: str(a.handled), start: str(a.start), end: str(a.end) } as Partial<CsHandling>;
+  }
   if (isObj(v.sheet)) out.sheet = sheetHandlingOf(v.sheet) ?? undefined;
   return out;
 }
@@ -98,12 +93,23 @@ function statusOf(v: unknown): ItasStatus {
   return STATUSES.includes(v as ItasStatus) ? (v as ItasStatus) : '대기';
 }
 
+/** 블록 A2 칸(cs_sheet_key)이 있나 — 한 줄만 물어봄. 칸 없음(42703 + 칸 이름)만 false, 그 밖 오류는 던짐 */
+async function hasCsSheetKeyColumn(sb: Supa): Promise<boolean> {
+  const { error } = await sb.from(ITAS_TICKETS_TABLE).select('cs_sheet_key').limit(1);
+  if (!error) return true;
+  if (isMissingCsSheetKeyError(error)) return false;
+  check(error);
+  return false;
+}
+
 // ───────── 목록 ─────────
 
 type TicketDbRow = {
   id: string;
   app_key: string | null;
   sheet_key: string | null;
+  /** 블록 A2 — A2 전 DB 면 null 로 채움 */
+  cs_sheet_key: string | null;
   received_at: string;
   receipt_date: string;
   vendor: string;
@@ -140,13 +146,16 @@ type WorkDbRow = {
 };
 const WORK_COLS = 'ticket_id, status, handler, result, handled, start_hm, end_hm, cs_base, first_opened_at, updated_at';
 
-/** 처리 줄 + 그 접수의 CS·시트 처리 칸(비교용) — 처리 줄이 있는 접수만 */
+type KeysOf = { app_key: string | null; sheet_key: string | null; cs_sheet_key: string | null };
+type HandlingCols = { app: unknown; sheet: unknown };
+
+/** 처리 줄 + 그 접수의 CS·시트 처리 칸(비교용) + 보내기 상태·ack(서버 안에서만 — 응답엔 상태만) — 처리 줄이 있는 접수만 */
 async function readWorkAndHandling(
   sb: Supa,
   ids: string[],
-): Promise<{ work: Map<string, WorkDbRow>; handling: Map<string, { app: unknown; sheet: unknown }> }> {
+): Promise<{ work: Map<string, WorkDbRow>; handling: Map<string, HandlingCols>; push: Map<string, ItasPushAckInfo> }> {
   const work = new Map<string, WorkDbRow>();
-  const handling = new Map<string, { app: unknown; sheet: unknown }>();
+  const handling = new Map<string, HandlingCols>();
   for (const part of chunks(ids, ID_CHUNK)) {
     const [w, h] = await Promise.all([
       sb.from(ITAS_WORK_TABLE).select(WORK_COLS).in('ticket_id', part),
@@ -159,23 +168,35 @@ async function readWorkAndHandling(
       handling.set(r.id, { app: r.cs_handling, sheet: r.sheet_handling });
     }
   }
-  return { work, handling };
+  const push = await readItasPushAck(sb, [...work.keys()]);
+  return { work, handling, push };
 }
 
-/** 앱이 있으면 앱 비교, 없으면 시트 비교 */
-function compareOf(hasApp: boolean, w: WorkDbRow | undefined, h: { app: unknown; sheet: unknown } | undefined): CsCompare {
+/** CS 쪽(창구 열쇠가 있으면 cs_handling, 없으면 누적 시트 — M37) 비교. 기준값 = baseFor(처리 줄 cs_base.app, 보내기 ack) */
+function compareOf(keys: KeysOf, w: WorkDbRow | undefined, h: HandlingCols | undefined, p: ItasPushAckInfo | undefined): CsCompare {
   if (!w || !h) return { state: 'none', fields: {} };
   const ours = { handler: w.handler ?? '', result: w.result ?? '', handled: w.handled ?? '', startHm: w.start_hm ?? '', endHm: w.end_hm ?? '' };
   const base = baseOf(w.cs_base);
-  return hasApp
-    ? compareHandling(ours, handlingOf(h.app), base.app, 'app')
-    : compareHandling(ours, sheetHandlingOf(h.sheet), base.sheet, 'sheet');
+  const side = csSideOf({
+    appKey: keys.app_key,
+    csSheetKey: keys.cs_sheet_key,
+    sheetKey: keys.sheet_key,
+    csHandling: storedCsHandlingOf(h.app),
+    sheetHandling: sheetHandlingOf(h.sheet),
+  });
+  if (side.side === 'app') {
+    const appBase = baseFor({ csBase: { app: base.app }, updatedAt: w.updated_at }, p ? { ack: p.ack, ackAt: p.ackAt } : null);
+    return compareHandling(ours, side.handling, appBase, 'app', { fromSheet: side.fromSheet });
+  }
+  if (side.side === 'sheet') return compareHandling(ours, side.handling, base.sheet, 'sheet');
+  return { state: 'none', fields: {} };
 }
 
 function flagOf(t: TicketDbRow): ItasListRow['flag'] {
   if (t.cs_deleted) return 'cs_deleted';
   if (t.cs_not_it) return 'cs_not_it';
-  if (!t.app_key && t.sheet_gone) return 'sheet_gone';
+  // 누적 사라짐(K9)은 창구 열쇠(앱·원격 탭)도 없는 시트만 접수에서만(§5-2)
+  if (!t.app_key && !t.cs_sheet_key && t.sheet_gone) return 'sheet_gone';
   return '';
 }
 
@@ -187,10 +208,14 @@ function matchQuery(t: TicketDbRow, q: string): boolean {
   );
 }
 
+/**
+ * 목록 — counts(M33): new = 새 접수, doing = 처리 중, ours = "CS 에 안 보냄"(✎), theirs = "CS 에서 바뀜·못 보냄"(↔·⚠).
+ * 숫자 칸 이름은 예전 그대로(화면이 글자만 바꿈). 'CS 반영' 표시는 화면이 csReflectOf(compare.state, push) 로(같은 함수).
+ */
 export async function loadItasList(f: ItasListFilter): Promise<
   | {
       ok: true;
-      rows: ItasListRow[];
+      rows: ItasListRowFull[];
       counts: { new: number; doing: number; ours: number; theirs: number };
       truncated: boolean;
       state: ItasImportState | null;
@@ -202,12 +227,14 @@ export async function loadItasList(f: ItasListFilter): Promise<
   try {
     const sb = createAdminClient();
     const since = shiftYmd(kstYmd(Date.now()), -days);
-    const [{ rows: tickets, truncated }, state] = await Promise.all([
+    const withCsKey = await hasCsSheetKeyColumn(sb);
+    const cols = withCsKey ? `${LIST_COLS}, cs_sheet_key` : LIST_COLS;
+    const [{ rows: rawTickets, truncated }, state] = await Promise.all([
       readAllPages<TicketDbRow>(
         (from, to) =>
           sb
             .from(ITAS_TICKETS_TABLE)
-            .select(LIST_COLS)
+            .select(cols)
             .is('merged_into', null)
             .gte('receipt_date', since)
             .order('received_at', { ascending: false })
@@ -217,19 +244,22 @@ export async function loadItasList(f: ItasListFilter): Promise<
       ),
       readItasImportState(),
     ]);
+    const tickets = rawTickets.map((t) => ({ ...t, cs_sheet_key: typeof t.cs_sheet_key === 'string' ? t.cs_sheet_key : null }));
 
-    const { work, handling } = await readWorkAndHandling(
+    const { work, handling, push } = await readWorkAndHandling(
       sb,
       tickets.filter((t) => t.has_work).map((t) => t.id),
     );
 
-    const all: Array<{ t: TicketDbRow; row: ItasListRow; hidden: boolean }> = [];
+    const all: Array<{ t: TicketDbRow; row: ItasListRowFull; hidden: boolean }> = [];
     for (const t of tickets) {
       const w = work.get(t.id);
-      const sources: ItasListRow['sources'] = t.app_key && t.sheet_key ? 'both' : t.app_key ? 'app' : 'sheet';
+      const hasRemote = !!t.cs_sheet_key;
+      const sources: ItasListRow['sources'] = t.app_key && (t.sheet_key || hasRemote) ? 'both' : t.app_key ? 'app' : 'sheet';
       const workBrief = w ? { status: statusOf(w.status), handler: w.handler ?? '', result: w.result ?? '', updatedAt: w.updated_at } : null;
       const flag = flagOf(t);
-      const row: ItasListRow = {
+      const p = w ? push.get(t.id) : undefined;
+      const row: ItasListRowFull = {
         id: t.id,
         receivedAt: t.received_at,
         vendor: t.vendor ?? '',
@@ -247,7 +277,9 @@ export async function loadItasList(f: ItasListFilter): Promise<
         isNew: false,
         maybeSame: [],
         work: workBrief,
-        compare: compareOf(!!t.app_key, w, handling.get(t.id)),
+        compare: compareOf(t, w, handling.get(t.id), p),
+        push: p ? p.brief : null,
+        srcKeys: { app: !!t.app_key, remote: hasRemote, ledger: !!t.sheet_key },
       };
       row.isNew = (!w || !w.first_opened_at) && isOpenForIt(row, workBrief);
       all.push({ t, row, hidden: isHiddenByDefault(row, workBrief) });
@@ -277,8 +309,9 @@ export async function loadItasList(f: ItasListFilter): Promise<
     for (const { row } of visible) {
       if (row.isNew) counts.new += 1;
       if (row.work?.status === '처리중') counts.doing += 1;
-      if (row.compare.state === 'ours') counts.ours += 1;
-      if (row.compare.state === 'theirs' || row.compare.state === 'both') counts.theirs += 1;
+      const reflect = csReflectOf(row.compare.state, row.push);
+      if (reflect === 'unsent') counts.ours += 1;
+      if (reflect === 'changed' || reflect === 'failed') counts.theirs += 1;
     }
 
     const handler = (f.handler ?? '').trim();
@@ -297,8 +330,8 @@ export async function loadItasList(f: ItasListFilter): Promise<
 // ───────── 홈 숫자 ─────────
 
 /**
- * 홈 카드 "ITAS": 새 접수(처리 줄 없고 CS 쪽도 안 끝난 최근 30일 — count head) · 처리 중(count head) ·
- * 아직 안 적음(최근 90일 안 저장한 처리 줄을 CS·시트 처리 칸과 비교한 계산값).
+ * 홈 카드 "ITAS": 새 접수(처리 줄 없고 CS 쪽도 안 끝난 최근 30일 — count head. cs_done 은 받기가 rules.csDoneOf 로 매긴 값 → 목록 isNew 와 같은 판정) ·
+ * 처리 중(count head) · CS 에 안 보냄(최근 90일 안 저장한 처리 줄 — 목록과 같은 csReflectOf 'unsent' 계산값).
  */
 export async function loadItasCounts(): Promise<
   | { ok: true; new: number; doing: number; ours: number; state: ItasImportState | null }
@@ -309,7 +342,7 @@ export async function loadItasCounts(): Promise<
     const sb = createAdminClient();
     const nowMs = Date.now();
     const since = shiftYmd(kstYmd(nowMs), -HOME_NEW_DAYS);
-    const [newRes, doingRes, state] = await Promise.all([
+    const [newRes, doingRes, state, withCsKey] = await Promise.all([
       sb
         .from(ITAS_TICKETS_TABLE)
         .select('id', { count: 'exact', head: true })
@@ -322,6 +355,7 @@ export async function loadItasCounts(): Promise<
         .or('app_key.not.is.null,sheet_gone.eq.false'),
       sb.from(ITAS_WORK_TABLE).select('ticket_id', { count: 'exact', head: true }).eq('status', '처리중'),
       readItasImportState(),
+      hasCsSheetKeyColumn(sb),
     ]);
     check(newRes.error);
     check(doingRes.error);
@@ -336,25 +370,30 @@ export async function loadItasCounts(): Promise<
           .range(from, to) as unknown as PromiseLike<{ data: WorkDbRow[] | null; error: DbError }>,
       5000,
     );
+    const push = await readItasPushAck(
+      sb,
+      works.map((w) => w.ticket_id),
+    );
     let ours = 0;
+    type T = KeysOf & { id: string; cs_handling: unknown; sheet_handling: unknown };
+    const tCols = withCsKey ? 'id, app_key, sheet_key, cs_sheet_key, cs_handling, sheet_handling' : 'id, app_key, sheet_key, cs_handling, sheet_handling';
     for (const part of chunks(works, ID_CHUNK)) {
       const { data, error } = await sb
         .from(ITAS_TICKETS_TABLE)
-        .select('id, app_key, cs_handling, sheet_handling')
+        .select(tCols)
         .in(
           'id',
           part.map((w) => w.ticket_id),
         );
       check(error);
-      const byId = new Map<string, { app_key: string | null; cs_handling: unknown; sheet_handling: unknown }>();
-      for (const r of (data ?? []) as unknown as Array<{ id: string; app_key: string | null; cs_handling: unknown; sheet_handling: unknown }>) {
-        byId.set(r.id, r);
-      }
+      const byId = new Map<string, T>();
+      for (const r of (data ?? []) as unknown as T[]) byId.set(r.id, { ...r, cs_sheet_key: typeof r.cs_sheet_key === 'string' ? r.cs_sheet_key : null });
       for (const w of part) {
         const t = byId.get(w.ticket_id);
         if (!t) continue;
-        const c = compareOf(!!t.app_key, w, { app: t.cs_handling, sheet: t.sheet_handling });
-        if (c.state === 'ours') ours += 1;
+        const p = push.get(w.ticket_id);
+        const c = compareOf(t, w, { app: t.cs_handling, sheet: t.sheet_handling }, p);
+        if (csReflectOf(c.state, p ? p.brief : null) === 'unsent') ours += 1;
       }
     }
     return { ok: true, new: newRes.count ?? 0, doing: doingRes.count ?? 0, ours, state };

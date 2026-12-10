@@ -1,0 +1,636 @@
+/**
+ * ITAS ② CS 로 보내기 — 계획·본문·결과 해석·기준값(순수 — import 는 types·rules·config 만, 화면·서버 공용).
+ * 설계 docs/tasks/2026-12-10-itas-window.md §6·§7, M24·M26~M28·M31·M33·M44, 검사실 '전' 조건 C1~C6(§12-4 — M 결정보다 우선).
+ *
+ *  - planPush: 칸마다 같음 / 보냄 / 보류(cs_changed·clear·blocked·cs_moved)
+ *      ① 우리 == CS → 같음(맨 먼저 — C2, 시간 초과 뒤 이미 들어간 칸이 보류로 안 빠짐)
+ *      ② 우리 빈칸 + 우리가 바꿈 → 보류 clear(CS 를 몰라도 — C1)
+ *      ③ CS 모름(null) + 우리가 바꿈 → 보냄(R2 가 다시 확인)
+ *      ④ CS ≠ 기준 → 보류 cs_changed(우리도 바꿨든 안 바꿨든 — M26)
+ *      ⑤ CS == 기준 + 우리가 바꿈 → 보냄
+ *      보낼 칸은 값 검사(가린 번호 꼴·처리여부 9개·시각 꼴·길이 — M27·C6) → 걸리면 보류 blocked.
+ *      [그래도 보내기](include) 는 화면이 본 CS 값(seen)이 지금 CS 와 같을 때만 보냄, 다르면 cs_moved.
+ *  - pushTargetOf: 갈 곳(M28)
+ *  - buildHandlingBody: R2 본문 {key, set, before, by} + 8,000바이트(본문 전체 직렬화 UTF-8 — C6). before = 키 조회 원문(null 은 '' — C1·C3)
+ *  - pushOutcome: R2 응답 → state·code(§6-3 — CS 의 error·message 글은 안 씀)
+ *  - baseFor·nextBaseOnSave·mergeAck: 기준값(M31·C5) — 칸 단위, "더 나중" 비교는 baseFor 한 곳
+ *  - pushAllowed: 스위치·시험 업체 이름(M24·C8)
+ *  - pushViewOf: it_itas_push 한 줄 → 화면 상자(ItasPushView), 끊김(M44)
+ *
+ * 타입: 계약 타입(PushField·PushTarget·PushHeld·PushState·ItasPushView·PushNowInput·PushNowResult)은 types.ts(받기 쪽이 §10 대로 더함).
+ *       이 파일은 그 위에 더 얹는 것만(ItasPushViewFull·ItasTicketDetailFull·ItasListRowFull·PushNowResultFull) — 화면은 여기서 import type.
+ */
+import { ITAS_FEED_SOURCE, ITAS_HANDLING_BODY_MAX, ITAS_PUSH_LOCK_MS, ITAS_PUSH_MODE, ITAS_PUSH_TEST_WORDS } from './config';
+import type { HandlingReply } from './feedRow';
+import { hmKey, normSpace, sameHandlingValue } from './rules';
+import {
+  ITAS_PUSH_FIELDS,
+  ITAS_RESULT_OPTIONS,
+  type ItasListRow,
+  type ItasPushView,
+  type ItasTicketDetail,
+  type PushField,
+  type PushHeld,
+  type PushHoldReason,
+  type PushNowResult,
+  type PushState,
+  type PushTarget,
+} from './types';
+
+// ───────── 타입(계약 위에 얹는 것만) ─────────
+
+export type { PushField, PushHeld, PushHoldReason, PushState, PushTarget } from './types';
+/** 보내는 칸(Q3 — 추가대수·연동완료 빼고 다섯) — types.ts ITAS_PUSH_FIELDS 그대로 */
+export const PUSH_FIELDS: readonly PushField[] = ITAS_PUSH_FIELDS;
+
+export type PushValues = Record<PushField, string>;
+/** CS 지금 값 — null = 모름(M12) */
+export type CsValues = Record<PushField, string | null>;
+export type PushDbResult = '' | 'applied' | 'same';
+export type PushSheetResult = '' | 'queued' | 'skipped' | 'failed';
+
+/**
+ * 상세 "CS 로 보내기" 상자(계약 ItasPushView + 둘) — 상세 응답에만(held 에 처리내용 글 — C10). 줄이 없으면 state '' + code(off·no_table 등).
+ *  - unsentSave: 마지막 저장이 아직 안 감(queued_work_at ≠ pushed_work_at — C4 의 화면 쪽 표시)
+ *  - mode: 지금 보내기 스위치(feed 가 아니면 'off') — 'off' 면 🔁 단추를 숨기고 [CS 에 붙일 값]
+ */
+export type ItasPushViewFull = NonNullable<ItasPushView> & { unsentSave: boolean; mode: 'off' | 'test' | 'on' };
+
+/** 목록·홈 — 상태만(held·ack 없음 — C10). = ItasListRow['push'] */
+export type ItasPushBrief = NonNullable<ItasListRow['push']>;
+
+/** 상세(계약 ItasTicketDetail + 하나): csUnknown = CS 쪽 처리 칸 중 모름(null — M12) 칸. csHandling 에는 '' 로 들어 있음 */
+export type ItasTicketDetailFull = Omit<ItasTicketDetail, 'push'> & { push: ItasPushViewFull | null; csUnknown: PushField[] };
+/** 목록 한 줄(계약 ItasListRow + 출처 열쇠 — 배지: 앱 / 원격 시트 / 누적 시트) */
+export type ItasListRowFull = ItasListRow & { srcKeys: { app: boolean; remote: boolean; ledger: boolean } };
+
+/** 단추 보내기 결과(계약 PushNowResult — 보낸 뒤 접수를 다시 못 읽으면 ticket null) */
+export type PushNowResultFull =
+  | { ok: true; push: ItasPushViewFull; ticket: ItasTicketDetailFull | null }
+  | Extract<PushNowResult, { ok: false }>;
+
+// ───────── 값 검사(M27·C6) ─────────
+
+/** 가린 번호 꼴 — CS cell_edit MASKED_PHONE_SHAPE 와 같음(010-****-1234 · **** ). 이 꼴이 든 값은 CS 가 409 로 거절 */
+export const MASKED_PHONE_SHAPE = /0\d{1,2}-\*{4}-\d{4}|\*{4}/;
+
+export function hasMaskedPhone(v: string | null | undefined): boolean {
+  return MASKED_PHONE_SHAPE.test(v ?? '');
+}
+
+const HM_SEND_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+const FIELD_MAX: Record<PushField, number> = { handler: 20, result: 20, handled: 2000, start: 5, end: 5 };
+
+/** 보낼 값 정리(CS cleanText 와 같은 쪽: 줄바꿈 통일·앞뒤 공백) — 처리자·처리여부는 공백 정리, 시각은 0 채움 */
+export function sendValue(f: PushField, v: string | null | undefined): string {
+  if (f === 'handled') return (v ?? '').replace(/\r\n?/g, '\n').trim();
+  if (f === 'start' || f === 'end') return hmKey(v);
+  return normSpace(v);
+}
+
+/** 보낼 칸 값 검사 — 문제면 화면 글, 없으면 '' */
+export function blockReasonOf(f: PushField, v: string): string {
+  const s = sendValue(f, v);
+  if (hasMaskedPhone(s)) return '가려진 전화번호(****)가 있어 못 보내요 — 번호를 다시 적거나 지운 뒤 저장해 주세요';
+  if (s.length > FIELD_MAX[f]) return f === 'handled' ? '처리내용이 2000자를 넘어 못 보내요' : '20자를 넘어 못 보내요';
+  if (f === 'result' && s && !(ITAS_RESULT_OPTIONS as readonly string[]).includes(s)) return '처리여부가 목록(9개)에 없는 값이라 못 보내요';
+  if ((f === 'start' || f === 'end') && s && !HM_SEND_RE.test(s)) return '시각은 09:30 처럼 적어야 보낼 수 있어요';
+  return '';
+}
+
+// ───────── 계획(M26·C1·C2·C6) ─────────
+
+const NOTE_CS_CHANGED = 'CS 에서 바뀌어 안 보냈어요';
+const NOTE_CLEAR = 'ITAS 에서 비웠어요 — 저절로는 안 지워요(그래도 보내면 CS 앱에서만 지워지고 원격 시트는 직접 지워야 해요)';
+const NOTE_CS_MOVED = '그 사이 CS 가 또 바뀌었어요 — 다시 확인해 주세요';
+
+export type PushPlanInput = {
+  ours: PushValues;
+  cs: CsValues;
+  base: Partial<Record<PushField, string>>;
+  target: PushTarget;
+  /** [그래도 보내기] — 사람이 고른 칸(단추 보내기만) */
+  include?: readonly PushField[];
+  /** include 칸마다 화면이 본 CS 값 */
+  seen?: Partial<Record<PushField, string | null>>;
+  /** C3 — CS 값이 원격 시트의 가린 값(원격 탭 줄·stale) */
+  fromSheet?: boolean;
+};
+export type PushPlan = {
+  send: PushField[];
+  held: PushHeld;
+  /** 우리 == CS 인 칸(기준값 ack 가 따라감 — C2) */
+  same: PushField[];
+  /** 전체 막힘: '' | 'nowhere'(M28 못 씀) */
+  blocked: '' | 'nowhere';
+};
+
+function isEmpty(f: PushField, v: string | null | undefined): boolean {
+  return sendValue(f, v) === '';
+}
+
+export function planPush(input: PushPlanInput): PushPlan {
+  const fs = input.fromSheet === true;
+  const include = new Set(input.include ?? []);
+  const seen = input.seen ?? {};
+  const send: PushField[] = [];
+  const held: PushHeld = {};
+  const same: PushField[] = [];
+  for (const f of PUSH_FIELDS) {
+    const o = input.ours[f] ?? '';
+    const c = input.cs[f];
+    const b = input.base[f] ?? '';
+    const changedByUs = !sameHandlingValue(f, o, b, fs);
+    // ① 같음 먼저(C2)
+    if (c !== null && sameHandlingValue(f, o, c, fs)) {
+      same.push(f);
+      continue;
+    }
+    let want: 'send' | 'cs_changed' | 'clear' | 'none';
+    if (isEmpty(f, o) && changedByUs) want = 'clear'; // ② C1 — CS 를 몰라도 지우기는 저절로 안 보냄
+    else if (c === null) want = changedByUs ? 'send' : 'none'; // ③ 모름 — 우리가 바꾼 칸만(R2 가 다시 확인)
+    else if (!sameHandlingValue(f, c, b, fs)) want = 'cs_changed'; // ④ CS 에서 바뀜(우리도 바꿨든 안 바꿨든)
+    else want = changedByUs ? 'send' : 'none'; // ⑤
+
+    // [그래도 보내기] — 보류 칸만, 화면이 본 CS 값이 지금과 같을 때만
+    if ((want === 'cs_changed' || want === 'clear') && include.has(f)) {
+      const hasSeen = Object.prototype.hasOwnProperty.call(seen, f);
+      if (hasSeen && sameHandlingValue(f, seen[f] ?? null, c, fs)) want = 'send';
+      else {
+        held[f] = { reason: 'cs_moved', cs: c, note: NOTE_CS_MOVED };
+        continue;
+      }
+    }
+    if (want === 'none') continue;
+    if (want === 'cs_changed') {
+      held[f] = { reason: 'cs_changed', cs: c, note: NOTE_CS_CHANGED };
+      continue;
+    }
+    if (want === 'clear') {
+      held[f] = { reason: 'clear', cs: c, note: NOTE_CLEAR };
+      continue;
+    }
+    // 보냄 — 값 검사(C6: 가린 번호 꼴 등)
+    const why = blockReasonOf(f, o);
+    if (why) {
+      held[f] = { reason: 'blocked', cs: c, note: why };
+      continue;
+    }
+    send.push(f);
+  }
+  return { send, held, same, blocked: input.target === 'nowhere' ? 'nowhere' : '' };
+}
+
+// ───────── 갈 곳(M28) ─────────
+
+const SHEET_KEY_RE = /^sheet:(\d{4}-\d{2}):(.+)$/;
+
+/** 창구 줄 → 갈 곳. 원격 탭 줄은 이번 달·순번 꼴(~·h: 아님)일 때만 쓸 수 있음(CS locateSheetRow 와 같은 기준) */
+export function pushTargetOf(
+  row: { kind: 'app' | 'sheet'; key: string; sheet: { month: string; seq: string } | null },
+  todayMonth: string,
+): PushTarget {
+  if (row.kind === 'app') {
+    if (!row.sheet) return 'app_only_no_sheet';
+    return row.sheet.month === todayMonth ? 'app_and_sheet' : 'app_only_past_month';
+  }
+  const m = SHEET_KEY_RE.exec(row.key ?? '');
+  const month = m ? m[1] : row.sheet?.month ?? '';
+  const seq = (m ? m[2] : row.sheet?.seq ?? '').replace(/[,\s]/g, '');
+  if (!month || month !== todayMonth) return 'nowhere';
+  if (!seq || seq.includes('~') || seq.startsWith('h:')) return 'nowhere';
+  return 'sheet_only';
+}
+
+// ───────── 본문(C6) ─────────
+
+export type HandlingBody = {
+  key: string;
+  set: Partial<Record<PushField, string>>;
+  before: Partial<Record<PushField, string>>;
+  by: string;
+};
+
+export function utf8Bytes(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
+/**
+ * R2 본문. set = 보낼 칸의 우리 값(정리), before = 키 조회로 받은 CS 원문(null 은 '' — 그 칸에 한해서, C1·C3).
+ * 8,000바이트 = 본문 전체(set+before 포함) JSON 직렬화 UTF-8(C6). 가린 번호 꼴이 set 에 있으면 거절(두 번째 검사 — C6).
+ */
+export function buildHandlingBody(input: {
+  key: string;
+  send: readonly PushField[];
+  ours: PushValues;
+  cs: CsValues;
+  by: string;
+}): { body: HandlingBody; bytes: number } | { error: 'no_name' | 'empty' | 'blocked' | 'too_big' | 'bad_key' } {
+  const by = normSpace(input.by);
+  if (!by || by.length > 20) return { error: 'no_name' };
+  if (!/^(app|sheet):./.test(input.key ?? '') || input.key.length > 200) return { error: 'bad_key' };
+  if (input.send.length === 0) return { error: 'empty' };
+  const set: Partial<Record<PushField, string>> = {};
+  const before: Partial<Record<PushField, string>> = {};
+  for (const f of PUSH_FIELDS) {
+    if (!input.send.includes(f)) continue;
+    const v = sendValue(f, input.ours[f]);
+    if (blockReasonOf(f, v)) return { error: 'blocked' };
+    set[f] = v;
+    before[f] = input.cs[f] ?? '';
+  }
+  const body: HandlingBody = { key: input.key, set, before, by };
+  const bytes = utf8Bytes(JSON.stringify(body));
+  if (bytes > ITAS_HANDLING_BODY_MAX) return { error: 'too_big' };
+  return { body, bytes };
+}
+
+// ───────── 결과 해석(§6-3) ─────────
+
+/**
+ * R2 를 부른 결과(push.ts 가 window.ts postWindowHandling 결과를 이 모양으로 옮겨 담음).
+ * reply = feedRow.parseHandlingReply 결과(CS 의 error·message 글 칸 없음 — C10), fail = 응답을 못 받음(window 실패 code).
+ */
+export type HandlingCall = { kind: 'reply'; reply: HandlingReply } | { kind: 'fail'; code: string };
+
+export type PushOutcome = {
+  state: Exclude<PushState, '' | 'queued' | 'sending'>;
+  code: string;
+  db: PushDbResult;
+  sheet: PushSheetResult;
+  sheetRow: number | null;
+  conflictFields: PushField[];
+  current: Partial<Record<PushField, string | null>> | null;
+};
+
+/** CS 시트 오류 코드(feedRow 가 '-'→'_' 로 정리한 것도 됨) → 우리 코드(소문자·숫자·밑줄 40자 — SQL code 꼴) */
+export function sheetCodeOf(csCode: string): string {
+  const k = (csCode ?? '').toLowerCase().replace(/-/g, '_');
+  if (k === 'edit_off') return 'sheet_edit_off';
+  if (k === 'locate' || k === 'row_mismatch') return 'sheet_locate';
+  if (k === 'grid_read') return 'sheet_grid_read';
+  if (k === 'conflict') return 'sheet_conflict';
+  if (k === 'masked_content') return 'sheet_masked_content';
+  if (k === 'network') return 'sheet_network';
+  return 'sheet_other';
+}
+
+function dbOf(v: string): PushDbResult {
+  return v === 'applied' || v === 'same' ? v : '';
+}
+function sheetOf(v: string): PushSheetResult {
+  return v === 'queued' || v === 'skipped' || v === 'failed' ? v : '';
+}
+function fieldsOf(v: readonly string[]): PushField[] {
+  return (v ?? []).filter((x): x is PushField => (PUSH_FIELDS as readonly string[]).includes(x));
+}
+
+/** R2 결과 → 상태·코드(§6-3 표 그대로). keyKind = 보낸 열쇠가 앱인지 시트인지 */
+export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet'): PushOutcome {
+  const none = { db: '' as PushDbResult, sheet: '' as PushSheetResult, sheetRow: null, conflictFields: [] as PushField[], current: null };
+  if (call.kind === 'fail') {
+    // 응답을 못 받음 — 시간 초과·끊김은 "들어갔을 수도"(멱등이라 🔁 안전)
+    const c = call.code;
+    if (c === 'no_key') return { ...none, state: 'failed', code: 'no_key' };
+    if (c === 'forbidden') return { ...none, state: 'failed', code: 'forbidden' };
+    if (c === 'cs_off') return { ...none, state: 'failed', code: 'cs_off' };
+    if (c === 'bad_request') return { ...none, state: 'failed', code: 'bad_request' };
+    if (c === 'too_big') return { ...none, state: 'failed', code: 'too_big' };
+    if (c === 'bad_shape') return { ...none, state: 'failed', code: 'cs_error' };
+    return { ...none, state: 'failed', code: 'timeout' };
+  }
+  const r = call.reply;
+  const sheetRow = Number.isInteger(r.sheetRow) && (r.sheetRow as number) > 0 ? (r.sheetRow as number) : null;
+  const base = { db: dbOf(r.db), sheet: sheetOf(r.sheet), sheetRow, conflictFields: [] as PushField[], current: r.current };
+  const sheetErr = (r.sheetErrorCode ?? '').toLowerCase().replace(/-/g, '_');
+  const reason = (r.reason ?? '').toLowerCase().replace(/-/g, '_');
+  if (r.status === 200) {
+    if (!r.isJson) return { ...none, state: 'failed', code: 'cs_error' };
+    if (base.sheet === 'queued') return { ...base, state: 'ok', code: sheetErr === 'empty_skipped' ? 'empty_skipped' : 'ok' };
+    if (base.sheet === 'skipped') {
+      if (keyKind === 'sheet') return { ...base, state: 'skipped', code: 'past_month' };
+      return { ...base, state: 'ok', code: sheetErr === 'no_sheet_row' ? 'no_sheet_row' : 'past_month' };
+    }
+    if (base.sheet === 'failed') {
+      return { ...base, state: keyKind === 'app' && base.db !== '' ? 'partial' : 'failed', code: sheetCodeOf(sheetErr) };
+    }
+    return { ...base, state: 'failed', code: 'cs_error' };
+  }
+  if (r.status === 409) {
+    if (reason === 'conflict') return { ...base, state: 'conflict', code: 'conflict', conflictFields: fieldsOf(r.fields) };
+    if (reason === 'use_app_key') return { ...base, state: 'refused', code: 'use_app_key' };
+    if (reason === 'not_it') return { ...base, state: 'refused', code: 'not_it' };
+    if (reason === 'deleted') return { ...base, state: 'refused', code: 'deleted' };
+    return { ...base, state: 'failed', code: 'cs_error' };
+  }
+  if (r.status === 404) return { ...base, state: 'refused', code: 'not_found' };
+  if (r.status === 400) return { ...none, state: 'failed', code: 'bad_request' };
+  if (r.status === 401) return { ...none, state: 'failed', code: 'forbidden' };
+  if (r.status === 413) return { ...none, state: 'failed', code: 'too_big' };
+  if (r.status === 503) return { ...none, state: 'failed', code: 'cs_off' };
+  return { ...none, state: 'failed', code: 'cs_error' };
+}
+
+/** 상자 글(우리 글만 — CS 글 안 씀). code 는 it_itas_push.code */
+export function pushMessage(code: string, sheetRow?: number | null, target?: PushTarget | ''): string {
+  switch (code) {
+    case 'ok':
+      if (target === 'sheet_only') return sheetRow ? `원격 시트 ${sheetRow}행에 보냈어요` : '원격 시트에 보냈어요';
+      return sheetRow ? `CS 앱 + 원격 시트 ${sheetRow}행에 보냈어요` : 'CS 에 보냈어요';
+    case 'nothing':
+      return 'CS 에 보낼 것 없음(모두 같음)';
+    case 'empty_skipped':
+      return 'CS 에 보냈어요 — 빈칸으로 바꾼 칸은 원격 시트에서 직접 지워 주세요';
+    case 'no_sheet_row':
+      return 'CS 앱에만 보냈어요 — 이어진 원격 시트 줄이 없어요(필요하면 붙일 값)';
+    case 'past_month':
+      return '원격 시트가 지난달 줄이라 시트엔 안 썼어요(필요하면 붙일 값)';
+    case 'sheet_edit_off':
+    case 'sheet_locate':
+    case 'sheet_grid_read':
+    case 'sheet_conflict':
+    case 'sheet_masked_content':
+    case 'sheet_network':
+    case 'sheet_other':
+      return `원격 시트는 못 썼어요(${SHEET_CODE_TEXT[code] ?? '그 밖 이유'}) — 🔁 CS 로 다시 보내기`;
+    case 'conflict':
+      return 'CS 에서 바뀐 칸이 있어 안 보냈어요 — 칸마다 확인해 주세요';
+    case 'use_app_key':
+      return 'CS 가 앱 접수에 이어 둔 줄이에요 — 🔁 CS 로 다시 보내기를 누르면 앱 접수로 보내요';
+    case 'not_it':
+      return 'CS 에서 IT 접수가 아니어서 안 보냈어요';
+    case 'deleted':
+      return 'CS 에서 지운 접수라 안 보냈어요';
+    case 'not_found':
+      return 'CS 에서 그 접수를 찾지 못해 안 보냈어요';
+    case 'bad_request':
+      return '보내는 요청이 CS 검사에 걸렸어요 — 개발 담당에게 알려 주세요';
+    case 'forbidden':
+      return 'CS 창구 열쇠가 맞지 않아요 — 개발 담당에게 알려 주세요';
+    case 'too_big':
+      return '처리내용이 너무 길어 못 보내요(한글 약 1,300자까지) — 줄인 뒤 저장해 주세요';
+    case 'cs_off':
+      return 'CS 창구가 꺼져 있어요(CS 쪽) — 잠시 뒤 🔁 CS 로 다시 보내기';
+    case 'cs_error':
+      return 'CS 창구가 오류를 냈어요 — 잠시 뒤 🔁 CS 로 다시 보내기';
+    case 'unreachable':
+      return 'CS 창구가 응답하지 않아 CS 지금 값을 못 읽었어요(안 보냄) — 잠시 뒤 🔁 CS 로 다시 보내기';
+    case 'bad_shape':
+      return 'CS 창구가 보낸 모양이 달라 안 보냈어요 — 개발 담당에게 알려 주세요';
+    case 'timeout':
+      return 'CS 가 30초 안에 답을 안 줬어요 — 들어갔을 수도 있어요. 🔁 다시 보내도 안전해요';
+    case 'no_key':
+      return 'CS 창구 열쇠·주소가 아직 없어요 — 개발 담당에게 알려 주세요';
+    case 'off':
+      return 'CS 로 보내기 꺼짐 — 필요하면 [CS 에 붙일 값]으로 직접 적어 주세요';
+    case 'test_only':
+      return '시험 중이라 이 접수는 CS 로 안 보내요(업체 이름에 시험·테스트가 든 접수만)';
+    case 'no_name':
+      return '저장하는 사람 이름이 없어 CS 로 안 보냈어요 — 이름을 적고 다시 저장해 주세요';
+    case 'nowhere':
+      return '이 접수는 CS 로 보낼 곳이 없어요(지난달 원격 시트 줄·순번 겹침 등) — [CS 에 붙일 값]으로 직접 적어 주세요';
+    case 'blocked':
+      return '보낼 수 없는 값이 있어 안 보냈어요 — 칸마다 이유를 확인해 주세요';
+    case 'no_work':
+      return '처리 줄이 없어 보낼 게 없어요';
+    case 'db_error':
+      return 'CS 로 보내기 상태를 못 읽었어요 — 잠시 뒤 새로 보기를 눌러 주세요';
+    case 'no_table':
+      return 'CS 로 보내기 표가 아직 없어요 — SQL A2 먼저 실행해 주세요(저장은 그대로 돼요)';
+    case 'error':
+      return 'CS 로 보내다 멈췄어요 — 🔁 CS 로 다시 보내기(다시 보내도 안전해요)';
+    case 'stuck':
+      return '보냈는지 모름 — 🔁 CS 로 다시 보내기(다시 보내도 안전해요)';
+    case 'queued':
+      return 'CS 로 보내는 중…';
+    default:
+      return '';
+  }
+}
+
+const SHEET_CODE_TEXT: Record<string, string> = {
+  sheet_edit_off: '원격 시트 편집이 꺼져 있음',
+  sheet_locate: '시트에서 그 줄을 못 찾음',
+  sheet_grid_read: '시트를 못 읽음',
+  sheet_conflict: '그 사이 시트 값이 바뀜',
+  sheet_masked_content: '가린 번호가 든 값',
+  sheet_network: '연결 끊김',
+  sheet_other: '그 밖 이유',
+};
+
+// ───────── 기준값(M31·C5) ─────────
+
+type WorkBaseSrc = { csBase: { app?: Partial<Record<PushField, string>> }; updatedAt: string };
+type PushAckSrc = { ack: Partial<Record<PushField, string>>; ackAt: string | null } | null;
+
+function msOf(iso: string | null | undefined): number {
+  const t = Date.parse(iso ?? '');
+  return Number.isFinite(t) ? t : NaN;
+}
+
+/**
+ * CS 쪽 기준값(칸마다 "마지막으로 CS 와 맞춘 값") — "더 나중" 비교는 이 함수 한 곳(C5).
+ * ack 에 있는 칸은 ack_at 이 처리 줄 저장 시각보다 나중이면 ack 값, 아니면 처리 줄 cs_base.app 값('' 기본).
+ */
+export function baseFor(work: WorkBaseSrc | null, push: PushAckSrc): PushValues {
+  const wb = work?.csBase.app ?? {};
+  const ackNewer = !!push && Number.isFinite(msOf(push.ackAt)) && (!work || !(msOf(work.updatedAt) >= msOf(push.ackAt)));
+  const out = {} as PushValues;
+  for (const f of PUSH_FIELDS) {
+    const a = push?.ack[f];
+    out[f] = ackNewer && typeof a === 'string' ? a : typeof wb[f] === 'string' ? (wb[f] as string) : '';
+  }
+  return out;
+}
+
+/**
+ * 저장할 때 새 기준값(C5): 칸마다 "우리 값 == 저장 직전 CS 사본"인 칸만 그 CS 값으로 옮기고, 나머지(바꾼 칸·보류 칸·CS 모름)는 옛 기준 유지.
+ * (예전: 저장마다 기준을 CS 사본으로 통째 교체 — CS 사람이 고친 칸을 "우리가 바꾼 것"으로 보고 덮었음)
+ * csCopy 가 null 이면(그쪽 없음) 옛 기준 그대로.
+ */
+export function nextBaseOnSave<F extends PushField>(
+  oldBase: Partial<Record<F, string>>,
+  ours: Record<F, string>,
+  csCopy: Partial<Record<F, string | null>> | null,
+  opts: { fields: readonly F[]; fromSheet?: boolean },
+): Record<F, string> {
+  const out = {} as Record<F, string>;
+  for (const f of opts.fields) {
+    const old = typeof oldBase[f] === 'string' ? (oldBase[f] as string) : '';
+    const c = csCopy ? csCopy[f] : undefined;
+    if (typeof c === 'string' && sameHandlingValue(f, ours[f] ?? '', c, opts.fromSheet === true)) out[f] = c;
+    else out[f] = old;
+  }
+  return out;
+}
+
+/**
+ * 보내기 뒤 새 ack: 이번에 "CS == 우리"를 본 칸(sameNow) + 옛 ack 중 아직 유효한 것(옛 ack_at 이 처리 줄 저장보다 나중일 때만 —
+ * 저장보다 앞선 ack 는 저장 때 cs_base 에 이미 접혀 들어감). ack_at 은 지금.
+ */
+export function mergeAck(
+  old: PushAckSrc,
+  workUpdatedAt: string,
+  sameNow: Partial<Record<PushField, string>>,
+): Partial<Record<PushField, string>> {
+  const keepOld = !!old && Number.isFinite(msOf(old.ackAt)) && !(msOf(workUpdatedAt) >= msOf(old.ackAt));
+  const out: Partial<Record<PushField, string>> = {};
+  for (const f of PUSH_FIELDS) {
+    if (typeof sameNow[f] === 'string') out[f] = sameNow[f];
+    else if (keepOld && typeof old?.ack[f] === 'string') out[f] = old.ack[f];
+  }
+  return out;
+}
+
+// ───────── 스위치(M24·C8) ─────────
+
+/** 지금 보내기 스위치 — 창구('feed')가 아니면 'off'(C8) */
+export function effectivePushMode(): 'off' | 'test' | 'on' {
+  if (ITAS_FEED_SOURCE !== 'feed') return 'off';
+  return ITAS_PUSH_MODE === 'test' || ITAS_PUSH_MODE === 'on' ? ITAS_PUSH_MODE : 'off';
+}
+
+export function isTestVendor(vendor: string | null | undefined): boolean {
+  const v = vendor ?? '';
+  return ITAS_PUSH_TEST_WORDS.some((w) => v.includes(w));
+}
+
+/**
+ * 보내도 되나: off·feed 아님 → 'off', test → 업체 이름(서버가 읽은 값 — 우리 사본 + 키 조회 CS 값)이 모두 '시험'·'테스트'를 품을 때만.
+ * vendors 의 빈 값은 건너뜀(키 조회 전엔 우리 사본 하나), 모두 비면 test_only.
+ */
+export function pushAllowed(mode: 'off' | 'test' | 'on', feedSource: 'direct' | 'feed', vendors: string | readonly (string | null | undefined)[]): 'ok' | 'off' | 'test_only' {
+  if (mode !== 'test' && mode !== 'on') return 'off';
+  if (feedSource !== 'feed') return 'off';
+  if (mode === 'on') return 'ok';
+  const list = (typeof vendors === 'string' ? [vendors] : vendors).map((v) => normSpace(v)).filter((v) => v !== '');
+  if (list.length === 0) return 'test_only';
+  return list.every((v) => isTestVendor(v)) ? 'ok' : 'test_only';
+}
+
+// ───────── it_itas_push 한 줄 → 상자 ─────────
+
+export type PushDbRow = {
+  ticket_id: string;
+  state: string;
+  queued_at: string | null;
+  queued_work_at: string;
+  started_at: string | null;
+  push_key: string;
+  target: string;
+  db_result: string;
+  sheet_result: string;
+  code: string;
+  sheet_row: number | null;
+  conflict_fields: unknown;
+  held: unknown;
+  attempted_at: string | null;
+  ok_at: string | null;
+  pushed_by: string;
+  pushed_work_at: string;
+};
+
+const STATES: readonly PushState[] = ['', 'queued', 'sending', 'ok', 'partial', 'skipped', 'conflict', 'refused', 'failed'];
+const TARGETS: readonly PushTarget[] = ['app_and_sheet', 'app_only_no_sheet', 'app_only_past_month', 'sheet_only', 'nowhere'];
+const HOLD_REASONS: readonly PushHoldReason[] = ['cs_changed', 'clear', 'blocked', 'cs_moved'];
+
+export function pushStateOf(v: unknown): PushState {
+  return STATES.includes(v as PushState) ? (v as PushState) : '';
+}
+
+/** 끊김(M44): queued·sending 인데 마지막 움직임(차례·잠금·부른 때 중 나중)이 120초 넘음 */
+export function isPushStuck(
+  r: { state: string; queued_at: string | null; started_at: string | null; attempted_at?: string | null },
+  nowMs: number,
+): boolean {
+  const s = pushStateOf(r.state);
+  if (s !== 'queued' && s !== 'sending') return false;
+  const last = Math.max(...[r.queued_at, r.started_at, r.attempted_at ?? null].map((x) => msOf(x)).filter((x) => Number.isFinite(x)), -Infinity);
+  if (!Number.isFinite(last)) return true;
+  return nowMs - last > ITAS_PUSH_LOCK_MS;
+}
+
+function heldOf(v: unknown): PushHeld {
+  const out: PushHeld = {};
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return out;
+  const o = v as Record<string, unknown>;
+  for (const f of PUSH_FIELDS) {
+    const h = o[f];
+    if (typeof h !== 'object' || h === null || Array.isArray(h)) continue;
+    const hh = h as Record<string, unknown>;
+    const reason = HOLD_REASONS.includes(hh.reason as PushHoldReason) ? (hh.reason as PushHoldReason) : null;
+    if (!reason) continue;
+    out[f] = { reason, cs: typeof hh.cs === 'string' ? hh.cs : null, note: typeof hh.note === 'string' ? hh.note : '' };
+  }
+  return out;
+}
+
+/** 줄 → 상자. withHeld = 상세만(held 에 처리내용 글 — 목록·홈은 pushBriefOf). mode = effectivePushMode() */
+export function pushViewOf(r: PushDbRow, nowMs: number, mode: 'off' | 'test' | 'on', withHeld = true): ItasPushViewFull {
+  const state = pushStateOf(r.state);
+  const stuck = isPushStuck(r, nowMs);
+  const code = /^[a-z0-9_]{0,40}$/.test(r.code ?? '') ? r.code : '';
+  const sheetRow = Number.isInteger(r.sheet_row) && (r.sheet_row as number) > 0 ? (r.sheet_row as number) : null;
+  const target = TARGETS.includes(r.target as PushTarget) ? (r.target as PushTarget) : '';
+  const shown = stuck ? 'stuck' : state === 'queued' || state === 'sending' ? 'queued' : code;
+  return {
+    state,
+    code,
+    message: pushMessage(shown, sheetRow, target),
+    queuedAt: r.queued_at,
+    startedAt: r.started_at,
+    okAt: r.ok_at,
+    attemptedAt: r.attempted_at,
+    pushedBy: r.pushed_by ?? '',
+    dbResult: dbOf(r.db_result),
+    sheetResult: sheetOf(r.sheet_result),
+    sheetRow,
+    target,
+    held: withHeld ? heldOf(r.held) : {},
+    conflictFields: Array.isArray(r.conflict_fields) ? fieldsOf(r.conflict_fields.filter((x): x is string => typeof x === 'string')) : [],
+    stuck,
+    unsentSave: (r.queued_work_at ?? '') !== '' && r.queued_work_at !== (r.pushed_work_at ?? ''),
+    mode,
+  };
+}
+
+/** 줄이 없을 때 상자(state '' + 이유 code) */
+export function emptyPushView(code: string, mode: 'off' | 'test' | 'on'): ItasPushViewFull {
+  return {
+    state: '',
+    code,
+    message: pushMessage(code),
+    queuedAt: null,
+    startedAt: null,
+    okAt: null,
+    attemptedAt: null,
+    pushedBy: '',
+    dbResult: '',
+    sheetResult: '',
+    sheetRow: null,
+    target: '',
+    held: {},
+    conflictFields: [],
+    stuck: false,
+    unsentSave: false,
+    mode,
+  };
+}
+
+export function pushBriefOf(r: Pick<PushDbRow, 'state' | 'queued_at' | 'started_at' | 'attempted_at'>, nowMs: number): ItasPushBrief {
+  return { state: pushStateOf(r.state), stuck: isPushStuck(r, nowMs) };
+}
+
+/** 목록·홈 숫자(M33): 'CS 반영' 표시 — ✓ same / ⏳ busy / ✎ unsent / ↔ changed / ⚠ failed (none = 비교 없음) */
+export type CsReflect = 'none' | 'same' | 'busy' | 'unsent' | 'changed' | 'failed';
+const FAILISH: readonly PushState[] = ['failed', 'partial', 'conflict', 'refused'];
+
+export function csReflectOf(compareState: 'none' | 'same' | 'ours' | 'theirs' | 'both', push: ItasPushBrief | null): CsReflect {
+  if (push && (push.state === 'queued' || push.state === 'sending')) return push.stuck ? 'failed' : 'busy';
+  if (compareState === 'theirs' || compareState === 'both') return 'changed';
+  // partial = CS 앱엔 들어갔지만 원격 시트는 못 씀 → 비교가 같아도 ⚠. 그 밖 실패는 다음 받기에서 같아졌으면(들어갔음) ✓
+  if (push && (push.state === 'partial' || (FAILISH.includes(push.state) && compareState !== 'same'))) return 'failed';
+  if (compareState === 'ours') return 'unsent';
+  if (compareState === 'same') return 'same';
+  return 'none';
+}

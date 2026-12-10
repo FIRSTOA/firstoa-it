@@ -1,6 +1,7 @@
 'use client';
 
 import { agoText } from '@/components/salesConfirms/format';
+import { ITAS_FEED_SOURCE, ITAS_PUSH_MODE } from '@/lib/itas/config';
 import type { ItasImportState, ItasImportStateRow, ItasPartResult } from '@/lib/itas/types';
 
 /** 가장 최근 받기 결과(방금 돌린 것) — 두 갈래 따로 */
@@ -20,6 +21,9 @@ type Tone = '' | 'is-ok' | 'is-warn' | 'is-off';
 
 const OK_FRESH_MS = 15 * 60_000;
 
+/** 받기는 됐는데 일부만 알려 주는 경고 code(받기 성공 기록에 같이 남음) — 실패가 아님. lib/homeDashboard.ts 와 같은 목록 */
+const WARN_CODES = ['need_sql', 'truncated', 'bad_shape'];
+
 function partView(
   label: string,
   row: ItasImportStateRow | null,
@@ -33,6 +37,10 @@ function partView(
   }
   const ok = row?.lastSuccessAt ?? null;
   const ago = agoText(ok, nowMs);
+  // 받기는 성공했고 경고만 있음 → "n분 전 ✓" + 주의 한 줄(실패 글로 안 보이게)
+  if (row && row.lastErrorCode && WARN_CODES.includes(row.lastErrorCode) && ok) {
+    return { tone: 'is-warn', text: `${label} · ${ago} ✓ · 주의: ${row.lastError || '일부만 받았어요'}` };
+  }
   if (row && row.lastErrorCode) {
     const off = row.lastErrorCode === 'no_key';
     const tail = ago ? ` (마지막 성공 ${ago})` : '';
@@ -48,8 +56,11 @@ function partView(
  * 받기는 읽기만 — CS 앱·시트에는 아무것도 쓰지 않아요.
  */
 export default function CsLinkBand({ state, live, netError, importing, nowMs, onRefresh }: Props) {
-  const app = partView('CS 앱 접수', state?.app ?? null, live?.app ?? null, nowMs);
-  const sheet = partView('IT AS접수 시트', state?.sheet ?? null, live?.sheet ?? null, nowMs);
+  const feed = state?.via === 'feed';
+  const app = partView(feed ? 'CS 창구(앱 + 원격 시트)' : 'CS 앱 접수', state?.app ?? null, live?.app ?? null, nowMs);
+  const sheet = partView(feed ? 'IT AS접수 누적 시트' : 'IT AS접수 시트', state?.sheet ?? null, live?.sheet ?? null, nowMs);
+  // 보내기 안내: 스위치(config.ts 순수 상수)가 켜져 있을 때만 "저절로 보내요" — 꺼짐이면 예전처럼 붙일 값 안내
+  const pushOn = ITAS_FEED_SOURCE === 'feed' && ITAS_PUSH_MODE !== 'off';
   return (
     <>
       <div className="itas-bands">
@@ -70,7 +81,11 @@ export default function CsLinkBand({ state, live, netError, importing, nowMs, on
         </div>
       )}
       <div className="itas-note">
-        ITAS 는 읽기만 해요 — 적은 처리는 [붙일 값]으로 CS 앱·시트에 옮겨 주세요. 원격 시트에만 있고 &apos;IT AS접수&apos; 시트로 아직 안 옮겨진 줄은 옮겨진 뒤에 들어와요.
+        {pushOn
+          ? ITAS_PUSH_MODE === 'test'
+            ? 'ITAS 에 저장하면 CS 앱·원격 시트로도 보내요(시험 중 — 업체 이름에 시험·테스트가 든 접수만, CS 에서 바뀐 칸은 빼고). 그 밖 접수는 상세의 [붙일 값]으로 옮겨 주세요.'
+            : 'ITAS 에 저장하면 CS 앱·원격 시트에도 저절로 들어가요(CS 에서 바뀐 칸은 빼고). 못 간 것은 상세 화면에서 다시 보낼 수 있어요.'
+          : 'ITAS 는 읽기만 해요 — 적은 처리는 [붙일 값]으로 CS 앱·시트에 옮겨 주세요. 원격 시트에만 있고 \'IT AS접수\' 시트로 아직 안 옮겨진 줄은 옮겨진 뒤에 들어와요.'}
       </div>
     </>
   );

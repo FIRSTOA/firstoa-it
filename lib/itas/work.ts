@@ -2,18 +2,42 @@ import 'server-only';
 import { AS_SHEET_URL } from '@/lib/as/sheet';
 import { createAdminClient, isSupabaseConfigured, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE, STAFF_NAMES_TABLE } from '@/lib/supabase/server';
 import { maybeSameCases, type LinkCand } from './link';
-import { linkTimeOf } from './normalize';
-import { checkWorkInput, compareHandling, isOpenForIt, matchResultOption, normSpace, workStatusOf } from './rules';
-import type { CsCompare, CsHandling, ItasStatus, ItasTicketDetail, ItasWork, ItasWorkInput, SheetHandling } from './types';
+import { linkTimeOf, storedCsHandlingOf } from './normalize';
+import { readItasPush, readItasPushAck } from './push';
+import {
+  PUSH_FIELDS,
+  baseFor,
+  effectivePushMode,
+  emptyPushView,
+  hasMaskedPhone,
+  isTestVendor,
+  nextBaseOnSave,
+  type ItasTicketDetailFull,
+  type PushValues,
+} from './pushPlan';
+import {
+  checkWorkInput,
+  compareHandling,
+  csSideOf,
+  hmKey,
+  isMissingCsSheetKeyError,
+  isOpenForIt,
+  matchResultOption,
+  normSpace,
+  workStatusOf,
+} from './rules';
+import type { CsCompare, CsHandling, ItasStatus, ItasWork, ItasWorkInput, SheetHandling, StoredCsHandling } from './types';
 
 /*
  * ITAS 처리 기록 읽기·쓰기 — 처리 표 it_itas_work 와 접수 줄의 has_work 한 칸만 씀(설계 「①'-7」 J18~J21 · K14).
- * CS 앱·'IT AS접수' 시트에는 아무것도 안 씀(호출 0). 접수 줄의 다른 칸은 가져오기(importer)만 씀.
+ * CS 앱·'IT AS접수' 시트에는 아무것도 안 씀(호출 0 — CS 로 보내기는 lib/itas/push.ts 한 길, 저장 액션이 after() 로 부름).
+ * 접수 줄의 다른 칸은 가져오기(importer)만 씀. 보내기 표(it_itas_push)는 읽기만(기준값 ack·상자 — push.ts 의 읽기 함수로, C13).
+ * ② 기준값(M31·C5): 저장할 때 칸마다 "우리 값 == 저장 직전 CS 사본"인 칸만 기준을 옮김(nextBaseOnSave), "더 나중" 비교는 pushPlan.baseFor 한 곳.
  * 로그에는 code 만(행 값·details 없음). 연락처·주소는 loadItasDetail 의 응답에만 실림(상세 화면 전용).
  */
 
 type Supa = ReturnType<typeof createAdminClient>;
-type DbError = { code?: string | null } | null | undefined;
+type DbError = { code?: string | null; message?: string | null; details?: string | null; hint?: string | null } | null | undefined;
 
 class WorkDbError extends Error {
   constructor(readonly pgCode: string) {
@@ -42,18 +66,18 @@ function isObj(v: unknown): v is Record<string, unknown> {
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
 }
-function csHandlingOf(v: unknown): CsHandling {
-  const o = isObj(v) ? v : {};
+/** 저장된 cs_handling(null = 모름) → 화면 CsHandling(모름은 '' — 어느 칸이 모름인지는 csUnknown 으로 따로) */
+function csHandlingOf(s: StoredCsHandling): CsHandling {
   return {
-    handler: str(o.handler),
-    result: str(o.result),
-    handled: str(o.handled),
-    start: str(o.start),
-    end: str(o.end),
-    extraCount: str(o.extraCount),
-    linked: str(o.linked),
-    csTransferAt: str(o.csTransferAt),
-    csTransferBy: str(o.csTransferBy),
+    handler: s.handler ?? '',
+    result: s.result ?? '',
+    handled: s.handled ?? '',
+    start: s.start ?? '',
+    end: s.end ?? '',
+    extraCount: s.extraCount ?? '',
+    linked: s.linked ?? '',
+    csTransferAt: s.csTransferAt,
+    csTransferBy: s.csTransferBy,
   };
 }
 function sheetHandlingOf(v: unknown): SheetHandling {
@@ -64,6 +88,7 @@ function baseAppOf(v: unknown): Partial<CsHandling> | undefined {
   if (!isObj(v)) return undefined;
   return { handler: str(v.handler), result: str(v.result), handled: str(v.handled), start: str(v.start), end: str(v.end) };
 }
+const SHEET_BASE_FIELDS = ['handler', 'result', 'handled'] as const;
 function baseSheetOf(v: unknown): Partial<SheetHandling> | undefined {
   if (!isObj(v)) return undefined;
   return { handler: str(v.handler), result: str(v.result), handled: str(v.handled) };
@@ -149,11 +174,30 @@ type TicketDbRow = {
   merged_into: string | null;
   link_rule: string;
   has_work: boolean;
+  /** 블록 A2 — A2 전 DB 면 selectTicketRow 가 null 로 채움 */
+  cs_sheet_key: string | null;
 };
 const TICKET_COLS =
   'id, app_key, sheet_key, sheet_row_no, received_at, receipt_date, cs_type, cs_author, route, hanjo, vendor, lease_no, asset_no, serial, model, grade, region, title, symptom, summary, paid, notes, address, receiver_name, receiver_phone, photos, photo_count, cs_state, cs_done, cs_handling, sheet_handling, cs_sheet_row, cs_deleted, cs_not_it, sheet_gone, merged_into, link_rule, has_work';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 접수 한 줄 읽기 — cols + cs_sheet_key(블록 A2). A2 전 DB(칸 없음 — 42703/PGRST204 + 칸 이름)면 cs_sheet_key 없이 다시 읽고 null 로.
+ * 권한 오류 등 그 밖 오류는 그대로 던짐(칸 없음으로 보지 않음).
+ */
+async function selectTicketRow<T extends { cs_sheet_key: string | null }>(sb: Supa, id: string, cols: string): Promise<T | null> {
+  const first = await sb.from(ITAS_TICKETS_TABLE).select(`${cols}, cs_sheet_key`).eq('id', id).maybeSingle();
+  if (first.error && isMissingCsSheetKeyError(first.error)) {
+    const again = await sb.from(ITAS_TICKETS_TABLE).select(cols).eq('id', id).maybeSingle();
+    check(again.error);
+    return again.data ? ({ ...(again.data as object), cs_sheet_key: null } as unknown as T) : null;
+  }
+  check(first.error);
+  if (!first.data) return null;
+  const row = first.data as unknown as T;
+  return { ...row, cs_sheet_key: typeof row.cs_sheet_key === 'string' ? row.cs_sheet_key : null };
+}
 
 function ticketPath(id: string): string {
   return `/itas/${id}`;
@@ -182,18 +226,18 @@ function photosOf(v: unknown): string[] {
 /**
  * 상세 한 건 — 흡수된 줄이면 남은 줄 주소로 넘김, 없으면 null, 표 문제면 failed.
  * (계약에 더한 것: DB 실패를 null 로 바꾸면 "접수 없음"으로 잘못 보여서 failed 모양을 더함)
+ * ②: CS 쪽 = 창구 열쇠(앱·원격 탭)가 있으면 cs_handling(null = 모름 → csUnknown), 기준값 = baseFor(처리 줄 cs_base.app, 보내기 ack).
+ *     누적 시트는 따로(sheetCompare — 숫자엔 안 셈, Q4). push = 보내기 상자(held 포함 — 상세 응답에만, C10).
  */
 export async function loadItasDetail(
   id: string,
-): Promise<{ redirectTo: string } | { ticket: ItasTicketDetail; work: ItasWork | null } | { failed: ItasFail } | null> {
+): Promise<{ redirectTo: string } | { ticket: ItasTicketDetailFull; work: ItasWork | null } | { failed: ItasFail } | null> {
   if (!UUID_RE.test(id ?? '')) return null;
   if (!isSupabaseConfigured()) return { failed: { code: 'db_error', error: 'Supabase 설정이 필요해요' } };
   try {
     const sb = createAdminClient();
     const tid = id.toLowerCase();
-    const { data, error } = await sb.from(ITAS_TICKETS_TABLE).select(TICKET_COLS).eq('id', tid).maybeSingle();
-    check(error);
-    const t = data as unknown as TicketDbRow | null;
+    const t = await selectTicketRow<TicketDbRow>(sb, tid, TICKET_COLS);
     if (!t) return null;
     if (t.merged_into) return { redirectTo: ticketPath(await followMerged(sb, t.merged_into)) };
 
@@ -203,17 +247,31 @@ export async function loadItasDetail(
     const work = wRow ? workFromRow(wRow) : null;
 
     const hasApp = !!t.app_key;
-    const hasSheet = !!t.sheet_key;
-    const sources: ItasTicketDetail['sources'] = hasApp && hasSheet ? 'both' : hasApp ? 'app' : 'sheet';
-    const csHandling = hasApp ? csHandlingOf(t.cs_handling) : null;
-    const sheetHandling = hasSheet ? sheetHandlingOf(t.sheet_handling) : null;
-    const flag: ItasTicketDetail['flag'] = t.cs_deleted ? 'cs_deleted' : t.cs_not_it ? 'cs_not_it' : !hasApp && t.sheet_gone ? 'sheet_gone' : '';
+    const hasLedger = !!t.sheet_key; // 누적 시트('IT AS접수') 열쇠
+    const hasRemote = !!t.cs_sheet_key; // 창구 원격 탭 열쇠(M16)
+    const hasWindow = hasApp || hasRemote;
+    const sources: ItasTicketDetailFull['sources'] = hasApp && (hasLedger || hasRemote) ? 'both' : hasApp ? 'app' : 'sheet';
+    const stored = storedCsHandlingOf(t.cs_handling);
+    const csHandling = hasWindow ? csHandlingOf(stored) : null;
+    const csUnknown = hasWindow ? PUSH_FIELDS.filter((f) => stored[f] === null) : [];
+    const sheetHandling = hasLedger ? sheetHandlingOf(t.sheet_handling) : null;
+    // 누적 사라짐(K9)은 창구 열쇠도 없는 시트만 접수에서만(§5-2)
+    const flag: ItasTicketDetailFull['flag'] = t.cs_deleted ? 'cs_deleted' : t.cs_not_it ? 'cs_not_it' : !hasWindow && t.sheet_gone ? 'sheet_gone' : '';
 
+    // 보내기 상자(상세 — held 포함) + 기준값 ack(서버 안에서만)
+    const pushMap = await readItasPush([tid], { withHeld: true });
+    let push = pushMap.get(tid) ?? null;
+    const mode = effectivePushMode();
+    if (mode === 'test' && push && push.state === '' && !isTestVendor(t.vendor)) push = emptyPushView('test_only', mode);
+    const ackInfo = work ? (await readItasPushAck(sb, [tid])).get(tid) ?? null : null;
+
+    const side = csSideOf({ appKey: t.app_key, csSheetKey: t.cs_sheet_key, sheetKey: t.sheet_key, csHandling: stored, sheetHandling });
     const ours = work
       ? { handler: work.handler, result: work.result, handled: work.handled, startHm: work.startHm, endHm: work.endHm }
       : null;
-    const appCompare: CsCompare | null = hasApp ? compareHandling(ours, csHandling, work?.csBase.app, 'app') : null;
-    const sheetCompare: CsCompare | null = hasSheet ? compareHandling(ours, sheetHandling, work?.csBase.sheet, 'sheet') : null;
+    const appBase = baseFor(work ? { csBase: { app: work.csBase.app }, updatedAt: work.updatedAt } : null, ackInfo ? { ack: ackInfo.ack, ackAt: ackInfo.ackAt } : null);
+    const appCompare: CsCompare | null = side.side === 'app' ? compareHandling(ours, side.handling, appBase, 'app', { fromSheet: side.fromSheet }) : null;
+    const sheetCompare: CsCompare | null = hasLedger ? compareHandling(ours, sheetHandling, work?.csBase.sheet, 'sheet') : null;
     const compare: CsCompare = appCompare ?? sheetCompare ?? { state: 'none', fields: {} };
 
     const workBrief = work ? { status: work.status, handler: work.handler, result: work.result, updatedAt: work.updatedAt } : null;
@@ -280,7 +338,9 @@ export async function loadItasDetail(
     const rowForRules = { flag, csDone: row.csDone };
 
     const sheetRowNo = Number.isInteger(t.sheet_row_no) && (t.sheet_row_no as number) > 0 ? (t.sheet_row_no as number) : null;
-    const ticket: ItasTicketDetail = {
+    const linkRule: ItasTicketDetailFull['linkRule'] =
+      t.link_rule === 'time' || t.link_rule === 'asset' || t.link_rule === 'cs' ? t.link_rule : '';
+    const ticket: ItasTicketDetailFull = {
       ...row,
       isNew: (!work || !work.firstOpenedAt) && isOpenForIt(rowForRules, workBrief),
       maybeSame,
@@ -304,8 +364,14 @@ export async function loadItasDetail(
       sheetCompare,
       csSheetRow: Number.isInteger(t.cs_sheet_row) ? (t.cs_sheet_row as number) : null,
       sheetRowNo,
-      sheetUrl: hasSheet ? `${AS_SHEET_URL}${sheetRowNo ? `&range=A${sheetRowNo}` : ''}` : null,
-      linkRule: t.link_rule === 'time' || t.link_rule === 'asset' ? t.link_rule : '',
+      sheetUrl: hasLedger ? `${AS_SHEET_URL}${sheetRowNo ? `&range=A${sheetRowNo}` : ''}` : null,
+      linkRule,
+      push,
+      csFreshAt: hasWindow ? stored._freshAt : null,
+      csStale: hasWindow && stored._stale,
+      sheetState: hasWindow ? stored.sheetState : '',
+      csSheetKey: t.cs_sheet_key,
+      csUnknown,
     };
     return { ticket, work };
   } catch (err) {
@@ -317,7 +383,10 @@ export async function loadItasDetail(
 
 /**
  * 처리 줄 열기 — 있으면 그대로, 없으면 K14 조건부로 접수 줄 has_work=true 를 켠 뒤(합쳐진 줄이면 0줄 → 남은 줄로 넘김)
- * CS 쪽 처리 칸 지금 값으로 시작값을 채워 만듦(J19 — 이미 처리된 건이 가짜 "다름"으로 안 뜨게 cs_base 도 같은 값).
+ * 시작값을 채워 만듦(J19 — 이미 처리된 건이 가짜 "다름"으로 안 뜨게).
+ * ② M47: 시작값 = 창구 값(cs_handling — 모름(null) 칸은 빈칸) 먼저, 빈 칸만 누적 시트 값. 기준값 cs_base.app 은 **창구 값만**
+ *   (누적 값으로 채운 칸의 기준은 '' → 첫 저장 때 "우리가 바꿈"으로 CS 에 감 — CS 가 이미 같으면 '같음').
+ *   C6: 누적 시트 값에 가린 번호 꼴(****)이 있으면 그 칸은 시작값으로 안 씀(보내면 CS 가 거절). 창구 값은 CS 와 같으니 그대로(안 바꾸면 안 보냄).
  */
 export async function openItasWork(
   id: string,
@@ -327,20 +396,15 @@ export async function openItasWork(
   try {
     const sb = createAdminClient();
     const tid = id.toLowerCase();
-    const { data, error } = await sb
-      .from(ITAS_TICKETS_TABLE)
-      .select('id, merged_into, app_key, sheet_key, cs_handling, sheet_handling')
-      .eq('id', tid)
-      .maybeSingle();
-    check(error);
-    const t = data as unknown as {
+    const t = await selectTicketRow<{
       id: string;
       merged_into: string | null;
       app_key: string | null;
       sheet_key: string | null;
       cs_handling: unknown;
       sheet_handling: unknown;
-    } | null;
+      cs_sheet_key: string | null;
+    }>(sb, tid, 'id, merged_into, app_key, sheet_key, cs_handling, sheet_handling');
     if (!t) return { ok: false, error: '접수를 찾을 수 없어요' };
     if (t.merged_into) return { ok: false, redirectTo: ticketPath(await followMerged(sb, t.merged_into)), error: '같은 접수로 합쳐졌어요' };
 
@@ -359,18 +423,21 @@ export async function openItasWork(
       return { ok: false, error: '접수를 찾을 수 없어요' };
     }
 
-    const app = t.app_key ? csHandlingOf(t.cs_handling) : null;
+    // 창구(앱·원격 탭) 값 — null = 모름. 창구 열쇠가 없으면(누적만 접수) 없음
+    const win = t.app_key || t.cs_sheet_key ? storedCsHandlingOf(t.cs_handling) : null;
     const sheet = t.sheet_key ? sheetHandlingOf(t.sheet_handling) : null;
-    const handler = normSpace(app?.handler) || normSpace(sheet?.handler);
-    const result = matchResultOption(app?.result) || matchResultOption(sheet?.result);
-    const handled = (app?.handled.trim() || sheet?.handled.trim() || '').replace(/\r\n?/g, '\n');
-    const startHm = normSpace(app?.start);
-    const endHm = normSpace(app?.end);
+    const ledgerOk = (v: string): string => (v && !hasMaskedPhone(v) ? v : ''); // C6 — 누적 값의 가린 번호 꼴은 안 씀
+    const handler = normSpace(win?.handler) || ledgerOk(normSpace(sheet?.handler));
+    const result = matchResultOption(win?.result) || matchResultOption(ledgerOk(normSpace(sheet?.result)));
+    const handled = ((win?.handled ?? '').trim() || ledgerOk((sheet?.handled ?? '').trim())).replace(/\r\n?/g, '\n');
     const hm = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+    const startHm = hmKey(win?.start);
+    const endHm = hmKey(win?.end);
     const start = hm.test(startHm) ? startHm : '';
     const end = hm.test(endHm) ? endHm : '';
     const csBase: Record<string, unknown> = {};
-    if (app) csBase.app = { handler: app.handler, result: app.result, handled: app.handled, start: app.start, end: app.end };
+    // 기준값 = 창구 값만(모름 → ''), M47
+    if (win) csBase.app = { handler: win.handler ?? '', result: win.result ?? '', handled: win.handled ?? '', start: win.start ?? '', end: win.end ?? '' };
     if (sheet) csBase.sheet = { handler: sheet.handler, result: sheet.result, handled: sheet.handled };
 
     const ins = await sb
@@ -431,8 +498,11 @@ function cleanInput(raw: ItasWorkInput): ItasWorkInput {
 }
 
 /**
- * 저장 — 칸 검사 → updated_at 조건부 update(DB 가 준 문자열 그대로 .eq) → cs_base·cs_unsent_at 을 그 순간 CS·시트 사본으로.
- * CS·시트 호출 0, revalidatePath 안 부름(돌려준 값으로 화면 갱신).
+ * 저장 — 칸 검사 → updated_at 조건부 update(DB 가 준 문자열 그대로 .eq).
+ * 기준값(M31·C5 — 예전의 "저장마다 기준을 CS·시트 사본으로 통째 교체"는 없앰: CS 사람이 고친 칸을 "우리가 바꾼 것"으로 보고 저절로 덮었음):
+ *   칸마다 "우리 값 == 저장 직전 CS 사본"인 칸만 기준을 그 값으로 옮기고, 바꾼 칸·보류 칸·CS 모름 칸은 옛 기준 유지(nextBaseOnSave).
+ *   옛 기준 = baseFor(처리 줄 cs_base.app, 보내기 ack — "더 나중" 비교는 그 함수 한 곳). 누적 시트 쪽(cs_base.sheet)도 같은 규칙(세 칸).
+ * cs_unsent_at 은 지금처럼 저장 때만(M38). CS·시트 호출 0, 보내기 표 쓰기 0(C13 — 차례는 액션이 queueItasPush), revalidatePath 안 부름.
  */
 export async function saveItasWork(
   input: ItasWorkInput,
@@ -446,31 +516,31 @@ export async function saveItasWork(
   try {
     const sb = createAdminClient();
     const tid = inp.ticketId.toLowerCase();
-    const [tRes, wRes, nRes] = await Promise.all([
-      sb.from(ITAS_TICKETS_TABLE).select('id, merged_into, app_key, sheet_key, cs_handling, sheet_handling').eq('id', tid).maybeSingle(),
-      sb.from(ITAS_WORK_TABLE).select('handler').eq('ticket_id', tid).maybeSingle(),
+    if (!UUID_RE.test(inp.ticketId)) return { ok: false, code: 'invalid', error: '접수를 찾을 수 없어요' };
+    const [t, wRes, nRes] = await Promise.all([
+      selectTicketRow<{
+        id: string;
+        merged_into: string | null;
+        app_key: string | null;
+        sheet_key: string | null;
+        cs_handling: unknown;
+        sheet_handling: unknown;
+        cs_sheet_key: string | null;
+      }>(sb, tid, 'id, merged_into, app_key, sheet_key, cs_handling, sheet_handling'),
+      sb.from(ITAS_WORK_TABLE).select('handler, cs_base, updated_at').eq('ticket_id', tid).maybeSingle(),
       sb.from(STAFF_NAMES_TABLE).select('name'),
     ]);
-    check(tRes.error);
     check(wRes.error);
     check(nRes.error);
-    const t = tRes.data as unknown as {
-      id: string;
-      merged_into: string | null;
-      app_key: string | null;
-      sheet_key: string | null;
-      cs_handling: unknown;
-      sheet_handling: unknown;
-    } | null;
-    if (!UUID_RE.test(inp.ticketId) || !t) return { ok: false, code: 'invalid', error: '접수를 찾을 수 없어요' };
+    if (!t) return { ok: false, code: 'invalid', error: '접수를 찾을 수 없어요' };
     if (t.merged_into) {
       return { ok: false, code: 'merged', redirectTo: ticketPath(await followMerged(sb, t.merged_into)), error: '같은 접수로 합쳐졌어요 — 남은 접수에서 다시 열어 주세요' };
     }
-    if (!wRes.data) return { ok: false, code: 'invalid', error: '처리 줄이 아직 없어요 — 화면을 새로 열어 주세요' };
+    const wNow = wRes.data as { handler: string; cs_base: unknown; updated_at: string } | null;
+    if (!wNow) return { ok: false, code: 'invalid', error: '처리 줄이 아직 없어요 — 화면을 새로 열어 주세요' };
 
     const names = ((nRes.data ?? []) as Array<{ name: string }>).map((r) => r.name);
-    const keepHandler = (wRes.data as { handler: string }).handler ?? '';
-    const bad = checkWorkInput(inp, names, { handler: keepHandler });
+    const bad = checkWorkInput(inp, names, { handler: wNow.handler ?? '' });
     if (bad) return { ok: false, code: 'invalid', error: bad };
 
     const handler = normSpace(inp.handler);
@@ -480,16 +550,26 @@ export async function saveItasWork(
     const handled = inp.handled.trim();
     const status = workStatusOf({ hold: inp.hold, result, startHm, endHm, handler });
 
-    // 지금 CS·시트 처리 칸 = 새 base. 우리 값이 그쪽과 다르면 "아직 안 보낸 변경"
-    const app = t.app_key ? csHandlingOf(t.cs_handling) : null;
-    const sheet = t.sheet_key ? sheetHandlingOf(t.sheet_handling) : null;
-    const ours = { handler, result, handled, startHm, endHm };
-    const unsent =
-      (app !== null && compareHandling(ours, app, app, 'app').state === 'ours') ||
-      (sheet !== null && compareHandling(ours, sheet, sheet, 'sheet').state === 'ours');
+    // 기준값(C5) — 칸 단위. 보내기 ack 는 읽기만(표가 없거나 못 읽으면 처리 줄 기준만)
+    const oldBase = isObj(wNow.cs_base) ? wNow.cs_base : {};
+    const oldApp = baseAppOf(oldBase.app);
+    const oldSheet = baseSheetOf(oldBase.sheet);
+    const ackInfo = (await readItasPushAck(sb, [tid])).get(tid) ?? null;
+    const effApp = baseFor({ csBase: { app: oldApp }, updatedAt: wNow.updated_at }, ackInfo ? { ack: ackInfo.ack, ackAt: ackInfo.ackAt } : null);
+    const stored = storedCsHandlingOf(t.cs_handling);
+    const ledger = t.sheet_key ? sheetHandlingOf(t.sheet_handling) : null;
+    const side = csSideOf({ appKey: t.app_key, csSheetKey: t.cs_sheet_key, sheetKey: t.sheet_key, csHandling: stored, sheetHandling: ledger });
+    const ours5: PushValues = { handler, result, handled, start: startHm, end: endHm };
     const csBase: Record<string, unknown> = {};
-    if (app) csBase.app = { handler: app.handler, result: app.result, handled: app.handled, start: app.start, end: app.end };
-    if (sheet) csBase.sheet = { handler: sheet.handler, result: sheet.result, handled: sheet.handled };
+    if (side.side === 'app') csBase.app = nextBaseOnSave(effApp, ours5, side.handling, { fields: PUSH_FIELDS, fromSheet: side.fromSheet });
+    else if (oldApp) csBase.app = oldApp;
+    if (ledger) csBase.sheet = nextBaseOnSave(oldSheet ?? {}, { handler, result, handled }, ledger, { fields: SHEET_BASE_FIELDS });
+    else if (oldSheet) csBase.sheet = oldSheet;
+
+    // 우리 값이 CS 쪽(M37)과 다르고 CS 는 기준 그대로 → "CS 에 안 보냄"(표시는 늘 계산값 — M38)
+    const ours = { handler, result, handled, startHm, endHm };
+    const sideBase = side.side === 'app' ? (csBase.app as Partial<CsHandling>) : (csBase.sheet as Partial<SheetHandling> | undefined);
+    const unsent = side.side !== null && compareHandling(ours, side.handling, sideBase, side.side, { fromSheet: side.fromSheet }).state === 'ours';
 
     const upd = await sb
       .from(ITAS_WORK_TABLE)

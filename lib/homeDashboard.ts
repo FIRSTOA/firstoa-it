@@ -587,8 +587,14 @@ export async function loadItasImportState(): Promise<ItasImportState | null> {
   return readItasImportState();
 }
 
+/** 받기 성공 기록에 같이 남는 경고 code — 실패가 아님(components/itas/CsLinkBand.tsx WARN_CODES 와 같은 목록) */
+const ITAS_WARN_CODES = ['need_sql', 'truncated', 'bad_shape'];
+type ItasStateRow = { lastErrorCode: string; lastError: string } | null | undefined;
+const itasIsWarn = (r: ItasStateRow) => !!r?.lastErrorCode && ITAS_WARN_CODES.includes(r.lastErrorCode);
+const itasIsFail = (r: ItasStateRow) => !!r?.lastErrorCode && !ITAS_WARN_CODES.includes(r.lastErrorCode);
+
 /**
- * ITAS — 새 접수(처리 줄 안 연 것) · 처리 중 · 아직 안 적음(ITAS 에는 적었지만 CS 앱·시트엔 안 옮긴 것). 건수만(연락처·업체 없음).
+ * ITAS — 새 접수(처리 줄 안 연 것) · 처리 중 · CS 에 안 보냄(ITAS 에는 적었지만 CS 로 저절로 못 간 것 — 설계 M33). 건수만(연락처·업체 없음).
  * 새 접수가 있으면 warn, CS 앱·시트 받기가 둘 다 실패면 muted(숫자는 그대로 보여 줌).
  */
 export async function loadItasCard(): Promise<WorkCard> {
@@ -598,7 +604,8 @@ export async function loadItasCard(): Promise<WorkCard> {
   if (!isSupabaseConfigured()) return errorCard('itas', title, icon, href, 'Supabase 설정이 필요해요.');
   const r = await loadItasCounts();
   if (!r.ok) return errorCard('itas', title, icon, href, r.error);
-  const bothFailed = !!r.state?.app?.lastErrorCode && !!r.state?.sheet?.lastErrorCode;
+  // 받기는 됐는데 일부만 알려 주는 경고(need_sql·truncated·bad_shape)는 실패로 안 셈
+  const bothFailed = itasIsFail(r.state?.app) && itasIsFail(r.state?.sheet);
   return {
     key: 'itas',
     title,
@@ -607,7 +614,7 @@ export async function loadItasCard(): Promise<WorkCard> {
     metrics: [
       { label: '새 접수', value: r.new, tone: r.new ? 'warn' : 'good' },
       { label: '처리 중', value: r.doing },
-      { label: '아직 안 적음', value: r.ours, tone: r.ours ? 'warn' : 'good' },
+      { label: 'CS 에 안 보냄', value: r.ours, tone: r.ours ? 'warn' : 'good' },
       ...(bothFailed ? [{ label: 'CS 앱·시트 받기', value: '실패', tone: 'muted' as const }] : []),
     ],
     alert: r.new ? `새 ITAS 접수 ${r.new}건` : null,
@@ -702,9 +709,15 @@ export async function loadSystemStatus(): Promise<StatusTile[]> {
   // ITAS 받기 — CS 앱(main)·IT AS접수 시트(sheet) 마지막 성공. 읽기만 하는 받기라 실패해도 다른 화면엔 영향 없음
   const itasApp = itasImport?.app ?? null;
   const itasSheet = itasImport?.sheet ?? null;
-  const itasFail = [itasApp?.lastErrorCode ? `CS 앱: ${itasApp.lastError || '문제가 있었어요'}` : '', itasSheet?.lastErrorCode ? `시트: ${itasSheet.lastError || '문제가 있었어요'}` : '']
+  const itasViaLabel = itasImport?.via === 'feed' ? 'CS 창구' : 'CS 앱';
+  const itasFail = [
+    itasIsFail(itasApp) ? `${itasViaLabel}: ${itasApp?.lastError || '문제가 있었어요'}` : '',
+    itasIsFail(itasSheet) ? `시트: ${itasSheet?.lastError || '문제가 있었어요'}` : '',
+  ]
     .filter(Boolean)
     .join(' / ');
+  // 경고(일부만 받음)는 실패 글이 아니라 "주의"로
+  const itasWarn = [itasIsWarn(itasApp) ? itasApp?.lastError : '', itasIsWarn(itasSheet) ? itasSheet?.lastError : ''].filter(Boolean).join(' / ');
   const itasOkMs = Math.max(
     itasApp?.lastSuccessAt ? new Date(itasApp.lastSuccessAt).getTime() : 0,
     itasSheet?.lastSuccessAt ? new Date(itasSheet.lastSuccessAt).getTime() : 0,
@@ -714,9 +727,9 @@ export async function loadSystemStatus(): Promise<StatusTile[]> {
     : {
         key: 'itasImport',
         label: 'ITAS 받기',
-        value: `CS 앱 ${relativeTime(itasApp?.lastSuccessAt)} · 시트 ${relativeTime(itasSheet?.lastSuccessAt)}`,
-        detail: itasFail || 'ITAS 화면·홈을 열 때 읽기만 해요(CS 앱·시트에는 안 써요)',
-        tone: itasFail ? (itasOkMs && Date.now() - itasOkMs < 30 * 60_000 ? 'warn' : 'muted') : itasOkMs ? 'good' : 'muted',
+        value: `${itasViaLabel} ${relativeTime(itasApp?.lastSuccessAt)} · 시트 ${relativeTime(itasSheet?.lastSuccessAt)}`,
+        detail: itasFail || (itasWarn ? `주의: ${itasWarn}` : 'ITAS 화면·홈을 열 때 받아요(저장한 처리를 CS 로 보내는 것은 저장할 때만)'),
+        tone: itasFail ? (itasOkMs && Date.now() - itasOkMs < 30 * 60_000 ? 'warn' : 'muted') : itasWarn ? 'warn' : itasOkMs ? 'good' : 'muted',
       };
 
   const sha = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7);

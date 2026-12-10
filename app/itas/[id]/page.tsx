@@ -9,6 +9,11 @@ import { loadItasDetail } from '@/lib/itas/work';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
+/**
+ * 이 page 의 서버 액션·after() 시간 한도(M36·C7): 저장 뒤 CS 로 보내기 = 잠금 기다림 ≤ 50초 + 키 조회 25초 + R2 30초,
+ * 단추 보내기 = 키 + R2. lib/itas/push.ts RUN_BUDGET_MS 와 같이 볼 것.
+ */
+export const maxDuration = 120;
 
 const MENU = 'ITAS 접수·처리';
 

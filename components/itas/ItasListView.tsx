@@ -6,17 +6,14 @@ import { getItasList } from '@/app/itas/actions';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import { fmtDateTime } from '@/components/salesConfirms/format';
+import { csReflectOf, type ItasListRowFull } from '@/lib/itas/pushPlan';
 import { isOpenForIt } from '@/lib/itas/rules';
-import type {
-  ItasImportResult,
-  ItasImportState,
-  ItasImportStateRow,
-  ItasListFilter,
-  ItasListRow,
-  ItasPartResult,
-} from '@/lib/itas/types';
+import type { ItasImportResult, ItasImportState, ItasImportStateRow, ItasListFilter, ItasPartResult } from '@/lib/itas/types';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import CsLinkBand, { type ItasLiveRun } from './CsLinkBand';
+import { CsReflectMark } from './PushPanel';
+
+type ItasListRow = ItasListRowFull;
 
 const INTERVAL_MS = 2 * 60_000;
 const ACTOR_KEY = 'firstoa-it.itas-actor';
@@ -85,21 +82,20 @@ function statusLabel(r: ItasListRow): { text: string; tone: string } {
   return r.csDone ? { text: 'CS 완료', tone: 'is-ok' } : { text: '접수', tone: '' };
 }
 
-const SRC_LABEL: Record<ItasListRow['sources'], string> = { app: '앱', sheet: '시트', both: '앱+시트' };
+/** 출처 배지 — 앱 / 원격 시트 / 누적 시트 / 묶음(둘 이상이 한 줄로 합쳐짐) */
+function srcBadge(r: ItasListRow): { label: string; cls: string } {
+  const { app, remote, ledger } = r.srcKeys;
+  const n = [app, remote, ledger].filter(Boolean).length;
+  if (n > 1) return { label: '묶음', cls: 'is-both' };
+  if (app) return { label: '앱', cls: 'is-app' };
+  if (remote) return { label: '원격 시트', cls: 'is-sheet' };
+  return { label: '누적 시트', cls: 'is-sheet' };
+}
 const FLAG_LABEL: Record<Exclude<ItasListRow['flag'], ''>, string> = {
   cs_deleted: 'CS 앱에서 지움',
   cs_not_it: 'IT 아님으로 바뀜',
   sheet_gone: '시트에서 사라짐',
 };
-
-function CompareCell({ r }: { r: ItasListRow }) {
-  const s = r.compare.state;
-  if (s === 'none') return <>-</>;
-  if (s === 'same') return <span className="itas-cmp is-same">✓ 같음</span>;
-  if (s === 'ours') return <span className="itas-cmp is-ours">✎ 안 적음</span>;
-  if (s === 'theirs') return <span className="itas-cmp is-theirs">↔ 바뀜</span>;
-  return <span className="itas-cmp is-both">⚠ 둘 다</span>;
-}
 
 type Props = {
   initial: ListResult;
@@ -261,8 +257,12 @@ export default function ItasListView({ initial, staffNames }: Props) {
     return rows.filter((r) => {
       if (cardF === 'new') return r.isNew;
       if (cardF === 'doing') return r.work?.status === '처리중';
-      if (cardF === 'ours') return r.compare.state === 'ours';
-      if (cardF === 'theirs') return r.compare.state === 'theirs' || r.compare.state === 'both';
+      // 숫자 카드 뜻 = 'CS 반영' 칸(M33 — 서버 counts 와 같은 csReflectOf)
+      if (cardF === 'ours') return csReflectOf(r.compare.state, r.push) === 'unsent';
+      if (cardF === 'theirs') {
+        const x = csReflectOf(r.compare.state, r.push);
+        return x === 'changed' || x === 'failed';
+      }
       const open = isOpenForIt(r, r.work);
       if (view === 'open' && !open) return false;
       if (view === 'done' && open) return false;
@@ -279,8 +279,8 @@ export default function ItasListView({ initial, staffNames }: Props) {
   const cards: Array<{ key: Exclude<CardF, null>; label: string; n: number; hint: string }> = [
     { key: 'new', label: '새 접수', n: counts.new, hint: '아직 처리 줄을 연 적 없는 접수' },
     { key: 'doing', label: '처리 중', n: counts.doing, hint: '처리 상태가 "처리중"인 접수' },
-    { key: 'ours', label: '아직 안 적음', n: counts.ours, hint: 'ITAS 에 적었지만 CS 앱·시트에는 아직 안 옮긴 것' },
-    { key: 'theirs', label: 'CS·시트에서 바뀜', n: counts.theirs, hint: 'CS 앱·시트 쪽 처리가 ITAS 와 달라진 것' },
+    { key: 'ours', label: 'CS 에 안 보냄', n: counts.ours, hint: 'ITAS 에 적었지만 CS 로는 저절로 못 간 것(꺼짐·못 보냄 대상 등)' },
+    { key: 'theirs', label: 'CS 에서 바뀜·못 보냄', n: counts.theirs, hint: 'CS 에서 먼저 바뀌었거나, 보내다 실패해서 확인이 필요한 것' },
   ];
 
   return (
@@ -416,8 +416,8 @@ export default function ItasListView({ initial, staffNames }: Props) {
                   처리자
                 </th>
                 <th data-m="badge">상태</th>
-                <th data-m="inline" data-label="비교">
-                  비교
+                <th data-m="inline" data-label="CS 반영">
+                  CS 반영
                 </th>
                 <th data-m="actions">열기</th>
               </tr>
@@ -437,7 +437,7 @@ export default function ItasListView({ initial, staffNames }: Props) {
                       {r.maybeSame.length > 0 && <span className="itas-maybe">같은 건일 수 있어요</span>}
                     </td>
                     <td className="itas-nw">
-                      <span className={`itas-src is-${r.sources}`}>{SRC_LABEL[r.sources]}</span>
+                      <span className={`itas-src ${srcBadge(r).cls}`}>{srcBadge(r).label}</span>
                     </td>
                     <td className="itas-sum">{r.summary || '-'}</td>
                     <td className="itas-nw">{r.region || '-'}</td>
@@ -453,7 +453,7 @@ export default function ItasListView({ initial, staffNames }: Props) {
                       <span className={`itas-badge ${st.tone}`.trim()}>{st.text}</span>
                     </td>
                     <td className="itas-nw">
-                      <CompareCell r={r} />
+                      <CsReflectMark reflect={csReflectOf(r.compare.state, r.push)} />
                     </td>
                     <td className="itas-nw">
                       <Link href={`/itas/${r.id}`} prefetch={false} className="btn btn-ghost">

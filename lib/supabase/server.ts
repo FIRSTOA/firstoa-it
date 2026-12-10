@@ -79,3 +79,5 @@ export const RECEIVING_REPORTS_TABLE = 'it_receiving_reports';
 export const ITAS_TICKETS_TABLE = 'it_itas_tickets';
 export const ITAS_WORK_TABLE = 'it_itas_work';
 export const ITAS_IMPORT_STATE_TABLE = 'it_itas_import_state';
+/** ITAS ② CS 로 보내기 결과(블록 A2, 설계 docs/tasks/2026-12-10-itas-window.md M29) — lib/itas/push.ts 만 씀(work.ts 는 ack 읽기만) */
+export const ITAS_PUSH_TABLE = 'it_itas_push';

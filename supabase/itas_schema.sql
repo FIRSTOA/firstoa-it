@@ -61,6 +61,11 @@
 --   고친 줄이 각각 1줄이 아니면 멈추고 전부 원래대로. 해시를 비워 다음 받기 때 원본(앱·시트) 값으로 다시 쓰이게 함.
 --   흡수된 줄은 열쇠만 비우고 해시(app_hash·sheet_hash)는 남긴다고 봄(K13) — 그 해시로 흡수된 줄이 시트 줄인지 앱 줄인지 확인하므로
 --   side 를 잘못 고르면 0줄로 멈춤(앱 열쇠가 시트 줄로 옮겨지는 일 없음). 가져오기 코드가 흡수 때 해시까지 비우면 이 예도 멈춤 → 그때 고칠 것.
+--   !! 블록 A2 를 실행한 DB: 이 예시는 창구 원격 탭 열쇠(cs_sheet_key)를 모릅니다. 두 줄 중 하나라도 cs_sheet_key 가 있거나
+--      link_rule 이 'cs'(CS 가 이어 준 줄)면 **이 예시를 쓰지 마세요** — 'cs' 로 합친 줄은 흡수된 줄의 창구 열쇠까지 남은 줄로
+--      옮겨져 있어서, 예시대로 하면 창구 열쇠가 남은 줄에 그대로 남고 창구 받기가 되살린 줄 대신 남은 줄을 계속 고칩니다.
+--      그때는 팀장이 cs_sheet_key 까지 옮기는 판을 따로 만들어 sql-review 를 거친 뒤 실행. 아래 먼저 확인 때 같이 보세요(A2 뒤에만 —
+--      A2 전 DB 에는 이 칸이 없어 오류): select id, cs_sheet_key from public.it_itas_tickets where id in ('<남은 줄 id>', '<흡수된 줄 id>'); !!
 --   먼저 확인: select id, app_key, sheet_key, merged_into, has_work, link_rule, linked_at from public.it_itas_tickets
 --             where id in ('<남은 줄 id>', '<흡수된 줄 id>');
 --   do $$
@@ -107,10 +112,13 @@
 --   end
 --   $$;
 --
--- 다음 블록 자리(이 파일 맨 끝에 덧붙임 — 아직 없음):
---   블록 A2(② CS 로 되돌려 쓰기) = it_itas_work 에 push_state·push_fields·push_base·push_remote·push_error_code·
---     push_attempts·pushed_at·push_started_at 을 alter table … add column if not exists 로. cs_base·cs_unsent_at 은 여기 블록 A 에 이미 있음.
---   블록 B(③ 이관·점검표) = it_itas_transfers · it_itas_checklists.
+-- 다음 블록(이 파일 맨 끝에 덧붙임):
+--   블록 A2(② CS 창구 — 2026-12-10, 설계 docs/tasks/2026-12-10-itas-window.md §8) = 접수 표에 창구 원격 탭 열쇠 칸 cs_sheet_key +
+--     새 표 it_itas_push(CS 로 보내기 차례·잠금·결과·보류 칸·기준값). 처리 표 it_itas_work 는 바꾸지 않음
+--     (처음 계획의 "it_itas_work 에 push_* 칸" 대신 — 설계 M29). cs_base·cs_unsent_at 은 여기 블록 A 에 이미 있음.
+--     아래 검사 DO 블록은 cs_sheet_key 칸이 있으면(= A2 를 실행한 DB) 열쇠·합친 줄·합친 근거 검사 셋을 A2 모양으로 만듦
+--     → A2 뒤에 파일 전체를 다시 실행해도 검사가 옛 모양으로 돌아가지 않음.
+--   블록 B(③ 이관·점검표) = it_itas_transfers · it_itas_checklists(아직 없음).
 -- ==================================================================
 
 
@@ -533,9 +541,21 @@ on conflict (id) do nothing;
 -- 검사 — 같은 이름으로 지우고 다시 만듦(한도·값 목록을 바꾸면 이 파일을 고쳐 다시 실행 — 앱 한도와 같이).
 -- DO 블록 하나 = 한 트랜잭션 → 지우고 다시 만드는 사이에 검사 없는 틈이 없고, 중간에 실패하면 전부 원래대로.
 -- 글자 수는 char_length(한글 한 글자 = 1).
+-- 블록 A2(이 파일 맨 끝)를 실행한 DB 면 접수 표에 cs_sheet_key 칸이 있음 → 검사 셋(has_key·merged_no_keys·link_rule_values)을
+--   A2 모양(창구 원격 탭 열쇠·합친 근거 'cs' 포함 — 맨 끝 A2 의 것과 글자까지 같음)으로, 칸이 없으면 ①'' 모양으로 만듦.
+--   그래서 A2 뒤에 파일 전체를 다시 실행해도 검사 셋이 옛 모양으로 돌아가지 않음(A2 의 되돌리기로 칸을 지운 뒤면 ①'' 모양 — 그것도 맞음).
+--   cs_sheet_key 를 쓰는 문장은 칸이 있을 때의 if 안에만 있음(plpgsql 은 실행하는 문장만 해석 — 칸이 없는 DB 에서도 오류 없음).
 -- ------------------------------------------------------------------
 do $$
+declare
+  has_cs boolean;
 begin
+  has_cs := exists (select 1 from pg_attribute a
+                     where a.attrelid = 'public.it_itas_tickets'::regclass
+                       and a.attname = 'cs_sheet_key'
+                       and a.attnum > 0
+                       and not a.attisdropped);
+
   -- ① 접수 ----------------------------------------------------------
   -- 열쇠 꼴: 'app:' / 'sheet:' 로 시작하고 뒤가 빈칸이 아님, 200자까지(null = 열쇠 없음 → 통과).
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_app_key_form;
@@ -549,9 +569,15 @@ begin
            or (char_length(sheet_key) <= 200 and sheet_key like 'sheet:%' and btrim(substr(sheet_key, 7)) <> ''));
 
   -- 줄마다 앱 열쇠·시트 열쇠·남은 줄 가리킴 중 하나는 꼭 있음(열쇠도 연결도 없는 줄은 다시 찾을 길이 없음).
+  --   A2 뒤(has_cs)에는 창구 원격 탭 열쇠(cs_sheet_key)만 있는 줄도 됨.
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_has_key;
-  alter table public.it_itas_tickets add constraint it_itas_tickets_has_key
-    check (app_key is not null or sheet_key is not null or merged_into is not null);
+  if has_cs then
+    alter table public.it_itas_tickets add constraint it_itas_tickets_has_key
+      check (app_key is not null or sheet_key is not null or cs_sheet_key is not null or merged_into is not null);
+  else
+    alter table public.it_itas_tickets add constraint it_itas_tickets_has_key
+      check (app_key is not null or sheet_key is not null or merged_into is not null);
+  end if;
 
   -- 흡수된 줄(merged_into 있음): 자기 자신을 가리킬 수 없음 · 열쇠는 비움(K13 — 남은 줄이 가져감. 흡수된 줄이 열쇠를 쥐고 있으면
   -- 다음 받기가 숨은 줄만 고치고 남은 줄은 낡음) · 처리 기록 표시 없음(K14 — 처리 기록이 붙은 줄은 흡수되지 않음).
@@ -560,17 +586,29 @@ begin
   alter table public.it_itas_tickets add constraint it_itas_tickets_merged_not_self
     check (merged_into is null or merged_into <> id);
 
+  --   A2 뒤(has_cs)에는 흡수된 줄의 창구 원격 탭 열쇠(cs_sheet_key)도 비움.
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_merged_no_keys;
-  alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_keys
-    check (merged_into is null or (app_key is null and sheet_key is null));
+  if has_cs then
+    alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_keys
+      check (merged_into is null or (app_key is null and sheet_key is null and cs_sheet_key is null));
+  else
+    alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_keys
+      check (merged_into is null or (app_key is null and sheet_key is null));
+  end if;
 
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_merged_no_work;
   alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_work
     check (merged_into is null or not has_work);
 
+  -- 합친 근거: A2 뒤(has_cs)에는 'cs'(CS 가 이어 준 줄) 더함.
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_link_rule_values;
-  alter table public.it_itas_tickets add constraint it_itas_tickets_link_rule_values
-    check (link_rule in ('', 'time', 'asset'));
+  if has_cs then
+    alter table public.it_itas_tickets add constraint it_itas_tickets_link_rule_values
+      check (link_rule in ('', 'time', 'asset', 'cs'));
+  else
+    alter table public.it_itas_tickets add constraint it_itas_tickets_link_rule_values
+      check (link_rule in ('', 'time', 'asset'));
+  end if;
 
   alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_via_values;
   alter table public.it_itas_tickets add constraint it_itas_tickets_via_values
@@ -740,5 +778,529 @@ comment on column public.it_itas_work.status            is '서버가 계산(J18
 comment on column public.it_itas_work.cs_base           is '마지막으로 저장할 때 본 처리 칸 {app: {handler, result, handled, start, end}, sheet: {handler, result, handled}} — 비교(J21)·② 충돌 기준';
 comment on column public.it_itas_work.cs_unsent_at      is 'CS 로 아직 안 보낸 변경이 생긴 때(우리 값 ≠ 앱 또는 시트 사본) — 같으면 null, ② 보내기가 비움';
 comment on column public.it_itas_work.updated_at        is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
+
+notify pgrst, 'reload schema';
+
+
+
+-- ==================================================================
+-- 블록 A2 (2026-12-10) — ITAS ② CS 쪽 IT 창구: ① 접수 표에 창구 원격 탭 열쇠 칸 ② CS 로 보내기 결과 표
+--
+-- ※ 위 블록 A 를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   다시 실행할 일이 생겨도 보통은 이 블록 A2 만. 파일 전체를 다시 실행해도 결과는 같습니다 —
+--   위 블록 A 의 검사 DO 블록이 cs_sheet_key 칸을 보고(있으면) 검사 셋(has_key·merged_no_keys·link_rule_values)을
+--   이 블록과 같은 모양으로 만들므로, 창구 열쇠만 있는 접수나 합친 근거 'cs' 줄이 있어도 멈추거나 옛 모양으로 돌아가지 않습니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다.
+--    CS 쪽 Supabase(카톡 outbox·CS 창구가 있는 곳)에서 실행하지 마세요 — 거기엔 아무것도 만들지 않습니다. !!
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   ITAS 가 CS 앱 접수를 공개 키로 직접 읽던 것을 CS 가 열어 준 IT 전용 창구로 바꾸고(받기),
+--   ITAS 에 적은 처리(처리자·시작·종료·처리여부·처리내용)를 저장할 때 저절로 그 창구로 CS 에 돌려씁니다(보내기).
+--   'IT AS접수' 누적 시트는 지금처럼 같이 읽습니다(사용자 답 Q2).
+--   설계: docs/tasks/2026-12-10-itas-window.md (맨 위 사용자 답 Q1~Q4 → 결정 M1~M47 → §8).
+--   처음 계획(it_itas_work 에 push_* 칸) 대신 — 처리 표(it_itas_work)는 바꾸지 않습니다(M29 — 보내기 결과는 새 표에만).
+--
+-- 무엇이 바뀌나:
+--   ① 접수 표(it_itas_tickets)에 칸 하나 — cs_sheet_key text (null 허용, 기본값 없음, 같은 열쇠 두 줄 금지)
+--        = CS 창구가 주는 **원격 탭 줄** 열쇠 'sheet:<YYYY-MM>:<순번>'. 창구 받기만 씀(M16·M17).
+--        누적 시트 열쇠 sheet_key 와 따로 둡니다 — 보통 글자가 같지만, 순번이 겹치거나 빈 줄에서
+--        두 받기가 한 칸을 서로 바꿔 쓰며 출렁이지 않게.
+--      검사 넷: 새 cs_sheet_key 꼴 + 블록 A 검사 셋을 **같은 이름으로** 다시(넓히기만 — 지금 줄은 전부 그대로 통과.
+--        블록 A 의 검사 DO 블록도 이 칸이 있으면 같은 모양으로 만듦):
+--        it_itas_tickets_has_key          열쇠 하나는 꼭 있음 — 앱 · 누적 시트 · **창구 원격 탭** · 남은 줄 가리킴 중 하나
+--        it_itas_tickets_merged_no_keys   합친(흡수된) 줄은 열쇠를 비움 — 앱 · 누적 시트 · **창구 원격 탭** 셋 다
+--        it_itas_tickets_link_rule_values 합친 근거에 **'cs'**(CS 가 이어 준 줄 — M18) 더함
+--   ② 새 표 it_itas_push — CS 로 보내기 차례·잠금·결과·보류 칸·보낸 뒤 기준값(접수 하나 = 한 줄, M29·M41~M44).
+--        처리 줄(it_itas_work)이 있는 접수에만 생김(연결 — 보내기 기록이 있는 처리 줄을 지우려 하면 막음).
+--        보내기는 처리 표를 고치지 않으므로 열려 있는 입력 창이 가짜 "다른 사람이 먼저 저장" 충돌을 내지 않습니다.
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 접수 줄의 cs_sheet_key 는 null(표를 다시 쓰지 않고 바로 끝남).
+--   검사를 다시 만들 때 접수 표를 한 번 훑으며 잠깐 잠급니다(줄이 수천 개 안쪽이라 순간 — 그 사이 받기는 잠깐 기다렸다 이어짐).
+--
+-- 실행 전에도 앱이 도나요: 네.
+--   지금 돌고 있는 앱(①'' 읽기만 판)은 새 칸·새 표를 모릅니다 — 먼저 실행해도 나중에 실행해도 그대로입니다.
+--   ②-a 판(스위치 ITAS_FEED_SOURCE='direct' · ITAS_PUSH_MODE='off')도 새 칸을 쓰지 않습니다.
+--   ②판이 이 블록보다 먼저 배포되면 보내기 상자만 "SQL A2 먼저", 저장·받기는 그대로(설계 §8 — 앱 쪽 "칸 없음" 판정은 개발실이 넣음).
+--   **'feed'(②-b)로 켜기 전에 이 블록이 먼저 있어야** 창구 원격 탭 줄을 받고 CS 로 보낼 수 있습니다.
+--
+-- 먼저 있어야 하는 것: 위 블록 A(접수·처리 표, updated_at 함수). 없으면 맨 앞 확인에서 멈춥니다.
+-- 여러 번 실행해도 안전합니다: add column if not exists / create table if not exists / create index if not exists /
+--   drop trigger if exists / 겹침 막기(unique)는 pg_constraint 에 같은 이름이 없을 때만 만듦 /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists) 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 블록 A 가 없음 · updated_at 함수 내용이 다름 ·
+--   cs_sheet_key 칸이나 it_itas_push 표가 이미 다른 모양으로 있음 · 쓰려는 이름이 다른 것에 쓰여 있음 ·
+--   지금 접수 줄 중 새 검사에 걸리는 줄이 있음(건수만 알려 줌 — 넓히기만 하므로 보통 0).
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — it_itas_push 도 RLS 켜고 정책 없음 + anon·authenticated 권한 회수
+--   → 서버(관리자 키, service_role)로만. 정책·grant 를 만들지 않습니다. 번호 시퀀스 없음(열쇠 = 접수 uuid).
+--   접수 표의 새 칸은 같은 표라 블록 A 의 RLS·권한 회수가 그대로 적용됩니다.
+--   it_itas_push 의 held·ack 에는 처리내용 글(우리 값·CS 값)이 들어갑니다 — it_itas_work.handled 와 같은 급
+--   (서버 전용·상세 화면만·로그 금지). history 에는 값이 없습니다(때·이름·칸 이름·결과 코드만).
+--   code 는 우리 코드만 — 소문자·숫자·밑줄 40자(검사로 막음 → CS 가 보낸 오류 글이 이 표에 들어갈 수 없음).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   (가) 보내기만 되돌림 — 앱을 먼저 ITAS_PUSH_MODE='off' 로(스위치 한 줄 + 배포). 그 뒤:
+--     !! 지우면 영구히 사라짐: 언제·누가 무엇을 CS 로 보냈는지, 보류 칸(CS 에서 바뀌어 안 보낸 칸), 보낸 뒤 기준값(ack).
+--        CS 에 이미 들어간 값은 CS 쪽에 그대로 남습니다. 데이터가 있으면 먼저 Table Editor 에서 it_itas_push 를 CSV 로
+--        내보내 두세요(held·ack 에 처리내용 글이 있으니 다 쓴 뒤 지우세요). !!
+--     drop table if exists public.it_itas_push;
+--     notify pgrst, 'reload schema';
+--   (나) 접수 표 칸까지 되돌림 — 앱을 먼저 ITAS_FEED_SOURCE='direct' 로(배포) + 위 (가). 그 뒤 먼저 셈:
+--     select count(*) filter (where cs_sheet_key is not null and app_key is null and sheet_key is null and merged_into is null) as cs_key_only,
+--            count(*) filter (where link_rule = 'cs') as cs_linked
+--       from public.it_itas_tickets;
+--     cs_key_only 가 0 이 아니면 멈춤 — 그 접수는 열쇠가 창구 열쇠 하나뿐이라 칸을 지우면 다시 찾을 길이 없고 옛 has_key 도 못 맞춤.
+--     cs_linked 가 0 이 아니면 멈춤 — 옛 link_rule 검사를 못 맞춤(그 줄을 어떻게 할지 팀장이 정함).
+--     둘 다 0 일 때만 아래(검사를 옛 모양으로 **먼저** — 칸부터 지우면 그 칸을 쓰는 has_key·merged_no_keys 검사가 소리 없이 같이 지워짐.
+--     DO 블록 하나라 중간에 실패하면 전부 원래대로):
+--     do $$
+--     begin
+--       alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_has_key;
+--       alter table public.it_itas_tickets add constraint it_itas_tickets_has_key
+--         check (app_key is not null or sheet_key is not null or merged_into is not null);
+--       alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_merged_no_keys;
+--       alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_keys
+--         check (merged_into is null or (app_key is null and sheet_key is null));
+--       alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_link_rule_values;
+--       alter table public.it_itas_tickets add constraint it_itas_tickets_link_rule_values
+--         check (link_rule in ('', 'time', 'asset'));
+--       alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_cs_sheet_key_form;
+--       alter table public.it_itas_tickets drop column if exists cs_sheet_key;   -- 겹침 막기(unique)·색인도 같이 지워짐
+--     end
+--     $$;
+--     notify pgrst, 'reload schema';
+--     (창구 열쇠가 있던 접수는 앱 열쇠·누적 시트 열쇠로 그대로 이어지고, 나중에 'feed' 를 다시 켜면 M17 순서로 창구 열쇠가 다시 붙음)
+--     (되돌린 뒤 블록 A 를 다시 실행해도 칸이 없으므로 검사 셋은 ①'' 모양 그대로 — 맞음)
+--
+-- 블록 A 머리 주석의 "잘못 합친 접수 되돌리기"(K16) 예시는 cs_sheet_key 를 모릅니다 — cs_sheet_key 가 찬 줄이나
+--   합친 근거 'cs' 줄에는 그 예시를 쓰지 말고 팀장이 따로(sql-review). 까닭은 그 예시 위 경고에 적음.
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- A2 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 블록 A 의 접수·처리 표가 있나
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) cs_sheet_key 칸이 이미 있으면 모양(text · null 허용 · 기본값 없음)과 같은 칸의 다른 겹침 막기,
+--        겹침 막기 이름(it_itas_tickets_cs_sheet_key_key)이 다른 것에 쓰였는지
+--        (add column if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뛰어서)
+--   (라) it_itas_push 가 이미 있으면 표인지 · 칸 모양(종류 · not null · 기본값 있음/없음) · 기본 열쇠 · 처리 표로 이어 주는 연결(지우기 막음),
+--        색인 이름이 다른 것에 쓰였는지(create … if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뛰어서)
+--   (마) 지금 접수 줄이 새 검사 넷에 걸리나 — 건수만(값은 안 보여 줌)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad      text;
+  rk       "char";
+  cs_att   smallint;
+  fn_ret   oid;
+  fn_lang  text;
+  fn_src   text;
+  n_key    bigint;
+  n_merged bigint;
+  n_rule   bigint;
+  n_form   bigint;
+begin
+  -- (가) 블록 A
+  if to_regclass('public.it_itas_tickets') is null or to_regclass('public.it_itas_work') is null then
+    raise exception 'ITAS 접수·처리 표(it_itas_tickets·it_itas_work)가 아직 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행한 뒤 블록 A2 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  -- (나) updated_at 함수(블록 A 의 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 창구 원격 탭 열쇠 칸
+  select a.attnum
+    into cs_att
+    from pg_attribute a
+   where a.attrelid = 'public.it_itas_tickets'::regclass
+     and a.attname = 'cs_sheet_key'
+     and a.attnum > 0
+     and not a.attisdropped;
+
+  if cs_att is not null then
+    select format_type(a.atttypid, a.atttypmod)
+             || case when a.attnotnull then ' not null' else '' end
+             || case when a.atthasdef then ' default' else '' end
+      into bad
+      from pg_attribute a
+     where a.attrelid = 'public.it_itas_tickets'::regclass
+       and a.attnum = cs_att
+       and (format_type(a.atttypid, a.atttypmod) <> 'text' or a.attnotnull or a.atthasdef);
+
+    if bad is not null then
+      raise exception 'ITAS 접수 표에 cs_sheet_key 칸이 이미 다른 모양(%)으로 있어요 — text·null 허용·기본값 없음이어야 해요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 같은 칸에 다른 이름의 겹침 막기(unique)·기본 열쇠가 있으면 같은 일을 하는 색인이 둘이 됨
+    select string_agg(c.conname, ', ')
+      into bad
+      from pg_constraint c
+     where c.conrelid = 'public.it_itas_tickets'::regclass
+       and c.contype in ('u', 'p')
+       and c.conkey = array[cs_att]
+       and c.conname <> 'it_itas_tickets_cs_sheet_key_key';
+
+    if bad is not null then
+      raise exception 'ITAS 접수 표의 cs_sheet_key 칸에 다른 이름의 겹침 막기(%)가 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+  end if;
+
+  if exists (select 1 from pg_constraint c
+              where c.conrelid = 'public.it_itas_tickets'::regclass
+                and c.conname  = 'it_itas_tickets_cs_sheet_key_key') then
+    if cs_att is null
+       or not exists (select 1 from pg_constraint c
+                       where c.conrelid = 'public.it_itas_tickets'::regclass
+                         and c.conname  = 'it_itas_tickets_cs_sheet_key_key'
+                         and c.contype  = 'u'
+                         and c.conkey   = array[cs_att]) then
+      raise exception 'ITAS 접수 표에 it_itas_tickets_cs_sheet_key_key 라는 이름이 cs_sheet_key 겹침 막기가 아닌 것으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  elsif to_regclass('public.it_itas_tickets_cs_sheet_key_key') is not null then
+    raise exception 'it_itas_tickets_cs_sheet_key_key 라는 이름이 이미 다른 것(색인 등)에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (라) 보내기 결과 표
+  if to_regclass('public.it_itas_push') is not null then
+    select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_push');
+    if rk not in ('r', 'p') then
+      raise exception 'it_itas_push 가 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: 잠금 칸(started_at)에 기본값(now() 등)이 있으면 새 줄이 잠긴 채 생김
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'ticket_id',       'uuid',                     true,  false),
+        ( 2, 'state',           'text',                     true,  true ),
+        ( 3, 'queued_at',       'timestamp with time zone', false, false),
+        ( 4, 'queued_work_at',  'text',                     true,  true ),
+        ( 5, 'started_at',      'timestamp with time zone', false, false),
+        ( 6, 'push_key',        'text',                     true,  true ),
+        ( 7, 'target',          'text',                     true,  true ),
+        ( 8, 'db_result',       'text',                     true,  true ),
+        ( 9, 'sheet_result',    'text',                     true,  true ),
+        (10, 'code',            'text',                     true,  true ),
+        (11, 'sheet_row',       'integer',                  false, false),
+        (12, 'conflict_fields', 'jsonb',                    true,  true ),
+        (13, 'held',            'jsonb',                    true,  true ),
+        (14, 'attempted_at',    'timestamp with time zone', false, false),
+        (15, 'ok_at',           'timestamp with time zone', false, false),
+        (16, 'attempts',        'integer',                  true,  true ),
+        (17, 'pushed_by',       'text',                     true,  true ),
+        (18, 'ack',             'jsonb',                    true,  true ),
+        (19, 'ack_at',          'timestamp with time zone', false, false),
+        (20, 'pushed_work_at',  'text',                     true,  true ),
+        (21, 'history',         'jsonb',                    true,  true ),
+        (22, 'created_at',      'timestamp with time zone', true,  true ),
+        (23, 'updated_at',      'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_push'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 보내기 결과 표(it_itas_push)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'ticket_id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_push'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 보내기 결과 표(it_itas_push)에 기본 열쇠(ticket_id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- it_itas_push → 처리 표 연결(처리 줄을 지우려 하면 막음 = on delete restrict)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'ticket_id' and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_push'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_work'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 보내기 결과 표(it_itas_push)에 처리 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- 색인 이름: 있으면 it_itas_push 의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  if to_regclass('public.it_itas_push_attention_idx') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_itas_push_attention_idx')
+                        and i.indrelid   = to_regclass('public.it_itas_push')) then
+    raise exception 'it_itas_push_attention_idx 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (마) 지금 줄이 새 검사 넷에 걸리나(검사와 같은 식 — 식이 거짓인 줄만 셈, null 은 검사처럼 통과)
+  --      cs_sheet_key 칸이 아직 없으면(처음 실행) 그 칸은 전부 null 로 보고 셈.
+  if cs_att is not null then
+    execute $q$
+      select count(*) filter (where not (app_key is not null or sheet_key is not null or cs_sheet_key is not null or merged_into is not null)),
+             count(*) filter (where not (merged_into is null or (app_key is null and sheet_key is null and cs_sheet_key is null))),
+             count(*) filter (where not (link_rule in ('', 'time', 'asset', 'cs'))),
+             count(*) filter (where not (cs_sheet_key is null
+                                         or (char_length(cs_sheet_key) <= 200 and cs_sheet_key like 'sheet:%'
+                                             and btrim(substr(cs_sheet_key, 7)) <> '')))
+        from public.it_itas_tickets
+    $q$ into n_key, n_merged, n_rule, n_form;
+  else
+    select count(*) filter (where not (app_key is not null or sheet_key is not null or merged_into is not null)),
+           count(*) filter (where not (merged_into is null or (app_key is null and sheet_key is null))),
+           count(*) filter (where not (link_rule in ('', 'time', 'asset', 'cs')))
+      into n_key, n_merged, n_rule
+      from public.it_itas_tickets;
+    n_form := 0;
+  end if;
+
+  if n_key + n_merged + n_rule + n_form > 0 then
+    raise exception 'ITAS 접수 표에 새 검사에 걸리는 줄이 있어요 — 열쇠 없음 %줄 · 합친 줄에 남은 열쇠 %줄 · 합친 근거가 목록 밖 %줄 · 창구 열쇠 꼴이 틀림 %줄. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.',
+      n_key, n_merged, n_rule, n_form;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- ① 접수 표 — 창구 원격 탭 열쇠 칸 + 겹침 막기 + 검사 넷(DO 블록 하나 = 한 트랜잭션: 칸·겹침 막기·검사가 같이 생기거나 같이 안 생김.
+--    지우고 다시 만드는 사이에 검사 없는 틈이 없고, 중간에 실패하면 이 블록 전부 원래대로 — 칸도 안 생김)
+--    cs_sheet_key: 창구 받기만 씀. null = 창구 원격 탭 줄과 안 이어짐(앱만·누적만 접수, 흡수된 줄).
+--    같은 열쇠 두 줄 금지(upsert onConflict 'cs_sheet_key' 대상 — null 은 여러 줄이어도 됨).
+--    흡수된 줄은 이 칸도 비움(아래 merged_no_keys) → 합칠 때 흡수될 줄에서 먼저 비우고 남은 줄에 넣음(겹침 막기 때문에 순서 중요).
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_itas_tickets add column if not exists cs_sheet_key text;
+
+  -- 겹침 막기 — 이름으로 있으면 건너뜀(모양은 맨 앞 확인에서 봤음)
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.it_itas_tickets'::regclass
+                    and conname  = 'it_itas_tickets_cs_sheet_key_key') then
+    alter table public.it_itas_tickets
+      add constraint it_itas_tickets_cs_sheet_key_key unique (cs_sheet_key);
+  end if;
+
+  -- 꼴: 'sheet:' 로 시작하고 뒤가 빈칸이 아님, 200자까지(null = 열쇠 없음 → 통과). sheet_key 꼴 검사와 같은 식.
+  --   CS 창구 열쇠 'sheet:<YYYY-MM>:<순번>' · 같은 달 같은 순번 둘째 줄 '<순번>~<지문6>' · 빈 순번 'h:<12자>' 모두 이 꼴.
+  alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_cs_sheet_key_form;
+  alter table public.it_itas_tickets add constraint it_itas_tickets_cs_sheet_key_form
+    check (cs_sheet_key is null
+           or (char_length(cs_sheet_key) <= 200 and cs_sheet_key like 'sheet:%' and btrim(substr(cs_sheet_key, 7)) <> ''));
+
+  -- 블록 A 검사 셋 — 같은 이름으로 지우고 넓혀서 다시(블록 A 판보다 늘 넓음 → 블록 A 를 통과한 줄은 전부 통과)
+  -- 줄마다 앱 열쇠·누적 시트 열쇠·창구 원격 탭 열쇠·남은 줄 가리킴 중 하나는 꼭 있음(열쇠도 연결도 없는 줄은 다시 찾을 길이 없음).
+  --   창구 원격 탭 줄만 있는 접수(누적 시트에 아직 안 옮겨 적힌 줄)는 cs_sheet_key 하나만 가짐.
+  alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_has_key;
+  alter table public.it_itas_tickets add constraint it_itas_tickets_has_key
+    check (app_key is not null or sheet_key is not null or cs_sheet_key is not null or merged_into is not null);
+
+  -- 흡수된 줄(merged_into 있음)은 열쇠 셋 다 비움(K13·M18 — 남은 줄이 가져감. 흡수된 줄이 열쇠를 쥐고 있으면
+  --   다음 받기가 숨은 줄만 고치고 남은 줄은 낡음).
+  alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_merged_no_keys;
+  alter table public.it_itas_tickets add constraint it_itas_tickets_merged_no_keys
+    check (merged_into is null or (app_key is null and sheet_key is null and cs_sheet_key is null));
+
+  -- 합친 근거: '' | 'time'(접수 시각) | 'asset'(자산·시리얼) | 'cs'(CS 가 앱 접수와 원격 탭 줄을 이어 줌 — M18)
+  alter table public.it_itas_tickets drop constraint if exists it_itas_tickets_link_rule_values;
+  alter table public.it_itas_tickets add constraint it_itas_tickets_link_rule_values
+    check (link_rule in ('', 'time', 'asset', 'cs'));
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- ② CS 로 보내기 결과 — 접수 하나 = 한 줄(M29). lib/itas/push.ts 만 씀(work.ts 는 ack 를 읽기만 — 기준값 M31).
+--    처리 줄(it_itas_work)이 있는 접수에만 만들 수 있음(연결 — 없으면 23503). 처리 줄을 지우려 하면 막음(restrict).
+--    차례(M41): 저장 액션이 state 'queued'·queued_at·queued_work_at(보내는 중인 줄은 state 를 안 바꿈).
+--    잠금(M42·M44): started_at 이 비었거나 120초 지났을 때만 조건부 update 로 잡음 → 잡은 값(DB 가 준 문자열 그대로)이
+--      같을 때만 결과를 쓰고 started_at 을 비워 풂. updated_at 은 잠금 값으로 쓰지 말 것(트리거가 모든 update 에서 바꿈).
+--    문자열 칸은 not null default ''(null 을 보내면 23502). 글자 수·값 목록·꼴(아래 검사)을 넘으면 23514.
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_push (
+  ticket_id        uuid not null
+                   constraint it_itas_push_pkey primary key
+                   constraint it_itas_push_ticket_id_fkey
+                   references public.it_itas_work(ticket_id) on delete restrict,
+
+  -- 차례·잠금
+  state            text not null default '',            -- '' | queued | sending | ok | partial | skipped | conflict | refused | failed
+  queued_at        timestamptz,                         -- 마지막으로 차례에 넣은 때
+  queued_work_at   text not null default '',            -- 그때 처리 줄 updated_at — DB 가 준 문자열 그대로(64자)
+  started_at       timestamptz,                         -- 잠금(비었거나 120초 지나면 잡을 수 있음). 풀면 null
+
+  -- 결과(설계 §6-3) — CS 의 error·message 글은 어느 칸에도 넣지 않음
+  push_key         text not null default '',            -- 보낸 창구 열쇠 'app:…' | 'sheet:…'(200자)
+  target           text not null default '',            -- 갈 곳(M28): '' | app_and_sheet | app_only_no_sheet | app_only_past_month | sheet_only | nowhere
+  db_result        text not null default '',            -- CS 앱 DB: '' | applied | same
+  sheet_result     text not null default '',            -- 원격 시트: '' | queued | skipped | failed
+  code             text not null default '',            -- 우리 이유 코드(§6-3 — ok·nothing·conflict·timeout·sheet_edit_off …, 소문자·숫자·밑줄 40자)
+  sheet_row        integer,                             -- CS 가 알려 준 원격 시트 줄 번호(1 이상) — 없으면 null
+  conflict_fields  jsonb not null default '[]'::jsonb,  -- 409 때 CS 가 다르다고 한 칸 이름만 ["handled", …]
+  held             jsonb not null default '{}'::jsonb,  -- 보류 칸(M26) {칸: {reason: cs_changed|clear|blocked|cs_moved, cs: 값|null, note}} — 상세 [그래도 보내기]
+  attempted_at     timestamptz,                         -- 마지막으로 CS 를 부른 때
+  ok_at            timestamptz,                         -- 마지막으로 CS 에 들어간 때(ok·partial)
+  attempts         integer not null default 0,          -- R2 를 부른 횟수
+  pushed_by        text not null default '',            -- 마지막으로 보낸 사람(R2 by — 20자)
+
+  -- 보낸 뒤 기준값(M31) — 보낸 뒤 CS = 우리인 칸 {칸: 값}. 처리 줄 저장 시각과 칸마다 더 나중 것을 기준으로.
+  ack              jsonb not null default '{}'::jsonb,
+  ack_at           timestamptz,
+  pushed_work_at   text not null default '',            -- 마지막으로 보낸(또는 "보낼 것 없음"으로 본) 처리 줄 updated_at 문자열(M42 — 같으면 저절로 다시 안 보냄)
+
+  history          jsonb not null default '[]'::jsonb,  -- 최근 20번 [{at, by, trigger: auto|manual, key, fields[], held[], db, sheet, code}] — 값 없음
+
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()   -- 트리거가 모든 update 에서 갱신(잠금 값 아님)
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — lib/itas/types.ts 와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1).
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_itas_push drop constraint if exists it_itas_push_state_values;
+  alter table public.it_itas_push add constraint it_itas_push_state_values
+    check (state in ('', 'queued', 'sending', 'ok', 'partial', 'skipped', 'conflict', 'refused', 'failed'));
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_target_values;
+  alter table public.it_itas_push add constraint it_itas_push_target_values
+    check (target in ('', 'app_and_sheet', 'app_only_no_sheet', 'app_only_past_month', 'sheet_only', 'nowhere'));
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_db_result_values;
+  alter table public.it_itas_push add constraint it_itas_push_db_result_values
+    check (db_result in ('', 'applied', 'same'));
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_sheet_result_values;
+  alter table public.it_itas_push add constraint it_itas_push_sheet_result_values
+    check (sheet_result in ('', 'queued', 'skipped', 'failed'));
+
+  -- 우리 코드만: 소문자·숫자·밑줄 40자(CS 코드의 '-' 는 '_' 로 바꿔 넣음 — 예 sheet_masked_content). CS 글이 못 들어오게.
+  alter table public.it_itas_push drop constraint if exists it_itas_push_code_form;
+  alter table public.it_itas_push add constraint it_itas_push_code_form
+    check (char_length(code) <= 40 and code ~ '^[a-z0-9_]*$');
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_key_form;
+  alter table public.it_itas_push add constraint it_itas_push_key_form
+    check (push_key = ''
+           or (char_length(push_key) <= 200 and (push_key like 'app:%' or push_key like 'sheet:%')));
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_sheet_row_positive;
+  alter table public.it_itas_push add constraint it_itas_push_sheet_row_positive
+    check (sheet_row is null or sheet_row > 0);
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_queued_work_at_len;
+  alter table public.it_itas_push add constraint it_itas_push_queued_work_at_len
+    check (char_length(queued_work_at) <= 64);
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_pushed_work_at_len;
+  alter table public.it_itas_push add constraint it_itas_push_pushed_work_at_len
+    check (char_length(pushed_work_at) <= 64);
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_pushed_by_len;
+  alter table public.it_itas_push add constraint it_itas_push_pushed_by_len
+    check (char_length(pushed_by) <= 20);
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_attempts_nonneg;
+  alter table public.it_itas_push add constraint it_itas_push_attempts_nonneg
+    check (attempts >= 0);
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_conflict_fields_is_array;
+  alter table public.it_itas_push add constraint it_itas_push_conflict_fields_is_array
+    check (jsonb_typeof(conflict_fields) = 'array');
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_held_is_object;
+  alter table public.it_itas_push add constraint it_itas_push_held_is_object
+    check (jsonb_typeof(held) = 'object');
+
+  alter table public.it_itas_push drop constraint if exists it_itas_push_ack_is_object;
+  alter table public.it_itas_push add constraint it_itas_push_ack_is_object
+    check (jsonb_typeof(ack) = 'object');
+
+  -- 기록은 배열([…])만, 20개까지(넣기 전에 앱이 잘라야 함). case 로 순서를 정함(배열이 아니면 길이 함수를 부르기 전에 거절 — 오류 대신 23514).
+  alter table public.it_itas_push drop constraint if exists it_itas_push_history_shape;
+  alter table public.it_itas_push add constraint it_itas_push_history_shape
+    check (case when jsonb_typeof(history) = 'array' then jsonb_array_length(history) <= 20 else false end);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인 — ticket_id 는 기본 열쇠가 색인을 겸함(상세 한 줄·목록 ticket_id in (…)·처리 줄을 지울 때 연결이 이 표를 찾는 것 모두).
+-- 손볼 것만(숫자 카드 "못 보냄"·끊김 찾기 M44) — ok·'' 줄은 뺌.
+-- ------------------------------------------------------------------
+create index if not exists it_itas_push_attention_idx
+  on public.it_itas_push (state)
+  where state in ('queued', 'sending', 'skipped', 'partial', 'conflict', 'refused', 'failed');
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 블록 A 와 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_itas_push_set_updated_at on public.it_itas_push;
+create trigger it_itas_push_set_updated_at
+  before update on public.it_itas_push
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(블록 A 와 같은 방식).
+-- (Supabase 는 public 스키마의 새 표에 anon·authenticated 권한을 자동으로 주므로 명시적으로 회수)
+-- ------------------------------------------------------------------
+alter table public.it_itas_push enable row level security;
+
+revoke all on table public.it_itas_push from anon, authenticated;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_itas_tickets.cs_sheet_key   is '블록 A2 — CS 창구 원격 탭 줄 열쇠 sheet:<YYYY-MM>:<순번>(창구 받기만 씀, M16). 누적 시트 열쇠 sheet_key 와 따로 — 보통 글자가 같음. 겹침 막기. 흡수된 줄은 null';
+comment on column public.it_itas_tickets.link_rule      is '합친 근거: time(접수 시각) · asset(자산·시리얼) · cs(CS 가 이어 준 줄 — 블록 A2) · 빈 값';
+
+comment on table  public.it_itas_push                   is 'ITAS — CS 로 보내기 차례·잠금·결과(접수 하나 = 한 줄, lib/itas/push.ts 만 씀). 처리 표는 안 바꿈. held·ack 에 처리내용 글 — 서버 전용·상세만·로그 금지';
+comment on column public.it_itas_push.state             is '빈 값 · queued(저장 뒤 차례) · sending(잠금 잡고 보내는 중) · ok · partial(CS 앱만 들어감) · skipped · conflict · refused · failed';
+comment on column public.it_itas_push.queued_work_at    is '차례에 넣을 때 처리 줄 updated_at — DB 가 준 문자열 그대로';
+comment on column public.it_itas_push.started_at        is '잠금 — 비었거나 120초 지났을 때만 조건부로 잡음, 잡은 값이 같을 때만 결과를 쓰고 비움(M42·M44). updated_at 은 잠금 값 아님';
+comment on column public.it_itas_push.push_key          is '보낸 창구 열쇠 app:… 또는 sheet:…';
+comment on column public.it_itas_push.target            is '갈 곳(M28): app_and_sheet · app_only_no_sheet · app_only_past_month · sheet_only · nowhere · 빈 값';
+comment on column public.it_itas_push.code              is '우리 이유 코드(설계 §6-3, 소문자·숫자·밑줄) — CS 오류 글은 넣지 않음. 화면 글은 코드로 만듦';
+comment on column public.it_itas_push.conflict_fields   is '409 때 CS 가 다르다고 한 칸 이름만(값 없음)';
+comment on column public.it_itas_push.held              is '보류 칸(M26) {칸: {reason, cs, note}} — cs 에 CS 처리 값(처리내용 포함)이 들어감. 상세 응답에만, 로그 금지';
+comment on column public.it_itas_push.ack               is '보낸 뒤 CS = 우리인 칸의 값 {칸: 값} — 기준값(M31). 처리내용 글이 들어감. 상세 응답에만, 로그 금지';
+comment on column public.it_itas_push.pushed_work_at    is '마지막으로 보낸(또는 보낼 것 없다고 본) 처리 줄 updated_at 문자열 — 같으면 저절로 다시 안 보냄(M42)';
+comment on column public.it_itas_push.history           is '최근 20번 [{at, by, trigger, key, fields, held, db, sheet, code}] — 칸 이름·코드만, 값 없음';
+comment on column public.it_itas_push.updated_at        is '트리거가 모든 update 에서 갱신 — 잠금·동시 수정 확인에 쓰지 않음(잠금은 started_at)';
 
 notify pgrst, 'reload schema';

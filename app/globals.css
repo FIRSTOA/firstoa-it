@@ -1790,6 +1790,61 @@ div.sf-plain{padding-left:0;}
   .itas-stats{grid-template-columns:repeat(2, minmax(0,1fr));}
 }
 
+/* ITAS ② CS 로 보내기 상자(.itas-push-*) · 안 보낸 칸(.itas-held-*) · 목록 'CS 반영'(.itas-reflect) · 저장 이름 필수(.itas-req) */
+.itas-push{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-push-line{display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--ink-200); border-left-width:4px; border-radius:10px; background:var(--ink-100); color:var(--ink-700); font-size:13px; line-height:1.55; min-width:0;}
+.itas-push-line.is-busy{background:var(--blue-50); border-color:var(--blue-100); border-left-color:var(--blue-600); color:var(--blue-600);}
+.itas-push-line.is-ok{background:var(--green-50); border-color:var(--green-100); border-left-color:var(--green-600); color:var(--green-600);}
+.itas-push-line.is-warn{background:var(--amber-50); border-color:var(--amber-100); border-left-color:var(--amber-600); color:var(--amber-600);}
+.itas-push-line.is-off{background:var(--ink-100); border-left-color:var(--ink-300); color:var(--ink-500);}
+.itas-push-ic{flex:0 0 auto; font-weight:800;}
+.itas-push-body{flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:4px;}
+.itas-push-msg{font-weight:700; overflow-wrap:anywhere;}
+.itas-push-parts{display:flex; gap:6px; flex-wrap:wrap;}
+.itas-push-part{font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:#fff; border:1px solid var(--ink-200); color:var(--ink-500); white-space:nowrap;}
+.itas-push-part.is-ok{border-color:var(--green-100); color:var(--green-600);}
+.itas-push-part.is-warn{border-color:var(--amber-100); color:var(--amber-600);}
+.itas-push-sub{font-size:12px; font-weight:500; color:var(--ink-500); overflow-wrap:anywhere;}
+.itas-push-sub.is-warn{color:var(--amber-600); font-weight:700;}
+.itas-push-retry{flex:0 0 auto; margin-left:auto; padding:6px 12px; font-size:12.5px;}
+.itas-push-line.is-busy .itas-push-ic{display:inline-block; animation:itas-push-pulse 1.2s ease-in-out infinite;}
+@keyframes itas-push-pulse{0%,100%{opacity:1;} 50%{opacity:.35;}}
+@media (prefers-reduced-motion:reduce){ .itas-push-line.is-busy .itas-push-ic{animation:none;} }
+
+.itas-held{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-held-title{font-size:12.5px; font-weight:700; color:var(--amber-600);}
+.itas-held-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px;}
+.itas-held-item{display:flex; flex-direction:column; gap:6px; padding:10px 12px; background:#fff; border:1px solid var(--amber-100); border-left:4px solid var(--amber-600); border-radius:10px; min-width:0;}
+.itas-held-item.is-blocked{border-color:var(--ink-200); border-left-color:var(--ink-400); background:var(--ink-100);}
+.itas-held-head{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.itas-held-name{font-size:13.5px; color:var(--ink-900);}
+.itas-held-why{font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:var(--amber-100); color:var(--amber-600); white-space:nowrap;}
+.itas-held-item.is-blocked .itas-held-why{background:var(--ink-200); color:var(--ink-700);}
+.itas-held-note{font-size:12.5px; color:var(--ink-700); line-height:1.55; overflow-wrap:anywhere;}
+.itas-held-cs{display:flex; flex-direction:column; gap:2px; padding:6px 8px; background:var(--ink-100); border:1px solid var(--ink-200); border-radius:8px;}
+.itas-held-cs-label{font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.itas-held-cs-val{font-size:13px; color:var(--ink-900); white-space:pre-wrap; overflow-wrap:anywhere; max-height:160px; overflow:auto;}
+.itas-held-cs-val.is-none{color:var(--ink-500);}
+.itas-held-actions{display:flex; gap:8px; flex-wrap:wrap;}
+.itas-held-actions .btn{padding:6px 12px; font-size:12.5px;}
+
+/* 목록 'CS 반영' 칸 */
+.itas-reflect{display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:700; line-height:1.5; white-space:nowrap; color:var(--ink-500);}
+.itas-reflect.is-same{color:var(--green-600);}
+.itas-reflect.is-busy{color:var(--blue-600);}
+.itas-reflect.is-unsent{color:var(--ink-700);}
+.itas-reflect.is-changed{color:var(--amber-600);}
+.itas-reflect.is-failed{color:var(--amber-600); background:var(--amber-100); padding:0 9px; border-radius:999px;}
+
+/* 저장 막대: 이름 칸(필수) + 저장 단추 한 줄. 설명 글은 막대 위 .itas-savehint 로 */
+.itas-req{display:inline-block; font-size:11px; font-weight:700; line-height:1.5; padding:0 7px; margin-left:6px; border-radius:6px; background:var(--indigo-50); color:var(--indigo-600); vertical-align:middle;}
+.itas-savehint{font-size:12.5px; color:var(--ink-500); line-height:1.55; padding:2px 0 0;}
+.itas-savehint.is-warn{color:var(--amber-600); font-weight:700;}
+.itas-savebar.has-name .itas-savename{flex:1 1 140px; min-width:0; margin:0;}
+.itas-savebar.has-name .itas-savename input{width:100%; box-sizing:border-box; min-width:0;}
+.itas-form label.is-need input, .itas-savename.is-need input{border-color:var(--amber-600); background:var(--amber-50);}
+.itas-savebar.has-name .btn{flex:0 0 auto; white-space:nowrap;}
+
 /* =====================================================================================
    택배·퀵·위탁·상대방이 감 표시 + 단추(설계 2026-12-10) — components/DeliveryBadges.tsx · ConsignPrepButtons.tsx
    색: 진회색 채움 = 상대방이 감 · 파랑 채움 = 택배 · 연파랑 = 퀵 · 테두리 = 위탁. 빨강·주황·보라·남색·초록은 다른 뜻이라 안 씀.
@@ -3352,4 +3407,22 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .dlv-ctl-note, .dlv-ctl-lbl, .dlv-ctl-err{font-size:13px;}
   .dlv-warnband, .dlv-infoband{font-size:13.5px;}
   tr.dlv-away{background:var(--ink-100);}
+}
+
+/* ITAS ② CS 로 보내기(.itas-push-*·.itas-held-*·.itas-reflect·저장 이름) 핸드폰 — PC 규칙은 위 "ITAS ② CS 로 보내기 상자" */
+@media (max-width:640px){
+  .itas-push-line{padding:10px 12px; font-size:14px;}
+  .itas-push-retry{flex:1 1 100%; margin-left:0; min-height:44px; font-size:16px; justify-content:center;}
+  .itas-push-sub{font-size:13px;}
+  .itas-held-item{padding:12px;}
+  .itas-held-note, .itas-held-cs-val{font-size:15px;}
+  .itas-held-actions{flex-direction:column;}
+  .itas-held-actions .btn{min-height:44px; font-size:16px; justify-content:center; width:100%;}
+  .itas-reflect{font-size:13px;}
+  .itas-savehint{font-size:13px;}
+  /* 이름 칸 + 저장 단추 한 줄(390): 이름이 남는 폭을 쓰고 단추는 글자 크기만큼 */
+  .itas-savebar.has-name{flex-wrap:nowrap; align-items:stretch;}
+  .itas-savebar.has-name .itas-savename{flex:1 1 0;}
+  .itas-savebar.has-name .itas-savename input{min-height:44px; font-size:16px;}
+  .itas-savebar.has-name .btn{flex:0 0 auto; min-height:44px; padding-left:16px; padding-right:16px;}
 }

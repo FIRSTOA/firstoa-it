@@ -2,7 +2,7 @@
 
 import { ITAS_RESULT_OPTIONS } from '@/lib/itas/types';
 import { matchResultOption } from '@/lib/itas/rules';
-import type { CsHandling, ItasWork, SheetHandling } from '@/lib/itas/types';
+import type { CsHandling, HandlingField, ItasWork, SheetHandling } from '@/lib/itas/types';
 
 /** 폼에서 고치는 값(저장 때 접수 번호·저장한 사람을 붙여 서버로) */
 export type HandlingDraft = {
@@ -59,26 +59,32 @@ type Props = {
   csSheet: SheetHandling | null;
   saving: boolean;
   dirty: boolean;
-  /** 저장 뒤 안내 한 줄("ITAS 에 저장됨 · CS 앱·시트에는 아직 안 감") */
+  /** 저장 뒤 안내 한 줄("저장됨 ✓") */
   savedNote: string;
+  /** 저장하면 CS 로도 저절로 가는 설정인가(보내기 꺼짐이면 false — 안내 글만 달라져요) */
+  autoPush: boolean;
+  /** CS 쪽에서 값을 모르는 칸(채우기 때 건너뜀) */
+  csUnknown: HandlingField[];
   onSave: () => void;
 };
 
-/** 오른쪽 IT 처리 폼 — 처리자·시작/종료·처리여부·처리내용·이관 메모·보류 → [저장]. ITAS 에만 저장돼요. */
-export default function HandlingForm({ draft, onChange, staffNames, by, onByChange, csApp, csSheet, saving, dirty, savedNote, onSave }: Props) {
+/** 오른쪽 IT 처리 폼 — 처리자·시작/종료·처리여부·처리내용·이관 메모·보류 → [저장]. 저장하는 사람 이름은 필수(서버도 확인). */
+export default function HandlingForm({ draft, onChange, staffNames, by, onByChange, csApp, csSheet, saving, dirty, savedNote, autoPush, csUnknown, onSave }: Props) {
   const set = (patch: Partial<HandlingDraft>) => onChange({ ...draft, ...patch });
   const handlerInList = draft.handler === '' || staffNames.includes(draft.handler);
 
   function fillFromApp() {
     if (!csApp) return;
     const hm = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-    set({
-      handler: csApp.handler.trim(),
-      result: matchResultOption(csApp.result),
-      handled: csApp.handled.trim(),
-      startHm: hm.test(csApp.start.trim()) ? csApp.start.trim() : '',
-      endHm: hm.test(csApp.end.trim()) ? csApp.end.trim() : '',
-    });
+    // CS 가 모르는 칸(csUnknown — 값이 '' 로 와 있음)은 우리 입력을 지우지 않게 건너뜀
+    const known = (f: HandlingField) => !csUnknown.includes(f);
+    const patch: Partial<HandlingDraft> = {};
+    if (known('handler')) patch.handler = csApp.handler.trim();
+    if (known('result')) patch.result = matchResultOption(csApp.result);
+    if (known('handled')) patch.handled = csApp.handled.trim();
+    if (known('start')) patch.startHm = hm.test(csApp.start.trim()) ? csApp.start.trim() : '';
+    if (known('end')) patch.endHm = hm.test(csApp.end.trim()) ? csApp.end.trim() : '';
+    set(patch);
   }
   function fillFromSheet() {
     if (!csSheet) return;
@@ -110,7 +116,7 @@ export default function HandlingForm({ draft, onChange, staffNames, by, onByChan
           type="button"
           className="btn btn-ghost"
           disabled={!by.trim() || !staffNames.includes(by.trim())}
-          title={by.trim() ? '내 이름을 처리자로' : '아래 "내 이름"을 먼저 적어 주세요'}
+          title={by.trim() ? '내 이름을 처리자로' : '아래 "저장하는 사람"을 먼저 적어 주세요'}
           onClick={() => set({ handler: by.trim() })}
         >
           나
@@ -167,16 +173,6 @@ export default function HandlingForm({ draft, onChange, staffNames, by, onByChan
         보류로 두기 (처리 상태만 '보류'가 돼요)
       </label>
 
-      <label>
-        내 이름 (저장한 사람으로 남아요)
-        <input list="itas-staff-names" value={by} maxLength={20} onChange={(e) => onByChange(e.target.value)} placeholder="이름" />
-        <datalist id="itas-staff-names">
-          {staffNames.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-      </label>
-
       {(csApp || csSheet) && (
         <div className="itas-form-row">
           {csApp && (
@@ -192,11 +188,28 @@ export default function HandlingForm({ draft, onChange, staffNames, by, onByChan
         </div>
       )}
 
-      <div className="itas-savebar">
+      <div className={`itas-savehint${!by.trim() ? ' is-warn' : ''}`}>
+        {!by.trim()
+          ? `${autoPush ? '저장하면 CS 로도 저절로 보내요 · ' : ''}저장하는 사람 이름을 적어야 저장돼요`
+          : dirty
+            ? '저장하지 않은 변경이 있어요'
+            : savedNote || (autoPush ? '저장하면 CS 로도 저절로 보내요' : 'ITAS 에 저장돼요')}
+      </div>
+      <div className="itas-savebar has-name">
+        <label className={`itas-savename${!by.trim() ? ' is-need' : ''}`}>
+          <span>
+            저장하는 사람 <span className="itas-req">필수</span>
+          </span>
+          <input list="itas-staff-names" value={by} maxLength={20} onChange={(e) => onByChange(e.target.value)} placeholder="이름" />
+          <datalist id="itas-staff-names">
+            {staffNames.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+        </label>
         <button type="submit" className="btn btn-primary" disabled={saving}>
           {saving ? '저장 중…' : '저장'}
         </button>
-        <span>{dirty ? '저장하지 않은 변경이 있어요' : savedNote}</span>
       </div>
     </form>
   );

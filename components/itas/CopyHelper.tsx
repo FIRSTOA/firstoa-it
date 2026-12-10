@@ -14,13 +14,15 @@ type Props = {
   sheetUrl?: string | null;
   /** 앱 접수에 적힌 원격 시트 줄 번호(표시용) */
   csSheetRow?: number | null;
+  /** 이 상자를 펼친 이유(CS 로 저절로 못 간 경우 — 설계 M34). 앱 쪽 상자에만 */
+  why?: string;
 };
 
 /**
  * [CS 앱에 붙일 값]·[시트에 붙일 값] — 칸마다 값 + [복사]. 글 모양은 rules.ts copyFields 한 곳.
  * 복사는 navigator.clipboard.writeText, 안 되면(아이폰 홈 화면 앱 등) 글을 골라 둔 칸을 보여 줌.
  */
-export default function CopyHelper({ work, side, dirty, sheetUrl, csSheetRow }: Props) {
+export default function CopyHelper({ work, side, dirty, sheetUrl, csSheetRow, why }: Props) {
   const { fields, all } = copyFields(work, side);
   const [done, setDone] = useState('');
   const [manual, setManual] = useState<{ label: string; text: string } | null>(null);
@@ -57,11 +59,16 @@ export default function CopyHelper({ work, side, dirty, sheetUrl, csSheetRow }: 
   return (
     <div className="panel">
       <h3 style={{ margin: '0 0 6px', fontSize: 14 }}>📋 {title}</h3>
+      {why && (
+        <div className="itas-note" style={{ fontWeight: 700 }}>
+          {why}
+        </div>
+      )}
       <div className="itas-note">
         {side === 'app'
           ? 'CS 앱 접수의 IT 처리 칸에 순서대로 붙여 넣어 주세요. 처리여부는 CS 앱에서 고르는 칸이라 복사 대신 값만 알려 드려요.'
           : '\'IT AS접수\' 시트 그 줄의 처리여부·처리자·처리내용 칸에 붙여 넣어 주세요. 칸이 서로 붙어 있지 않아 한 번에 붙이기는 만들지 않았어요(옆 칸을 덮을 수 있어서).'}
-        {dirty ? ' — 아래 값은 저장된 값이에요. 방금 적은 변경은 [저장] 뒤에 반영돼요.' : ' 붙여 넣은 값이 다음 받기 때 같아지면 "✓ 같음"으로 바뀌어요.'}
+        {dirty ? ' — 아래 값은 저장된 값이에요. 방금 적은 변경은 [저장] 뒤에 반영돼요.' : ' 붙여 넣은 값이 다음 받기 때 같아지면 목록 \'CS 반영\'이 "✓ 들어감"으로 바뀌어요.'}
       </div>
       <div className="itas-copy">
         {fields.map((f) => (

@@ -4,7 +4,7 @@ import type { ItasImportTrigger } from '@/lib/itas/types';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60; // 시트 batchGet 2~3번(8초씩) + CS 읽기 + 우리 표 쓰기
+export const maxDuration = 60; // 시트 batchGet 2~3번(8초씩) + CS 읽기(창구: 목록 15초 + 확인 읽기 25초 예산) + 우리 표 쓰기
 
 /** 목록 받기에 쓰는 trigger('detail' 은 한 건 전용) */
 const LIST_TRIGGERS: readonly ItasImportTrigger[] = ['page', 'interval', 'manual', 'home'];
@@ -12,12 +12,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 /**
- * ITAS 받기(CS 앱 접수 + 'IT AS접수' 시트 — 둘 다 읽기만). 설계 「①' 읽기만」 J13·①'-9.
- *   목록: { trigger, force? }                    — 앱 'main' 100초(🔄 force 10초) · 시트 280초(🔄 30초)
- *   한 건: { id: <우리 접수 uuid>, trigger: 'detail' } — 앱은 그 접수 한 건, 시트는 차례일 때만
- *   diag: { diag: true }                          — 건수·칸 이름·머리 이름만(값 없음, 쓰기 0)
- * 같은 사이트 요청만. 응답 = 건수·상태·쉬운 말만(연락처·업체·값 없음).
- * 로그인 붙일 때 같이 막을 곳(J16): /itas · /itas/[id] · app/itas/actions.ts · 이 라우트.
+ * ITAS 받기(CS 앱 접수 또는 CS 창구 + 'IT AS접수' 시트 — 모두 읽기만). 설계 「①' 읽기만」 J13·①'-9, ② docs/tasks/2026-12-10-itas-window.md §5.
+ *   목록: { trigger, force? }                    — 앱·창구 'main' 100초(🔄 force 10초) · 시트 280초(🔄 30초)
+ *   한 건: { id: <우리 접수 uuid>, trigger: 'detail' } — 앱·창구는 그 접수 한 건, 시트는 차례일 때만
+ *   diag: { diag: true }                          — 건수·칸 이름·머리 이름만(값 없음, 접수 표 쓰기 0). 창구 갈래(M30)는 'one' 줄 10초 차지 +
+ *                                                    창구 목록·키 조회 1번 + R2 빈 본문 {}(400 = 열쇠·주소 맞음 — CS 는 아무것도 안 씀)
+ * 이 라우트는 CS 로 보내기(R2 돌려쓰기)를 부르지 않음(설계 §12-1 3 — 보내기는 저장 액션·사람 단추만). revalidatePath 없음.
+ * 같은 사이트 요청만. 응답 = 건수·상태·쉬운 말만(연락처·업체·값·열쇠 없음).
+ * 로그인 붙일 때 같이 막을 곳(J16): /itas · /itas/[id] · app/itas/actions.ts · 이 라우트(진단이 CS 창구를 부름).
  */
 export async function POST(req: Request) {
   if (!isSameSiteRequest(req.headers)) {

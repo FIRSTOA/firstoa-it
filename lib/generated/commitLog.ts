@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "492a797a70",
+    "date": "2026-12-10",
+    "time": "14:27",
+    "subject": "IT 재고 상자 \"들어올 예정 → 들어오면 n\" + 확인서 철수·교체 줄 회수 기기 구분·사양 + 영업웹 창구 incoming — 사용자 요청(\"확인서 출고및반출준비에서 품목 사양이 안 나와 … 영업팀이 '나 3대 필요한데 예약 걸린 거까지 빼면 2대밖에 없네? 더 들어올 거 없어?'\", 답: 남음 옆 들어오면 n · 늦음 2주·다음에 회수까지 · 영업웹에도)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "c779f2bba8",
     "date": "2026-12-10",
     "time": "13:36",

@@ -205,7 +205,19 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   시트 처리여부가 목록 밖 글이면 처리 줄 처리여부는 비우고 cs_base 에 원문 → "안 적음"으로 셀 수 있음(첫 배포 뒤 실데이터로 볼 것). 동시 수정은 DB `updated_at` 문자열 그대로 `.eq`.
 - **로그인 붙일 때 같이 막을 곳**: `/itas`·`/itas/[id]`·`app/itas/actions.ts`·`/api/itas/import`(지금은 같은 사이트 요청 확인만).
 - 화면 `components/itas/*`, CSS `.itas-*`(PC 는 핸드폰 블록 앞, 핸드폰은 파일 끝), 위 메뉴 'ITAS'(통합 캘린더 다음), 홈 ITAS 카드·운영 칸 "ITAS 받기", 설명서 `itas`.
-  남은 단계: ② CS 로 되돌려 쓰기(CS 창구 뒤 — SQL 블록 A2) ③ 이관·점검표(블록 B).
+  남은 단계: ③ 이관·점검표(블록 B).
+- **② CS 창구 받기·돌려쓰기**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-window.md` — 맨 위 사용자 답 Q1~Q4 → **§12-4 검사실 조건 C1~C13** → M1~M47 우선. CS 필드앱이 창구 R1 `it-as-feed`·R2 `it-as-handling` 을 열어 줌, 헤더 `x-itas-token`):
+  - 사용자 답: Q1 **ITAS 저장하면 저절로 CS 로 보냄** · Q2 누적 'IT AS접수' 시트도 계속 같이 읽음 · Q3 추가대수·연동완료 안 함 · Q4 누적 시트 차이는 숫자에 안 셈(상세만).
+  - **스위치** `lib/itas/config.ts`: `ITAS_FEED_SOURCE`('direct' = 예전 공개 키 직접 읽기 / 'feed' = 창구) · `ITAS_PUSH_MODE`('off'/'test' = 업체명에 '시험'·'테스트' 든 접수만/'on') · ledger(누적 시트 읽기).
+    **②-a 커밋 = direct · push off**. 올리는 순서 feed(②-b — 이때 CS DB 공개 키 읽기 0, CS 에 알림) → test(CS 와 시험 접수 1건) → on — **값을 올리는 커밋은 사용자 승인 뒤, 그때마다 integration-rules**. 비상 끄기 = `ITAS_PUSH_MODE='off'` 한 줄.
+    feed 에서 창구가 실패해도 **direct 로 되돌아가지 않음**(M7 — 일부러). 진단(`runItasDiag`)만 스위치와 상관없이 창구를 부름(R2 는 빈 본문 `{}` → 400 = 열쇠 맞음, CS 가 본문 검사를 먼저 해서 아무것도 안 씀).
+  - 창구 부르기 = `lib/itas/window.ts` 한 곳(환경값 `FIELD_ITAS_TOKEN`·`FIELD_ITAS_BASE_URL` — **주소도 저장소에 적지 않음**, https·`.supabase.co`·경로 없음 검사 실패면 토큰 싣기 전에 no_key, `redirect:'error'`). CS 오류 글(error·message)은 읽을 때 버리고 code 만(C10).
+  - 보내기 = `lib/itas/push.ts`(+ 순수 `pushPlan.ts`): 시작점은 **저장 성공 뒤 after() 와 [다시 보내기] 단추 둘뿐**, 자동 재시도 0(C7). 보내기 직전 키 조회 → before. 칸 판정: 우리==CS 같음 먼저(C2) → 빈칸으로 지움 = 보류(C1) → CS 모름+우리 바꿈 = 보냄 → CS 가 기준과 다름 = 보류(cs_changed) → 보냄, 가린 번호·8,000바이트는 막음(C6).
+    잠금 `it_itas_push.started_at` 조건부(120초), 끝낼 때 처리 줄이 바뀌었으면 queued 로(C4). 결과는 **`it_itas_push` 에만**(처리 표 안 바꿈 — 열린 창 가짜 충돌 없음). 기준값 = 칸마다 `baseFor`(처리 줄 저장 + 보낸 뒤 ack 중 나중 — C5, 저장 때 cs_base 통째 교체 금지).
+  - SQL 블록 A2(사용자 실행함): `it_itas_tickets.cs_sheet_key`(창구 원격 탭 열쇠 — 누적 시트 sheet_key 와 따로) · `it_itas_push` · link_rule 'cs'. 블록 A 검사 DO 블록은 cs_sheet_key 칸이 있으면 A2 모양으로 만듦(파일 전체를 다시 실행해도 됨).
+  - **미처리 판정(사용자 2026-12-10)**: 시트 '재접수' = 끝남 · 처리여부에 '대기'·"…중"(확인중·진행중 등 — `SHEET_PENDING_RE`) 이 있으면 끝남 낱말보다 먼저 안 끝남 · 처리 줄 '대기'(열기만, 아무것도 안 적음)는 CS·시트가 끝나면 미처리에서 뺌 · direct 합치기 30일(deep 90일) + CS 앱 상호 앞 숫자 머리 떼고 비교.
+  - 위험(알고 감): 원격 시트 처리자 칸을 사람이 따로 고쳐도 CS 창구가 앱 값만 보여 줘 우리가 못 봄 → 보내면 덮을 수 있음.
+  - **로그인 붙일 때 같이 막을 곳(추가)**: `saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
