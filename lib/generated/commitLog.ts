@@ -3,6 +3,22 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "b129691559",
+    "date": "2026-12-10",
+    "time": "13:08",
+    "subject": "출고 준비 · 택배·퀵·위탁 표시 + ★ 상대방이 가는 건은 준비 숫자에서 빼고 [우리가 가요]/[상대방이 가요] + 위탁·철수 제목 업체명 읽기 고침 · IT 재고 출고 예정에 예약 칸 — 사용자 신고(\"택배발송인데 표시가 없어 택배로 준비 안 함\", \"위탁납품인데 표시가 없어 우리가 준비해 버림\", 답: 우리가 안 가는 건은 검정 별표 · 위탁이어도 업체가 물건을 주면 우리가 감 → 출고팀이 고르게 · 업체명 버그 같이) + 요청(\"내부재고·오늘·다음 영업일·그 뒤에 예약 건도 표시해서 남은 게 몇 개인지\")",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "c4ab77e933",
     "date": "2026-12-09",
     "time": "19:41",
