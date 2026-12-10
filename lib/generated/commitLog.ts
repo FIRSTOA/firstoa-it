@@ -3,6 +3,15 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "b8508d6ea3",
+    "date": "2026-12-10",
+    "time": "20:00",
+    "subject": "CLAUDE.md · 두 PC 절 고침 — Claude 는 사람마다 다른 계정(GitHub·Vercel·Supabase 만 같은 계정) — 사용자 정정(\"클로드는 같은 계정이 아니야\")",
+    "crew": [
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "6758885555",
     "date": "2026-12-10",
     "time": "19:58",
