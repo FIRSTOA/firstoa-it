@@ -5,10 +5,11 @@
  * 쓰는 곳 = 처리 표 it_itas_work 와 접수 줄 has_work 한 칸(lib/itas/work.ts) + CS 로 보내기(lib/itas/push.ts 한 길 — it_itas_push 만 씀).
  * CS 로 보내기가 시작하는 곳은 이 파일 둘뿐(C7): ⓐ saveItasTicketWork 저장 **성공** 뒤 after() 의 runItasAutoPush ⓑ 사람 단추 pushItasTicketNow.
  * 실패 뒤 자동 재시도 없음. revalidatePath 는 부르지 않음(돌려준 값으로 화면이 갱신).
- * 로그인 붙일 때 같이 막을 곳: 이 파일(**saveItasTicketWork — 저장이 CS 에 씀**·pushItasTicketNow·getItasTicketPush) · /itas · /itas/[id] · /api/itas/import.
+ * 로그인 붙일 때 같이 막을 곳: 이 파일(**getItasSimilar**(③-a 비슷한 접수 — 읽기만)·**saveItasTicketWork — 저장이 CS 에 씀**·pushItasTicketNow·getItasTicketPush) · /itas · /itas/[id] · /api/itas/import.
  */
 import { after } from 'next/server';
 import { loadItasList } from '@/lib/itas/listQuery';
+import { loadItasSimilar, type ItasSimilarResult } from '@/lib/itas/similarQuery';
 import { pushItasNow, queueItasPush, readItasPush, runItasAutoPush } from '@/lib/itas/push';
 import type { ItasPushViewFull, PushNowResultFull } from '@/lib/itas/pushPlan';
 import type { ItasListFilter, ItasWorkInput, PushNowInput } from '@/lib/itas/types';
@@ -69,4 +70,9 @@ export async function getItasTicketPush(id: string): Promise<ItasPushViewFull | 
   const tid = typeof id === 'string' ? id : '';
   const m = await readItasPush([tid], { withHeld: true });
   return m.get(tid.toLowerCase()) ?? null;
+}
+
+/** ③-a 비슷한 지난 접수 — 읽기만(우리 DB). 상세가 열릴 때 1번 + 🔄 만 부름. 자동 새로 고침·받기·저장에 붙이지 않음 */
+export async function getItasSimilar(ticketId: string): Promise<ItasSimilarResult> {
+  return loadItasSimilar(typeof ticketId === 'string' ? ticketId : '');
 }

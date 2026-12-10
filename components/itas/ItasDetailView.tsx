@@ -14,6 +14,7 @@ import CopyHelper from './CopyHelper';
 import CsTicketPanel from './CsTicketPanel';
 import HandlingForm, { draftDiffers, draftFromWork, type HandlingDraft } from './HandlingForm';
 import PushPanel from './PushPanel';
+import SimilarPanel from './SimilarPanel';
 
 /** 상세 자동 받기 5분(M35 — CS 가 원격 시트를 바로 읽어 주므로 목록보다 느리게) */
 const INTERVAL_MS = 5 * 60_000;
@@ -304,6 +305,11 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
     }
   }
 
+  // ③-a [처리내용에 넣기] — 폼 칸에 글만 더함(저장은 사람이)
+  function addHandledText(text: string) {
+    setDraft((p) => ({ ...p, handled: p.handled.trim() ? `${p.handled.replace(/\s+$/, '')}\n${text}` : text }));
+  }
+
   // [CS 에 붙일 값] 상자는 저절로 보내기가 못 한 경우에만(꺼짐·못 씀·실패·지난달 시트 줄) — 설계 M34
   const csCopyWhy = ((): string => {
     if (!work || !ticket.csHandling) return '';
@@ -387,6 +393,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
               />
             </>
           )}
+          <SimilarPanel ticketId={id} onUseHandled={addHandledText} />
           {csCopyWhy && work && ticket.csHandling && <CopyHelper work={work} side="app" dirty={dirty} csSheetRow={ticket.csSheetRow} why={csCopyWhy} />}
           {work && ticket.sheetHandling && <CopyHelper work={work} side="sheet" dirty={dirty} sheetUrl={ticket.sheetUrl} />}
         </div>

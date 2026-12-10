@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "ad07b4c57a",
+    "date": "2026-12-10",
+    "time": "17:41",
+    "subject": "ITAS · feed 에서 같은 접수가 두 줄로 갈라지던 것 합침 + 처리여부가 CS 엉뚱한 값에 영영 막히던 것 — 사용자 신고(\"테스트가 구글시트에 있는데 왜 못 하는 거야\", \"왜 아직 접수에서 완료로 안 넘어가\", \"새 접수 11 → 21\") · 사용자 재강조(\"CS 접수 → ITAS → 우리가 입력하면 진행중·완료 → CS 에도 동일하게\")",
+    "crew": [
+      "debugger",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "4354276553",
     "date": "2026-12-10",
     "time": "17:07",

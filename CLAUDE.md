@@ -235,7 +235,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     feed 에서도 열쇠로 안 이어진 누적 사본·CS 가 안 이은 원격 탭 줄은 `runFeedLink`(link.ts `feedLinkPairs` — matchCases 규칙: 같은 날·±2분·상호/자산, 1:1, 둘 다 처리 기록이면 안 합침)로 **우리 DB 만** 합침(🔄 force 도). 목록 CS 비교·숫자는 창구 열쇠 있는 줄만(누적만 줄은 '-'), '대기'+다섯 칸 빈 처리 줄은 비교 안 함.
     둘 다 처리 기록이 있는 중복은 사람이 한쪽을 '중복접수'로. 합친 줄 되돌리기 SQL 예시는 앱 줄이 남은 경우만 됨(원격 탭 줄 흡수·누적 줄이 남은 경우는 따로 SQL — sql-review).
   - **처리여부 P4·갈 곳 P6**(검사실 조건): 앱 열쇠 + 키 조회 줄 sheet.seq 빈칸 + 기준 빈칸 + CS 값이 비지 않고 9개 목록 밖이면 처리여부만 보냄(CS 가 순번 못 이은 앱 접수에 시트 줄 값을 섞어 돌려줌 — 실측 MAC 꼴). 앱 줄인데 seq 빈칸 = 갈 곳 'app_only_no_sheet'(CS 앱만, 원격 시트는 CS 가 못 씀). CS 쪽 고칠 것은 사용자가 CS 에 전달.
-  - **로그인 붙일 때 같이 막을 곳(추가)**: `saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
+  - **③-a 비슷한 지난 접수**(2026-12-10, 설계 `docs/tasks/2026-12-10-itas-stage3.md` §5 — AI 없음·읽기만·SQL 없음): 상세 오른쪽 `💡 비슷한 지난 접수`(`components/itas/SimilarPanel.tsx`). 읽기 `lib/itas/similarQuery.ts`(server-only — it_itas_tickets·it_itas_work 만 읽음, 필요한 칸만·후보 300줄·지난 365일·증상 원문·연락처·주소 안 읽음, 화면 글은 `maskPhones`),
+  순수 `similar.ts`(점수·요약)·`symptomTerms.ts`(태그 사전). 상세 열 때 1번 + 🔄 — **받기·저장·폴링에 붙이지 말 것**. `[처리내용에 넣기]` = 폼 칸에 글만(저장은 사람). 액션 `getItasSimilar`. AI 정리(③-b)는 그 위에 얹을 때 따로.
+- **로그인 붙일 때 같이 막을 곳(추가)**: `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

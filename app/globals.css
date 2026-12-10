@@ -1790,6 +1790,30 @@ div.sf-plain{padding-left:0;}
   .itas-stats{grid-template-columns:repeat(2, minmax(0,1fr));}
 }
 
+/* ITAS ③-a 비슷한 지난 접수(.itas-sim*) — components/itas/SimilarPanel.tsx (핸드폰은 아래 "핸드폰 화면" 블록 끝) */
+.itas-sim{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-sim-title{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.itas-sim-title h3{margin:0; font-size:14px;}
+.itas-sim-title .btn{padding:4px 10px; font-size:12.5px;}
+.itas-sim-summary{font-size:13px; color:var(--ink-700); line-height:1.55; overflow-wrap:anywhere;}
+.itas-sim-why{display:flex; flex-wrap:wrap; gap:6px; align-items:center;}
+.itas-sim-lbl{font-size:12px; font-weight:700; color:var(--ink-500);}
+.itas-sim-tag{font-size:11.5px; font-weight:700; line-height:1.5; padding:0 8px; border-radius:6px; background:var(--indigo-50); color:var(--indigo-600); white-space:nowrap;}
+.itas-sim-tag.is-act{background:var(--green-50); color:var(--green-600);}
+.itas-sim-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-sim-card{display:flex; flex-direction:column; gap:5px; padding:10px 12px; background:#fff; border:1px solid var(--ink-200); border-radius:10px; min-width:0;}
+.itas-sim-head{display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;}
+.itas-sim-date{font-size:12px; color:var(--ink-500); white-space:nowrap;}
+.itas-sim-vendor{font-size:13.5px; overflow-wrap:anywhere;}
+.itas-sim-sub{font-size:12px; color:var(--ink-500); overflow-wrap:anywhere;}
+.itas-sim-sum{font-size:13px; color:var(--ink-700); overflow-wrap:anywhere;}
+.itas-sim-handled{font-size:13px; color:var(--ink-900); background:var(--ink-100); border-radius:8px; padding:6px 8px; white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.itas-sim-handled.is-open{display:block; -webkit-line-clamp:unset; max-height:240px; overflow:auto;}
+.itas-sim-actions{display:flex; gap:6px; flex-wrap:wrap;}
+.itas-sim-actions .btn{padding:4px 10px; font-size:12px;}
+.itas-sim-dev > summary{cursor:pointer; font-size:13px; font-weight:700; color:var(--ink-700); padding:4px 0;}
+.itas-sim-dev[open] > summary{margin-bottom:8px;}
+
 /* ITAS ② CS 로 보내기 상자(.itas-push-*) · 안 보낸 칸(.itas-held-*) · 목록 'CS 반영'(.itas-reflect) · 저장 이름 필수(.itas-req) */
 .itas-push{display:flex; flex-direction:column; gap:8px; min-width:0;}
 .itas-push-line{display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--ink-200); border-left-width:4px; border-radius:10px; background:var(--ink-100); color:var(--ink-700); font-size:13px; line-height:1.55; min-width:0;}
@@ -3534,6 +3558,17 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .itas-savebar.has-name .itas-savename{flex:1 1 0;}
   .itas-savebar.has-name .itas-savename input{min-height:44px; font-size:16px;}
   .itas-savebar.has-name .btn{flex:0 0 auto; min-height:44px; padding-left:16px; padding-right:16px;}
+}
+
+/* ITAS ③-a 비슷한 지난 접수(.itas-sim*) 핸드폰 — PC 규칙은 위 "ITAS ③-a" */
+@media (max-width:640px){
+  .itas-sim-title .btn{min-height:44px; min-width:44px; font-size:15px;}
+  .itas-sim-summary, .itas-sim-handled, .itas-sim-sum{font-size:14px;}
+  .itas-sim-sub, .itas-sim-date{font-size:13px;}
+  .itas-sim-tag{font-size:12.5px;}
+  .itas-sim-card{padding:12px;}
+  .itas-sim-actions .btn{flex:1 1 auto; min-height:44px; font-size:14px; justify-content:center;}
+  .itas-sim-dev > summary{min-height:44px; display:flex; align-items:center; font-size:14px;}
 }
 
 /* 오버홀 사양(.oh-*) 핸드폰 — PC 규칙은 위 "오버홀 사양(/overhaul)" 구역 */
