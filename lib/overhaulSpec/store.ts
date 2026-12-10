@@ -765,3 +765,55 @@ export async function setOverhaulWorkMinutes(id: string, minutes: number | null,
   if (e2) throw storeFail('read_work_minutes', e2);
   return { kind: ((again ?? []) as unknown[]).length ? 'conflict' : 'not_found' };
 }
+
+// ───────── 영업웹 기기 상세 창구용 읽기(설계 2026-12-10-it-device-spec-export DV8) ─────────
+
+/** 창구가 쓰는 좁은 기록 — 작업자·저장한 사람·원문·거울 칸은 읽지 않음(serialRaw 는 같은 PC 확인에만 쓰고 응답엔 안 나감) */
+export type OverhaulExportRecord = {
+  overhaulDate: string | null;
+  os: string;
+  cpu: string;
+  board: string;
+  memory: string;
+  gpu: string;
+  ssd: string;
+  hdd: string;
+  power: string;
+  caseName: string;
+  serialRaw: string;
+  createdAt: string;
+};
+
+const EXPORT_COLS = 'overhaul_date,os,cpu,board,memory,gpu,ssd,hdd,power,case_name,serial_raw,created_at';
+
+/** 그 기기의 가장 최근 기록 하나(취소 안 된 것 — 날짜 → 만든 순). 없으면 null. 오류는 storeFail(code 만) */
+export async function readOverhaulLatestForExport(assetKey: string): Promise<OverhaulExportRecord | null> {
+  const key = String(assetKey ?? '');
+  if (!key) return null;
+  const { data, error } = await admin()
+    .from(T)
+    .select(EXPORT_COLS)
+    .eq('asset_key', key)
+    .is('voided_at', null)
+    .order('overhaul_date', { ascending: false, nullsFirst: false })
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw storeFail('read_export_latest', error);
+  const r = ((data ?? []) as unknown as Record<string, string | null>[])[0];
+  if (!r) return null;
+  const t = (v: string | null | undefined) => String(v ?? '');
+  return {
+    overhaulDate: r.overhaul_date ? String(r.overhaul_date) : null,
+    os: t(r.os),
+    cpu: t(r.cpu),
+    board: t(r.board),
+    memory: t(r.memory),
+    gpu: t(r.gpu),
+    ssd: t(r.ssd),
+    hdd: t(r.hdd),
+    power: t(r.power),
+    caseName: t(r.case_name),
+    serialRaw: t(r.serial_raw),
+    createdAt: t(r.created_at),
+  };
+}

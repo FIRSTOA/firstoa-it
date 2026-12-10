@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "cd913c9834",
+    "date": "2026-12-10",
+    "time": "18:08",
+    "subject": "오버홀 사양 · 소요시간 칸 + 기기 목록 머리줄 고정 — 사용자 요청(\"오버홀사양 … 헤더값부터가 고정이 되어야지\", \"오버홀 날짜는 나오는데 얼마나 걸렸는지 쓰는란이 없네\")",
+    "crew": [
+      "sql-review",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "5499ca33b9",
     "date": "2026-12-10",
     "time": "17:49",

@@ -160,7 +160,7 @@
   **예약자 이름은 보냄**(`devices[].reservedBy`, 50자까지 — 사용자 결정 2026-12-09 "예약자이름도 있어야해", 설계 처음 Q1 추천안 "예약됨만"을 바꿈). `reserved` boolean 은 `reservedBy !== ''` 와 같음.
   2026-12-10 칸 더함(schema 1 그대로): forecast categories·rows·unsure 에 `reserved`·`free`(= remaining − reserved). **`remaining` 뜻은 그대로**(예약 빼기 전) — IT 화면의 '남음'은 free. 예약자 이름 목록(reservedNames)은 창구에 안 보냄. 상대방이 가는 건은 excluded 에 줄 하나(ex 'notOurs').
 - **파일**: `lib/stockExport/types.ts`(타입)·`build.ts`(순수)·`serve.ts`(server-only)·`app/api/export/it-stock/route.ts`. **`build.ts` 는 칸 이름을 적어 옮겨 담음 — `...asset`·`...row` 펼치기 금지**(Asset·ForecastConfirmRef 에 칸이 늘어도 저절로 안 나가게). 칸을 더할 때는 §3-3 에 비춰 볼 것.
-- **`serve.ts` 는 이 라우트만 import**(IT 화면·서버 액션·홈 금지). 60초 재사용 + 진행 중 읽기 Promise 공유는 이 창구 전용 — "구글시트 읽은 결과 캐시 금지"의 유일한 예외(인스턴스마다 따로, 예외 500 은 안 담음). `listAllAssets`·`loadStockForecastData` 는 감싸거나 고치지 않고 부름.
+- **`serve.ts` 는 이 라우트만 import**(IT 화면·서버 액션·홈 금지). 60초 재사용 + 진행 중 읽기 Promise 공유는 이 창구 전용 — "구글시트 읽은 결과 캐시 금지"의 예외는 **영업웹 창구 두 곳뿐**(이것 + 아래 기기 상세 `deviceServe.ts` — 서로 사본을 나눠 쓰지 않음, 인스턴스마다 따로, 예외 500 은 안 담음). `listAllAssets`·`loadStockForecastData` 는 감싸거나 고치지 않고 부름.
 - **영업 확인서 받기 깨우기(S9 B안)**: 새로 읽은 응답이고 확인서 사본이 10분 넘게 묵었으면 응답 **뒤** `after()` 에서 `runSalesConfirmImport({ trigger: 'export' })` 한 번(홈과 같은 조건). trigger `'export'` 는 import 라우트 TRIGGERS 목록에 **안 넣음**(밖에서 HTTP 로 못 고르게). A안(깨우지 않음)으로 가려면 route.ts 의 `after()` 블록만 뺌.
 - 로그 = `[it-stock-export]` + 상태·reused·기기 수·못 읽은 탭 이름·ms 만. 시트 모드만(`DATA_SOURCE==='sheets'`, Supabase 모드면 503).
 - **로그인 붙일 때**: `/api/export/*` 는 **예외로** 둬야 영업웹이 안 끊김(키로만 막음). 재고 현황판 가용재고(수리중 포함)와 이 창구 숫자(내부재고)는 다른 게 정상.
@@ -178,6 +178,19 @@
   device 칸 = 읽기 창구 `deviceOf` 그대로(C15 — reservedAt·reservedVia 같은 함수). 로그 `[it-stock-reserve]` 에 자산번호·이름·메모·키 없음.
 - IT 화면 일괄 예약 = 서버 액션 한 번 **최대 10대**(`RESERVE_IT_BATCH_MAX` — 쓰기 분당 한도), 차례로, quota 면 남은 건 멈춤. `app/page.tsx maxDuration 60`.
 - 읽기 창구 serve.ts 는 표식(`readMarks`)을 같이 읽고, 60초 재사용 전에 `lastChangedAt()` 이 읽기 시작보다 새로우면(10초 바닥) 다시 읽음.
+
+### 기기 상세 창구 (`GET /api/export/it-stock/device?assetId=&category=`) — it-device/1 — 2026-12-10
+
+설계 `docs/tasks/2026-12-10-it-device-spec-export.md`(맨 위 사용자 답 → DV1~DV18). 영업웹 'IT 재고'에서 자산번호를 누르면 견적서용 상세 사양(OS·CPU·메인보드·메모리·그래픽·SSD·HDD·케이스·파워·화면크기).
+- **키 = 읽기 키 `IT_STOCK_EXPORT_KEY` 그대로**(새 환경값 없음 — 같은 호출자·같은 읽기 권한). 키를 지우면 목록 창구와 같이 꺼짐, **이 창구만 끄기** = `lib/stockExport/deviceTypes.ts` `DEVICE_EXPORT_ENABLED = false`.
+- 범위 = 내부재고(상품화준비중·상품화완료)만, 그 밖 404 `not_in_stock`. category 필수(그 탭에서만 찾음). 못 읽은 탭은 503 `sheet_unavailable`(없음으로 안 봄).
+- **부품 칸 근거 = 한 기록만**: 앱 DB 오버홀 최신 기록(`store.readOverhaulLatestForExport` — 필요한 칸만, 작업자 안 읽음) vs IT재고 O~Y 펼침 중 **날짜가 늦은 쪽**(같거나 시트 날짜 못 읽으면 앱 DB) → `specFrom`·`specAt` + `specStatus`(ok 사양 있음 / mismatch 시리얼 달라 비움 / none 기록 없음 — 모니터·빔·기타는 늘 none, 영업웹 답장으로 더함: mismatch·none 이면 영업웹이 견적 넣기를 막음). 두 기록 칸을 섞지 않음. brand·model·specLabel·screen·status 는 늘 IT재고 줄.
+- **시리얼은 서버 안 확인에만**(`checkSerial`) — 오버홀 기록 시리얼이 IT재고와 다르면 부품 칸 전부 비움 + 경고 `serial_mismatch`(사용자 답 Q1 — 스위치 `DEVICE_SERIAL_MISMATCH='blank'`). 지난 임대 전 기록이면 경고 `spec_before_return`(사양은 보냄).
+- **안 보내는 칸**: 시리얼·업체명·종료일·위치·구입처·매입가·**담당자/작업자**·**비고**·예약자(목록 창구에 있음)·오버홀 원문·DB 내부 칸. `deviceBuild.ts` 는 칸 이름을 적어 옮겨 담음 — **펼치기 금지**. IT 에 원래 없는 칸(노트북 무게·데스크탑 쿨러·모니터 해상도 등)은 칸을 만들지 않고 `notTracked` 로만.
+- **`deviceServe.ts` 는 이 라우트만 import** — 60초 사본(`listAllAssets` batchGet 1회, 못 찾으면 15초 넘은 사본만 한 번 다시) + 인스턴스마다 60초 120회 넘으면 429. 목록 창구 `serve.ts`·`build.ts`·`types.ts` 와 사본을 나눠 쓰지 않음.
+- 응답 `schema:'it-device/1'`(칸 더하기는 1 그대로, 빼거나 뜻 바꾸면 2 + 영업웹에 먼저), 전부 no-store·CORS 없음·GET 만(405). 로그 `[it-stock-device]` 상태·code·from·reused·ms 만.
+- 알고 감: 오버홀 거울이 꺼진 동안 앱에만 붙인 새 기록은 IT 기기 상세(시트 O~Y)엔 안 보이는데 영업웹엔 나감 → 두 화면 사양이 다를 수 있음(`specFrom`·`specAt` 으로 구분, 근본은 오버홀 설계 §12).
+- **로그인 붙일 때**: `/api/export/*` 예외 그대로(키로만 막음).
 
 ## 입고 보고 카톡 (/receiving — '! IT 입고') — 2026-12-02
 
