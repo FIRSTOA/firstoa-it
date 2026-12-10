@@ -40,14 +40,16 @@ export const OVERHAUL_SHEET_IMPORT = true;
 /**
  * 앱 기록 → 시트 '오버홀사양' 거울(M10·M11·M13 — lib/overhaulSpec/sheetMirror.ts). false 면 시트 쓰기 호출 0(서버가 확인 — 화면 값 안 믿음),
  * 꺼진 동안 만든 기록은 mirror_state 'off'(나중에 켜도 안 붙임 — M14). 켜는 커밋은 사용자 확인 + integration-rules 후 검사 통과 뒤 이 줄만.
+ * **2026-12-10 켬**(사용자 "시트에도 적어야하고 재고에도 반영이 되어야해"). 끄려면 이 줄만 false 로.
  */
-export const OVERHAUL_SHEET_MIRROR = false;
+export const OVERHAUL_SHEET_MIRROR = true;
 
 /**
  * IT재고 노트북·데스크탑 B 사양·J 위치 쓰기(lib/overhaulSpec/apply.ts — V15·V16). false 면 updateAssetInSheet 호출 0.
  * 켜는 커밋은 위와 같은 조건 뒤 이 줄만.
+ * **2026-12-10 켬**(사용자 "시트에도 적어야하고 재고에도 반영이 되어야해" — 위치는 나중에 적어도 됨: 기기 목록 '위치 적기'). 끄려면 이 줄만 false 로.
  */
-export const OVERHAUL_STOCK_WRITE = false;
+export const OVERHAUL_STOCK_WRITE = true;
 
 // ───────── 시트 ID(환경값) ─────────
 
