@@ -1,5 +1,6 @@
 import type { AssetWhat } from '@/lib/inventory/assetWhat';
 import { bucketOf, isEmptyWhat } from '@/lib/inventory/assetWhat';
+import { gubunFromLabel, isGubunCode } from '@/lib/inventory/gubunRule';
 
 /**
  * 나간 기기 집계(설계 2026-12-02-asset-history-spec-forecast B·N1~N3) — 순수 함수(시트·DB 안 읽음).
@@ -75,6 +76,24 @@ export function kstYmd(iso: string): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return '';
   return new Date(t + 9 * 3600_000).toISOString().slice(0, 10);
+}
+
+const PC_CATEGORIES = new Set(['노트북', '데스크탑']);
+
+/**
+ * 노트북·데스크탑인데 구분이 우리 구분코드 꼴이 아닌가(빈칸·확인필요 등).
+ * 이런 기록은 bucketOf 가 모델명으로 묶어 버림 — 2026-12-10 신고: 출고 때 사양(B)이 비어 시트 A 구분이 빈 값이라
+ * 이력에 모델명만 남은 노트북이 집계에 구분 대신 모델명 줄로 나옴. 그래서 기록이 있어도 구분을 더 찾아봄(bucketOf 는 그대로 — 재고 현황판과 같은 글자).
+ */
+export function needsPcGubun(category: string, w: AssetWhat): boolean {
+  return PC_CATEGORIES.has(category) && !isGubunCode(w.detailCode);
+}
+
+/** 기록된 사양으로 구분 계산(시트 A 수식 사본 — 시트 읽기 0). 우리 구분코드 꼴이 나올 때만, 아니면 '' */
+function gubunFromRecordedSpec(category: string, w: AssetWhat): string {
+  if (!PC_CATEGORIES.has(category) || !w.specLabel.trim()) return '';
+  const code = gubunFromLabel(category as '노트북' | '데스크탑', w.specLabel.trim());
+  return isGubunCode(code) ? code : '';
 }
 
 const tOf = (r: OutboundMovement) => Date.parse(r.movedAt);
@@ -165,6 +184,18 @@ export function buildOutboundEvents(
           whatFrom = 'pair';
         } else if (lv) {
           what = { detailCode: lv.detailCode, specLabel: lv.specLabel, model: lv.model };
+          whatFrom = 'live';
+        }
+      }
+      // PC 인데 구분이 구분코드 꼴이 아니면(모델명·사양만 기록된 줄 등):
+      // ⓐ 기록된 사양으로 계산(시트 A 수식 사본, 출고 때 값) → ⓑ 지금 IT재고 구분(같은 품목, 그 요청에서 이미 읽은 값) → ⓒ 그대로(bucketOf 가 모델명으로)
+      if (needsPcGubun(category, what)) {
+        const calc = gubunFromRecordedSpec(category, what);
+        const now = live?.[assetNumber];
+        if (calc) {
+          what = { ...what, detailCode: calc };
+        } else if (now && now.category === category && isGubunCode(now.detailCode)) {
+          what = { detailCode: now.detailCode, specLabel: now.specLabel, model: now.model };
           whatFrom = 'live';
         }
       }

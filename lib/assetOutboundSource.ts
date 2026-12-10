@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { buildOutboundEvents, buildOutboundSummary, PREP_STOCK_MEMO_HEAD, type LiveWhatMap, type OutboundEvent, type OutboundMovement, type OutboundSummary } from '@/lib/assetOutbound';
+import { buildOutboundEvents, buildOutboundSummary, needsPcGubun, PREP_STOCK_MEMO_HEAD, type LiveWhatMap, type OutboundEvent, type OutboundMovement, type OutboundSummary } from '@/lib/assetOutbound';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { isMissingWhatColumns } from '@/lib/inventory/movements';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
@@ -66,7 +66,8 @@ export type OutboundLoadResult =
 /**
  * 나간 기기 집계 — 읽기만(쓰기 0, revalidatePath 없음). range = 한국 날짜 'YYYY-MM-DD' 양끝 포함, 최대 92일.
  * 이력 읽기: moved_at ∈ [from−7일, to+1일) 두 번(① 메모 머리글 ② 위치가 임대중으로/에서 바뀐 줄 — 같은 날 되돌림 확인용), jsonb 없음.
- * 구분·사양이 빈 줄이 있으면 그 요청 안에서 IT재고(listAllAssets)를 최대 1번 읽어 지금 값으로 채움(못 읽은 탭은 failed).
+ * 구분·사양이 빈 줄(또는 PC 인데 기록·기록 사양으로도 구분코드가 안 나오는 줄)이 있으면 그 요청 안에서 IT재고(listAllAssets)를
+ * 최대 1번 읽어 지금 값으로 채움(못 읽은 탭은 failed).
  * opts.readInventory = 시트 읽기를 부르는 쪽이 같은 요청 안에서 한 번만 읽도록 넘기는 함수(안 넘기면 listAllAssets).
  * events = summary 에 들어간 이벤트 전부(구분 채운 뒤 것).
  */
@@ -131,7 +132,8 @@ export async function loadOutboundSummary(
 
   let live: LiveWhatMap | undefined;
   let failed: TabReadFailure[] = [];
-  const needLive = buildOutboundEvents(movements, range).filter((e) => e.whatFrom === 'none');
+  // 빈 기록 + 기록은 있는데 PC 구분이 구분코드 꼴이 아닌 줄(출고 때 사양이 비어 모델명만 남은 줄 등 — 2026-12-10 신고)
+  const needLive = buildOutboundEvents(movements, range).filter((e) => e.whatFrom === 'none' || needsPcGubun(e.category, e.what));
   if (needLive.length > 0 && isInventorySheetConfigured()) {
     try {
       const read = await (opts?.readInventory ?? listAllAssets)();

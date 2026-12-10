@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "179dabce23",
+    "date": "2026-12-10",
+    "time": "16:43",
+    "subject": "ITAS 보내기 · 누적 시트 열쇠를 CS 열쇠로 쓰지 않음(다른 고객 접수에 쓸 위험 막기) — 디버거 조사(\"새 접수 11 → 21\")에서 찾음",
+    "crew": [
+      "debugger",
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "b429ec4d05",
     "date": "2026-12-10",
     "time": "16:29",

@@ -542,6 +542,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   **출고 준비 메모 글자는 `prepStockMemo` 한 곳**(`출고 준비 완료 보고 — 업체 (YYYY-MM-DD 납품|교체)`) — 집계가 `parsePrepStockMemo` 로 옛 줄(11-17~)까지 읽으므로 **글자를 바꾸지 말 것**(바꾸면 옛·새 둘 다 읽게).
   기간 최대 92일, moved_at [from−7일, to+1일) 두 번 읽기(readPages 끝까지, jsonb 없음), 빈 what 은 그 요청에서 listAllAssets 최대 1회. 화면 `components/assetHistory/OutboundSummary.tsx` 는 열 때 '이번 달' 1번·본 기간 기억·🔄 만 다시 — 자동 새로 고침 없음.
   시트 직접 수정·IT재고에 없는 번호로 보낸 완료 보고 기기는 안 셈(화면 안내). 판매·폐기는 나감 아님.
+  **사양(B) 없이 출고된 PC**는 시트 A 구분이 빈 값이라 이력에 모델명만 남음(2026-12-10 신고 — 집계에 모델명 줄) → 집계는 PC 구분이 `isGubunCode` 꼴이 아니면 기록 사양 `gubunFromLabel` → 지금 IT재고 구분(같은 품목, 'live') 순으로 채움(`needsPcGubun` — 그 요청 listAllAssets 1회 안). `bucketOf` 는 안 바꿈.
 - **출고 예정 빼고 남는 재고**(C — IT 재고 리스트 `components/StockForecastBox.tsx`, 사용자: 영업이 이 앱 IT 재고 리스트를 보고 오늘 나갈 것을 생각 못 하고 다음 날 납품을 잡음): 남음 = 내부재고(INTERNAL_STOCK_STATUSES) − 확실 예정(구분 못 함 포함), 새기기 미정은 따로.
   **예약 칸(2026-12-10 사용자 "예약건도 표시해서 남은게 몇개인지")**: 화면 '남음' = `free` = remaining − 예약(내부재고 중 reservedBy 있는 기기, 숫자에 넣은 확인서 칸에 이미 '배정'된 기기는 빼서 한 번만). `remaining` 은 예약 빼기 전 그대로(영업웹 창구 호환).
   **들어올 예정(2026-12-10, 설계 `docs/tasks/2026-12-10-incoming-forecast.md` IN1~IN24 — 사용자 답 Q1~Q3 추천안)**: 철수·교체 확인서 회수 기기를 IT재고(화면이 가진 assets — 시트 추가 읽기 0)에서
