@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "c4ab77e933",
+    "date": "2026-12-09",
+    "time": "19:41",
+    "subject": "영업웹 IT 재고 창구 · GET /api/export/it-stock — 내부재고 기기·대수 + 출고 예정 빼고 남는 재고를 키로 읽기 전용 — 사용자 요청(\"영업웹에서 재고 데이터를 본인 웹앱에서 보기 편하게 … 데이터는 우리의 데이터를 읽을 수 있으나 ui는 본인들 편한대로\", 답: 내부재고만 · 출고 예정 같이 · 60초 재사용 · 예약자 이름도)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "5461af069b",
     "date": "2026-12-09",
     "time": "16:54",

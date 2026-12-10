@@ -75,7 +75,7 @@ const byDate = (a: { deliveryDate: string | null; company?: string; id: string }
 type ConfirmClass =
   | { kind: 'count'; date: string }
   | { kind: 'skip' }
-  | { kind: 'ex'; key: 'past' | 'noDate' | 'hold' | 'deletedTouched' | 'direct' | 'reportSent' };
+  | { kind: 'ex'; key: 'past' | 'noDate' | 'hold' | 'deletedTouched' | 'direct' | 'notOurs' | 'reportSent' };
 
 /** 확인서 한 건을 숫자에 넣을지(Y2) / 목록만(Y2b) / 아예 안 볼지 */
 export function classifyConfirm(c: ForecastConfirm, today: string): ConfirmClass {
@@ -88,6 +88,7 @@ export function classifyConfirm(c: ForecastConfirm, today: string): ConfirmClass
   const ahead = !!d && d >= today;
   if (c.reportSent) return ahead ? { kind: 'ex', key: 'reportSent' } : { kind: 'skip' };
   if (c.directShip) return ahead ? { kind: 'ex', key: 'direct' } : { kind: 'skip' };
+  if (c.notOurs) return ahead ? { kind: 'ex', key: 'notOurs' } : { kind: 'skip' };
   const pastCut = shiftYmd(today, -PAST_DAYS);
   if (status === '보류') return !d || d >= pastCut ? { kind: 'ex', key: 'hold' } : { kind: 'skip' };
   if (!d) return { kind: 'ex', key: 'noDate' };
@@ -101,6 +102,7 @@ const EX_LABEL: Record<string, { label: string; unit: '건' | '대'; order: numb
   hold: { label: '보류', unit: '건', order: 3 },
   deletedTouched: { label: '영업에서 지웠는데 IT가 준비 중', unit: '건', order: 4 },
   direct: { label: '직송(우리 창고에서 안 나감)', unit: '건', order: 5 },
+  notOurs: { label: '상대방(위탁사)이 가는 건 — 우리 창고에서 안 나가요', unit: '건', order: 5.5 },
   reportSent: { label: '출고 준비 완료 보고를 이미 보냄(기기는 이미 임대중이라 빠져 있음)', unit: '건', order: 6 },
   otherItems: { label: '다른 품목(태블릿·기타·유지보수·소프트웨어 등)은 안 셈', unit: '대', order: 7 },
   assignedRented: { label: '배정한 기기가 이미 임대중(이미 빠져 있어 안 뺌)', unit: '대', order: 9 },
@@ -119,6 +121,9 @@ type RowAcc = {
   next: number;
   later: number;
   newPending: number;
+  /** 예약 걸린 내부재고 기기 대수(확인서에 이미 배정돼 셌으면 제외) · 예약자 이름(기기마다) */
+  reserved: number;
+  reservedNames: string[];
   refs: Map<string, ForecastConfirmRef>;
 };
 type GroupAcc = {
@@ -240,7 +245,7 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
   const rows = new Map<ForecastCategory, Map<string, RowAcc>>();
   for (const c of FORECAST_CATEGORIES) {
     const m = new Map<string, RowAcc>();
-    for (const [k, v] of stockBuckets.get(c)!) m.set(k, { category: c, code: v.code, stock: v.n, today: 0, next: 0, later: 0, newPending: 0, refs: new Map() });
+    for (const [k, v] of stockBuckets.get(c)!) m.set(k, { category: c, code: v.code, stock: v.n, today: 0, next: 0, later: 0, newPending: 0, reserved: 0, reservedNames: [], refs: new Map() });
     rows.set(c, m);
   }
   const rowFor = (cat: ForecastCategory, code: string): RowAcc => {
@@ -248,7 +253,7 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
     const k = codeKey(code);
     let r = m.get(k);
     if (!r) {
-      r = { category: cat, code, stock: 0, today: 0, next: 0, later: 0, newPending: 0, refs: new Map() };
+      r = { category: cat, code, stock: 0, today: 0, next: 0, later: 0, newPending: 0, reserved: 0, reservedNames: [], refs: new Map() };
       m.set(k, r);
     }
     return r;
@@ -284,6 +289,8 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
     byDate({ deliveryDate: isYmd(a.deliveryDate) ? a.deliveryDate : null, company: a.docNo, id: a.id }, { deliveryDate: isYmd(b.deliveryDate) ? b.deliveryDate : null, company: b.docNo, id: b.id }),
   );
   const seenAssets = new Set<string>();
+  /** 확인서 칸에 '배정'으로 이미 숫자에 넣은 기기(예약에서 또 빼지 않으려고) */
+  const assignedCounted = new Set<string>();
   const counted: ForecastConfirmBrief[] = [];
 
   for (const c of sorted) {
@@ -338,6 +345,7 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
           }
           const r = rowFor(a.category, bucketOfAsset(a));
           r[band]++;
+          assignedCounted.add(id);
           addRef(r.refs, b, 'assigned');
           contributed = true;
           continue;
@@ -375,15 +383,29 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
     if (contributed) counted.push(b);
   }
 
+  // ── 예약: 내부재고 기기 중 예약자가 있는 것(이미 확인서에 배정돼 셌으면 한 번만 — 예약에선 뺌). 못 읽은 탭 품목은 안 셈
+  for (const a of assets) {
+    if (!isCat(a.category) || failed.has(a.category) || !isInternal(a)) continue;
+    const name = String(a.reservedBy ?? '').trim();
+    if (!name) continue;
+    const id = idKey(a.assetId);
+    if (id && assignedCounted.has(id)) continue;
+    const r = rowFor(a.category, bucketOfAsset(a));
+    r.reserved++;
+    r.reservedNames.push(name.slice(0, 50));
+  }
+  const reservedOfCat = (cat: ForecastCategory) => [...rows.get(cat)!.values()].reduce((s, r) => s + r.reserved, 0);
+
   // ── 품목 카드
   const sureCoded = (cat: ForecastCategory) => [...rows.get(cat)!.values()].reduce((s, r) => s + r.today + r.next + r.later, 0);
   const categories: ForecastCategoryTotal[] = FORECAST_CATEGORIES.map((cat) => {
-    if (failed.has(cat)) return { category: cat, stock: 0, sure: 0, remaining: 0, newPending: 0, unknown: 0, unreadable: true };
+    if (failed.has(cat)) return { category: cat, stock: 0, sure: 0, remaining: 0, reserved: 0, free: 0, newPending: 0, unknown: 0, unreadable: true };
     const stock = stockTotal.get(cat) ?? 0;
     const unknown = [...unsure.values()].filter((g) => g.category === cat).reduce((s, g) => s + g.count, 0);
     const newPending = [...newGroups.values()].filter((g) => g.category === cat).reduce((s, g) => s + g.count, 0);
     const sure = sureCoded(cat) + unknown;
-    return { category: cat, stock, sure, remaining: stock - sure, newPending, unknown };
+    const reserved = reservedOfCat(cat);
+    return { category: cat, stock, sure, remaining: stock - sure, reserved, free: stock - sure - reserved, newPending, unknown };
   });
 
   // ── 구분 줄
@@ -398,6 +420,9 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
       next: r.next,
       later: r.later,
       remaining: r.stock - (r.today + r.next + r.later),
+      reserved: r.reserved,
+      free: r.stock - (r.today + r.next + r.later) - r.reserved,
+      reservedNames: r.reservedNames.slice(),
       newPending: r.newPending,
       confirms: sortRefs(r.refs),
     }));
@@ -406,7 +431,7 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
       const dx = demand(x) ? 0 : 1;
       const dy = demand(y) ? 0 : 1;
       if (dx !== dy) return dx - dy;
-      if (dx === 0) return x.remaining - y.remaining || x.code.localeCompare(y.code);
+      if (dx === 0) return x.free - y.free || x.code.localeCompare(y.code);
       return y.stock - x.stock || x.code.localeCompare(y.code);
     });
     outRows.push(...list);
@@ -423,19 +448,31 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
       const m = rows.get(g.category)!;
       let stock = 0;
       let sure = 0;
+      let reserved = 0;
       if (g.candidates) {
         for (const k of new Set(g.candidates.map(codeKey))) {
           const r = m.get(k);
           if (r) {
             stock += r.stock;
             sure += r.today + r.next + r.later;
+            reserved += r.reserved;
           }
         }
       } else {
         stock = stockTotal.get(g.category) ?? 0;
         sure = sureCoded(g.category);
+        reserved = reservedOfCat(g.category);
       }
-      return { category: g.category, label: groupLabel(g), candidates: g.candidates, count: g.count, remaining: stock - (sure + g.count), confirms: sortRefs(g.refs) };
+      return {
+        category: g.category,
+        label: groupLabel(g),
+        candidates: g.candidates,
+        count: g.count,
+        remaining: stock - (sure + g.count),
+        reserved,
+        free: stock - (sure + g.count) - reserved,
+        confirms: sortRefs(g.refs),
+      };
     })
     .sort((x, y) => FORECAST_CATEGORIES.indexOf(x.category) - FORECAST_CATEGORIES.indexOf(y.category) || y.count - x.count || x.label.localeCompare(y.label));
 

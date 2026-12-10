@@ -18,10 +18,10 @@ import {
   SALES_CONFIRM_WORK_TABLE,
   createAdminClient,
 } from '@/lib/supabase/server';
-import { deliveryModeFromPayload } from './deliveryMode';
+import { deliveryModeFromPayload, type ConsignPrepState, type DeliveryHints, type WhoGoes } from './deliveryMode';
 import { salesChangeLines } from './diff';
 import type { ItemKind } from './itemKind';
-import { isMissingSalesColumn } from './listQuery';
+import { isMissingSalesColumn, readConsignPrepStates, readDeliveryHints, type DeliveryPayloadFields } from './listQuery';
 import { normalizeSalesConfirm } from './normalize';
 import { readPrepLinkForConfirm } from './prepLink';
 import { regionWithGuess } from './prepMatch';
@@ -616,6 +616,11 @@ export async function loadSalesConfirmDetail(id: string, actorRaw: string): Prom
   ]);
 
   const status: SalesConfirmStatus = work && isSalesConfirmStatus(work.status) ? work.status : '접수';
+  // 택배·★·누가 가는지(2026-12-10 DM12) — 목록과 같은 함수. 따로 보는 종류는 없음
+  const whoNotice = '이 건을 누가 가는지(우리·상대방) 못 읽었어요 — 잠시 뒤 새로고침해 주세요.';
+  const whoRes = other ? null : await soft<DetailWho | null>(detailWho(supabase, c, prepLink), null, '누가 가는지 읽기', whoNotice);
+  if (whoRes?.failed) notices.push(whoNotice); // 연결 일정·저장값을 못 읽어 영업 제목 기본값으로 보임(로그는 readDeliveryHints 가 code 만)
+  const delivery = whoRes ? { delivery: whoRes.delivery, who: whoRes.who, whoEventId: whoRes.whoEventId, consignPrep: whoRes.consignPrep } : null;
   return {
     ok: true,
     data: {
@@ -654,8 +659,64 @@ export async function loadSalesConfirmDetail(id: string, actorRaw: string): Prom
       assetElsewhere,
       notices,
       ...detailDeliveryMode(confirm, c.payload, other),
+      ...(delivery ?? {}),
     },
   };
+}
+
+/**
+ * 상세의 택배·★·누가 가는지(DM12) — 목록·홈·재고 예측과 **같은 함수**(listQuery.readDeliveryHints)에 ① 칸을 그대로 넣음
+ * (payload 에서 같은 칸만 골라 readDeliveryModes 가 읽은 것과 같은 모양으로). who 는 저장 연결 일정 기준(화면 계산 자동 연결은 안 봄).
+ * whoEventId = 단추가 쓸 일정: 저장 연결 → 없으면 화면 계산 자동 연결(prepLink kind 'auto'), 그 일정의 저장값을 consignPrep 로.
+ */
+interface DetailWho {
+  delivery: DeliveryHints;
+  who: WhoGoes;
+  whoEventId: string | null;
+  consignPrep?: ConsignPrepState;
+  /** 연결 일정·저장값을 못 읽어 영업 제목 기본값으로 판정함 */
+  failed: boolean;
+}
+
+async function detailWho(supabase: Supa, c: Json, prepLink: PrepLinkState | null): Promise<DetailWho> {
+  const id = asStr(c.id);
+  const top = asObj(c.payload);
+  const doc = asObj(top.doc);
+  const fields: DeliveryPayloadFields = {
+    consign: top.consign,
+    shipType: top.shipType,
+    head: top.head,
+    title: top.title,
+    doc: { consign: doc.consign, shipType: doc.shipType, head: doc.head, title: doc.title },
+  };
+  const pre = { map: new Map([[id, { ...deliveryModeFromPayload(fields), fields }]]), failed: false };
+  const saved = prepLink?.savedEventId ?? null;
+  const res = await readDeliveryHints(
+    supabase,
+    [{ id, type: asStr(c.type), special: asStr(c.special), address: asStr(c.address), items: c.items }],
+    new Map([[id, { prep_event_id: saved }]]),
+    pre,
+  );
+  const d = res.map.get(id);
+  if (!d) throw new SalesWorkError('bad_input', '누가 가는지 판정 실패');
+  const whoEventId =
+    d.eventId ?? (prepLink && (prepLink.kind === 'linked' || prepLink.kind === 'auto') ? (prepLink.event?.eventId ?? null) : null);
+  let consignPrep: ConsignPrepState | undefined;
+  let failed = res.failed;
+  if (whoEventId && whoEventId === d.eventId && d.consignPrep) consignPrep = d.consignPrep;
+  else if (whoEventId) {
+    try {
+      const st = await readConsignPrepStates(supabase, [whoEventId]);
+      consignPrep = st.columnMissing
+        ? { value: '', by: '', at: null, columnMissing: true }
+        : (st.map.get(whoEventId) ?? { value: '', by: '', at: null });
+    } catch (err) {
+      // 단추 쪽 지금 값만 모름 — 판정(who)은 그대로 보여 주고 안내
+      logSalesFail('자동 연결 일정 누가 가는지 읽기', err);
+      failed = true;
+    }
+  }
+  return { delivery: d.hints, who: d.who, whoEventId, consignPrep, failed };
 }
 
 /** 4-0: 직송 판정 — formDoc(정규화된 doc)으로, 없으면(옛 원문) payload 맨 위 칸으로. 따로 보는 종류는 직송 아님 */

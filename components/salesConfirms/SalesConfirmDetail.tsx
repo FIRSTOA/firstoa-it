@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { acknowledgeSalesConfirmChange } from '@/app/confirm-form/salesActions';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
+import ConsignPrepButtons from '@/components/ConsignPrepButtons';
+import DeliveryBadges from '@/components/DeliveryBadges';
 import {
   ackSnapshot,
   ackUnitDiffs,
@@ -1021,6 +1023,33 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
               {cancelBusy ? '바꾸는 중…' : "처리여부를 '취소'로"}
             </button>
           )}
+        </div>
+      )}
+      {(data.delivery || data.who) && !data.directShip && (data.delivery?.parcel || data.delivery?.consign || data.who?.askable || data.delivery?.head) && (
+        <div className="dlv-wrap">
+          <div className={`dlv-band${data.who?.notOurs ? ' dlv-band-away' : ''}`} role="note">
+            <DeliveryBadges hints={data.delivery} who={data.who} />
+            {data.who?.notOurs && <div className="dlv-band-msg">상대방이 가는 건이라 준비할 숫자에서 빠져 있어요. 우리 기기가 나가는 게 아니면 완료 보고를 보내지 마세요.</div>}
+          </div>
+          {data.who?.askable &&
+            (data.whoEventId ? (
+              <ConsignPrepButtons
+                eventId={data.whoEventId}
+                state={data.consignPrep}
+                who={data.who}
+                people={data.people}
+                onChange={(st) =>
+                  setData((d) => {
+                    const star = !!d.delivery?.leadStar;
+                    const w = st.value || (star ? 'consignor' : 'ours');
+                    const nextWho = d.who ? { ...d.who, who: w, from: st.value ? ('saved' as const) : star ? ('star' as const) : ('default' as const), notOurs: d.who.askable && w === 'consignor' } : d.who;
+                    return { ...d, consignPrep: st, who: nextWho };
+                  })
+                }
+              />
+            ) : (
+              <div className="dlv-hint">출고 준비 일정과 이어지면 고를 수 있어요.</div>
+            ))}
         </div>
       )}
       {data.directShip && (

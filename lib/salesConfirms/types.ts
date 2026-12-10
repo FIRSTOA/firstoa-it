@@ -41,6 +41,7 @@
 
 import type { ItemKind } from './itemKind';
 import type { PrepUnit } from '@/lib/shipmentPrep'; // 4-2 절(타입만 — 실행 때 지워짐)
+import type { ConsignPrepState, DeliveryHints, WhoGoes } from './deliveryMode'; // 2026-12-10 (타입만)
 
 // ───────────────────────── 영업 원문(지침 기준 — 키 받은 뒤 1회 실측으로 확정, §3-6) ─────────────────────────
 
@@ -534,6 +535,11 @@ export interface SalesConfirmListRow {
   directShip?: boolean;
   /** 위탁사(매입처) 이름 — 직송·위탁 건만, 아니면 '' */
   consignName?: string;
+  // ── 택배·퀵·누가 가는지(2026-12-10, docs/tasks/2026-12-10-delivery-mode-badges.md) — 서버 readDeliveryHints 한 곳 ──
+  /** 배지·📌 앞머리글 판정(못 읽었으면 없음) */
+  delivery?: DeliveryHints;
+  /** 누가 가는지(저장 연결 일정의 ★·저장값 → 없으면 영업 제목 ★). notOurs 면 준비할 숫자에서 빠지고 맨 아래 회색 */
+  who?: WhoGoes;
   // ── 4-1(출고 준비 짝짓기 — 이 파일 맨 아래 4-1 절) ──
   /** 출고 준비 칸(목록 보이는 줄만 따로 읽음 — listConfirmPrepBadges). 안 읽었으면 없음 */
   prepBadge?: PrepLinkState;
@@ -784,6 +790,13 @@ export interface SalesConfirmDetailData {
   /** 4-0: 직송(F28 — formDoc 으로 같은 판정)·위탁사 이름. 상세는 그대로 열림(사용자 결정 Q5), 위에 "직송 — 매입처 ○○" 띠 */
   directShip?: boolean;
   consignName?: string;
+  // ── 택배·퀵·누가 가는지(2026-12-10) ──
+  delivery?: DeliveryHints;
+  who?: WhoGoes;
+  /** 단추가 쓸 출고 준비 일정 id(저장 연결 → 없으면 화면 계산 자동 연결, 없으면 null = 단추 대신 안내) */
+  whoEventId?: string | null;
+  /** 그 일정의 저장값·누가·언제(없으면 기본값) */
+  consignPrep?: ConsignPrepState;
 }
 
 /** 기기 칸 저장 결과(saveSalesUnit·applyLineValues·ackUnitDiffs·ackDiffsForPrint·moveOrphanUnit·deleteOrphanUnit·addSalesUnit·removeAddedSalesUnit) */
@@ -1166,6 +1179,10 @@ export interface PrepConfirmBadgeItem {
   region: string;
   /** F30 "확인서는 직송" */
   directShip: boolean;
+  /** (2026-12-10) 확인서 위탁사 이름(직송·위탁 아니면 '') · 확인서 글에서 찾은 택배·퀵 · 영업 제목 맨 앞 ★ — 📋 줄 pill(DM16) */
+  consignName: string;
+  parcel: '택배' | '퀵' | null;
+  leadStar: boolean;
   salesDeleted: boolean;
   /** 따로 보는 종류(철수·이전·판매 — F7 보기용 연결) */
   other: boolean;

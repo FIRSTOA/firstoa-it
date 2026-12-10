@@ -5,7 +5,8 @@ import 'server-only';
  *   ① it_sales_confirms: id·doc_no·type·company·delivery_date·items·replace_info->after·sales_state 만(연락처·주소·payload 통째 안 읽음)
  *      대상 = type 납품·교체·'' 이고 (납품일 ≥ 오늘−14 또는 (납품일 없음 · 처음 받은 지 60일 안))
  *   ③ work: confirm_id·status·prep_event_id  ④ units: 칸 계산에 드는 칸만(confirm_id·slot_key·unit_no·asset_id·extra->added)
- *   직송 = listQuery.readDeliveryModes(payload 세 칸만) · 완료 보고 = it_prep_reports event_id·sent_at(보낸 것만) · ⑤ 'main' 마지막 성공.
+ *   직송 = listQuery.readDeliveryModes(payload 세 칸 + 손 제목만) · 완료 보고 = it_prep_reports event_id·sent_at(보낸 것만) · ⑤ 'main' 마지막 성공.
+ *   상대방이 가는 건(notOurs, 2026-12-10 DM10) = listQuery.readDeliveryHints(확인서 목록·홈과 같은 함수 — 저장 연결 일정 제목·저장값).
  * 칸 계산은 slots.ts(완료 보고·목록과 같은 칸 — 교체는 교체 후 기기만). 영업 품목 설치장소·임대료는 화면으로 안 보냄.
  * 로그는 code 만(Supabase details 에 행 값이 들어감). 1000줄 잘림 → 페이지로 끝까지, .in 은 200개씩.
  */
@@ -17,7 +18,7 @@ import {
 } from '@/lib/supabase/server';
 import { nextBusinessDay } from '@/lib/businessDay';
 import { itemKind } from '@/lib/salesConfirms/itemKind';
-import { isMissingSalesColumn, kstTodayYmd, readDeliveryModes, readImportStateRow } from '@/lib/salesConfirms/listQuery';
+import { isMissingSalesColumn, kstTodayYmd, readDeliveryHints, readDeliveryModes, readImportStateRow } from '@/lib/salesConfirms/listQuery';
 import { buildSlotLines, slotItems, toSalesItems, unitRowFromDb } from '@/lib/salesConfirms/slots';
 import { SALES_STATE_DELETED, type SalesUnitRow } from '@/lib/salesConfirms/types';
 import type { ForecastConfirm, ForecastData, ForecastLine } from './types';
@@ -222,7 +223,16 @@ export async function loadStockForecastData(): Promise<ForecastLoadResult> {
       readImportStateRow(supabase),
     ]);
     const eventIds = [...new Set([...work.values()].map((w) => w.prep_event_id).filter((v): v is string => !!v))];
-    const sent = await readSentEvents(supabase, eventIds);
+    // 누가 가는지 — ① 칸은 위에서 읽은 것 그대로(pre), 연결 일정 제목·저장값만 더 읽음. 못 읽으면 영업 제목 기본값(로그 code)
+    const [sent, delivery] = await Promise.all([
+      readSentEvents(supabase, eventIds),
+      readDeliveryHints(
+        supabase,
+        confirmRows.map((c) => ({ id: c.id, type: c.type })),
+        work,
+        modes,
+      ),
+    ]);
 
     const confirms: ForecastConfirm[] = [];
     for (const c of confirmRows) {
@@ -239,6 +249,7 @@ export async function loadStockForecastData(): Promise<ForecastLoadResult> {
         deliveryDate: typeof c.delivery_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c.delivery_date) ? c.delivery_date.slice(0, 10) : null,
         status,
         directShip: !!modes.map.get(c.id)?.directShip,
+        notOurs: !!delivery.map.get(c.id)?.who.notOurs,
         reportSent: !!w?.prep_event_id && sent.has(w.prep_event_id),
         salesDeleted,
         lines: linesOf(c, units.map.get(c.id) ?? []),

@@ -63,6 +63,10 @@ export type StockExportForecastOk = {
     stock: number;
     sure: number;
     remaining: number;
+    /** (더함 2026-12-10) 예약 걸린 내부재고 대수(확인서 배정과 겹치면 한 번만) */
+    reserved: number;
+    /** (더함) remaining − reserved */
+    free: number;
     newPending: number;
     unknown: number;
     unreadable: boolean;
@@ -75,10 +79,12 @@ export type StockExportForecastOk = {
     next: number;
     later: number;
     remaining: number;
+    reserved: number;
+    free: number;
     newPending: number;
     confirms: StockExportRef[];
   }[];
-  unsure: { category: string; label: string; candidates: string[] | null; count: number; remaining: number; confirms: StockExportRef[] }[];
+  unsure: { category: string; label: string; candidates: string[] | null; count: number; remaining: number; reserved: number; free: number; confirms: StockExportRef[] }[];
   newPending: { category: string; code: string | null; label: string; count: number; confirms: StockExportRef[] }[];
   excluded: { label: string; count: number; unit: '건' | '대' }[];
 };

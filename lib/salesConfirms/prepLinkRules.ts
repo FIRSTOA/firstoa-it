@@ -190,6 +190,11 @@ export interface LinkRuleConfirm {
   savedEventId: string | null;
   savedSource: string;
   workUpdatedAt: string | null;
+  /** (2026-12-10 DM16) 영업 쪽 배송 단서 — 📋 확인서 줄 pill 용(짝 판정엔 안 씀). 없으면 ''·null·false */
+  consignName?: string;
+  parcel?: '택배' | '퀵' | null;
+  /** 영업 제목 맨 앞 ★(손 제목 → 위탁사 칸 → 앞머리글 — deliveryMode.confirmDeliveryHints) */
+  leadStar?: boolean;
 }
 
 /** 짝 판정에 쓰는 일정 한 건 */
@@ -471,6 +476,9 @@ export function resolvePrepLinks(input: ResolvePrepLinksInput): ResolvePrepLinks
       exactCompany: !!pg?.exactCompany,
       region: c.region ?? '',
       directShip: c.directShip,
+      consignName: c.consignName ?? '',
+      parcel: c.parcel ?? null,
+      leadStar: !!c.leadStar,
       salesDeleted: c.salesDeleted,
       other: c.other,
       linkedElsewhere: link === null && s.eventId && s.eventId !== e.id ? s.eventId : null,

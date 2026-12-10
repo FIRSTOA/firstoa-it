@@ -158,6 +158,7 @@
   기기 줄 = **내부재고(상품화준비중·상품화완료)만**, 상태는 다시 계산하지 않고 `listAllAssets` 가 매긴 값. 출고 예정 = `buildStockForecast` 그대로(IT 재고 리스트 상자와 같은 숫자) + `countConfirmBands`(상자 띠와 같은 함수, forecast.ts).
 - **안 보내는 칸**: 비고(history — 업체명 섞임)·업체명·종료일·**예약일**·시리얼·위치·구입처·매입가·오버홀 상세(담당자·OS 등). 출고 예정은 업체명·문서번호·details(자산번호·위치 원문)·맞춤 검사를 뺌(확인서는 영업 id `salesId` 만).
   **예약자 이름은 보냄**(`devices[].reservedBy`, 50자까지 — 사용자 결정 2026-12-09 "예약자이름도 있어야해", 설계 처음 Q1 추천안 "예약됨만"을 바꿈). `reserved` boolean 은 `reservedBy !== ''` 와 같음.
+  2026-12-10 칸 더함(schema 1 그대로): forecast categories·rows·unsure 에 `reserved`·`free`(= remaining − reserved). **`remaining` 뜻은 그대로**(예약 빼기 전) — IT 화면의 '남음'은 free. 예약자 이름 목록(reservedNames)은 창구에 안 보냄. 상대방이 가는 건은 excluded 에 줄 하나(ex 'notOurs').
 - **파일**: `lib/stockExport/types.ts`(타입)·`build.ts`(순수)·`serve.ts`(server-only)·`app/api/export/it-stock/route.ts`. **`build.ts` 는 칸 이름을 적어 옮겨 담음 — `...asset`·`...row` 펼치기 금지**(Asset·ForecastConfirmRef 에 칸이 늘어도 저절로 안 나가게). 칸을 더할 때는 §3-3 에 비춰 볼 것.
 - **`serve.ts` 는 이 라우트만 import**(IT 화면·서버 액션·홈 금지). 60초 재사용 + 진행 중 읽기 Promise 공유는 이 창구 전용 — "구글시트 읽은 결과 캐시 금지"의 유일한 예외(인스턴스마다 따로, 예외 500 은 안 담음). `listAllAssets`·`loadStockForecastData` 는 감싸거나 고치지 않고 부름.
 - **영업 확인서 받기 깨우기(S9 B안)**: 새로 읽은 응답이고 확인서 사본이 10분 넘게 묵었으면 응답 **뒤** `after()` 에서 `runSalesConfirmImport({ trigger: 'export' })` 한 번(홈과 같은 조건). trigger `'export'` 는 import 라우트 TRIGGERS 목록에 **안 넣음**(밖에서 HTTP 로 못 고르게). A안(깨우지 않음)으로 가려면 route.ts 의 `after()` 블록만 뺌.
@@ -243,6 +244,17 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     칸이 없으면(SQL 전) "기기 − stock_applied"로만 셈 — 없음 판정은 `isMissingStockIssuesColumn`(42703/PGRST204·문구에 stock_issues)만, 권한 오류는 오류로.
     완료 보고 창이 발송 뒤 3초마다 `getPrepStock`으로 "📦 IT재고 반영" 상자를 갱신(90초), 결과 없는 기기는 5분 지나면 "끊김"(`prepStockView`). 목록 버튼·홈 카드에 "재고 반영 안 됨 n대".
     `retryPrepStock`("🔁 재고 다시 반영") = 카톡 안 보냄, 같은 `applyStockUnit`, 한 번에 6대. 쓰기 전 읽은 줄의 자산번호가 다르면(10분 행 번호 기억이 밀림) 안 쓰고 error.
+- **택배·퀵·누가 가는지(★·위탁)**(2026-12-10, 설계 `docs/tasks/2026-12-10-delivery-mode-badges.md` — 맨 위 사용자 답·DM1~DM20 우선. 신고: 택배 건을 운영팀 배송으로 준비, 위탁사가 가는 건을 우리가 준비):
+  - 판정 한 곳 = `lib/salesConfirms/deliveryMode.ts`(순수, import 없음 — 화면·서버 공용). **제목 맨 앞 ★(U+2605, 준비 태그 뗀 뒤) = 상대방(위탁사)이 감**이 기본값(팀 규칙 "우리가 안 가는 건은 검정 별표" — 3주 실데이터 ★ 17건 전부 위탁·직송). ⭐·☆·중간 ★ 는 아님.
+    저장값 `it_prep_events.consign_prep`(''/ours/consignor·_by·_at, SQL 블록 W)이 기본값보다 우선(`whoGoes`) — [우리가 가요]/[상대방이 가요]/[기본값으로] 단추(출고 준비·확인서 상세), `setConsignPrep` = DB만(네이버·시트·카톡 0, revalidatePath 없음).
+    위탁이어도 우리가 가는 경우가 있음(업체가 물건을 우리에게 줌 — 사용자) → 위탁 글자만으로 빼지 말 것. 칸 없음 판정 `isMissingConsignPrepColumn`(42703/PGRST204 + 칸 이름).
+  - `notOurs`(askable && consignor) 는 출고 준비 잔여·완료, 홈 준비 잔여·보고 미발송, 확인서 '준비하는 날' 숫자 카드, 홈 확인서 준비 안 끝남, 재고 출고 예정(ex 'notOurs')에서 빠지고 목록 맨 아래 회색(`.dlv-away`). 지우지 않음.
+    확인서 쪽 who = ③ 저장 연결 일정의 ★·저장값 → 없으면 영업 손 제목 ★ → 위탁사 칸(유지보수 제외) → 앞머리글 ★ (`readDeliveryHints` 한 곳 — 목록·홈·재고 예측 공용).
+  - 동기화 `isNaverImportant` 는 제목 ★ 도 별표로 봐서 ★ 건이 리스트에 들어옴(**안 고침** — 통합 캘린더가 같이 씀).
+  - `syncPrepTitleTag` 는 `prep_checks` 사람 **키가 0개**면 네이버를 읽기 전에 건너뜀(consign_prep 만 있는 줄이 제목 태그를 지우지 않게 — 검사실 조건 A). 읽기 실패면 ok:false.
+  - 📦 택배·🛵 퀵 = 영업 앞머리글·제목(확인서는 특이사항·주소·요청사항까지)에서 글자 찾기(`parcelIn` — 뒤 4글자 안 '불가' 등이면 아님), **표시만**. 📌 앞머리글(80자) 을 상호 아래 한 줄로. 카톡·출력 종이 안 바뀜.
+  - **상호 읽기 `parseEventTitle`**: 구분 칸 k 뒤 `퍼스트/운영팀` → 상호 k+4(예전과 글자까지 같게 — 실데이터 61건 SAME) · `퍼스트` 한 칸 → k+3 · 구분 칸 `위탁…` 또는 맨 앞 ★ → k+3 · 그 밖 k+4. 순서 고정. 예전엔 위탁·철수 제목의 품목이 상호로 읽혀 완료 보고 업체 기본값 → 카톡 `업체명 :` → IT재고 비고 꼬리까지 품목 글이 들어갔음. 저장된 보고 업체명은 안 바뀜.
+  - 로그인 붙일 때 같이 막을 곳: `setConsignPrep`.
 
 ## 영업 확인서 가져오기 (/confirm-form 기본 보기) — 2026-11-26, 1단계(목록)
 
@@ -284,6 +296,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     **4-0 오늘 준비할 것·직송**: 목록 맨 위 "준비하는 날" 줄(기본 오늘 → `lib/businessDay.ts` `nextBusinessDay` — 홈·출고 준비 화면과 같은 결과, 주말만 건너뜀),
     그날 납품분 지역 A→E 순 + 숫자 카드 3개, 목록 위 항목 `출고 준비 확인서`·`직송`·`철수·이전·판매`. **직송 판정 = `deliveryMode.ts` `isDirectShip`**(영업 statusDeliverer 와 같음 —
     위탁사 consign 이 있고 shipType '직송', 비면 head 에 '직송') — 목록은 payload 의 세 칸만(`readDeliveryModes`), 직송은 오늘 준비할 것·숫자 카드·홈 "준비 안 끝남"에서 빠짐, 상세는 그대로(띠만).
+    2026-12-10: **상대방이 가는 건(`row.who.notOurs` — ★ 기본값·저장값, 출고 준비 절 참고)도 같이 빠짐**(F28 "위탁은 보통 건"을 대체 — 위탁이라는 이유만으로는 안 빠짐).
     출고 준비 리스트의 제목 키워드 직송 거르기(`DIRECT_DELIVERY_KEYWORDS`)는 안 바꿈(F30).
     **4-1 짝짓기**: 규칙 `prepLinkRules.ts`(순수 — 확실 = 영업 제목 줄(confTitle)과 일정 제목 `IT/` 뒤가 같고 날짜 같음 → 자동, 후보 = 상호+±1일+구분+지역, 약한 후보 ±3일),
     상태·읽기·쓰기 `prepLink.ts`(server-only — ③ prep_event_id·link_source 만 씀: ''·auto·manual·none), 액션 `app/confirm-form/prepLinkActions.ts`.
@@ -489,6 +502,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   기간 최대 92일, moved_at [from−7일, to+1일) 두 번 읽기(readPages 끝까지, jsonb 없음), 빈 what 은 그 요청에서 listAllAssets 최대 1회. 화면 `components/assetHistory/OutboundSummary.tsx` 는 열 때 '이번 달' 1번·본 기간 기억·🔄 만 다시 — 자동 새로 고침 없음.
   시트 직접 수정·IT재고에 없는 번호로 보낸 완료 보고 기기는 안 셈(화면 안내). 판매·폐기는 나감 아님.
 - **출고 예정 빼고 남는 재고**(C — IT 재고 리스트 `components/StockForecastBox.tsx`, 사용자: 영업이 이 앱 IT 재고 리스트를 보고 오늘 나갈 것을 생각 못 하고 다음 날 납품을 잡음): 남음 = 내부재고(INTERNAL_STOCK_STATUSES) − 확실 예정(구분 못 함 포함), 새기기 미정은 따로.
+  **예약 칸(2026-12-10 사용자 "예약건도 표시해서 남은게 몇개인지")**: 화면 '남음' = `free` = remaining − 예약(내부재고 중 reservedBy 있는 기기, 숫자에 넣은 확인서 칸에 이미 '배정'된 기기는 빼서 한 번만). `remaining` 은 예약 빼기 전 그대로(영업웹 창구 호환).
+  들어올 예정(철수·교체 회수 — 설계 `docs/tasks/2026-12-10-incoming-forecast.md`, 사용자 답 Q1~Q3 추천안)은 다음 작업.
   확인서 읽기 = `app/forecastActions.ts`(revalidatePath 없음, `lib/stockForecast/load.ts` — ①은 items·`replace_info->after` 만, ④ `extra->added` 만, 연락처·payload 안 읽음, 쓰기 0) · 계산은 화면(`buildStockForecast` 순수 — InventoryPage 가 가진 assets, **시트 추가 읽기 0**).
   `/` page 에서 확인서를 읽지 말 것(app/actions.ts 가 revalidatePath('/') 를 많이 부름). 상자가 펼쳐 있을 때만 읽고 3분 sessionStorage, importedAt 10분 넘으면 import 1번 — 자동 새로 고침 없음.
   **`lib/inventory/gubunRule.ts` = IT재고 시트 A칸 `구분` 수식 사본**(9세대부터 고사 등 — 사용자 결정 "시트 수식대로"). 시트 수식이 바뀌면 같이 고칠 것 — 맞는지 = 서비스계정 읽기 전용으로 두 탭 A칸 값과 gubunFromLabel 전부 비교(2026-12-03 1169/1169, 스크래치 verify-gubun.cjs 방식).

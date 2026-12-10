@@ -525,7 +525,18 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   const target = prepMode ? nextBusinessDay(prepDate) : '';
   // 숫자 카드 범위: 그날 납품분에서 영업에서 지운 건·취소를 뺀 것(직송·철수·이전·판매는 항목이 달라 이미 빠짐)
   const prepScope = useMemo(
-    () => (prepMode ? groupRows.filter((r) => r.deliveryDate === target && !isSalesDeletedRow(r) && r.status !== '취소') : []),
+    () =>
+      prepMode
+        ? groupRows.filter((r) => r.deliveryDate === target && !isSalesDeletedRow(r) && r.status !== '취소' && !r.who?.notOurs)
+        : [],
+    [prepMode, groupRows, target],
+  );
+  // 그날 납품이지만 상대방(위탁사)이 가는 건 — 숫자에서 빼고 맨 아래 회색 묶음으로(DM10)
+  const awayOnTarget = useMemo(
+    () =>
+      prepMode
+        ? groupRows.filter((r) => r.deliveryDate === target && !isSalesDeletedRow(r) && r.status !== '취소' && r.who?.notOurs === true).length
+        : 0,
     [prepMode, groupRows, target],
   );
   const prepLeft = useMemo(() => prepScope.filter((r) => LEFT_STATUSES.includes(r.status)).length, [prepScope]);
@@ -569,6 +580,7 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
       if (prepMode) {
         if (r.deliveryDate !== target) return false;
         if (!matchPrepStatus(r, statusF)) return false;
+        if (cardF !== 'all' && r.who?.notOurs) return false; // 숫자 카드에 안 센 건 카드로 거르면 빠짐
         if (cardF === 'left' && !LEFT_STATUSES.includes(r.status)) return false;
         if (cardF === 'done' && !DONE_STATUSES.includes(r.status)) return false;
         if (noEventF && !prepBadges[r.id]?.alertNoEvent) return false;
@@ -593,13 +605,16 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
   // 반출 보고가 끝난 철수 확인서 접기(R6·R7) — 철수·이전·판매 항목의 철수 줄만, 처리여부 기본 + 검색 없음일 때만.
   // 교체(출고 준비 확인서 항목)는 안 접고 배지만. isHiddenByDefault·groupCounts·홈 숫자는 그대로.
   const foldWithdrawn = group === 'other' && statusF === 'default' && q.trim() === '';
-  const { mainRows, foldedRows } = useMemo(() => {
-    if (!foldWithdrawn) return { mainRows: visible, foldedRows: [] as SalesConfirmListRow[] };
+  const { mainRows, foldedRows, awayRows } = useMemo(() => {
+    // 준비하는 날 보기: 상대방이 가는 건은 맨 아래 회색 묶음(DM10). 다른 보기에선 줄 그대로(배지만)
+    const away: SalesConfirmListRow[] = prepMode ? visible.filter((r) => r.who?.notOurs === true) : [];
+    const base = prepMode ? visible.filter((r) => r.who?.notOurs !== true) : visible;
+    if (!foldWithdrawn) return { mainRows: base, foldedRows: [] as SalesConfirmListRow[], awayRows: away };
     const main: SalesConfirmListRow[] = [];
     const folded: SalesConfirmListRow[] = [];
-    for (const r of visible) (r.type === '철수' && wdProgress[r.id]?.state === 'done' ? folded : main).push(r);
-    return { mainRows: main, foldedRows: folded };
-  }, [foldWithdrawn, visible, wdProgress]);
+    for (const r of base) (r.type === '철수' && wdProgress[r.id]?.state === 'done' ? folded : main).push(r);
+    return { mainRows: main, foldedRows: folded, awayRows: away };
+  }, [foldWithdrawn, visible, wdProgress, prepMode]);
 
   const filtersChanged =
     statusF !== 'default' ||
@@ -1039,8 +1054,8 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
             <span>
               <b>{visible.length}</b>건 보임
               {prepMode
-                ? visible.length !== prepScope.length
-                  ? ` (${targetLabel} 납품분 ${prepScope.length}건 중)`
+                ? visible.length !== prepScope.length + awayOnTarget
+                  ? ` (${targetLabel} 납품분 ${prepScope.length + awayOnTarget}건 중)`
                   : ''
                 : groupRows.length !== visible.length
                   ? ` (${groupLabel} ${groupRows.length}건 중)`
@@ -1116,6 +1131,26 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                 onProcessors={(r, list) => void onProcessors(r, list)}
               />
             )}
+            {awayRows.length > 0 && (
+              <>
+                <div className="dlv-away-title">상대방이 가는 건 {awayRows.length}건</div>
+                <SalesConfirmTable
+                  rows={awayRows}
+                  people={meta.people}
+                  today={today}
+                  other={isOtherGroup}
+                  direct={isDirectGroup}
+                  prepBadges={prepBadges}
+                  wdProgress={wdProgress}
+                  showSheet={false}
+                  sheet={sheet}
+                  busyIds={busyIds}
+                  onOpen={(r) => router.push(salesConfirmHref(r.id))}
+                  onStatus={(r, s) => void onStatus(r, s)}
+                  onProcessors={(r, list) => void onProcessors(r, list)}
+                />
+              </>
+            )}
             {foldedRows.length > 0 && (
               <details className="sc-wd-fold">
                 <summary>✅ 반출 보고 끝 {foldedRows.length}장</summary>
@@ -1162,6 +1197,9 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
               <div className="empty-state">
                 <div>🗓️</div>
                 <div>{targetLabel} 납품할 출고 준비 확인서가 없어요.</div>
+                {awayOnTarget > 0 && (
+                  <div className="sc-empty-sub">상대방이 가는 건 {awayOnTarget}건은 우리가 준비하지 않아 숫자에서 뺐어요.</div>
+                )}
                 {directOnTarget > 0 && (
                   <div className="sc-empty-sub">
                     직송 {directOnTarget}건은 우리가 준비하지 않아 여기서 빠졌어요.{' '}

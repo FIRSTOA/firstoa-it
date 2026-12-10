@@ -180,9 +180,9 @@ type StockExportForecast =
       importStale: boolean;        // 10분 넘음(또는 한 번도 못 받음) — S9 면 응답 뒤 받기를 깨움
       warnings: ('direct_ship_unknown' | 'units_unknown' | 'added_lines_unknown')[]; // modesFailed·!unitsReady·!addedLinesKnown
       bands: { total: number; today: number; next: number; later: number };          // countConfirmBands — 숫자에 넣은 확인서 건수
-      categories: { category: '데스크탑' | '노트북' | '모니터'; stock: number; sure: number; remaining: number; newPending: number; unknown: number; unreadable: boolean }[];
-      rows: { category: string; code: string; stock: number; today: number; next: number; later: number; remaining: number; newPending: number; confirms: Ref[] }[];
-      unsure: { category: string; label: string; candidates: string[] | null; count: number; remaining: number; confirms: Ref[] }[];
+      categories: { category: '데스크탑' | '노트북' | '모니터'; stock: number; sure: number; remaining: number; reserved: number; free: number; newPending: number; unknown: number; unreadable: boolean }[];
+      rows: { category: string; code: string; stock: number; today: number; next: number; later: number; remaining: number; reserved: number; free: number; newPending: number; confirms: Ref[] }[];
+      unsure: { category: string; label: string; candidates: string[] | null; count: number; remaining: number; reserved: number; free: number; confirms: Ref[] }[];
       newPending: { category: string; code: string | null; label: string; count: number; confirms: Ref[] }[];
       excluded: { label: string; count: number; unit: '건' | '대' }[]; // details·confirms 안 보냄(자산번호·업체명·위치 원문이 들어 있음)
     }
@@ -410,8 +410,8 @@ IT 웹앱(firstoa-it)이 영업웹에 **IT 내부재고**와 **출고 예정 빼
     "importedAt": "2026-12-09T00:55:00.000Z", "importAgeMin": 5, "importStale": false,
     "warnings": [],
     "bands": { "total": 0, "today": 0, "next": 0, "later": 0 },
-    "categories": [{ "category": "데스크탑", "stock": 0, "sure": 0, "remaining": 0, "newPending": 0, "unknown": 0, "unreadable": false }],
-    "rows": [{ "category": "데스크탑", "code": "I5고사데", "stock": 0, "today": 0, "next": 0, "later": 0, "remaining": 0, "newPending": 0,
+    "categories": [{ "category": "데스크탑", "stock": 0, "sure": 0, "remaining": 0, "reserved": 0, "free": 0, "newPending": 0, "unknown": 0, "unreadable": false }],
+    "rows": [{ "category": "데스크탑", "code": "I5고사데", "stock": 0, "today": 0, "next": 0, "later": 0, "remaining": 0, "reserved": 0, "free": 0, "newPending": 0,
                "confirms": [{ "salesId": "abc123def456ghij", "deliveryDate": "2026-12-10", "type": "납품", "count": 1, "how": "guess" }] }],
     "unsure": [], "newPending": [], "excluded": [{ "label": "납품일 없음", "count": 1, "unit": "건" }]
   }
@@ -431,8 +431,8 @@ IT 웹앱(firstoa-it)이 영업웹에 **IT 내부재고**와 **출고 예정 빼
   ※ IT 의 "재고 현황판" 가용재고는 **수리중까지** 셉니다 — 이 숫자(내부재고)와 다른 게 정상입니다. 이 창구 숫자는 IT 웹앱 **IT 재고 리스트**의 `내부재고`·`📦 출고 예정` 상자와 같은 기준입니다.
 - **`forecast`** (데스크탑·노트북·모니터만): IT 재고 리스트 "출고 예정 빼고 남는 재고" 상자와 **같은 계산 결과**.
   - 대상 확인서: 납품·교체, 영업에서 안 지움, 직송 아님, 출고·취소·보류 아님, 출고 준비 완료 보고 전, 납품일 오늘 이후.
-  - `categories[]`: `stock` 내부재고 · `sure` 출고 예정(배정 + 짐작 확실 + 구분 못 함) · `remaining` 남음(**음수 = 모자람**) · `newPending` 새기기 요청인데 아직 자산번호 없음(창고/구매 미정 — `remaining` 에 안 들어감, "새기기까지 창고에서 나가면 `remaining − newPending`") · `unknown` 구분 못 한 대수.
-  - `rows[]`: 세부 구분마다 `stock` · `today`(오늘 납품) · `next`(다음 영업일까지) · `later`(그 뒤) · `remaining` · `newPending`. 순서는 IT 가 정한 그대로(예정 있는 줄 → 남음 적은 순).
+  - `categories[]`: `stock` 내부재고 · `sure` 출고 예정(배정 + 짐작 확실 + 구분 못 함) · `remaining` 남음(**음수 = 모자람**) · `newPending` 새기기 요청인데 아직 자산번호 없음(창고/구매 미정 — `remaining` 에 안 들어감, "새기기까지 창고에서 나가면 `remaining − newPending`") · `unknown` 구분 못 한 대수 · **(2026-12-10 더함)** `reserved` 예약 걸린 내부재고 대수(이미 확인서에 배정돼 `sure` 에 셌으면 제외) · `free` = `remaining − reserved`(예약까지 뺀 남음 — IT 화면 '남음'. `remaining` 뜻은 그대로).
+  - `rows[]`: 세부 구분마다 `stock` · `today`(오늘 납품) · `next`(다음 영업일까지) · `later`(그 뒤) · `remaining` · `reserved` · `free` · `newPending`(`unsure[]` 도 `reserved`·`free` 가 더해짐 — 후보 구분의 예약 합). 예약자 이름은 forecast 쪽엔 없음(기기 줄 `reservedBy`). 순서는 IT 가 정한 그대로(예정 있는 줄 → 남음 적은 순).
   - `confirms[]`: 그 숫자에 들어간 **영업웹 확인서 id**(`salesId` = 영업웹 export 의 id) · 납품일 · 종류 · 대수 · `how`(`assigned` IT 가 자산번호 배정 / `guess` 영업 글로 짐작 / `new` 새기기 요청). 업체명은 안 보냅니다 — 영업웹이 자기 확인서에서 찾아 보여 주세요.
   - `unsure[]`: 구분을 하나로 못 정한 묶음(`label` 예 "I5고사데·I5일사데 중(세대를 몰라서)") — 품목 `sure` 에는 들어 있음. 영업 확인서에 CPU 세대·그래픽을 적어 주면 줄어듭니다.
   - `excluded[]`: 숫자에 안 넣은 것 안내(`label` 그대로 + `count` + `unit`).

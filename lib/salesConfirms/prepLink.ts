@@ -23,7 +23,13 @@ import {
 import { findAssetBriefs } from '@/lib/inventory/assetIndex';
 import { isItPrepTarget, isPrepDone, isPrepInProgress, isPrepOverhaul, type PrepChecks, type PrepUnit } from '@/lib/shipmentPrep';
 import { sheetFailReason } from '@/lib/syncFailure';
-import { isMissingSalesColumn, isMissingSalesTable, readDeliveryModes } from './listQuery';
+import {
+  isMissingSalesColumn,
+  isMissingSalesTable,
+  readDeliveryModes,
+  salesDeliveryHints,
+  type DeliveryModeEntry,
+} from './listQuery';
 import { normalizeSalesConfirm } from './normalize';
 import { regionWithGuess } from './prepMatch';
 import {
@@ -270,13 +276,15 @@ interface GatherInput {
   /** 꼭 짝 계산에 넣을 일정(판정할 일정 — IT 표시와 상관없이) */
   seedEvents?: CalRow[];
   /** 직송 판정을 이미 읽었으면(같은 칸 두 번 안 읽게) */
-  knownModes?: Map<string, { directShip: boolean; consignName: string }>;
+  knownModes?: Map<string, DeliveryModeEntry>;
 }
 
 interface Gathered {
   confirms: LinkRuleConfirm[];
   events: LinkRuleEvent[];
   extraEvents: LinkRuleEvent[];
+  /** (2026-12-10) 📋 pill 택배를 특이사항까지 다시 볼 때 쓰는 재료(서버 안에서만) */
+  deliveryOf: Map<string, { row: ConfirmLight; entry: DeliveryModeEntry | undefined }>;
 }
 
 async function gather(supabase: Supa, input: GatherInput): Promise<Gathered> {
@@ -303,8 +311,8 @@ async function gather(supabase: Supa, input: GatherInput): Promise<Gathered> {
   const confirmRows = [...cRows.values()];
   const otherIds = new Set(confirmRows.filter((c) => isOtherSalesType(c.type)).map((c) => c.id));
 
-  // 4) 직송(payload 세 칸만 — listQuery 와 같은 읽기). 못 읽으면 직송 아님으로(목록과 같음, 로그 code)
-  const known = input.knownModes ?? new Map<string, { directShip: boolean; consignName: string }>();
+  // 4) 직송(payload 세 칸 + 손 제목만 — listQuery 와 같은 읽기). 못 읽으면 직송 아님으로(목록과 같음, 로그 code)
+  const known = input.knownModes ?? new Map<string, DeliveryModeEntry>();
   const needModes = confirmRows.map((c) => c.id).filter((id) => !otherIds.has(id) && !known.has(id));
   const modes = new Map(known);
   if (needModes.length) for (const [id, m] of (await readDeliveryModes(supabase, needModes)).map) modes.set(id, m);
@@ -326,9 +334,14 @@ async function gather(supabase: Supa, input: GatherInput): Promise<Gathered> {
   const extraIds = [...new Set([...work.values()].map((w) => w.prep_event_id).filter((id): id is string => !!id && !evRows.has(id)))];
   const extraRows = extraIds.length ? await readCalendarByIds(supabase, extraIds) : [];
 
+  const deliveryOf = new Map<string, { row: ConfirmLight; entry: DeliveryModeEntry | undefined }>();
   const confirms: LinkRuleConfirm[] = confirmRows.map((c) => {
     const w = work.get(c.id);
     const other = otherIds.has(c.id);
+    // 📋 pill(DM16) — 영업 쪽 단서만(일정 ★ 반영 전). 특이사항은 여기서 안 읽음(readEventConfirmBadges 가 배지에 든 것만 더 봄)
+    const entry = other ? undefined : modes.get(c.id);
+    const dh = other ? null : salesDeliveryHints({ id: c.id, type: c.type, address: c.address }, entry?.fields);
+    if (!other) deliveryOf.set(c.id, { row: c, entry });
     return {
       id: c.id,
       docNo: c.doc_no ?? '',
@@ -344,9 +357,12 @@ async function gather(supabase: Supa, input: GatherInput): Promise<Gathered> {
       savedEventId: w?.prep_event_id ?? null,
       savedSource: w?.link_source ?? '',
       workUpdatedAt: w?.updated_at ?? null,
+      consignName: dh?.consignName ?? '',
+      parcel: dh?.parcel ?? null,
+      leadStar: !!dh?.leadStar,
     };
   });
-  return { confirms, events: [...evRows.values()].map(toRuleEvent), extraEvents: extraRows.map(toRuleEvent) };
+  return { confirms, events: [...evRows.values()].map(toRuleEvent), extraEvents: extraRows.map(toRuleEvent), deliveryOf };
 }
 
 /** 상세용: 연결·후보 일정의 준비 기록·완료 보고를 채우고 후보를 다시 정렬(복사본이면 기록 있는 쪽이 위로) */
@@ -385,10 +401,16 @@ export async function readPrepLinkForConfirm(
   const [row] = await readConfirmsByIds(supabase, [id]);
   if (!row) return null;
   const other = isOtherSalesType(row.type);
-  const knownModes = new Map<string, { directShip: boolean; consignName: string }>();
+  const knownModes = new Map<string, DeliveryModeEntry>();
   if (!other) {
     const m = (await readDeliveryModes(supabase, [id])).map.get(id);
-    knownModes.set(id, m ?? { directShip: false, consignName: '' });
+    if (m) knownModes.set(id, m);
+    else
+      knownModes.set(id, {
+        directShip: false,
+        consignName: '',
+        fields: { consign: '', shipType: '', head: '', title: '', doc: { consign: '', shipType: '', head: '', title: '' } },
+      });
   }
   const skip = other || !!knownModes.get(id)?.directShip || !isYmd(row.delivery_date);
   const windows = skip ? [] : windowsOf([row.delivery_date!]);
@@ -430,7 +452,42 @@ export async function readEventConfirmBadges(eventIds: readonly string[]): Promi
     const b = byEvent.get(r.id);
     if (b) out[r.id] = b;
   }
+  await fillBadgeParcels(supabase, out, g.deliveryOf);
   return out;
+}
+
+/**
+ * 📋 줄 '확인서에 택배' pill(DM16) — 앞머리글·손 제목·주소로 못 찾은 배지 확인서만 ① 특이사항을 더 읽어 다시 판정(배지에 든 것만, 칸 하나).
+ * 품목 요청사항(items 통째)은 안 읽음(전송량) — 확인서 목록은 그것까지 봄. 못 읽으면 그대로(로그 code 만 — 배지는 표시만).
+ */
+async function fillBadgeParcels(
+  supabase: Supa,
+  badges: Record<string, PrepConfirmBadge>,
+  deliveryOf: Gathered['deliveryOf'],
+): Promise<void> {
+  const items = Object.values(badges).flatMap((b) => [...b.linked, ...b.candidates]);
+  const ids = [...new Set(items.filter((it) => !it.other && it.parcel === null && deliveryOf.has(it.confirmId)).map((it) => it.confirmId))];
+  if (!ids.length) return;
+  const parcelOf = new Map<string, PrepConfirmBadgeItem['parcel']>();
+  try {
+    for (const part of chunks(ids, CHUNK)) {
+      const { data, error } = await supabase.from(SALES_CONFIRMS_TABLE).select('id,special').in('id', part);
+      if (error) throw error;
+      for (const r of (data ?? []) as { id: string; special: string | null }[]) {
+        const d = deliveryOf.get(r.id);
+        if (!d) continue;
+        const h = salesDeliveryHints({ id: r.id, type: d.row.type, address: d.row.address, special: r.special ?? '' }, d.entry?.fields);
+        if (h.parcel) parcelOf.set(r.id, h.parcel);
+      }
+    }
+  } catch (err) {
+    logFail('배지 특이사항 읽기(택배)', err);
+    return;
+  }
+  for (const it of items) {
+    const p = parcelOf.get(it.confirmId);
+    if (p && it.parcel === null) it.parcel = p;
+  }
 }
 
 // ───────────────────────── 쓰기(③ prep_event_id · link_source 만) ─────────────────────────

@@ -13,7 +13,8 @@ import { readItasImportState } from '@/lib/itas/importer';
 import { loadItasCounts } from '@/lib/itas/listQuery';
 import type { ItasImportState } from '@/lib/itas/types';
 import { nextBusinessDay } from '@/lib/businessDay';
-import { readDeliveryModes } from '@/lib/salesConfirms/listQuery';
+import { whoGoes } from '@/lib/salesConfirms/deliveryMode';
+import { readDeliveryHints } from '@/lib/salesConfirms/listQuery';
 import { readConfirmPrepBadges } from '@/lib/salesConfirms/prepLink';
 import { getSheetsClient } from '@/lib/googleAuth';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
@@ -113,6 +114,8 @@ function errorCard(key: string, title: string, icon: string, href: string, error
 }
 
 const isPrepared = (e: PrepEventRow) => Object.values(e.prepChecks).some(isPrepDone);
+/** 상대방(위탁사)이 가는 건 — 준비할 숫자에서 뺌(2026-12-10 DM10, 출고 준비 화면 잔여와 같은 계산) */
+const isNotOurs = (e: PrepEventRow) => whoGoes(e.delivery, e.consignPrep.value).notOurs;
 
 export type PrepStatus = 'done' | 'doing' | 'waiting';
 export function prepStatusOf(e: PrepEventRow): PrepStatus {
@@ -139,8 +142,9 @@ export async function loadPrepOverview(today: string): Promise<PrepOverview> {
     if (!res.ok) return { ...base, card: errorCard('prep', '출고 준비', '✨', '/shipment-prep', res.error) };
     const todayEvents = res.events.filter((e) => e.date === today);
     const targetEvents = res.events.filter((e) => e.date === target);
-    const remaining = targetEvents.filter((e) => !isPrepared(e)).length;
-    const unreported = todayEvents.filter((e) => !e.reportSent).length;
+    const remaining = targetEvents.filter((e) => !isPrepared(e) && !isNotOurs(e)).length;
+    // 상대방(위탁사)이 가는 건은 우리가 완료 보고를 안 보내므로 '보고 미발송'에서도 뺌(2026-12-10 팀장 결정 — 준비 잔여와 같은 판정)
+    const unreported = todayEvents.filter((e) => !e.reportSent && !isNotOurs(e)).length;
     // 보낸 완료 보고 중 IT재고 위치를 못 바꾼 것(목록 범위 -14~+60일 전체)
     const stockProblemEvents = res.events.filter((e) => e.stockProblem > 0);
     const stockProblemUnits = stockProblemEvents.reduce((n, e) => n + e.stockProblem, 0);
@@ -479,13 +483,20 @@ export async function loadSalesConfirmCard(today: string): Promise<WorkCard> {
         if (w.status === '준비중' || w.status === '준비완료' || w.status === '보류') deletedBusy++;
       }
     }
-    type W = { confirm_id: string; status: string | null; first_opened_at: string | null; seen_ver: number | null; seen_hash: string | null };
+    type W = {
+      confirm_id: string;
+      status: string | null;
+      first_opened_at: string | null;
+      seen_ver: number | null;
+      seen_hash: string | null;
+      prep_event_id: string | null;
+    };
     const work = new Map<string, W>();
     for (let i = 0; i < confirms.length; i += 200) {
       const ids = confirms.slice(i, i + 200).map((c) => c.id);
       const { data, error } = await supabase
         .from(SALES_CONFIRM_WORK_TABLE)
-        .select('confirm_id,status,first_opened_at,seen_ver,seen_hash')
+        .select('confirm_id,status,first_opened_at,seen_ver,seen_hash,prep_event_id')
         .in('confirm_id', ids);
       if (error) throw error;
       for (const w of (data ?? []) as W[]) work.set(w.confirm_id, w);
@@ -507,9 +518,15 @@ export async function loadSalesConfirmCard(today: string): Promise<WorkCard> {
       if (w && salesChangedSince(w.seen_ver, ver)) changed++;
     }
     // 직송(매입처 → 고객사, 우리가 준비 안 함)은 "준비 안 끝남"에서 뺌(4-0 F29). 칸을 못 읽으면 빼지 않고 센다(로그에 code).
+    // 상대방(위탁사)이 가는 건도 뺌(2026-12-10 DM10 — 확인서 목록 '준비하는 날'과 같은 readDeliveryHints).
     if (urgentIds.length) {
-      const modes = await readDeliveryModes(supabase, urgentIds);
-      urgent = urgentIds.filter((id) => !modes.map.get(id)?.directShip).length;
+      const urgentSet = new Set(urgentIds);
+      const dlv = await readDeliveryHints(
+        supabase,
+        confirms.filter((c) => urgentSet.has(c.id)).map((c) => ({ id: c.id, type: c.type })),
+        work,
+      );
+      urgent = urgentIds.filter((id) => !dlv.modes.map.get(id)?.directShip && !dlv.map.get(id)?.who.notOurs).length;
     }
     // 다음 영업일 납품인데 출고 일정 없음(4-1 F5·F18, 주황) = 연결 상태 alertNoEvent — 판정은 prepLink 한 곳
     // (직송·'출고 일정 없음으로 두기'(none)·지움·취소는 거기서 빠짐, 따로 보는 종류·지움은 위 confirms 에서 이미 뺌).

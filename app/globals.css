@@ -1749,6 +1749,56 @@ div.sf-plain{padding-left:0;}
 }
 
 /* =====================================================================================
+   택배·퀵·위탁·상대방이 감 표시 + 단추(설계 2026-12-10) — components/DeliveryBadges.tsx · ConsignPrepButtons.tsx
+   색: 진회색 채움 = 상대방이 감 · 파랑 채움 = 택배 · 연파랑 = 퀵 · 테두리 = 위탁. 빨강·주황·보라·남색·초록은 다른 뜻이라 안 씀.
+   (핸드폰 덮어쓰기는 아래 "핸드폰 화면" 블록 끝)
+   ===================================================================================== */
+.dlv{display:flex; flex-direction:column; gap:3px; margin-top:3px; min-width:0;}
+.dlv-badges{display:flex; flex-wrap:wrap; gap:4px; align-items:center;}
+.dlv-b{display:inline-block; border-radius:6px; padding:1px 7px; font-size:11px; font-weight:800; line-height:1.5; white-space:nowrap; max-width:100%;}
+.dlv-parcel{background:var(--blue-600); color:#fff;}
+.dlv-quick{background:var(--blue-100); color:var(--blue-600); border:1px solid var(--blue-600); padding:0 6px;}
+.dlv-consign{background:#fff; color:var(--ink-700); border:1px solid var(--ink-500); padding:0 6px;}
+.dlv-direct{background:var(--ink-100); color:var(--ink-500);}
+.dlv-away-tag{background:var(--ink-700); color:#fff;}
+.dlv-ours-tag{background:var(--ink-100); color:var(--ink-700); border:1px solid var(--ink-300); padding:0 6px;}
+.dlv-head{font-size:11.5px; font-weight:600; color:var(--ink-700); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%;}
+/* 맨 아래 회색 묶음(상대방이 가는 건) — 두 목록(확인서·출고 준비)이 같은 클래스 */
+.dlv-away{opacity:.62; background:var(--ink-100);}
+.dlv-away:hover{opacity:1;}
+.dlv-away-title{margin:14px 0 6px; font-size:12.5px; font-weight:800; color:var(--ink-500);}
+/* 📋 확인서 줄 pill(PrepConfirmBadge) — 위탁 테두리 · 택배 파랑 · ★ 다름 진회색 */
+.pcb-pill.dlv-pill-consign{background:#fff; color:var(--ink-700); border:1px solid var(--ink-500); padding:0 6px;}
+.pcb-pill.dlv-pill-parcel{background:var(--blue-600); color:#fff;}
+.pcb-pill.dlv-pill-diff{background:var(--ink-700); color:#fff;}
+/* 확인서 상세 맨 위 띠 */
+.dlv-wrap{margin-bottom:10px;}
+.dlv-wrap .dlv-band{margin-bottom:0;}
+.dlv-band{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; border:1px solid var(--ink-300); background:var(--ink-100); color:var(--ink-700); border-radius:10px; padding:8px 12px; margin-bottom:10px; font-size:13px;}
+.dlv-band .dlv{margin-top:0; flex:1 1 220px;}
+.dlv-band-away{border-left:5px solid var(--ink-700);}
+.dlv-band-msg{flex:1 1 100%; font-size:12.5px; color:var(--ink-700);}
+/* 단추 상자 */
+.dlv-ctl{display:flex; flex-direction:column; gap:8px; margin-top:8px; padding:10px 12px; border:1px solid var(--ink-200); border-radius:10px; background:#fff; max-width:560px;}
+.dlv-ctl-q{font-size:12.5px; font-weight:800; color:var(--ink-700);}
+.dlv-ctl-btns{display:flex; flex-wrap:wrap; gap:6px; align-items:center;}
+.dlv-btn{font-family:inherit; font-size:13px; font-weight:800; padding:7px 14px; border-radius:8px; border:1px solid var(--ink-300); background:#fff; color:var(--ink-700); cursor:pointer;}
+.dlv-btn.on{background:var(--ink-100); border-color:var(--ink-700); color:var(--ink-900); box-shadow:inset 0 0 0 1px var(--ink-700);}
+.dlv-btn.on.away{background:var(--ink-700); color:#fff;}
+.dlv-btn:disabled, .dlv-reset:disabled{opacity:.5; cursor:not-allowed;}
+.dlv-btn:focus-visible, .dlv-reset:focus-visible{outline:2px solid var(--indigo-600); outline-offset:2px;}
+.dlv-reset{font-family:inherit; font-size:12px; font-weight:700; padding:7px 8px; border:0; background:transparent; color:var(--ink-500); text-decoration:underline; cursor:pointer;}
+.dlv-ctl-who{display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center;}
+.dlv-ctl-lbl{font-size:12px; font-weight:700; color:var(--ink-500);}
+.dlv-ctl-note{font-size:12px; color:var(--ink-500);}
+.dlv-ctl-note.lock{color:var(--ink-700); font-weight:700;}
+.dlv-ctl-err{font-size:12.5px; font-weight:700; color:var(--red-600);}
+.dlv-hint{font-size:12px; color:var(--ink-500); margin-top:6px;}
+/* 완료 보고 창 맨 위 띠 */
+.dlv-warnband{border:1px solid var(--amber-600); background:var(--amber-50); color:var(--ink-900); border-radius:10px; padding:8px 12px; margin:8px 0; font-size:13px; font-weight:700;}
+.dlv-infoband{border:1px solid var(--blue-600); background:var(--blue-50); color:var(--ink-900); border-radius:10px; padding:8px 12px; margin:8px 0; font-size:13px; font-weight:700;}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -3233,4 +3283,19 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 목록 카드: 새 접수는 왼쪽 빨간 줄이 카드 모서리에 */
   .itas-table.m-cards tr.is-new{box-shadow:inset 3px 0 0 var(--red-600);}
   .itas-table.m-cards tr.is-new td:first-child{box-shadow:none;}
+}
+
+/* 택배·퀵·위탁·상대방이 감(.dlv-*) 핸드폰 — PC 규칙은 위 "택배·퀵·위탁·상대방이 감" 구역 */
+@media (max-width:640px){
+  .dlv-b{white-space:normal; font-size:12px; padding-top:2px; padding-bottom:2px;}
+  .dlv-head{white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:12.5px;}
+  .dlv-band{padding:10px 12px;}
+  .dlv-ctl{max-width:none; padding:12px;}
+  .dlv-ctl-btns{flex-wrap:wrap;}
+  .dlv-btn{flex:1 1 0; min-width:0; min-height:44px; font-size:16px; padding:8px 6px;}
+  .dlv-reset{flex:1 1 100%; min-height:40px; font-size:14px; text-align:center;}
+  .dlv-chip{min-height:40px; font-size:15px;}
+  .dlv-ctl-note, .dlv-ctl-lbl, .dlv-ctl-err{font-size:13px;}
+  .dlv-warnband, .dlv-infoband{font-size:13.5px;}
+  tr.dlv-away{background:var(--ink-100);}
 }

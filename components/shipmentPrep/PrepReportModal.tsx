@@ -18,7 +18,9 @@ import {
   appendPrepPhotos,
   type CheckItem,
 } from '@/app/shipment-prep/reportActions';
+import DeliveryBadges from '@/components/DeliveryBadges';
 import PhotoLightbox from '@/components/PhotoLightbox';
+import { whoGoes, type ConsignPrepState, type DeliveryHints } from '@/lib/salesConfirms/deliveryMode';
 import { resizeImageFile } from '@/lib/imageResize';
 import {
   countUnits,
@@ -65,6 +67,9 @@ type Props = {
 const blankUnit = (): PrepUnit => ({ serial: '', assetId: '', grade: '' });
 
 export default function PrepReportModal({ event, people, onClose, currentConfirmId, onAutoLinked }: Props) {
+  // 택배·위탁 맨 위 띠용(DM17) — 서버가 일정 줄에 실어 준 값. 값이 없으면(옛 응답) 띠 없음
+  const { delivery, consignPrep } = event as PrepEventRow & { delivery?: DeliveryHints; consignPrep?: ConsignPrepState };
+  const who = delivery ? whoGoes(delivery, consignPrep?.value ?? '') : undefined;
   // 4-2 확인서 모드: 연결된 확인서의 기기를 보기만(고치기는 확인서에서)
   const [linked, setLinked] = useState<LinkedReportSource | null>(null);
   const confirmMode = linked?.mode === 'confirm';
@@ -471,6 +476,15 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
         <div className="sub">
           {shortDateLabel(event.date)} {event.kind} · {event.title}
         </div>
+        {/* 2026-12-10 택배·위탁 띠(띠만 — 보내기·저장 길은 그대로) */}
+        {delivery && who?.notOurs && (
+          <div className="dlv-warnband" role="alert">
+            ⚠️ 상대방이 가는 건으로 되어 있어요 — 우리 기기가 나가는 게 아니면 보내지 마세요(보내면 IT재고가 &apos;임대중&apos;으로 바뀌어요).
+          </div>
+        )}
+        {delivery?.parcel === '택배' && !who?.notOurs && <div className="dlv-infoband">📦 택배로 보내는 건이에요.</div>}
+        {delivery?.parcel === '퀵' && !who?.notOurs && <div className="dlv-infoband">🛵 퀵으로 보내는 건이에요.</div>}
+        {delivery && <DeliveryBadges hints={delivery} who={who} showHead />}
         {loading ? (
           <div className="empty-state">불러오는 중…</div>
         ) : (

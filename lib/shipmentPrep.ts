@@ -35,20 +35,38 @@ export function isItPrepTarget(title: string, _description: string): boolean {
 
 const KIND_SEG = /(납품|교체|철수|회수)(\([^)]*\))?\s*$/;
 const ITEM_NOISE = /^(소모품|전자|확인서\S*|확인서서명필수)$/;
+/** 위탁 구분 칸(위탁납품·위탁철수…) — lib/salesConfirms/deliveryMode.ts EVENT_CONSIGN_KIND 와 같은 꼴(같이 고칠 것) */
+const CONSIGN_KIND_SEG = /위탁(?:납품|교체|철수|회수)(?:\([^)]*\))?\s*$/;
+/**
+ * 제목 맨 앞 ★(U+2605) — 준비 태그·앞 공백을 뗀 뒤 첫 글자. lib/salesConfirms/deliveryMode.ts titleLeadStar 사본
+ * (이 파일은 import 없이 Node 로 바로 돌려 보는 파일이라 따로 둠 — 같이 고칠 것).
+ */
+const leadStarOf = (title: string): boolean =>
+  title.replace(/^\s+/, '').replace(/^(?:[^\s/★☆⭐]+?(?:완료|준비중|오버홀)\s+)+/, '').replace(/^\s+/, '').startsWith('★');
 
 /**
  * 네이버 일정 제목 구조 — "…-IT/납품(현장)/퍼스트/운영팀/증설/거래처-현장/품목 2대, 소모품/확인서서명필수".
- * 구분(납품/교체/철수) 칸에서 4칸 뒤가 거래처, 5칸 뒤가 품목입니다.
+ * 구분(납품/교체/철수/회수) 칸 k 뒤 "누가" 칸 수에 따라 거래처·품목 자리가 다름(2026-12-10, 설계 docs/tasks/2026-12-10-delivery-mode-badges.md §5-2 — 순서 고정):
+ *   1) k+1 '퍼스트' · k+2 '운영팀'(납품·교체·판매)  → 거래처 k+4, 품목 k+5 (예전과 같음 — 유입경로 빈 제목은 여전히 품목을 거래처로 읽음, 알려진 틀림)
+ *   2) k+1 '퍼스트'(철수·이전·IT 유지보수)        → 거래처 k+3, 품목 k+4
+ *   3) 구분 칸이 '위탁…' 이거나 제목 맨 앞 ★(k+1 = 위탁사) → 거래처 k+3, 품목 k+4
+ *   4) 그 밖                                      → 거래처 k+4, 품목 k+5 (예전과 같음)
+ * 거래처 칸이 비면 { company: '', items: [] } (guessCompany 가 대신 찾음).
  */
 export function parseEventTitle(title: string): { company: string; items: string[] } {
   const parts = title.split('/').map((p) => p.trim());
   const k = parts.findIndex((p) => KIND_SEG.test(p));
-  if (k < 0 || !parts[k + 4]) return { company: '', items: [] };
-  const items = (parts[k + 5] ?? '')
+  if (k < 0) return { company: '', items: [] };
+  let at = k + 4; // 규칙 1·4
+  if (parts[k + 1] === '퍼스트' && parts[k + 2] === '운영팀') at = k + 4;
+  else if (parts[k + 1] === '퍼스트') at = k + 3;
+  else if (CONSIGN_KIND_SEG.test(parts[k]) || leadStarOf(title)) at = k + 3;
+  if (!parts[at]) return { company: '', items: [] };
+  const items = (parts[at + 1] ?? '')
     .split(/\s*,\s*/)
     .map((s) => s.trim())
     .filter((s) => s && !ITEM_NOISE.test(s));
-  return { company: parts[k + 4], items };
+  return { company: parts[at], items };
 }
 
 /** 일정 설명의 "물품 : A 2대, B 1대" 줄을 쉼표로 나눔. */

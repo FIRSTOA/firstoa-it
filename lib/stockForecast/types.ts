@@ -38,6 +38,8 @@ export type ForecastConfirm = {
   /** ③ 처리여부('' = ③ 줄 없음 = 접수) */
   status: string;
   directShip: boolean;
+  /** (2026-12-10) 상대방(위탁사)이 가는 건 — readDeliveryHints 의 who.notOurs. 우리 창고에서 안 나감 → 숫자에서 뺌(ex 'notOurs') */
+  notOurs?: boolean;
   /** ③ prep_event_id 로 연결된 출고 준비 완료 보고를 이미 보냄(기기는 이미 임대중) */
   reportSent: boolean;
   /** 영업에서 지움(① sales_state '지움') */
@@ -112,6 +114,10 @@ export type ForecastCategoryTotal = {
   sure: number;
   /** 남음 = stock − sure (음수 = 모자람) */
   remaining: number;
+  /** (더함 2026-12-10) 예약 걸린 내부재고 기기 대수(확인서에 이미 배정돼 셌으면 제외) */
+  reserved: number;
+  /** (더함) 예약까지 뺀 남음 = remaining − reserved (음수 = 모자람) */
+  free: number;
   /** 새기기 요청(자산번호 아직 — 창고/구매 미정) 대수. 화면은 "새기기까지 나가면 = remaining − newPending" */
   newPending: number;
   /** sure 중 구분 못 함 대수(unsure 묶음 합) */
@@ -135,6 +141,12 @@ export type ForecastRow = {
   later: number;
   /** 남음 = stock − (today + next + later), 음수 = 모자람 */
   remaining: number;
+  /** (더함 2026-12-10) 예약 걸린 내부재고 기기 대수(확인서에 이미 배정돼 셌으면 제외) */
+  reserved: number;
+  /** (더함) 예약까지 뺀 남음 = remaining − reserved */
+  free: number;
+  /** (더함) 예약자 이름(기기마다 하나, 화면 title 용 — 영업웹 창구로는 안 보냄) */
+  reservedNames: string[];
   /** 이 구분으로 짐작한 새기기 요청(자산번호 아직) — remaining 에 안 넣음 */
   newPending: number;
   /** 어느 확인서 몇 대(배정·짐작·새기기 따로) */
@@ -151,6 +163,10 @@ export type ForecastUnsure = {
   count: number;
   /** 후보 구분 내부재고 합 − (후보 안 확실 예정 + 이 묶음) — 음수 = 모자람 */
   remaining: number;
+  /** (더함 2026-12-10) 후보 구분의 예약 대수(확인서 배정 제외) */
+  reserved: number;
+  /** (더함) remaining − reserved */
+  free: number;
   confirms: ForecastConfirmRef[];
 };
 

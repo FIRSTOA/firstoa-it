@@ -18,6 +18,20 @@ import {
   type PrepUnit,
 } from '@/lib/shipmentPrep';
 import { CALENDAR_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import {
+  EMPTY_CONSIGN_PREP,
+  consignPrepOf,
+  eventDeliveryHints,
+  isMissingConsignPrepColumn,
+  whoGoes,
+  withLinkedEventTitle,
+  type ConsignPrep,
+  type ConsignPrepState,
+  type DeliveryHints,
+} from '@/lib/salesConfirms/deliveryMode';
+import { readDeliveryModes, salesDeliveryHints } from '@/lib/salesConfirms/listQuery';
+import { readEventConfirmBadges, saveComputedAutoLink } from '@/lib/salesConfirms/prepLink';
+import type { PrepConfirmBadgeItem } from '@/lib/salesConfirms/types';
 
 const PREP_EVENTS_TABLE = 'it_prep_events';
 const PREP_PEOPLE_TABLE = 'it_prep_people';
@@ -41,6 +55,13 @@ export type PrepEventRow = {
   photoCount: number;
   /** 보낸 보고 중 IT재고 위치를 못 바꾼 기기 수(IT재고에 없음·실패·끊김) — 0이면 문제 없음 */
   stockProblem: number;
+  /**
+   * (2026-12-10) 택배·퀵·★·위탁·앞머리글 — 제목만으로(eventDeliveryHints). 누가 가는지는 화면·홈이
+   * whoGoes(delivery, consignPrep.value) 로 계산(단추를 누르면 consignPrep 만 바뀜).
+   */
+  delivery: DeliveryHints;
+  /** 이 일정에 저장한 "누가 가는지"(it_prep_events consign_prep·_by·_at). SQL 블록 W 전이면 columnMissing(단추 잠금, ★ 기본값대로) */
+  consignPrep: ConsignPrepState;
 };
 
 export type PrepListResult = { ok: true; events: PrepEventRow[] } | { ok: false; error: string };
@@ -49,6 +70,33 @@ function ymdOffset(days: number): string {
   const d = new Date(Date.now() + 9 * 3600_000); // KST
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+type PrepEventDbRow = {
+  event_id: string;
+  prep_checks: PrepChecks | null;
+  consign_prep?: string | null;
+  consign_prep_by?: string | null;
+  consign_prep_at?: string | null;
+};
+
+/**
+ * it_prep_events 줄(준비 체크 + 누가 가는지). SQL 블록 W 전(DM7 — 42703/PGRST204 + 칸 이름 consign_prep)이면 옛 칸으로 한 번 더 →
+ * columnMissing(저장값 '' = ★ 기본값대로). 그 밖 오류는 error 로 돌려줌(부르는 쪽이 정함). 'use server' 파일이라 export 안 함.
+ */
+async function loadPrepRows(
+  supabase: ReturnType<typeof createAdminClient>,
+  ids: string[],
+): Promise<{ rows: PrepEventDbRow[]; columnMissing: boolean; error: { code?: string; message?: string } | null }> {
+  const full = await supabase
+    .from(PREP_EVENTS_TABLE)
+    .select('event_id,prep_checks,consign_prep,consign_prep_by,consign_prep_at')
+    .in('event_id', ids);
+  if (!full.error) return { rows: (full.data ?? []) as unknown as PrepEventDbRow[], columnMissing: false, error: null };
+  if (!isMissingConsignPrepColumn(full.error)) return { rows: [], columnMissing: false, error: full.error };
+  const old = await supabase.from(PREP_EVENTS_TABLE).select('event_id,prep_checks').in('event_id', ids);
+  if (old.error) return { rows: [], columnMissing: true, error: old.error };
+  return { rows: (old.data ?? []) as unknown as PrepEventDbRow[], columnMissing: true, error: null };
 }
 
 /** 별표(네이버 ★ 또는 앱 ⭐) 일정 중 IT 출고 대상만 — 네이버 목록 순서(날짜 → 시각(종일 먼저) → 등록순). */
@@ -95,11 +143,15 @@ export async function listPrepEvents(): Promise<PrepListResult> {
     return supabase.from(PREP_REPORTS_TABLE).select(cols).in('event_id', ids);
   };
   const [prepRes, reportRes] = ids.length
-    ? await Promise.all([supabase.from(PREP_EVENTS_TABLE).select('event_id,prep_checks').in('event_id', ids), loadReports()])
-    : [{ data: [] }, { data: [] }];
-  const checksById = new Map(
-    ((prepRes.data ?? []) as { event_id: string; prep_checks: PrepChecks }[]).map((r) => [r.event_id, r.prep_checks ?? {}]),
-  );
+    ? await Promise.all([loadPrepRows(supabase, ids), loadReports()])
+    : [{ rows: [], columnMissing: false, error: null }, { data: [] }];
+  if (prepRes.error) {
+    console.warn('[shipment-prep] 출고 준비 기록 읽기 실패', prepRes.error.code ?? 'unknown');
+    return { ok: false, error: '출고 준비 기록을 못 읽었어요 — 잠시 뒤 다시 열어 주세요.' };
+  }
+  const checksById = new Map(prepRes.rows.map((r) => [r.event_id, (r.prep_checks ?? {}) as PrepChecks]));
+  const consignById = new Map(prepRes.rows.map((r) => [r.event_id, consignPrepOf(r, prepRes.columnMissing)]));
+  const noConsign = prepRes.columnMissing ? consignPrepOf(null, true) : EMPTY_CONSIGN_PREP;
   const reportById = new Map(((reportRes.data ?? []) as unknown as ReportBrief[]).map((r) => [r.event_id, r]));
 
   return {
@@ -122,6 +174,8 @@ export async function listPrepEvents(): Promise<PrepListResult> {
         })(),
         naverUid: r.naver_uid,
         prepChecks: checksById.get(r.id) ?? {},
+        delivery: eventDeliveryHints(r.title),
+        consignPrep: consignById.get(r.id) ?? noConsign,
         reportSent: !!rep?.sent_at,
         photoCount: Array.isArray(rep?.photos) ? rep!.photos.length : 0,
         stockProblem: rep
@@ -170,7 +224,7 @@ export async function getPrepEventRow(eventId: string): Promise<{ ok: true; even
   // 재고 반영 결과(stock_issues)도 같이 — SQL 실행 전이라 칸이 없을 때만 그 칸 빼고 다시 읽음(listPrepEvents 와 같게)
   const cols = 'sent_at,photos,units,stock_applied,updated_at';
   const [prepRes, reportRes] = await Promise.all([
-    supabase.from(PREP_EVENTS_TABLE).select('prep_checks').eq('event_id', id).maybeSingle(),
+    loadPrepRows(supabase, [id]),
     supabase
       .from(PREP_REPORTS_TABLE)
       .select(`${cols},stock_issues`)
@@ -178,8 +232,9 @@ export async function getPrepEventRow(eventId: string): Promise<{ ok: true; even
       .maybeSingle()
       .then(async (full) => (isMissingStockIssuesColumn(full.error) ? await supabase.from(PREP_REPORTS_TABLE).select(cols).eq('event_id', id).maybeSingle() : full)),
   ]);
-  if (prepRes.error) return { ok: false, error: prepRes.error.message };
+  if (prepRes.error) return { ok: false, error: prepRes.error.message ?? '출고 준비 기록을 못 읽었어요 — 잠시 뒤 다시 해 주세요.' };
   if (reportRes.error) return { ok: false, error: reportRes.error.message };
+  const prepRow = prepRes.rows[0] ?? null;
   const rep = (reportRes.data ?? null) as unknown as ReportBrief | null;
   const title = r.title ?? '';
   return {
@@ -199,7 +254,9 @@ export async function getPrepEventRow(eventId: string): Promise<{ ok: true; even
         return fromTitle.length ? fromTitle : parseItemsFromMemo(r.description ?? '');
       })(),
       naverUid: r.naver_uid,
-      prepChecks: ((prepRes.data as { prep_checks?: PrepChecks } | null)?.prep_checks ?? {}) as PrepChecks,
+      prepChecks: (prepRow?.prep_checks ?? {}) as PrepChecks,
+      delivery: eventDeliveryHints(title),
+      consignPrep: prepRow ? consignPrepOf(prepRow, prepRes.columnMissing) : prepRes.columnMissing ? consignPrepOf(null, true) : EMPTY_CONSIGN_PREP,
       reportSent: !!rep?.sent_at,
       photoCount: Array.isArray(rep?.photos) ? rep!.photos.length : 0,
       stockProblem: rep
@@ -236,11 +293,109 @@ export async function setPrepStage(
   return { ok: true, checks };
 }
 
+export type ConsignPrepResult = { ok: true; state: ConsignPrepState } | { ok: false; error: string; columnMissing?: boolean };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MSG_CONSIGN_EVENT_GONE = '출고 일정을 못 찾았어요 — 네이버에서 지워졌을 수 있어요. 새로고침해 주세요.';
+const MSG_CONSIGN_FAIL = '저장하지 못했어요 — 잠시 뒤 다시 해 주세요.';
+
+/**
+ * (2026-12-10 DM5~DM9) 위탁·★ 일정은 누가 가는지 — [우리가 가요] 'ours' · [상대방이 가요] 'consignor' · [기본값으로] ''(제목 ★ 대로).
+ * 출고 준비 리스트·확인서 상세 단추가 부름. 쓰는 것은 it_prep_events 의 consign_prep·_by·_at·updated_at 네 칸뿐(DM6 upsert —
+ * 줄이 없으면 새 줄(prep_checks 기본 {}), 있으면 prep_checks 안 건드림). 네이버·시트·카톡 쓰기 0, syncPrepTitleTag·revalidatePath 안 부름.
+ *   ① 서버가 고를 수 있는 건인지 다시 판정(DM4): 일정 제목(★·위탁 구분 칸·★ 건의 위탁사) → 아니면 이 일정에 이어진 확인서(저장 연결·화면 계산 자동)의
+ *      위탁사 칸. 아니면 거절. '' (기본값으로 되돌리기)는 판정 없이 받음(남은 저장값을 지우는 것뿐).
+ *   ② upsert. SQL 블록 W 전(칸 없음 — 42703/PGRST204 + consign_prep)이면 columnMissing.
+ *   ③ 화면 계산 자동 연결(computed)인 확인서는 'auto' 로 굳힘(DM9 — saveComputedAutoLink, 최선노력: 실패는 로그 code 만, 단추는 성공).
+ * 로그인 전이라 누구나 부를 수 있음(다른 출고 준비 액션과 같음) — 누가·언제를 남김. 로그는 code 만.
+ */
+export async function setConsignPrep(eventId: string, who: ConsignPrep, actor: string): Promise<ConsignPrepResult> {
+  if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
+  const id = String(eventId ?? '').trim().toLowerCase();
+  if (!UUID_RE.test(id)) return { ok: false, error: MSG_CONSIGN_EVENT_GONE };
+  if (who !== '' && who !== 'ours' && who !== 'consignor') return { ok: false, error: '고를 수 없는 값이에요 — 새로고침해 주세요.' };
+  const name = String(actor ?? '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: '누가 고르는지 이름을 먼저 골라 주세요.' };
+  const supabase = createAdminClient();
+
+  // 이 일정에 이어진 확인서(저장 연결 + 화면 계산 자동) — ①의 확인서 쪽 판정과 ③에 씀. 한 번만 읽음
+  let linked: PrepConfirmBadgeItem[] | null = null;
+  const readLinked = async (): Promise<PrepConfirmBadgeItem[]> => {
+    if (linked === null) linked = ((await readEventConfirmBadges([id]))[id]?.linked ?? []).filter((it) => !!it.link && !it.other);
+    return linked;
+  };
+
+  let state: ConsignPrepState;
+  try {
+    const { data: ev, error: evError } = await supabase.from(CALENDAR_TABLE).select('id,title').eq('id', id).maybeSingle();
+    if (evError) throw evError;
+    if (!ev) return { ok: false, error: MSG_CONSIGN_EVENT_GONE };
+    const title = (ev as { title: string | null }).title ?? '';
+
+    // ① DM4 다시 판정
+    if (who !== '' && !whoGoes(eventDeliveryHints(title), '').askable) {
+      const items = await readLinked();
+      let askable = false;
+      if (items.length) {
+        const modes = await readDeliveryModes(
+          supabase,
+          items.map((it) => it.confirmId),
+        );
+        if (modes.failed) return { ok: false, error: '이어진 확인서를 못 읽어서 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.' };
+        askable = items.some((it) => {
+          const h = salesDeliveryHints({ id: it.confirmId, type: it.type }, modes.map.get(it.confirmId)?.fields);
+          return whoGoes(h, '').askable || whoGoes(withLinkedEventTitle(h, title), '').askable;
+        });
+      }
+      if (!askable) return { ok: false, error: '위탁이나 ★ 건이 아니라서 고를 수 없어요 — 새로고침해 주세요.' };
+    }
+
+    // ② DM6 upsert — 이 네 칸 + event_id 만
+    const at = new Date().toISOString();
+    const { data, error } = await supabase
+      .from(PREP_EVENTS_TABLE)
+      .upsert({ event_id: id, consign_prep: who, consign_prep_by: name, consign_prep_at: at, updated_at: at }, { onConflict: 'event_id' })
+      .select('event_id,consign_prep,consign_prep_by,consign_prep_at')
+      .single();
+    if (error) {
+      if (isMissingConsignPrepColumn(error)) return { ok: false, columnMissing: true, error: 'SQL 블록 W 실행 전이라 아직 고를 수 없어요' };
+      if (error.code === '23503') return { ok: false, error: MSG_CONSIGN_EVENT_GONE };
+      throw error;
+    }
+    state = consignPrepOf(data);
+  } catch (err) {
+    console.warn('[shipment-prep] 누가 가는지 저장 실패', (err as { code?: string } | null)?.code ?? 'unknown');
+    return { ok: false, error: MSG_CONSIGN_FAIL };
+  }
+
+  // ③ DM9 — 화면 계산 자동 연결을 'auto' 로 굳힘(최선노력)
+  try {
+    for (const it of await readLinked()) {
+      if (it.link !== 'computed') continue;
+      try {
+        await saveComputedAutoLink(it.confirmId, id, name);
+      } catch (err) {
+        console.warn('[shipment-prep] 누가 가는지 — 자동 연결 굳히기 실패', (err as { code?: string } | null)?.code ?? 'unknown');
+      }
+    }
+  } catch (err) {
+    console.warn('[shipment-prep] 누가 가는지 — 이어진 확인서 읽기 실패', (err as { code?: string } | null)?.code ?? 'unknown');
+  }
+  return { ok: true, state };
+}
+
 /** 네이버 일정 제목 앞에 "이름오버홀/준비중/완료" 반영 — 원본 Edge Function prep_tag 이식. */
 export async function syncPrepTitleTag(eventId: string): Promise<TitleTagResult> {
   try {
     if (!isNaverCalDavConfigured()) return { ok: true, skipped: '네이버 연동 설정 없음' };
     const supabase = createAdminClient();
+    // (2026-12-10 연동 검사 조건 A) 준비 단추 기록(사람 키)이 하나도 없는 일정은 네이버를 읽기 전에 끝냄 — '누가 가는지'(consign_prep)만 있는 줄이
+    // 통합 캘린더 제목 수정·복제본 정리에서 여기로 와도 제목의 담당자 태그(우리·백오피스)를 지우지 않게. 판단은 키 개수(체크를 다 끈 줄은 예전처럼 태그 지움).
+    const { data: prepHead, error: prepHeadError } = await supabase.from(PREP_EVENTS_TABLE).select('prep_checks').eq('event_id', eventId).maybeSingle();
+    if (prepHeadError) return { ok: false, error: '출고 준비 기록을 못 읽었어요 — 잠시 뒤 다시 시도해주세요.' };
+    if (Object.keys((prepHead as { prep_checks?: PrepChecks | null } | null)?.prep_checks ?? {}).length === 0) {
+      return { ok: true, skipped: '출고 준비 담당자 기록 없음' };
+    }
     const { data: ev } = await supabase.from(CALENDAR_TABLE).select('naver_uid,title').eq('id', eventId).maybeSingle();
     const uid = (ev as { naver_uid: string | null } | null)?.naver_uid;
     if (!uid) return { ok: true, skipped: '네이버에서 온 일정이 아님' };

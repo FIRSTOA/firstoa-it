@@ -9,13 +9,26 @@ import 'server-only';
  * 쓰기 없음.
  */
 import {
+  CALENDAR_TABLE,
   SALES_CONFIRMS_TABLE,
   SALES_CONFIRM_UNITS_TABLE,
   SALES_CONFIRM_WORK_TABLE,
   SALES_IMPORT_STATE_TABLE,
   createAdminClient,
 } from '@/lib/supabase/server';
-import { deliveryModeFromPayload } from './deliveryMode';
+import {
+  EMPTY_CONSIGN_PREP,
+  confirmDeliveryHints,
+  consignPrepOf,
+  deliveryInputFromPayload,
+  deliveryModeFromPayload,
+  isMissingConsignPrepColumn,
+  whoGoes,
+  withLinkedEventTitle,
+  type ConsignPrepState,
+  type DeliveryHints,
+  type WhoGoes,
+} from './deliveryMode';
 import { regionWithGuess } from './prepMatch';
 import { buildSlotLines, recheckSlotCount, slotItems, slotProgress, toSalesItems, unitRowFromDb } from './slots';
 import {
@@ -131,9 +144,11 @@ interface WorkDbRow {
   printed_at: string | null;
   /** SQL 블록 A 전이면 없음 */
   printed_ver?: number | null;
+  /** ③ 출고 준비 저장 연결(4-1) — 누가 가는지(DM12) 판정에 씀 */
+  prep_event_id?: string | null;
   updated_at: string | null;
 }
-const WORK_COLS_BASE = 'confirm_id,status,processors,note,seen_ver,seen_hash,first_opened_at,printed_at,updated_at';
+const WORK_COLS_BASE = 'confirm_id,status,processors,note,seen_ver,seen_hash,first_opened_at,printed_at,prep_event_id,updated_at';
 const WORK_COLS_FULL: string = `${WORK_COLS_BASE},printed_ver`;
 
 interface UnitDbRow extends Json {
@@ -395,42 +410,198 @@ async function readDeletedInfo(supabase: Supa, ids: string[]): Promise<Map<strin
   return out;
 }
 
+/** readDeliveryModes 가 칸만 읽어 만든 payload 모양(deliveryModeFromPayload·deliveryInputFromPayload 에 그대로 넣음) — 서버 안에서만 */
+export interface DeliveryPayloadFields {
+  consign: unknown;
+  shipType: unknown;
+  head: unknown;
+  title: unknown;
+  doc: { consign: unknown; shipType: unknown; head: unknown; title: unknown };
+}
+
+export interface DeliveryModeEntry {
+  directShip: boolean;
+  consignName: string;
+  /** 택배·★ 판정 재료(브라우저로 보내지 말 것 — 앞머리글·손 제목 원문) */
+  fields: DeliveryPayloadFields;
+}
+
+export type DeliveryModesRead = { map: Map<string, DeliveryModeEntry>; failed: boolean };
+
 /**
- * 직송 판정용 세 칸(consign·shipType·head)만 — payload 통째로 안 읽음(F28). 납품은 맨 위, 교체·유지보수·소프트웨어는 doc 안이라 둘 다.
+ * 직송 판정용 세 칸(consign·shipType·head) + 손 제목(title — 2026-12-10 ★ 판정)만 — payload 통째로 안 읽음(F28).
+ * 납품은 맨 위, 교체·유지보수·소프트웨어는 doc 안이라 둘 다.
  * 못 읽으면 빈 맵(= 직송 아님으로 보임) — 목록은 뜨고 로그엔 code 만. `failed` 로 알려 줘 화면이 필요하면 안내할 수 있음.
  * 홈 숫자도 같이 씀(export).
  */
-export async function readDeliveryModes(
-  supabase: Supa,
-  ids: string[],
-): Promise<{ map: Map<string, { directShip: boolean; consignName: string }>; failed: boolean }> {
-  const map = new Map<string, { directShip: boolean; consignName: string }>();
+export async function readDeliveryModes(supabase: Supa, ids: string[]): Promise<DeliveryModesRead> {
+  const map = new Map<string, DeliveryModeEntry>();
   for (const part of chunks(ids, CHUNK)) {
     const { data, error } = await supabase
       .from(SALES_CONFIRMS_TABLE)
       .select(
-        'id,t_consign:payload->>consign,t_ship:payload->>shipType,t_head:payload->>head,d_consign:payload->doc->>consign,d_ship:payload->doc->>shipType,d_head:payload->doc->>head',
+        'id,t_consign:payload->>consign,t_ship:payload->>shipType,t_head:payload->>head,t_title:payload->>title,d_consign:payload->doc->>consign,d_ship:payload->doc->>shipType,d_head:payload->doc->>head,d_title:payload->doc->>title',
       )
       .in('id', part);
     if (error) {
       console.warn('[sales-confirms] 직송 칸 읽기 실패', (error as { code?: string }).code ?? 'unknown');
       return { map, failed: true };
     }
-    type R = { id: string; t_consign: unknown; t_ship: unknown; t_head: unknown; d_consign: unknown; d_ship: unknown; d_head: unknown };
+    type R = {
+      id: string;
+      t_consign: unknown;
+      t_ship: unknown;
+      t_head: unknown;
+      t_title: unknown;
+      d_consign: unknown;
+      d_ship: unknown;
+      d_head: unknown;
+      d_title: unknown;
+    };
     for (const r of (data ?? []) as unknown as R[]) {
-      // doc 에 위탁사가 있으면 doc 쪽, 아니면 맨 위(deliveryModeFromPayload 와 같은 고르기)
-      const useDoc = asStr(r.d_consign) !== '';
-      map.set(
-        r.id,
-        deliveryModeFromPayload(
-          useDoc
-            ? { doc: { consign: r.d_consign, shipType: r.d_ship, head: r.d_head } }
-            : { consign: r.t_consign, shipType: r.t_ship, head: r.t_head },
-        ),
-      );
+      const fields: DeliveryPayloadFields = {
+        consign: r.t_consign,
+        shipType: r.t_ship,
+        head: r.t_head,
+        title: r.t_title,
+        doc: { consign: r.d_consign, shipType: r.d_ship, head: r.d_head, title: r.d_title },
+      };
+      // doc 에 위탁사가 있으면 doc 쪽, 아니면 맨 위 — deliveryModeFromPayload 의 고르기 그대로(예전 결과와 같음)
+      map.set(r.id, { ...deliveryModeFromPayload(fields), fields });
     }
   }
   return { map, failed: false };
+}
+
+// ───────────── 택배·퀵·누가 가는지(2026-12-10, 설계 docs/tasks/2026-12-10-delivery-mode-badges.md §7-2 · DM12) ─────────────
+
+const PREP_EVENTS_TABLE = 'it_prep_events'; // 출고 준비 상태(읽기만 — app/shipment-prep/actions.ts 와 같은 표)
+const CONSIGN_PREP_COLS = 'event_id,consign_prep,consign_prep_by,consign_prep_at';
+const isUuid = (v: unknown): v is string =>
+  typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+/**
+ * 출고 준비 일정들의 "누가 가는지" 저장값(it_prep_events consign_prep·_by·_at — SQL 블록 W). 줄 없는 일정은 map 에 없음(= 기본값).
+ * 칸 없음(DM7 — 42703/PGRST204 + consign_prep)이면 빈 map + columnMissing. 그 밖 오류는 던짐.
+ */
+export async function readConsignPrepStates(
+  supabase: Supa,
+  eventIds: readonly (string | null | undefined)[],
+): Promise<{ map: Map<string, ConsignPrepState>; columnMissing: boolean }> {
+  const map = new Map<string, ConsignPrepState>();
+  const ids = [...new Set(eventIds.filter(isUuid))];
+  for (const part of chunks(ids, CHUNK)) {
+    const { data, error } = await supabase.from(PREP_EVENTS_TABLE).select(CONSIGN_PREP_COLS).in('event_id', part);
+    if (error) {
+      if (isMissingConsignPrepColumn(error)) return { map: new Map(), columnMissing: true };
+      throw error;
+    }
+    for (const r of (data ?? []) as unknown as { event_id: string }[]) map.set(r.event_id, consignPrepOf(r));
+  }
+  return { map, columnMissing: false };
+}
+
+/** 확인서 쪽 입력 — 서버가 이미 읽은 ① 칸(없으면 그 칸은 안 봄) */
+export interface DeliveryHintConfirm {
+  id: string;
+  /** ① type — 따로 보는 종류(판매·철수·이전)는 판정 안 함, 유지보수는 위탁사 안 봄 */
+  type?: string | null;
+  special?: string | null;
+  address?: string | null;
+  /** ① items(이미 읽었으면 — 품목 설치장소·요청사항에서 택배 찾기). 없으면 안 봄 */
+  items?: unknown;
+}
+
+/**
+ * 확인서 하나의 영업 쪽 배송 단서(저장 연결 일정 반영 전) — readDeliveryModes 의 칸 + ① 칸(DB 안 읽음).
+ * 목록·상세·📋 배지(prepLink)·setConsignPrep 다시 판정이 같이 씀(같은 값). 판정 자체는 deliveryMode.confirmDeliveryHints.
+ */
+export function salesDeliveryHints(c: DeliveryHintConfirm, fields: DeliveryPayloadFields | null | undefined): DeliveryHints {
+  const places = c.items === undefined ? [] : toSalesItems(c.items).map((it) => it.place);
+  return confirmDeliveryHints({
+    ...deliveryInputFromPayload(fields ?? null),
+    special: c.special ?? '',
+    address: c.address ?? '',
+    places,
+    kind: c.type ?? '',
+  });
+}
+
+export interface ConfirmDelivery {
+  /** 저장 연결 일정이 있으면 ★ 만 그 일정 제목 기준(withLinkedEventTitle) */
+  hints: DeliveryHints;
+  who: WhoGoes;
+  /** 저장 연결 일정 id(③ prep_event_id) — 없으면 null */
+  eventId: string | null;
+  /** 그 일정의 저장값(연결 없으면 null) */
+  consignPrep: ConsignPrepState | null;
+}
+
+/**
+ * 확인서마다 배송 단서 + 누가 가는지(DM12) — 목록(rowsFor)·홈(준비 안 끝남)·재고 예측(notOurs)이 이것 하나만 부름(같은 값).
+ *   ① 영업 칸(readDeliveryModes — 이미 읽었으면 pre 로 넘김) → salesDeliveryHints
+ *   ② ③ prep_event_id 가 있는 확인서: 그 일정 id·title(캘린더) + it_prep_events 저장값 → withLinkedEventTitle + whoGoes(저장값)
+ *   ③ 없으면 영업 제목 ★ 기본값(저장값 '')
+ * 따로 보는 종류는 map 에 없음. ① 칸을 못 읽으면 map 비고 failed(= 그 건은 보통 건으로 셈 — 직송과 같은 규칙).
+ * 연결 일정·저장값을 못 읽으면 영업 제목 기본값으로(로그 code 만, failed). 칸 없음(SQL 블록 W 전)은 저장값 '' 로(실패 아님).
+ */
+export async function readDeliveryHints(
+  supabase: Supa,
+  confirms: readonly DeliveryHintConfirm[],
+  workRows: ReadonlyMap<string, { prep_event_id?: string | null }>,
+  pre?: DeliveryModesRead,
+): Promise<{ map: Map<string, ConfirmDelivery>; modes: DeliveryModesRead; failed: boolean }> {
+  const list = confirms.filter((c) => !isOtherSalesType(c.type));
+  const modes = pre ?? (await readDeliveryModes(supabase, list.map((c) => c.id)));
+  const map = new Map<string, ConfirmDelivery>();
+  if (modes.failed) return { map, modes, failed: true };
+
+  const linkedOf = (id: string): string | null => {
+    const v = workRows.get(id)?.prep_event_id;
+    return isUuid(v) ? v.toLowerCase() : null;
+  };
+  const eventIds = [...new Set(list.map((c) => linkedOf(c.id)).filter((v): v is string => !!v))];
+  const titles = new Map<string, string>();
+  let states = new Map<string, ConsignPrepState>();
+  let columnMissing = false;
+  let failed = false;
+  if (eventIds.length) {
+    try {
+      const [cal, prep] = await Promise.all([
+        (async () => {
+          const out = new Map<string, string>();
+          for (const part of chunks(eventIds, CHUNK)) {
+            const { data, error } = await supabase.from(CALENDAR_TABLE).select('id,title').in('id', part);
+            if (error) throw error;
+            for (const r of (data ?? []) as { id: string; title: string | null }[]) out.set(String(r.id).toLowerCase(), r.title ?? '');
+          }
+          return out;
+        })(),
+        readConsignPrepStates(supabase, eventIds),
+      ]);
+      for (const [k, v] of cal) titles.set(k, v);
+      states = prep.map;
+      columnMissing = prep.columnMissing;
+    } catch (err) {
+      failed = true;
+      titles.clear();
+      states = new Map();
+      console.warn('[sales-confirms] 출고 준비 연결 일정·누가 가는지 읽기 실패', (err as { code?: string } | null)?.code ?? 'unknown');
+    }
+  }
+
+  for (const c of list) {
+    const entry = modes.map.get(c.id);
+    const base = salesDeliveryHints(c, entry?.fields);
+    const eventId = linkedOf(c.id);
+    // 일정 줄을 못 찾음(지워짐·못 읽음)이면 영업 제목 기본값 — 저장값도 그 일정 것이라 같이 안 씀
+    const title = eventId ? titles.get(eventId) : undefined;
+    const hints = title !== undefined ? withLinkedEventTitle(base, title) : base;
+    const consignPrep =
+      eventId && title !== undefined ? (columnMissing ? consignPrepOf(null, true) : (states.get(eventId) ?? EMPTY_CONSIGN_PREP)) : null;
+    map.set(c.id, { hints, who: whoGoes(hints, consignPrep?.value ?? ''), eventId: title !== undefined ? eventId : null, consignPrep });
+  }
+  return { map, modes, failed };
 }
 
 async function rowsFor(supabase: Supa, confirms: ConfirmDbRow[]): Promise<SalesConfirmListRow[]> {
@@ -444,12 +615,19 @@ async function rowsFor(supabase: Supa, confirms: ConfirmDbRow[]): Promise<SalesC
     readDeletedInfo(supabase, deletedIds),
     readDeliveryModes(supabase, modeIds),
   ]);
+  // 택배·★·누가 가는지 — ③ 저장 연결 일정의 제목·저장값(연결된 것만 읽음). ① 칸은 위에서 읽은 것 그대로
+  const delivery = await readDeliveryHints(supabase, confirms, work.map, modes);
   const flags: ReadFlags = { unitsReady: units.unitsReady, printedReady: work.printedReady };
   return confirms.map((c) => {
     const row = buildRow(c, work.map.get(c.id), units.map.get(c.id) ?? [], flags, deleted.get(c.id));
     const mode = modes.map.get(c.id);
     row.directShip = !row.other && !!mode?.directShip;
     row.consignName = mode?.consignName ?? '';
+    const d = row.other ? undefined : delivery.map.get(c.id);
+    if (d) {
+      row.delivery = d.hints;
+      row.who = d.who;
+    }
     return row;
   });
 }

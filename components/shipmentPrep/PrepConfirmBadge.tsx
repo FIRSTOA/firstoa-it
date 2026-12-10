@@ -12,6 +12,8 @@ interface Props {
   loading?: boolean;
   /** 후보 하나를 이 일정에 잇기 — 호출하는 쪽이 linkConfirmPrepEvent 를 부르고 배지를 다시 읽음. 실패하면 { ok:false, error } */
   onLink: (item: PrepConfirmBadgeItem) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** 일정 제목 맨 앞 ★ 여부(2026-12-10) — 영업 제목의 ★ 와 다르면 "영업 제목엔 ★ …" 표시. 모르면 undefined(표시 없음) */
+  eventStar?: boolean;
 }
 
 const GRADE_TEXT = { sure: '제목·날짜 같음', strong: '거의 같음', weak: '비슷함' } as const;
@@ -22,7 +24,7 @@ const stop = (e: MouseEvent) => e.stopPropagation();
  * 확인서가 이어져 있으면 눌러서 확인서 상세로, 후보만 있으면 [고르기] 팝업, 없으면 흐리게.
  * 글자 크기·색은 출고 준비 화면(12~13px, 초록 = 이어짐, 주황 = 주의, 회색 = 없음)에 맞춤.
  */
-export default function PrepConfirmBadge({ badge, loading = false, onLink }: Props) {
+export default function PrepConfirmBadge({ badge, loading = false, onLink, eventStar }: Props) {
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [err, setErr] = useState('');
@@ -61,6 +63,13 @@ export default function PrepConfirmBadge({ badge, loading = false, onLink }: Pro
           {it.type && <span className="pcb-pill">{it.type}</span>}
           {it.link === 'computed' && <span className="pcb-pill good">자동 연결</span>}
           {it.directShip && <span className="pcb-pill warn">확인서는 직송</span>}
+          {it.consignName && !it.directShip && <span className="pcb-pill dlv-pill-consign">확인서는 위탁 · {it.consignName}</span>}
+          {it.parcel && <span className="pcb-pill dlv-pill-parcel">확인서에 {it.parcel}</span>}
+          {eventStar !== undefined && it.leadStar !== eventStar && (
+            <span className="pcb-pill dlv-pill-diff" title="일정 제목과 영업 제목의 ★ 가 달라요 — 누가 가는지는 일정 쪽을 기준으로 해요">
+              영업 제목엔 ★ {it.leadStar ? '있음' : '없음'}
+            </span>
+          )}
           {it.salesDeleted && <span className="pcb-pill bad">영업에서 지움</span>}
           {it.other && <span className="pcb-pill">따로 보는 종류</span>}
         </div>

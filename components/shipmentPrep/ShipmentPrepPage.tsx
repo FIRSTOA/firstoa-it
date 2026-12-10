@@ -11,6 +11,9 @@ import {
 } from '@/app/shipment-prep/actions';
 import { linkConfirmPrepEvent, listEventConfirmBadges } from '@/app/confirm-form/prepLinkActions';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
+import ConsignPrepButtons from '@/components/ConsignPrepButtons';
+import DeliveryBadges from '@/components/DeliveryBadges';
+import { whoGoes, type ConsignPrepState, type WhoGoes } from '@/lib/salesConfirms/deliveryMode';
 import { useSalesToast } from '@/components/salesConfirms/salesUi';
 import { SALES_CONFIRM_ACTOR_KEY, type PrepConfirmBadge as PrepConfirmBadgeData, type PrepConfirmBadgeItem } from '@/lib/salesConfirms/types';
 import { applyPrepStage, isPrepDone, isPrepInProgress, isPrepOverhaul, shortDateLabel, type PrepStage } from '@/lib/shipmentPrep';
@@ -148,8 +151,20 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   const isPrepared = (r: PrepEventRow) => Object.values(r.prepChecks).some(isPrepDone);
 
   const scoped = useMemo(() => (target ? events.filter((e) => e.date === target) : events), [events, target]);
-  const visible = useMemo(() => (showCompleted ? scoped : scoped.filter((e) => !isPrepared(e))), [scoped, showCompleted]);
-  const doneCnt = scoped.filter(isPrepared).length;
+  // 누가 가는지(DM3) — 상대방이 가는 건은 숫자에서 빼고 맨 아래 회색 묶음으로(DM10). 저장값 > 제목 ★ 기본값
+  const whoOf = (e: PrepEventRow): WhoGoes | null => (e.delivery && e.consignPrep ? whoGoes(e.delivery, e.consignPrep.value) : null);
+  const oursScoped = useMemo(() => scoped.filter((e) => !(e.delivery && e.consignPrep && whoGoes(e.delivery, e.consignPrep.value).notOurs)), [scoped]);
+  const awayScoped = useMemo(() => scoped.filter((e) => e.delivery && e.consignPrep && whoGoes(e.delivery, e.consignPrep.value).notOurs), [scoped]);
+  const visibleMain = useMemo(() => (showCompleted ? oursScoped : oursScoped.filter((e) => !isPrepared(e))), [oursScoped, showCompleted]);
+  const visibleAway = awayScoped; // 상대방이 가는 건은 완료 여부와 상관없이 늘 맨 아래에(바로잡을 수 있게)
+  const visible = useMemo(() => [...visibleMain, ...visibleAway], [visibleMain, visibleAway]);
+  const doneCnt = oursScoped.filter(isPrepared).length;
+
+  /** 단추 결과 — 그 줄의 consignPrep 만 바꿈(목록 다시 읽기 없음). 60초 동기화로 새 목록이 오면 서버 값이 기준 */
+  const patchConsign = useCallback((id: string, st: ConsignPrepState) => {
+    setEvents((prev) => prev.map((e) => (e.id === id ? { ...e, consignPrep: st } : e)));
+    setDetailEvent((d) => (d && d.id === id ? { ...d, consignPrep: st } : d));
+  }, []);
 
   // ── 확인서 배지(4-1) ──
   // 보이는 일정 id 묶음이 바뀔 때만 다시 읽음(60초 동기화로 events 가 새로 와도 같은 묶음이면 안 읽음) + 5분마다 + 연결 뒤.
@@ -234,6 +249,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
         badge={badges[ev.id]}
         loading={badgeLoad === 'loading' || badgeLoad === 'idle'}
         onLink={(item) => linkFromBadge(ev.id, item)}
+        eventStar={ev.delivery?.leadStar}
       />
     );
 
@@ -374,6 +390,109 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
     );
   };
 
+  /** 위탁·★ 건의 누가 가는지 단추(askable 일 때만) — 결과는 그 줄의 consignPrep 만 바꿈(목록 다시 읽기 없음) */
+  const consignButtons = (ev: PrepEventRow, cls: string) => {
+    const who = whoOf(ev);
+    if (!who?.askable) return null;
+    return (
+      <ConsignPrepButtons
+        eventId={ev.id}
+        state={ev.consignPrep}
+        who={who}
+        people={activePeople}
+        onChange={(st) => patchConsign(ev.id, st)}
+        className={cls}
+      />
+    );
+  };
+
+  const mobileCard = (ev: PrepEventRow, away: boolean) => (
+    <div
+      key={ev.id}
+      id={`prep-ev-${ev.id}`}
+      className={away ? 'dlv-away' : undefined}
+      style={{
+        padding: 12,
+        borderTop: '1px solid var(--ink-100)',
+        background: focusId === ev.id ? '#eef2ff' : away ? undefined : isPrepared(ev) ? '#f0fdf4' : '#fff',
+        boxShadow: focusId === ev.id ? 'inset 4px 0 0 var(--indigo-600, #4f46e5)' : undefined,
+      }}
+    >
+      <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        {kindBadge(ev.kind)}
+        <span style={{ flex: '1 1 140px', minWidth: 0, fontSize: 15, fontWeight: 700, wordBreak: 'keep-all', color: 'var(--indigo-600)' }} onClick={() => setDetailEvent(ev)}>
+          {ev.company} ›
+        </span>
+        <span style={{ fontSize: 12, color: 'var(--ink-500)', whiteSpace: 'nowrap' }}>
+          {shortDateLabel(ev.date)} {ev.time || '종일'}
+        </span>
+      </div>
+      <DeliveryBadges hints={ev.delivery} who={whoOf(ev)} />
+      <div style={{ fontSize: 12, color: 'var(--ink-400)', marginTop: 3, wordBreak: 'break-all' }}>{ev.title}</div>
+      {consignButtons(ev, 'dlv-in-card')}
+      {badgeFor(ev)}
+      {ev.items.length > 0 && (
+        <div style={{ marginTop: 6, fontSize: 13, lineHeight: 1.5 }}>
+          {ev.items.map((it, i) => (
+            <div key={i}>· {it}</div>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
+        {activePeople.map((p) => (
+          <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 52, flexShrink: 0, fontSize: 13, fontWeight: 600 }}>{p}</span>
+            {personButtons(ev, p, true)}
+          </div>
+        ))}
+      </div>
+      <div style={{ marginTop: 10 }}>{reportButton(ev, true)}</div>
+    </div>
+  );
+
+  const tableRow = (ev: PrepEventRow, away: boolean) => (
+    <tr
+      key={ev.id}
+      id={`prep-ev-${ev.id}`}
+      className={away ? 'dlv-away' : undefined}
+      style={{
+        background: focusId === ev.id ? '#eef2ff' : away ? undefined : isPrepared(ev) ? '#f0fdf4' : undefined,
+        outline: focusId === ev.id ? '2px solid var(--indigo-600, #4f46e5)' : undefined,
+        outlineOffset: -2,
+      }}
+    >
+      <td style={{ whiteSpace: 'nowrap' }}>
+        <div style={{ fontWeight: 700 }}>{shortDateLabel(ev.date)}</div>
+        <div style={{ fontSize: 11.5, color: 'var(--ink-400)' }}>{ev.time || '종일'}</div>
+      </td>
+      <td>{kindBadge(ev.kind)}</td>
+      <td style={{ wordBreak: 'break-all' }}>
+        <div style={{ cursor: 'pointer' }} onClick={() => setDetailEvent(ev)} title="캘린더 내용 보기">
+          <div style={{ fontWeight: 700, color: 'var(--indigo-600)' }}>{ev.company} ›</div>
+          <DeliveryBadges hints={ev.delivery} who={whoOf(ev)} />
+          <div style={{ fontSize: 11.5, color: 'var(--ink-400)' }}>{ev.title}</div>
+        </div>
+        {consignButtons(ev, 'dlv-in-row')}
+        {/* 배지 안을 눌러도 캘린더 내용 창이 안 열림(배지가 클릭 전파를 막음) */}
+        {badgeFor(ev)}
+      </td>
+      <td style={{ wordBreak: 'break-all', fontSize: 12.5 }}>
+        {ev.items.length ? ev.items.map((it, i) => <div key={i}>· {it}</div>) : <span style={{ color: 'var(--ink-400)' }}>-</span>}
+      </td>
+      <td>
+        <div style={{ display: 'grid', gap: 4 }}>
+          {activePeople.map((p) => (
+            <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 44, flexShrink: 0, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p}</span>
+              {personButtons(ev, p, false)}
+            </div>
+          ))}
+        </div>
+      </td>
+      <td>{reportButton(ev, false)}</td>
+    </tr>
+  );
+
   return (
     <div className="prep-page">
       {banner && (
@@ -412,9 +531,9 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
         {[
-          { label: '🚨 잔여 (준비 필요)', v: scoped.length - doneCnt, c: '#dc2626', bg: '#fef2f2' },
+          { label: '🚨 잔여 (준비 필요)', v: oursScoped.length - doneCnt, c: '#dc2626', bg: '#fef2f2' },
           { label: '✅ 준비 완료', v: doneCnt, c: '#16a34a', bg: '#f0fdf4' },
-          { label: '전체', v: scoped.length, c: 'var(--ink-700, #334155)', bg: '#fff' },
+          { label: '전체', v: oursScoped.length, c: 'var(--ink-700, #334155)', bg: '#fff' },
         ].map((k) => (
           <div key={k.label} className="panel" style={{ flex: '1 1 140px', padding: '10px 14px', background: k.bg, marginBottom: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: k.c }}>{k.label}</div>
@@ -425,6 +544,12 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
           </div>
         ))}
       </div>
+
+      {awayScoped.length > 0 && (
+        <div style={{ margin: '-4px 0 10px', fontSize: 12.5, color: 'var(--ink-500)' }}>
+          상대방이 감 <b>{awayScoped.length}</b>건은 위 숫자에서 뺐어요 (목록 맨 아래 회색).
+        </div>
+      )}
 
       <div className="panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>준비하는 날</span>
@@ -478,46 +603,16 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
         </div>
       ) : isMobile ? (
         <div className="panel" style={{ padding: 0 }}>
-          {visible.map((ev) => (
-            <div
-              key={ev.id}
-              id={`prep-ev-${ev.id}`}
-              style={{
-                padding: 12,
-                borderTop: '1px solid var(--ink-100)',
-                background: focusId === ev.id ? '#eef2ff' : isPrepared(ev) ? '#f0fdf4' : '#fff',
-                boxShadow: focusId === ev.id ? 'inset 4px 0 0 var(--indigo-600, #4f46e5)' : undefined,
-              }}
-            >
-              <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-                {kindBadge(ev.kind)}
-                <span style={{ flex: 1, fontSize: 15, fontWeight: 700, wordBreak: 'keep-all', color: 'var(--indigo-600)' }} onClick={() => setDetailEvent(ev)}>
-                  {ev.company} ›
-                </span>
-                <span style={{ fontSize: 12, color: 'var(--ink-500)', whiteSpace: 'nowrap' }}>
-                  {shortDateLabel(ev.date)} {ev.time || '종일'}
-                </span>
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-400)', marginTop: 3, wordBreak: 'break-all' }}>{ev.title}</div>
-              {badgeFor(ev)}
-              {ev.items.length > 0 && (
-                <div style={{ marginTop: 6, fontSize: 13, lineHeight: 1.5 }}>
-                  {ev.items.map((it, i) => (
-                    <div key={i}>· {it}</div>
-                  ))}
-                </div>
-              )}
-              <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
-                {activePeople.map((p) => (
-                  <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 52, flexShrink: 0, fontSize: 13, fontWeight: 600 }}>{p}</span>
-                    {personButtons(ev, p, true)}
-                  </div>
-                ))}
-              </div>
-              <div style={{ marginTop: 10 }}>{reportButton(ev, true)}</div>
+          {visibleMain.length === 0 && (
+            <div style={{ padding: 12, fontSize: 13, color: 'var(--ink-500)' }}>우리가 준비할 일정이 없어요.</div>
+          )}
+          {visibleMain.map((ev) => mobileCard(ev, false))}
+          {visibleAway.length > 0 && (
+            <div className="dlv-away-title" style={{ margin: 0, padding: '12px 12px 6px', borderTop: '1px solid var(--ink-100)' }}>
+              상대방이 가는 건 {visibleAway.length}건
             </div>
-          ))}
+          )}
+          {visibleAway.map((ev) => mobileCard(ev, true))}
         </div>
       ) : (
         <div className="panel" style={{ paddingTop: 6 }}>
@@ -541,43 +636,15 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
               </tr>
             </thead>
             <tbody>
-              {visible.map((ev) => (
-                <tr
-                  key={ev.id}
-                  id={`prep-ev-${ev.id}`}
-                  style={{
-                    background: focusId === ev.id ? '#eef2ff' : isPrepared(ev) ? '#f0fdf4' : undefined,
-                    outline: focusId === ev.id ? '2px solid var(--indigo-600, #4f46e5)' : undefined,
-                    outlineOffset: -2,
-                  }}
-                >
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    <div style={{ fontWeight: 700 }}>{shortDateLabel(ev.date)}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-400)' }}>{ev.time || '종일'}</div>
+              {visibleMain.map((ev) => tableRow(ev, false))}
+              {visibleAway.length > 0 && (
+                <tr>
+                  <td colSpan={6} className="dlv-away-title" style={{ margin: 0, padding: '14px 8px 6px' }}>
+                    상대방이 가는 건 {visibleAway.length}건
                   </td>
-                  <td>{kindBadge(ev.kind)}</td>
-                  <td style={{ wordBreak: 'break-all', cursor: 'pointer' }} onClick={() => setDetailEvent(ev)} title="캘린더 내용 보기">
-                    <div style={{ fontWeight: 700, color: 'var(--indigo-600)' }}>{ev.company} ›</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-400)' }}>{ev.title}</div>
-                    {/* 배지 안을 눌러도 캘린더 내용 창이 안 열림(배지가 클릭 전파를 막음) */}
-                    {badgeFor(ev)}
-                  </td>
-                  <td style={{ wordBreak: 'break-all', fontSize: 12.5 }}>
-                    {ev.items.length ? ev.items.map((it, i) => <div key={i}>· {it}</div>) : <span style={{ color: 'var(--ink-400)' }}>-</span>}
-                  </td>
-                  <td>
-                    <div style={{ display: 'grid', gap: 4 }}>
-                      {activePeople.map((p) => (
-                        <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <span style={{ width: 44, flexShrink: 0, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p}</span>
-                          {personButtons(ev, p, false)}
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td>{reportButton(ev, false)}</td>
                 </tr>
-              ))}
+              )}
+              {visibleAway.map((ev) => tableRow(ev, true))}
             </tbody>
           </table>
         </div>
@@ -599,6 +666,8 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
             <div className="sub">
               {shortDateLabel(detailEvent.date)} {detailEvent.time || '종일'} · {detailEvent.kind}
             </div>
+            <DeliveryBadges hints={detailEvent.delivery} who={whoOf(detailEvent)} />
+            {consignButtons(detailEvent, 'dlv-in-modal')}
             <div className="detail-section-title">일정 제목</div>
             <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 13.5 }}>{detailEvent.title}</div>
             {detailEvent.location && (

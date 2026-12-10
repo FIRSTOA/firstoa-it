@@ -34,7 +34,9 @@ type View = {
     category: Cat;
     stock: number; // 내부재고
     sure: number; // 확실 예정(구분 못 함 포함해 품목 합계에서 빠지는 수)
-    remaining: number; // 남음
+    remaining: number; // 예약 빼기 전 남음
+    reserved: number; // 예약 걸린 내부재고
+    free: number; // 남음(예약까지 뺀 값) — 화면에 보이는 '남음'
     newPending: number; // 새기기 미정
     unknown: number; // 구분 못 함
     unreadable?: boolean; // 그 탭을 못 읽음
@@ -47,10 +49,13 @@ type View = {
     next: number;
     later: number;
     remaining: number;
+    reserved: number;
+    free: number;
+    reservedNames: string[]; // 예약자 이름(기기마다)
     newPending: number;
     confirms: ConfirmRef[];
   }[];
-  unsure: { category: Cat; label: string; count: number; remaining: number; confirms: ConfirmRef[] }[];
+  unsure: { category: Cat; label: string; count: number; remaining: number; reserved: number; free: number; confirms: ConfirmRef[] }[];
   excluded: { label: string; count: number; unit?: '건' | '대' }[];
   confirms: { id: string; deliveryDate: string | null }[]; // 숫자에 넣은 확인서
   selfCheck: string;
@@ -96,6 +101,17 @@ function writeCache(data: ForecastData) {
   } catch {
     // 저장 못 해도 화면은 그대로
   }
+}
+
+/** 예약 숫자 title — 예약자 이름 최대 10명(같은 이름은 ×n) + 외 n */
+function reservedTitle(names: string[]): string {
+  if (names.length === 0) return '';
+  const cnt = new Map<string, number>();
+  for (const n of names) cnt.set(n, (cnt.get(n) ?? 0) + 1);
+  const all = [...cnt.entries()];
+  const shown = all.slice(0, 10).map(([n, c]) => (c > 1 ? `${n} ×${c}` : n));
+  const more = all.length - 10;
+  return `예약자: ${shown.join(', ')}${more > 0 ? ` 외 ${more}명` : ''}`;
 }
 
 const HOW_LABEL: Record<ConfirmRef['how'], string> = { assigned: '배정', guess: '짐작', new: '새기기' };
@@ -223,7 +239,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
 
   const singleCat = filters.category.length === 1 && (CATS as string[]).includes(filters.category[0]) ? (filters.category[0] as Cat) : null;
   const shortages = view
-    ? view.rows.filter((r) => r.remaining < 0).sort((x, y) => x.remaining - y.remaining)
+    ? view.rows.filter((r) => r.free < 0).sort((x, y) => x.free - y.free)
     : [];
 
   // 좁힐 수 있는 구분인가 — 좁히면 내부재고만 보이므로, **내부재고에** 그 구분(PC = 구분코드, 모니터 = 화면크기) 기기가 있어야 함.
@@ -282,6 +298,9 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
             r.code
           )}
           {r.newPending > 0 && <small> 새기기 미정 {r.newPending}</small>}
+          {r.reserved > 0 && (
+            <small title={reservedTitle(r.reservedNames)}> 예약 {r.reserved}</small>
+          )}
           {noGubun && <small className="sf-fix-tag"> 구분 없음</small>}
           {fixN > 0 && (
             <button
@@ -306,7 +325,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
             '-'
           )}
         </span>
-        <span className={`sf-ln-n sf-ln-left${r.remaining < 0 ? ' bad' : ''}`}>{r.remaining < 0 ? `모자람 ${-r.remaining}` : r.remaining}</span>
+        <span className={`sf-ln-n sf-ln-left${r.free < 0 ? ' bad' : ''}`}>{r.free < 0 ? `모자람 ${-r.free}` : r.free}</span>
       </div>
     );
   }
@@ -376,8 +395,9 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                   if (!c) return null;
                   const failed = c.unreadable || failedCategories.includes(cat);
                   const out = c.stock - c.remaining;
-                  const short = c.remaining < 0;
-                  const afterNew = c.remaining - c.newPending;
+                  const short = c.free < 0;
+                  const afterNew = c.free - c.newPending;
+                  const resTitle = reservedTitle(view.rows.filter((r) => r.category === cat).flatMap((r) => r.reservedNames));
                   return (
                     <div key={cat} className={`sf-card${short && !failed ? ' short' : ''}${detail ? ' on' : ''}`}>
                       <button
@@ -411,9 +431,14 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                             <span className="sf-arrow" aria-hidden>→</span>
                             <span className={`sf-flow-item sf-left${short ? ' bad' : ''}`}>
                               <small>{short ? '모자람' : '남음'}</small>
-                              <b>{short ? -c.remaining : c.remaining}</b>
+                              <b>{short ? -c.free : c.free}</b>
                             </span>
                           </div>
+                          {c.reserved > 0 && (
+                            <div className="sf-sub" title={resTitle}>
+                              예약 {c.reserved}대 포함해서 뺀 값이에요
+                            </div>
+                          )}
                           {c.newPending > 0 && (
                             <div className="sf-sub">
                               새기기 요청 {c.newPending}대(창고/구매 미정) — 새기기까지 나가면 {afterNew < 0 ? `${-afterNew}대 모자람` : `${afterNew}대 남음`}
@@ -501,7 +526,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
 
               {singleCat && (
                 <div className="sf-table-wrap">
-                  <div className="sf-table-title">{singleCat} 날짜별로 나눠 보기 (오늘 · 다음 영업일 · 그 뒤)</div>
+                  <div className="sf-table-title">{singleCat} 날짜별로 나눠 보기 (오늘 · 다음 영업일 · 그 뒤 · 예약)</div>
                   <table className="m-cards sf-table">
                     <thead>
                       <tr>
@@ -510,6 +535,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                         <th data-m="inline">오늘</th>
                         <th data-m="inline">다음 영업일</th>
                         <th data-m="inline">그 뒤</th>
+                        <th data-m="inline">예약</th>
                         <th data-m="badge">남음</th>
                         <th data-m="sub">새기기 미정</th>
                       </tr>
@@ -541,14 +567,15 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                               <td>{show(r.today)}</td>
                               <td>{show(r.next)}</td>
                               <td>{show(r.later)}</td>
-                              <td className={r.remaining < 0 ? 'sf-left bad' : 'sf-left'}>{r.remaining < 0 ? `모자람 ${-r.remaining}` : r.remaining}</td>
+                              <td>{r.reserved > 0 ? <span title={reservedTitle(r.reservedNames)}>{r.reserved}</span> : '-'}</td>
+                              <td className={r.free < 0 ? 'sf-left bad' : 'sf-left'}>{r.free < 0 ? `모자람 ${-r.free}` : r.free}</td>
                               <td>{r.newPending > 0 ? r.newPending : '-'}</td>
                             </tr>
                           );
                         })}
                       {view.rows.filter((r) => r.category === singleCat).length === 0 && (
                         <tr>
-                          <td colSpan={7} className="sf-empty">
+                          <td colSpan={8} className="sf-empty">
                             이 품목은 보여 줄 구분이 없어요.
                           </td>
                         </tr>
@@ -597,7 +624,9 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                 />
               )}
 
-              <p className="sf-note">목록 필터와 상관없이 전체 내부재고(상품화준비중 + 상품화완료) 기준이에요.</p>
+              <p className="sf-note">
+                목록 필터와 상관없이 전체 내부재고(상품화준비중 + 상품화완료) 기준이에요. 남음 = 내부재고 − 나갈 예정 − 예약(확인서에 이미 붙은 기기는 한 번만 셈).
+              </p>
 
               <details className="sf-more">
                 <summary>
@@ -611,7 +640,7 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
                     <ul className="sf-plain">
                       {view.unsure.map((u, i) => (
                         <li key={`${u.category}-${u.label}-${i}`}>
-                          {u.category} · {u.label} — {u.count}대 (후보 구분 남는 수 {u.remaining < 0 ? `모자람 ${-u.remaining}` : u.remaining})
+                          {u.category} · {u.label} — {u.count}대 (후보 구분 남는 수 {u.free < 0 ? `모자람 ${-u.free}` : u.free})
                           {u.confirms.length > 0 && (
                             <button type="button" className="sf-num" onClick={() => setList({ title: `${u.label} 확인서`, refs: u.confirms })}>
                               확인서 보기

@@ -13,6 +13,7 @@ import {
   type SalesConfirmStatus,
   type SheetCompareEntry,
 } from '@/lib/salesConfirms/types';
+import DeliveryBadges from '@/components/DeliveryBadges';
 import { returnBadgeLabel, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import { addDays, fmtDate, fmtDateTime, headAndMore, statusClass } from './format';
 
@@ -189,7 +190,7 @@ function Row({
   const printed = !other && row.printedVer != null;
   // 순번 아래 작은 글씨 — 접수일시 · 접수자(핸드폰에선 순번 칸째 숨음)
   const receivedMeta = [row.receivedAt ? fmtDateTime(row.receivedAt) : '', (row.savedBy ?? '').trim()].filter((s) => s && s !== '-').join(' · ');
-  const cls = ['sc-row', isNew ? 'sc-new' : '', deleted ? 'sc-deleted' : '', row.status === '취소' ? 'sc-cancel' : '', busy ? 'sc-busy' : '']
+  const cls = ['sc-row', isNew ? 'sc-new' : '', deleted ? 'sc-deleted' : '', row.status === '취소' ? 'sc-cancel' : '', row.who?.notOurs ? 'dlv-away' : '', busy ? 'sc-busy' : '']
     .filter(Boolean)
     .join(' ');
 
@@ -241,10 +242,14 @@ function Row({
         <Link href={salesConfirmHref(row.id)} className="ct-name-btn sc-name sc-name-link" onClick={stop}>
           {row.company || '(상호 없음)'}
         </Link>
-        {row.directShip && (
-          <div className="sc-consign" title="우리를 안 거치고 매입처에서 고객사로 바로 가는 건이에요">
-            직송 · 매입처 {row.consignName || '(이름 없음)'}
-          </div>
+        {row.delivery || row.who ? (
+          <DeliveryBadges hints={row.delivery} who={row.who} />
+        ) : (
+          row.directShip && (
+            <div className="sc-consign" title="우리를 안 거치고 매입처에서 고객사로 바로 가는 건이에요">
+              직송 · 매입처 {row.consignName || '(이름 없음)'}
+            </div>
+          )
         )}
         {(isNew || row.salesChanged || row.salesState || printed || recheck > 0 || prepChip(prep) || wd) && (
           <div className="sc-flags">
