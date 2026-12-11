@@ -27,7 +27,10 @@ const SIDEBAR_SECTIONS = [
   },
   {
     label: 'ITAS',
-    items: [{ label: 'ITAS 접수·처리', href: '/itas' }],
+    items: [
+      { label: 'ITAS 접수·처리', href: '/itas' },
+      { label: '외부AS이관', href: '/external-as' },
+    ],
   },
   {
     label: '임대·청구',
@@ -65,7 +68,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   const p = pathname ?? '/';
   if (p.startsWith('/home')) return '홈';
   if (p.startsWith('/calendar')) return '통합 캘린더';
-  if (p.startsWith('/itas')) return 'ITAS';
+  if (p.startsWith('/itas') || p.startsWith('/external-as')) return 'ITAS';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';

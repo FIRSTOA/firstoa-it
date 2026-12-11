@@ -2348,6 +2348,56 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 }
 
 /* =====================================================================================
+   외부AS이관(/external-as) — components/externalAs/* (PC 규칙은 여기, 핸드폰 규칙은 핸드폰 블록 끝)
+   ===================================================================================== */
+.xa-kpis{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:16px;}
+.xa-kpi{min-width:0;}
+.xa-kpi .stat-label{overflow-wrap:anywhere;}
+.xa-kpi-sub{font-size:11.5px; color:var(--ink-400); margin-top:2px;}
+.xa-kpi.tone-bad .stat-num{color:var(--red-600);}
+.xa-kpi.tone-bad{border-color:var(--red-100);}
+.xa-kpi.tone-warn .stat-num{color:var(--amber-600);}
+.xa-filters{padding-bottom:6px;}
+.xa-search input{min-width:0;}
+.xa-select{border:1px solid var(--ink-200); border-radius:8px; padding:6px 10px; font-size:13px; font-family:inherit; background:#fff; color:var(--ink-700); min-width:180px; max-width:100%;}
+.xa-select:focus{outline:2px solid var(--indigo-600); outline-offset:1px;}
+.xa-filters .chip:disabled, .xa-select:disabled{opacity:.55; cursor:default;}
+.xa-count{margin:0 0 8px;}
+.xa-panel{padding:0; overflow-x:auto;}
+.xa-table{width:100%; min-width:940px; table-layout:fixed; border-collapse:collapse; font-size:13px; line-height:1.5;}
+.xa-table thead th{padding:10px 10px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.xa-table tbody td{vertical-align:top; overflow-wrap:anywhere; word-break:keep-all;}
+.xa-table tr.xa-late{background:var(--red-50);}
+.xa-table tr.xa-late:hover{background:var(--red-100);}
+.xa-table tr.xa-closed td{color:var(--ink-500);}
+.xa-no{font-weight:800; color:var(--ink-900);}
+.xa-sub{font-size:12px; color:var(--ink-500); line-height:1.45;}
+.xa-cust{font-weight:700; color:var(--ink-900);}
+.xa-contact{color:var(--ink-700);}
+.xa-clamp{display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line;}
+.xa-type{display:inline-block; margin-bottom:3px; padding:1px 7px; border-radius:6px; background:var(--ink-100); color:var(--ink-700); font-size:11px; font-weight:700;}
+.xa-team{display:inline-block; border-radius:6px; padding:1px 7px; font-size:11px; font-weight:700; margin:2px 0;}
+.xa-team.it{background:var(--indigo-100); color:var(--indigo-600);}
+.xa-team.mfp{background:var(--ink-100); color:var(--ink-700);}
+.xa-status{display:inline-block; border-radius:7px; padding:3px 9px; font-size:11.5px; font-weight:700; white-space:nowrap;}
+.xa-status.tone-warn{background:var(--amber-100); color:var(--amber-600);}
+.xa-status.tone-blue{background:var(--blue-100); color:var(--blue-600);}
+.xa-status.tone-indigo{background:var(--indigo-100); color:var(--indigo-600);}
+.xa-status.tone-good{background:var(--green-100); color:var(--green-600);}
+.xa-status.tone-muted{background:var(--ink-200); color:var(--ink-700);}
+.xa-status.tone-unknown{background:var(--ink-100); color:var(--ink-500); border:1px dashed var(--ink-300, var(--ink-200)); white-space:normal;}
+.xa-nw{white-space:nowrap;}
+.xa-days{font-weight:700; color:var(--ink-700); white-space:nowrap;}
+.xa-days.late{color:var(--red-600);}
+.xa-marks{display:flex; flex-direction:column; gap:3px;}
+.xa-mark{display:inline-block; border-radius:6px; padding:1px 7px; font-size:11.5px; font-weight:700; white-space:nowrap; width:fit-content;}
+.xa-mark.on{background:var(--green-50); color:var(--green-600);}
+.xa-mark.off{background:var(--amber-50); color:var(--amber-600);}
+@media (max-width:1100px) and (min-width:641px){
+  .xa-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -2801,6 +2851,32 @@ a.itas-ai-ref:hover{text-decoration:underline;}
   .sc-ret-scroll{overflow-x:visible;}
   .sc-ret-sum{font-size:13px;}
   .sc-ret-st{font-size:12.5px; padding:2px 8px;}
+
+  /* --- 외부AS이관(/external-as) --- */
+  .xa-kpis{grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:10px;}
+  .xa-kpi:first-child{grid-column:1 / -1;}
+  .xa-kpi{padding:9px 10px 8px;}
+  .xa-kpi .stat-num{font-size:18px;}
+  .xa-kpi .stat-label{white-space:normal;}
+  .xa-filters{padding:10px 12px 4px;}
+  .xa-search{margin-bottom:8px;}
+  .xa-select{width:100%; min-height:42px;}
+  .m-filter-rows.open .filter-row .xa-select{flex:1 1 100%;}
+  .xa-filters .chip{min-height:38px;}
+  .xa-count{margin:4px 0 8px;}
+  table.xa-table td{padding:0;}
+  table.xa-table tr.xa-row{padding:12px 14px;}
+  table.xa-table tr.xa-late{border-color:var(--red-100); background:var(--red-50);}
+  table.xa-table tr.xa-closed{opacity:.8;}
+  table.xa-table td > .xa-no, table.xa-table td > .xa-team, table.xa-table td > .xa-sub:last-child{display:inline;}
+  table.xa-table .xa-no{margin-right:4px;}
+  table.xa-table .xa-team{margin-right:4px;}
+  table.xa-table td[data-mr~="title"] .xa-cust{font-size:15.5px;}
+  table.xa-table td[data-mr~="title"] .xa-sub{font-size:12.5px; font-weight:500;}
+  table.xa-table .xa-clamp{-webkit-line-clamp:2;}
+  table.xa-table td[data-mr~="full"] .xa-sub{display:inline; margin-right:8px;}
+  table.xa-table td[data-mr~="inline"] > div{display:inline; margin-right:6px;}
+  table.xa-table .xa-marks{flex-direction:row; flex-wrap:wrap; gap:4px 6px;}
 }
 
 /* =====================================================================================

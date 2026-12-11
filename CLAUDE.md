@@ -297,14 +297,19 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
-## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, 설계만(복합기 창구 기다림)
+## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ①단계(보기만)
 
-설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답이 본문보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
+설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답 → 「복합기 창구 실제 모양」 → 「구현 작업 분해」 K1~K18 이 §6·§8·§9 보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
 - **원칙 바뀜(사용자 2026-12-11)**: "복합기 백오피스 DB 는 안 건드림" → **복합기 DB 에 직접 붙지 않음, 복합기 쪽이 열어 준 IT 창구로만 읽고 씀**(외부AS 표 하나만). 복합기 service_role 키·공용 계정 로그인은 받지도 쓰지도 말 것. 출고 준비·반출의 "그쪽 표·코드 안 씀"은 그대로.
 - 원본 = 복합기 표 `external_as_transfers` 하나, **우리 DB 엔 사본 없음**(번호 X-n 도 복합기가 매김). IT 건 구분 = 복합기 표 새 칸 `team`('mfp'/'it'). 창구 모양 = 설계 §5(읽기 `GET /api/export/external-as` · 쓰기 `POST …/write`, `external-as/1`). **사용자가 두 앱을 다 만듦** → 복합기 쪽 창구·SQL·화면은 사용자가 **다른 PC 의 백오피스 저장소 Claude** 에게 §5 글을 주어 그쪽에서 만듦(사용자 2026-12-11 "서로 다른 PC에서만 작업")(이 저장소에서 FIRSTOA/first-as-search 에 쓰지 말 것 — 두 곳에서 같은 일을 하게 됨). 우리는 그쪽이 배포한 뒤 창구 모양이 §5 와 같은지 읽어서 확인. 창구 키 2개는 IT 쪽이 만들어 사용자 바탕화면 파일로 줌(그쪽에서 새로 만들지 않음).
 - 사용자 답: Q2 **우리 화면은 IT 건만 고치고 지움**(복합기 건 보기만) · Q3 **고객 담당자 이름·전화 다 보임**(복합기 건 포함 — 로그인 없는 동안 주소를 알면 누구나 봄을 알고 고름) · Q4 처음 보기 = 전체 · 진행중.
-- 새 환경값(이름만, 키를 받은 뒤 한 사람이): `MFP_EXTERNAL_AS_URL`·`MFP_EXTERNAL_AS_READ_KEY`(①) · `MFP_EXTERNAL_AS_WRITE_KEY`(②). 복합기 코드 주석·그쪽 CLAUDE.md 의 실제 업체 이름·시트 ID 는 우리 저장소에 옮기지 말 것.
-- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·액션 전부(연락처가 나감).
+- 새 환경값(이름만 — 2026-12-11 사용자가 Vercel 에 넣음): `MFP_EXTERNAL_AS_URL`·`MFP_EXTERNAL_AS_READ_KEY`(①) · `MFP_EXTERNAL_AS_WRITE_KEY`(②). 복합기 코드 주석·그쪽 CLAUDE.md 의 실제 업체 이름·시트 ID 는 우리 저장소에 옮기지 말 것.
+- 사용자 답 E1~E3(2026-12-11 "추천대로"): '유지보수업체' 탭 안 넣음 · 지우기는 **IT 가 만든 접수대기 건만**(그 뒤는 상태 '취소') · 쓰기 켤 때 `OO상사 시험` 1건 넣어 확인 후 지움.
+- **①단계(보기만, 우리 SQL 없음 — K1)**: 환경값 셋을 읽는 곳 = `lib/externalAs/window.ts` **한 곳**(server-only, 주소 검사 = https·`.vercel.app`·경로 `''`/`/`/`/api/export/external-as` 만 — 아니면 키를 싣기 전에 멈춤, redirect:'error', 자동 재시도 0, 로그 `[external-as]` code·건수·ms 만).
+  응답 읽기 = 순수 `parse.ts`(schema `external-as/1` 아니면 목록 안 씀, 칸 이름을 적어 하나씩 — 펼치기 금지), 걸러 보기·숫자 카드 = 순수 `rules.ts`(`canDelete` 도 여기 한 곳). 액션 `app/external-as/actions.ts`(읽기·한 건·🔌 연결 확인 `diagExternalAs` — 쓰기 키는 빈 본문 `{}` → 400 이면 맞음, 아무것도 안 씀).
+  화면 `components/externalAs/*`(열 때 1번 + 🔄 + `useAttentivePolling` 5분), CSS `.xa-*`, 왼쪽 메뉴 ITAS 묶음 '외부AS이관', 설명서 `external-as`.
+- **쓰기 스위치 `lib/externalAs/config.ts EXTERNAL_AS_WRITE_ENABLED = false`** — ②(등록·고치기·지우기)는 켜는 커밋 = 사용자 승인 + integration-rules 전후 + E3 시험 1건. 비상 끄기 = 그 줄 false.
+- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
