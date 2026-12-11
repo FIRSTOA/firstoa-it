@@ -303,7 +303,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
-## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 스위치 꺼 둠)
+## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 
 설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답 → 「복합기 창구 실제 모양」 → 「구현 작업 분해」 K1~K18 이 §6·§8·§9 보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
 - **원칙 바뀜(사용자 2026-12-11)**: "복합기 백오피스 DB 는 안 건드림" → **복합기 DB 에 직접 붙지 않음, 복합기 쪽이 열어 준 IT 창구로만 읽고 씀**(외부AS 표 하나만). 복합기 service_role 키·공용 계정 로그인은 받지도 쓰지도 말 것. 출고 준비·반출의 "그쪽 표·코드 안 씀"은 그대로.
@@ -314,7 +314,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **①단계(보기만, 우리 SQL 없음 — K1)**: 환경값 셋을 읽는 곳 = `lib/externalAs/window.ts` **한 곳**(server-only, 주소 검사 = https·`.vercel.app`·경로 `''`/`/`/`/api/export/external-as` 만 — 아니면 키를 싣기 전에 멈춤, redirect:'error', 자동 재시도 0, 로그 `[external-as]` code·건수·ms 만).
   응답 읽기 = 순수 `parse.ts`(schema `external-as/1` 아니면 목록 안 씀, 칸 이름을 적어 하나씩 — 펼치기 금지), 걸러 보기·숫자 카드 = 순수 `rules.ts`(`canDelete` 도 여기 한 곳). 액션 `app/external-as/actions.ts`(읽기·한 건·🔌 연결 확인 `diagExternalAs` — 쓰기 키는 빈 본문 `{}` → 400 이면 맞음, 아무것도 안 씀).
   화면 `components/externalAs/*`(열 때 1번 + 🔄 + `useAttentivePolling` 5분), CSS `.xa-*`, 왼쪽 메뉴 ITAS 묶음 '외부AS이관', 설명서 `external-as`.
-- **쓰기 스위치 `lib/externalAs/config.ts EXTERNAL_AS_WRITE_ENABLED = false`** — ②(등록·고치기·지우기)는 켜는 커밋 = 사용자 승인 + integration-rules 전후 + E3 시험 1건. 비상 끄기 = 그 줄 false.
+- **쓰기 스위치 `lib/externalAs/config.ts EXTERNAL_AS_WRITE_ENABLED`** — **2026-12-11 켬**(사용자 "우리도 입력을 해야하는데"·"응 빨리 해줘", integration-rules 전후 통과). 켠 직후 E3 시험 1건(`OO상사 시험` 등록 → 복합기에 같은 X-n → 우리 화면에서 지움)을 사용자와 같이. 비상 끄기 = 그 줄 false + 재배포(이미 복합기에 쓴 줄은 안 되돌아감). 복합기 쪽에서 끄기 = 백오피스 Vercel 의 쓰기 키 환경값을 지우고 재배포(우리 쓰기 503 not_configured).
 - **②단계 서버 쓰기 길**(2026-12-11, 검사실 조건 Y1~Y23 — 설계 문서에 없고 이 줄이 기준): 복합기 쓰기 POST·쓰기 키 읽기 = `window.ts postWrite` **한 길**(첫 줄 스위치 확인 → 꺼지면 키·fetch 없이 write_off, 본문 UTF-8 16KB, 9초, 자동 재시도 0). 액션은 화면 값을 안 믿고 다시 검사(`cleanBy`·uuid·`isWriteField`·`cleanWriteValue` — 자산번호 대문자, 복합기와 같게)·바뀐 칸만(`changedFieldsFromBefore`, before = 본 줄 원래 값 그대로).
   상태 바꾸기 = `statusPatch` 로 업체 접수일·처리일·체크자를 **우리가** 같이 보냄(복합기는 자동으로 안 채움, 오늘 = 서버 `kstToday()`), 증상·거래처·상태·요청일은 비울 수 없음(부르기 전 거절). **지우기만 한 건을 먼저 읽어** `canDelete` + updatedAt 글자 같음일 때만(복합기는 created_via 만 봄 — E2 는 우리가 막음). 응답은 code 만(복합기 message 버림), 409 current 는 `parseRow` 통과한 것만, 성공 row 의 id·팀·X-n 이 다르면 "모름".
   "모름"(uncertain) = 시간 초과·끊김·5xx(503 db_unavailable·500·게이트웨이)·200 인데 모양 다름 → [다시 읽어 확인]만(등록은 같은 clientKey 로 다시 보내기). 4xx(405 포함)는 확실히 안 씀. 기기 찾기 `lookupExternalAsDevice` = `findAssetsInSheets` 1회 + `lookupRental` 만(쓰기 0, 못 읽은 탭 = '모름'). page `maxDuration = 30`(지우기 = 읽기 8초 + 쓰기 9초).

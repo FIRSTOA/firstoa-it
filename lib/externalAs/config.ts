@@ -2,8 +2,11 @@
  * 외부AS이관 스위치·한도(순수 상수). 설계 K4·K6·K14.
  */
 
-/** K6 — false 면 쓰기 서버 액션은 창구를 부르지 않고 'write_off' 로 거절. 켜는 커밋 = 사용자 승인 + integration-rules + 첫 시험 1건 */
-export const EXTERNAL_AS_WRITE_ENABLED = false;
+/**
+ * K6 — false 면 쓰기 서버 액션은 창구를 부르지 않고 'write_off' 로 거절. 켜는 커밋 = 사용자 승인 + integration-rules + 첫 시험 1건.
+ * 2026-12-11 켬(사용자 "우리도 입력을 해야하는데"·"응 빨리 해줘"). 비상 끄기 = 이 줄 false.
+ */
+export const EXTERNAL_AS_WRITE_ENABLED = true;
 
 export const EXTERNAL_AS_LIST_TIMEOUT_MS = 10_000;
 export const EXTERNAL_AS_ONE_TIMEOUT_MS = 8_000;
