@@ -141,7 +141,13 @@ async function countUsage(sb: Supa, ticketId: string): Promise<ItasGuideUsage> {
   ]);
   check(day.error);
   check(one.error);
-  if (day.count === null || one.count === null) throw new AiDbError('no_count');
+  if (day.count === null || one.count === null) {
+    // 줄 수만 묻는 HEAD 요청은 표가 없을 때도 오류 코드 없이 count null 만 줌(배포 화면 실측 12-11 — SQL 40번 전) →
+    // 보통 읽기 한 번으로 진짜 원인(42P01/PGRST205 = "SQL 40번 먼저")을 받아 냄
+    const probe = await sb.from(ITAS_AI_RUNS_TABLE).select('id').limit(1);
+    check(probe.error);
+    throw new AiDbError('no_count');
+  }
   return { today: day.count, dayLimit: ITAS_AI_DAILY_LIMIT, ticketToday: one.count, ticketLimit: ITAS_AI_PER_TICKET_DAILY };
 }
 
