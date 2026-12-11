@@ -7,6 +7,8 @@
  * lib/dispatch.ts(출고/접수 대장)와 동일한 구조입니다.
  */
 
+import { BRAND_MAX, CATEGORIES } from '@/lib/types';
+
 export const RECEIVING_KINDS = ['구매입고예정', '렌탈입고예정', '수리입고예정'] as const;
 export const RECEIVING_STATUSES = ['입고대기', '입고완료', '취소'] as const;
 
@@ -183,4 +185,40 @@ export function missingRequiredFields(entry: ReceivingEntry): string[] {
     if (!entry.location.trim()) missing.push('위치');
   }
   return missing;
+}
+
+/**
+ * 입고완료 창에서 바로 채울 수 있는 필수값 — missingRequiredFields 의 품목·브랜드·모델명(2026-12-11 신고 "다음 항목을 먼저 입력해주세요: 브랜드").
+ * 구매입력은 브랜드를 늘 빈 칸으로 만들고(PurchaseEntryModal), 직접 등록·붙여넣기(목록 밖 브랜드)·사진 일괄도 브랜드가 선택이라
+ * 브랜드 없는 입고 줄이 생기는데, 예전 창엔 그 칸이 없어 창 안에서 끝낼 길이 없었음. 화면(칸 보이기)·서버(빈 칸만 채움)가 이 기준 하나를 씀.
+ */
+export const COMPLETE_FILL_FIELDS = ['category', 'brand', 'model'] as const;
+export type CompleteFillField = (typeof COMPLETE_FILL_FIELDS)[number];
+export type CompleteFills = Partial<Record<CompleteFillField, string>>;
+export const COMPLETE_FILL_LABELS: Record<CompleteFillField, string> = { category: '품목', brand: '브랜드', model: '모델명' };
+/** 모델명 글자 길이 한도(입고완료 창에서 채울 때) — 브랜드는 IT재고 제조사 칸 한도 BRAND_MAX 그대로 */
+export const RECEIVING_MODEL_MAX = 100;
+
+/** 입고 줄에서 비어 있는(앞뒤 공백만 있는 것 포함) 품목·브랜드·모델명 — missingRequiredFields 와 같은 판정 */
+export function blankFillFields(entry: { category?: string | null; brand?: string | null; model?: string | null }): CompleteFillField[] {
+  return COMPLETE_FILL_FIELDS.filter((f) => !String(entry[f] ?? '').trim());
+}
+
+/**
+ * 입고완료 창에서 채운 값 하나 검사 — 앞뒤 공백 정리, 빈 글자는 ''(안 채움 → 서버 기존 필수값 검사가 막음).
+ * 품목은 CATEGORIES 중 하나, 브랜드 BRAND_MAX·모델명 RECEIVING_MODEL_MAX 글자까지.
+ */
+export function checkFillValue(field: CompleteFillField, raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  if (typeof raw !== 'string') return { ok: false, error: `${COMPLETE_FILL_LABELS[field]} 글자가 올바르지 않아요.` };
+  const value = raw.trim();
+  if (!value) return { ok: true, value: '' };
+  if (field === 'category' && !(CATEGORIES as readonly string[]).includes(value)) {
+    return { ok: false, error: `품목은 ${CATEGORIES.join('·')} 중에서 골라 주세요.` };
+  }
+  if (field === 'brand' && value.length > BRAND_MAX) return { ok: false, error: `브랜드는 ${BRAND_MAX}자까지 적을 수 있어요.` };
+  if (field === 'model' && value.length > RECEIVING_MODEL_MAX) {
+    return { ok: false, error: `모델명은 ${RECEIVING_MODEL_MAX}자까지 적을 수 있어요.` };
+  }
+  return { ok: true, value };
 }

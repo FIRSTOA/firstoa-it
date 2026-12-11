@@ -233,6 +233,8 @@
   컨테이너 쿼리 `rcvtable` 로 좁으면 `rcv-g1`(순번·등록일·🔗·수량) → `rcv-g2`(발주처·매입가·담당자) → `rcv-g3`(브랜드) 숨김 + 안내 줄, 표 900px 미만만 가로 스크롤.
   긴 글은 `ReceivingTable` `useFlowingText`(표에 한 번 다는 위임 — 마우스 올리면 그 칸 scrollLeft 만 왕복, 포커스·움직임 줄이기면 안 함). 핸드폰(≤640)은 @media 로 빠짐(m-cards 그대로). **칸을 더하면 1920(표 1578px)·1280(938px)에서 폭 합계를 다시 잴 것.**
 - 그대로 남은 위험(안 고침): page `select('*')` 1000줄 잘림(넘으면 안내 띠만 — 카드·칩은 최근 1000건, 📊 통계는 전부 셈) · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
+- **입고완료 창 빈 칸 채우기**(2026-12-11 신고 "다음 항목을 먼저 입력해주세요: 브랜드"): 구매입력은 브랜드를 늘 빈 칸으로 만듦(직접 등록·붙여넣기·사진 일괄도 선택) → 창이 그 줄의 빈 품목·브랜드·모델명을 주황 상자에서 받고, 서버가 `checkFillValue` 로 다시 검사해 **방금 읽은 줄의 빈 칸에만** 넣은 뒤 예전 입고완료 그대로. 판정은 `lib/receiving.ts blankFillFields`(missingRequiredFields 와 같은 기준) 한 곳 — 필수값을 늘리면 둘 다 볼 것. 브랜드를 필수에서 빼지 말 것(IT재고 제조사 칸이 빔).
+  남은 것(안 고침): 구매입력에 브랜드 칸 자체가 없음 · 일괄 수정으로 상태만 '입고완료'로 바꾼 줄은 IT재고 반영 없음(12-11 실측 — 브랜드 빈 입고완료 21줄 전부 완료 시각 없음, 사람이 시트 확인) · completeReceivingWithDetails 는 상태 확인 전에 위치·번호를 먼저 씀(예전부터).
 - **품목 카드·세부 칩·📊 구매·나감**(2026-12-03 ①, 설계 `docs/tasks/2026-12-03-receiving-gubun-stats.md` — 맨 위 사용자 답 Q1~Q4 우선): **page 는 Supabase 입고 대장만**(IT재고 5탭 읽기를 page 에서 뺌 — 입고 액션 7곳이 revalidatePath 를 불러 입고완료마다 5탭을 다시 읽던 것).
   IT재고는 화면이 `app/receiving/inventoryActions.ts loadReceivingInventory` 를 열 때 1번 + 다시 읽기 때만(입고 대장이 바뀌어도 다시 안 부름). **이 page 에 시트 읽기를 다시 넣지 말 것.**
   세부 구분 = 순수 `lib/receivingDetail.ts receivingDetailOf`(PC = IT재고 같은 자산번호 구분 → 모델명, 모니터 = 줄 screen → 모델 글 인치 → IT재고 화면크기 → 같은 모델 inchByModel), 인치 글자 `NN인치`. 카드·칩 숫자 = countReceivingExcluding(기타 수량 합).

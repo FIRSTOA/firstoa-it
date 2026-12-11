@@ -311,6 +311,7 @@ export default function ReceivingPage({
             assetId: u.assetId,
             serialNumber: u.serialNumber,
             specLabel: u.specLabel,
+            ...(u.fills ? { fills: u.fills } : {}),
           });
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : '처리 중 오류가 났어요(시간 초과일 수 있어요).' };
@@ -321,6 +322,14 @@ export default function ReceivingPage({
       const successIds: string[] = [];
       const createdIds: string[] = []; // IT재고에 새 줄을 만든 입고 줄 — 시트 자동 계산 칸(구분·업체명 …)을 나중에 한 번에 채울 대상
       const warnings: string[] = [];
+      // 실패 줄 이름 — 자산번호가 없으면(기타주변기기 등) 입고 줄 id 대신 순번·모델명(2026-12-11 신고: 토스트에 긴 id 만 보였음)
+      const failLabel = (u: CompleteUpdate) => {
+        if (u.assetId) return u.assetId;
+        const e = completeTargets.find((t) => t.id === u.id);
+        if (!e) return u.id;
+        const model = e.model.trim() || u.fills?.model || '';
+        return `순번 ${e.seq}${model ? ` ${model}` : ''}`;
+      };
       updates.forEach((u, i) => {
         const r = results[i];
         if (r.ok) {
@@ -328,7 +337,7 @@ export default function ReceivingPage({
           successIds.push(u.id);
           if (r.created) createdIds.push(u.id);
           for (const w of r.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
-        } else failures.push(`${u.assetId || u.id}: ${r.error}`);
+        } else failures.push(`${failLabel(u)}: ${r.error}`);
       });
 
       // 새 줄 시트 수식 채우기 — 입고완료 창이 다 끝난 뒤 한 번(줄마다 부르면 시트 쓰기 한도에 닿음). 실패해도 입고완료는 그대로, 주황 안내만

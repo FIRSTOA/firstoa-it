@@ -8,6 +8,11 @@ import { fillAutoFormulas, getAssetFromSheets } from '@/lib/inventory/sheets';
 import { checkSpecLabel } from '@/lib/inventory/specLabel';
 import { isKakaoBotConfigured, KAKAO_ROOM_PURCHASE_APPROVAL, queueKakaoBotMessage } from '@/lib/kakaoBot';
 import {
+  blankFillFields,
+  checkFillValue,
+  COMPLETE_FILL_FIELDS,
+  COMPLETE_FILL_LABELS,
+  type CompleteFills,
   isMissingSpecLabelColumn,
   missingRequiredFields,
   receivingInputToRow,
@@ -299,10 +304,16 @@ export async function updateReceiving(id: string, input: ReceivingInput): Promis
  * - specLabel = 이 창에서 적은 PC 사양(빈 노트북·데스크탑 줄만). 빈 글자·undefined 면 줄에 저장된 사양 그대로(지우지 않음).
  *   노트북·데스크탑만 checkSpecLabel, 그 밖 품목은 무시. SQL 전이면 줄엔 못 남겨도 IT재고 새 줄 B칸엔 씀 + 경고.
  * - IT재고 새 줄의 자동 계산 칸은 여기서 안 붙임(defer) → created(탭·줄 번호)를 돌려주면 화면이 다 끝난 뒤 fillReceivedFormulas 한 번.
+ *
+ * 2026-12-11(신고 "0건 처리, 1건 실패 — 다음 항목을 먼저 입력해주세요: 브랜드"):
+ * - fills = 이 창에서 채운 품목·브랜드·모델명(입고 대장에 비어 있던 칸만 — lib/receiving.ts blankFillFields). 서버가 checkFillValue 로 다시 검사하고,
+ *   **방금 읽은 줄에서 비어 있는 칸에만** 넣음(그사이 누가 적었으면 그 값 그대로 + 주황 안내). 그 뒤 입고완료 본체는 예전 그대로(필수값 검사 포함).
+ *   귀환자산(IT재고에 이미 있는 번호)은 본체가 위치만 바꾸므로 여기서 채운 브랜드 등은 입고 대장에만 남고 시트엔 안 씀(예전 규칙).
+ *   fills 가 없으면 예전과 같은 길(줄 읽기도 사양을 적었을 때만).
  */
 export async function completeReceivingWithDetails(
   id: string,
-  details: { location: string; assetId: string; serialNumber: string; specLabel?: string },
+  details: { location: string; assetId: string; serialNumber: string; specLabel?: string; fills?: CompleteFills },
 ): Promise<ActionResult> {
   if (typeof id !== 'string' || !id.trim() || !details || typeof details !== 'object') {
     return { ok: false, error: '입고 건을 찾지 못했어요.' };
@@ -310,24 +321,56 @@ export async function completeReceivingWithDetails(
   const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const supabase = createAdminClient();
 
-  // 사양 — 적었을 때만(그 줄 품목을 읽어 노트북·데스크탑일 때만 검사·저장)
+  // 창에서 채운 필수값 — 화면 값을 그대로 믿지 않고 다시 검사(빈 글자는 안 채움 → 본체 필수값 검사가 막음)
+  const fills: CompleteFills = {};
+  const fillsIn = (details as { fills?: unknown }).fills;
+  if (fillsIn !== undefined && fillsIn !== null) {
+    if (typeof fillsIn !== 'object' || Array.isArray(fillsIn)) return { ok: false, error: '창에서 채운 값이 올바르지 않아요.' };
+    for (const field of COMPLETE_FILL_FIELDS) {
+      const checked = checkFillValue(field, (fillsIn as Record<string, unknown>)[field]);
+      if (!checked.ok) return checked;
+      if (checked.value) fills[field] = checked.value;
+    }
+  }
+  const hasFills = Object.keys(fills).length > 0;
+
+  // 사양 — 적었을 때만(그 줄 품목을 읽어 노트북·데스크탑일 때만 검사·저장). 채울 값이 있을 때도 그 줄을 한 번 읽음(빈 칸 확인)
   let specLabel: string | undefined;
+  const fillPatch: CompleteFills = {};
+  const fillWarnings: string[] = [];
   const typedSpec = text((details as { specLabel?: unknown }).specLabel);
-  if (typedSpec) {
-    const { data: row, error: readError } = await supabase.from(RECEIVING_TABLE).select('category').eq('id', id).maybeSingle();
+  if (typedSpec || hasFills) {
+    const { data: row, error: readError } = await supabase
+      .from(RECEIVING_TABLE)
+      .select('category,brand,model')
+      .eq('id', id)
+      .maybeSingle();
     if (readError || !row) {
       if (readError) console.error('[receiving] completeReceivingWithDetails 품목 읽기 실패:', readError.code ?? '');
       return { ok: false, error: '입고 건을 찾지 못했어요.' };
     }
-    const spec = specLabelFor(String((row as { category?: unknown }).category ?? ''), typedSpec);
-    if (!spec.ok) return spec;
-    if (spec.value) specLabel = spec.value;
+    const current = row as { category?: string | null; brand?: string | null; model?: string | null };
+    const blank = new Set(blankFillFields(current));
+    for (const field of COMPLETE_FILL_FIELDS) {
+      const value = fills[field];
+      if (!value) continue;
+      if (blank.has(field)) fillPatch[field] = value;
+      else if (String(current[field] ?? '').trim() !== value) {
+        fillWarnings.push(`${COMPLETE_FILL_LABELS[field]} 칸은 그사이 입고 대장에 적힌 값을 그대로 썼어요(창에 적은 값은 안 씀).`);
+      }
+    }
+    if (typedSpec) {
+      const spec = specLabelFor(fillPatch.category ?? String(current.category ?? ''), typedSpec);
+      if (!spec.ok) return spec;
+      if (spec.value) specLabel = spec.value;
+    }
   }
 
   const patch: Record<string, unknown> = {
     location: text(details.location),
     asset_id: text(details.assetId),
     serial_number: text(details.serialNumber),
+    ...fillPatch,
     ...(specLabel !== undefined ? { spec_label: specLabel } : {}),
   };
   const { res, lostSpec } = await runWithSpecFallback([patch], (rows) => supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id));
@@ -340,7 +383,7 @@ export async function completeReceivingWithDetails(
     specLabelOverride: lostSpec ? specLabel : undefined,
   });
   if (!result.ok) return result;
-  const warnings = [...(lostSpec ? [SPEC_SQL_WARNING] : []), ...(result.warnings ?? [])];
+  const warnings = [...(lostSpec ? [SPEC_SQL_WARNING] : []), ...fillWarnings, ...(result.warnings ?? [])];
   const out: ActionResult = okWith(warnings);
   if (out.ok && result.created) out.created = { category: result.created.category, rowNumber: result.created.rowNumber };
   return out;

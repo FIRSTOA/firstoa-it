@@ -1513,6 +1513,17 @@ tbody tr:hover{background:var(--indigo-50);}
 .rcv-scan-row{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; align-items:center;}
 .rcv-scan-row > input{min-width:0; width:100%;}
 .rcv-scan-label{font-size:12.5px; color:var(--ink-600); min-width:0; overflow-wrap:anywhere;}
+/* 입고완료 창 — 입고 대장에 비어 있던 품목·브랜드·모델명 채우기(그런 줄이 있을 때만, 2026-12-11) */
+.rcv-fix{margin:12px 0 4px; padding:10px 12px; border:1px solid #fed7aa; border-radius:10px; background:#fff7ed;}
+.rcv-fix-title{font-size:12.5px; font-weight:700; color:#9a3412; margin-bottom:6px; line-height:1.5;}
+.rcv-fix-sub{font-weight:500; color:var(--ink-500);}
+.rcv-fix-row + .rcv-fix-row{margin-top:8px; padding-top:8px; border-top:1px dashed #fed7aa;}
+.rcv-fix-name{font-size:12.5px; color:var(--ink-700); margin-bottom:5px; overflow-wrap:anywhere;}
+.rcv-fix-fields{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;}
+.rcv-fix-fields > .form-field{min-width:0;}
+.rcv-fix-fields input, .rcv-fix-fields select{min-width:0; width:100%;}
+.rcv-fix-hint{margin-top:6px; font-size:12px; color:#9a3412;}
+.rcv-fix-error{color:var(--red-600); font-weight:600;}
 .st-shelf-chip{color:var(--indigo-700); border-color:var(--indigo-100);}
 .st-shelf-chip:hover{background:var(--indigo-50); border-color:var(--indigo-600);}
 /* 입고 보고 카톡('! IT 입고') — 입고완료 창 상자(.rr-box) · 입고 보고 목록(.rr-panel) · 표의 📨 */
@@ -2617,6 +2628,10 @@ a.itas-ai-ref:hover{text-decoration:underline;}
   /* 입고완료 창 기기 줄 — 모델은 위 한 줄, 자산번호·시리얼은 아래 두 칸 */
   .rcv-scan-row{grid-template-columns:1fr 1fr; gap:6px 8px; padding-bottom:8px; border-bottom:1px solid var(--ink-100);}
   .rcv-scan-label{grid-column:1 / -1;}
+  /* 입고완료 창 빈 칸 채우기 — 한 칸씩 한 줄(입력칸 16px 는 위 공통 규칙) */
+  .rcv-fix{padding:10px;}
+  .rcv-fix-fields{grid-template-columns:minmax(0,1fr); gap:6px;}
+  .rcv-fix-fields input, .rcv-fix-fields select{min-height:44px;}
   /* 입고 대장 품목 카드·세부 칩·📊 구매·나감 상자(2026-12-03) — 카드 칸 수는 위 .category-cards 규칙 그대로 */
   .rcv-cards{margin-bottom:10px;}
   .rcv-cards-clear{min-height:40px;}

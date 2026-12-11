@@ -5,15 +5,24 @@ import SpecSlotsEditor, { type SpecEditorResult } from '@/components/inventory/S
 import { resizeImageFile } from '@/lib/imageResize';
 import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import { scanLabelImage } from '@/lib/ocrClient';
-import type { ReceivingEntry } from '@/lib/receiving';
+import {
+  blankFillFields,
+  checkFillValue,
+  RECEIVING_MODEL_MAX,
+  type CompleteFillField,
+  type CompleteFills,
+  type ReceivingEntry,
+} from '@/lib/receiving';
 import { reportUnitFrom } from '@/lib/receivingReport/message';
 import { applyPhotoScans, assetKey, type PhotoOutcome, type PhotoScan } from '@/lib/receivingScan';
 import { isLikelyAssetId } from '@/lib/stocktake';
+import { BRAND_MAX, BRANDS, CATEGORIES } from '@/lib/types';
 import ReceivingReportBox from './ReceivingReportBox';
 import { useReceivingPhotos } from './useReceivingPhotos';
 
 type Row = {
   id: string;
+  seq: number;
   category: string;
   brand: string;
   model: string;
@@ -23,10 +32,22 @@ type Row = {
   serialNumber: string;
   /** 입고 줄에 이미 적힌 사양(PC라벨) — 있으면 이 창 사양은 이 줄에 안 들어감 */
   specLabel: string;
+  /** 창을 열 때 입고 줄에 비어 있던 품목·브랜드·모델명 — 이 칸만 창에서 적고(category·brand·model 에), 보낼 때 fills 로 */
+  blank: CompleteFillField[];
 };
 
-/** specLabel = 이 창 PC 사양을 이 줄에 같이 넣을 때만(빈 줄의 노트북·데스크탑). 없으면 줄에 저장된 사양 그대로 */
-export type CompleteUpdate = { id: string; location: string; assetId: string; serialNumber: string; specLabel?: string };
+/**
+ * specLabel = 이 창 PC 사양을 이 줄에 같이 넣을 때만(빈 줄의 노트북·데스크탑). 없으면 줄에 저장된 사양 그대로.
+ * fills = 입고 줄에 비어 있던 필수값을 이 창에서 적은 것(그런 줄만 — 빈 칸 없는 줄은 칸 자체가 없음, 예전과 같음)
+ */
+export type CompleteUpdate = {
+  id: string;
+  location: string;
+  assetId: string;
+  serialNumber: string;
+  specLabel?: string;
+  fills?: CompleteFills;
+};
 
 const isPcCategory = (c: string) => c === '노트북' || c === '데스크탑';
 
@@ -70,17 +91,31 @@ function outcomeProblem(o: PhotoOutcome): string | null {
 }
 
 function rowsFromEntries(entries: ReceivingEntry[]): Row[] {
-  return entries.map((e) => ({
-    id: e.id,
-    category: e.category,
-    brand: e.brand,
-    model: e.model,
-    quantity: e.quantity,
-    originalLocation: e.location,
-    assetId: e.assetId,
-    serialNumber: e.serialNumber,
-    specLabel: e.specLabel ?? '',
-  }));
+  return entries.map((e) => {
+    const blank = blankFillFields(e);
+    return {
+      id: e.id,
+      seq: e.seq,
+      // 빈 칸으로 연 칸은 '' 에서 시작(공백만 있던 값이 입력칸에 남지 않게)
+      category: blank.includes('category') ? '' : e.category,
+      brand: blank.includes('brand') ? '' : e.brand,
+      model: blank.includes('model') ? '' : e.model,
+      quantity: e.quantity,
+      originalLocation: e.location,
+      assetId: e.assetId,
+      serialNumber: e.serialNumber,
+      specLabel: e.specLabel ?? '',
+      blank,
+    };
+  });
+}
+
+/** 빈 칸을 채울 줄의 이름 — 창을 열 때 입고 줄 값(순번 · 품목 · 브랜드 모델 · 자산번호/수량) */
+function fillRowName(e: ReceivingEntry | undefined, r: Row): string {
+  const category = e?.category.trim() || '품목 빈칸';
+  const name = [e?.brand.trim(), e?.model.trim()].filter(Boolean).join(' ') || '모델명 빈칸';
+  const tail = r.category === '기타주변기기' ? ` · ${r.quantity}개` : e?.assetId.trim() ? ` · ${e.assetId.trim()}` : '';
+  return `순번 ${r.seq} · ${category} · ${name}${tail}`;
 }
 
 export default function ReceivingCompleteModal({ open, entries, locations, pending, onClose, onSubmit }: Props) {
@@ -123,9 +158,22 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const blankPcCategories = Array.from(new Set(blankPcRows.map((r) => r.category)));
   const pcSpecLabel = pcSpec && !pcSpec.error ? pcSpec.label : '';
 
-  function setRowField(id: string, field: 'assetId' | 'serialNumber', value: string) {
+  function setRowField(id: string, field: 'assetId' | 'serialNumber' | CompleteFillField, value: string) {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   }
+
+  // 입고 줄에 비어 있던 필수값(품목·브랜드·모델명) — 이 창에서 적어야 [확인](서버도 같은 검사 checkFillValue 로 다시)
+  const fillRows = rows.filter((r) => r.blank.length > 0);
+  const fillProblems = fillRows.flatMap((r) =>
+    r.blank.flatMap((f) => {
+      const checked = checkFillValue(f, r[f]);
+      if (!checked.ok) return [checked.error];
+      return checked.value ? [] : [''];
+    }),
+  );
+  const fillEmptyCount = fillProblems.filter((p) => p === '').length;
+  const fillErrors = Array.from(new Set(fillProblems.filter((p) => p !== '')));
+  const entryById = new Map(entries.map((e) => [e.id, e]));
 
   /**
    * 사진을 한 장씩 읽고, 읽을 때마다 "시작 때 줄 + 지금까지 읽은 사진 전부"로 자리를 처음부터 다시 정함
@@ -177,12 +225,15 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
 
   const filledCount = neededRows.filter((r) => r.assetId.trim()).length;
   const missingCount = neededRows.length - filledCount;
-  const locationReady = allConsumable || location.trim() !== '';
+  // 품목이 비어 있던 줄을 이 창에서 전부 기타주변기기로 고르면 위치가 필요 없음(기타주변기기는 원래 위치 그대로 — buildUpdates)
+  const locationReady =
+    allConsumable || location.trim() !== '' || (rows.length > 0 && rows.every((r) => r.category === '기타주변기기'));
   const scanning = scanProgress !== null;
   const reportOn = rr.phase === 'ready' && rr.enabled && entries.length <= rr.maxUnits;
   const reportReady = !reportOn || (rr.author.trim() !== '' && rr.uploading === null);
   const pcSpecOk = blankPcRows.length === 0 || !pcSpec?.error;
-  const canSubmit = !pending && !scanning && locationReady && missingCount === 0 && reportReady && pcSpecOk;
+  const fillsReady = fillProblems.length === 0;
+  const canSubmit = !pending && !scanning && locationReady && missingCount === 0 && reportReady && pcSpecOk && fillsReady;
 
   // 줄마다 "몇 번째 사진으로 채웠나" — 사람이 그 뒤 번호를 고쳤으면(번호가 달라지면) 표시 안 함
   const photoByRow = new Map<string, { photo: number; checkModel: boolean }>();
@@ -203,12 +254,18 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
 
   function buildUpdates(): CompleteUpdate[] {
     return rows.map((r): CompleteUpdate => {
+      // 비어 있던 칸만 보냄(빈 칸 없는 줄은 fills 자체가 없음 — 예전과 같은 요청)
+      const fills: CompleteFills | undefined =
+        r.blank.length > 0 ? Object.fromEntries(r.blank.map((f) => [f, r[f].trim()])) : undefined;
       if (r.category === '기타주변기기') {
-        return { id: r.id, location: r.originalLocation, assetId: r.assetId, serialNumber: r.serialNumber };
+        const consumable: CompleteUpdate = { id: r.id, location: r.originalLocation, assetId: r.assetId, serialNumber: r.serialNumber };
+        if (fills) consumable.fills = fills;
+        return consumable;
       }
       const base: CompleteUpdate = { id: r.id, location, assetId: r.assetId.trim(), serialNumber: r.serialNumber.trim() };
       // 이 창 사양은 사양이 빈 노트북·데스크탑 줄에만(이미 사양 있는 줄·다른 품목은 안 건드림)
       if (isPcCategory(r.category) && r.specLabel.trim() === '' && pcSpecLabel) base.specLabel = pcSpecLabel;
+      if (fills) base.fills = fills;
       return base;
     });
   }
@@ -232,9 +289,12 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   function previewUnits() {
     return entries.map((e) => {
       const r = rows.find((x) => x.id === e.id);
-      const consumable = e.category === '기타주변기기';
+      // 이 창에서 채운 빈 칸(품목·브랜드·모델명)도 미리 보기에 — 빈 칸 없는 줄은 {} 라 예전 그대로
+      const filled: CompleteFills = r ? Object.fromEntries(r.blank.map((f) => [f, r[f].trim()])) : {};
+      const consumable = (filled.category ?? e.category) === '기타주변기기';
       return reportUnitFrom({
         ...e,
+        ...filled,
         location: consumable ? e.location : location,
         assetId: r?.assetId.trim() ?? e.assetId,
         serialNumber: r?.serialNumber.trim() ?? e.serialNumber,
@@ -251,6 +311,84 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
             ? `선택한 ${entries.length}건을 재고에 반영(입고완료 처리)하시겠습니까?`
             : `위치와 자산번호를 입력하고 재고에 반영(입고완료 처리)하시겠습니까?`}
         </div>
+
+        {/* 입고 줄에 비어 있던 필수값 — 그런 줄이 있을 때만(없으면 이 상자 자체가 없음 — 예전 화면 그대로) */}
+        {fillRows.length > 0 && (
+          <div className="rcv-fix" role="group" aria-label="입고 대장에 비어 있는 칸 채우기">
+            <div className="rcv-fix-title">
+              입고 대장에 비어 있는 칸이 있어요{' '}
+              <span className="rcv-fix-sub">— 여기 적으면 입고 대장에 저장되고, IT재고에 새로 들어가는 기기는 이 값으로 들어가요</span>
+            </div>
+            {fillRows.map((r) => (
+              <div key={r.id} className="rcv-fix-row">
+                <div className="rcv-fix-name">{fillRowName(entryById.get(r.id), r)}</div>
+                <div className="rcv-fix-fields">
+                  {r.blank.includes('category') && (
+                    <div className="form-field">
+                      <label>
+                        품목 <span className="required">*</span>
+                      </label>
+                      <select
+                        value={r.category}
+                        onChange={(e) => setRowField(r.id, 'category', e.target.value)}
+                        disabled={pending || scanning}
+                      >
+                        <option value="">품목 선택</option>
+                        {CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {r.blank.includes('brand') && (
+                    <div className="form-field">
+                      <label>
+                        브랜드 <span className="required">*</span>
+                      </label>
+                      <input
+                        value={r.brand}
+                        list="rcv-fix-brand-options"
+                        maxLength={BRAND_MAX}
+                        autoComplete="off"
+                        placeholder="예: 삼성 · 조립PC"
+                        onChange={(e) => setRowField(r.id, 'brand', e.target.value)}
+                        disabled={pending || scanning}
+                      />
+                    </div>
+                  )}
+                  {r.blank.includes('model') && (
+                    <div className="form-field">
+                      <label>
+                        모델명 <span className="required">*</span>
+                      </label>
+                      <input
+                        value={r.model}
+                        maxLength={RECEIVING_MODEL_MAX}
+                        autoComplete="off"
+                        placeholder="예: EliteBook 840 G7"
+                        onChange={(e) => setRowField(r.id, 'model', e.target.value)}
+                        disabled={pending || scanning}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            <datalist id="rcv-fix-brand-options">
+              {BRANDS.map((b) => (
+                <option key={b} value={b} />
+              ))}
+            </datalist>
+            {fillEmptyCount > 0 && <div className="rcv-fix-hint">빈 칸 {fillEmptyCount}개를 적어야 [확인]을 누를 수 있어요.</div>}
+            {fillErrors.map((msg) => (
+              <div key={msg} className="rcv-fix-hint rcv-fix-error">
+                {msg}
+              </div>
+            ))}
+          </div>
+        )}
 
         {allConsumable ? (
           <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>

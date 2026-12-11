@@ -3,6 +3,55 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "543ce027f3",
+    "date": "2026-12-11",
+    "time": "15:00",
+    "subject": "ITAS · 카톡 처리 보고 켬(신)it접수 as 방) — 사용자 승인(\"사용자가 난데 누구 허락이 필요함?\") + 봇 초대 확인 + 연동 규칙 검사 통과 · 설명서·업데이트 글을 켜진 뒤로 · outbox 머리 주석 고침",
+    "crew": [
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "c22636c4a6",
+    "date": "2026-12-11",
+    "time": "14:35",
+    "subject": "SQL 순서표 · 40번(ITAS AI 안내·처리 사진·카톡 보고 표 셋) 실행함 ✅(12-11) — 사용자 실행 확인, 배포 화면 세 상자 정상(1920·1280·390)",
+    "crew": []
+  },
+  {
+    "hash": "2b21091a07",
+    "date": "2026-12-11",
+    "time": "13:16",
+    "subject": "ITAS AI 안내 · SQL 40번 전이면 \"못 읽었어요(no_count)\" 대신 \"SQL 40번 먼저\" — 배포 화면 확인 중 발견(줄 수만 묻는 요청은 표가 없어도 오류 코드 없이 빈 숫자만 줌 → 보통 읽기 한 번으로 원인 확인)",
+    "crew": []
+  },
+  {
+    "hash": "9d4dca940e",
+    "date": "2026-12-11",
+    "time": "13:12",
+    "subject": "설계 문서 · 외부AS이관(복합기 백오피스와 같은 목록 — 사용자 답 Q1~Q4, 백오피스 쪽은 다른 PC 에서) · ITAS 세 곳 동기화(시트·CS 필드·IT 웹앱 — 사용자 답 기다림)",
+    "crew": [
+      "feature-planner"
+    ]
+  },
+  {
+    "hash": "a284417a6d",
+    "date": "2026-12-11",
+    "time": "13:12",
+    "subject": "ITAS · 🤖 AI 안내(바로 안내 3가지·싸게 처리 3가지) + 📷 처리 전·후 사진 + 📨 카톡 처리 보고(스위치 꺼짐) + 비슷한 지난 접수 3건 먼저 — 사용자 요청(\"점검표는 너가 만들어주는거 아니였어? 3가지만 우선 나오고 펼쳐서 보면 되고\", \"처리 전후 사진 … 저장 완료하면 카톡방으로까지\")",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "ui-designer",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "93e128ee77",
     "date": "2026-12-10",
     "time": "20:54",
