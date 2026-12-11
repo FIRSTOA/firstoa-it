@@ -495,9 +495,6 @@ export default function ItasListView({ initial, staffNames }: Props) {
                   처리자
                 </th>
                 <th data-m="badge">상태</th>
-                <th data-m="inline" data-label="멈춘 이유">
-                  멈춘 이유
-                </th>
                 <th data-m="inline" data-label="CS 반영">
                   CS 반영
                 </th>
@@ -518,6 +515,8 @@ export default function ItasListView({ initial, staffNames }: Props) {
                           D+{age}
                         </span>
                       )}
+                      {/* 멈춘 이유 칩 — 따로 칸을 두면 1280 폭에서 표가 79px 넘쳐서(12-11 실측) 며칠째 아래에 둠 */}
+                      {chip && <span className={`itas-stall-chip ${chip.tone}`.trim()}>{chip.text}</span>}
                     </td>
                     <td className="itas-vendor">
                       <Link href={`/itas/${r.id}`} prefetch={false}>
@@ -542,9 +541,6 @@ export default function ItasListView({ initial, staffNames }: Props) {
                     </td>
                     <td className="itas-nw">
                       <span className={`itas-badge ${st.tone}`.trim()}>{st.text}</span>
-                    </td>
-                    <td className="itas-stall-cell">
-                      {chip ? <span className={`itas-stall-chip ${chip.tone}`.trim()}>{chip.text}</span> : '-'}
                     </td>
                     <td className="itas-nw">
                       <CsReflectMark reflect={csReflectOf(r.compare.state, r.push)} />

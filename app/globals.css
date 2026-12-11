@@ -2168,7 +2168,7 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .itas-recv{line-height:1.45;}
 .itas-days{display:block; font-size:11.5px; font-weight:600; color:var(--ink-500);}
 .itas-days.is-late{color:var(--red-600); font-weight:800;}
-.itas-table td.itas-stall-cell{min-width:104px; max-width:140px;}
+.itas-recv .itas-stall-chip{display:table; margin-top:4px; max-width:96px; white-space:normal; overflow-wrap:anywhere;} /* 접수 칸 며칠째 아래(따로 칸이면 1280 에서 표가 넘침) */
 .itas-stall-chip{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:var(--ink-100); color:var(--ink-700); white-space:nowrap;}
 .itas-stall-chip.is-past{background:var(--red-50); color:var(--red-600);}
 .itas-stall-chip.is-today{background:var(--amber-100); color:var(--amber-600);}
@@ -4007,7 +4007,7 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
 /* ITAS 멈춘 이유·며칠째 핸드폰 — PC 규칙은 위 "ITAS 멈춘 이유·며칠째" */
 @media (max-width:640px){
   .itas-days{display:inline; margin-left:6px; font-size:12px;}
-  .itas-table td.itas-stall-cell{min-width:0; max-width:none;}
+  .itas-recv .itas-stall-chip{display:inline-block; margin:0 0 0 6px; max-width:none; white-space:nowrap; vertical-align:middle;}
   .itas-stall-chip{font-size:12.5px; padding:2px 10px;}
   .itas-stall-chips{gap:8px;}
   .itas-stall-pick{min-height:40px; padding:6px 12px; font-size:14px;}
