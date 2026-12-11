@@ -12,11 +12,12 @@
 export const ITAS_REPORT_KAKAO_ROOM = '신)it접수 as';
 
 /**
- * 끄는 스위치(N31). **첫 배포 = false** → 미리 보기 + [📋 보고 글 복사]만(보고 줄 insert 0 · outbox 0 — K6).
- * true 로 바꾸는 커밋은 사용자 승인 + integration-rules 뒤, 첫 1건은 사용자와 방을 같이 보며.
+ * 끄는 스위치(N31). 첫 배포 = false(미리 보기 + [📋 보고 글 복사]만 — 보고 줄 insert 0 · outbox 0, K6).
+ * **2026-12-11 켬** — 사용자 승인("사용자가 난데") + 봇 초대 확인 + integration-rules 뒤, 첫 1건은 사용자와 방을 같이 보며.
+ * 비상 끄기 = 이 줄을 false 로(보내기·다시 보내기만 막힘 — 미리 보기·복사·[확인함]·사진은 그대로).
  * 사진 올리기·지우기·공개 앨범은 이 스위치와 상관없이 됨(복사한 글의 앨범 링크가 열려야 해서).
  */
-export const ITAS_REPORT_KAKAO_ENABLED: boolean = false;
+export const ITAS_REPORT_KAKAO_ENABLED: boolean = true;
 
 /** 사진(N20) — 기존 공개 버킷 prep-photos 의 itas/<앨범 id>/ 폴더(출고 `<일정 uuid>/`·반출 `withdrawal/`·입고 `receiving/` 와 안 겹침) */
 export const ITAS_PHOTO_BUCKET = 'prep-photos';
