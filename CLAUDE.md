@@ -303,7 +303,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
-## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ①단계(보기만)
+## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 스위치 꺼 둠)
 
 설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답 → 「복합기 창구 실제 모양」 → 「구현 작업 분해」 K1~K18 이 §6·§8·§9 보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
 - **원칙 바뀜(사용자 2026-12-11)**: "복합기 백오피스 DB 는 안 건드림" → **복합기 DB 에 직접 붙지 않음, 복합기 쪽이 열어 준 IT 창구로만 읽고 씀**(외부AS 표 하나만). 복합기 service_role 키·공용 계정 로그인은 받지도 쓰지도 말 것. 출고 준비·반출의 "그쪽 표·코드 안 씀"은 그대로.
@@ -315,7 +315,13 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   응답 읽기 = 순수 `parse.ts`(schema `external-as/1` 아니면 목록 안 씀, 칸 이름을 적어 하나씩 — 펼치기 금지), 걸러 보기·숫자 카드 = 순수 `rules.ts`(`canDelete` 도 여기 한 곳). 액션 `app/external-as/actions.ts`(읽기·한 건·🔌 연결 확인 `diagExternalAs` — 쓰기 키는 빈 본문 `{}` → 400 이면 맞음, 아무것도 안 씀).
   화면 `components/externalAs/*`(열 때 1번 + 🔄 + `useAttentivePolling` 5분), CSS `.xa-*`, 왼쪽 메뉴 ITAS 묶음 '외부AS이관', 설명서 `external-as`.
 - **쓰기 스위치 `lib/externalAs/config.ts EXTERNAL_AS_WRITE_ENABLED = false`** — ②(등록·고치기·지우기)는 켜는 커밋 = 사용자 승인 + integration-rules 전후 + E3 시험 1건. 비상 끄기 = 그 줄 false.
-- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감).
+- **②단계 서버 쓰기 길**(2026-12-11, 검사실 조건 Y1~Y23 — 설계 문서에 없고 이 줄이 기준): 복합기 쓰기 POST·쓰기 키 읽기 = `window.ts postWrite` **한 길**(첫 줄 스위치 확인 → 꺼지면 키·fetch 없이 write_off, 본문 UTF-8 16KB, 9초, 자동 재시도 0). 액션은 화면 값을 안 믿고 다시 검사(`cleanBy`·uuid·`isWriteField`·`cleanWriteValue` — 자산번호 대문자, 복합기와 같게)·바뀐 칸만(`changedFieldsFromBefore`, before = 본 줄 원래 값 그대로).
+  상태 바꾸기 = `statusPatch` 로 업체 접수일·처리일·체크자를 **우리가** 같이 보냄(복합기는 자동으로 안 채움, 오늘 = 서버 `kstToday()`), 증상·거래처·상태·요청일은 비울 수 없음(부르기 전 거절). **지우기만 한 건을 먼저 읽어** `canDelete` + updatedAt 글자 같음일 때만(복합기는 created_via 만 봄 — E2 는 우리가 막음). 응답은 code 만(복합기 message 버림), 409 current 는 `parseRow` 통과한 것만, 성공 row 의 id·팀·X-n 이 다르면 "모름".
+  "모름"(uncertain) = 시간 초과·끊김·5xx(503 db_unavailable·500·게이트웨이)·200 인데 모양 다름 → [다시 읽어 확인]만(등록은 같은 clientKey 로 다시 보내기). 4xx(405 포함)는 확실히 안 씀. 기기 찾기 `lookupExternalAsDevice` = `findAssetsInSheets` 1회 + `lookupRental` 만(쓰기 0, 못 읽은 탭 = '모름'). page `maxDuration = 30`(지우기 = 읽기 8초 + 쓰기 9초).
+  복합기 창구 최종 안내(2026-12-11 사용자 전달)와 설계 §5 차이: 고치기로 증상·거래처 비우기 400 · 지우기 성공 row = 지우기 직전 줄 · 400 field 가 `before.칸` 꼴 · 405 · 같은 clientKey = 200 duplicate(이번 내용은 무시 — "이미 등록된 건") · 백오피스에서도 IT 건 수정 가능(로그인, 바뀐 칸만 — 마지막 수정 = 백오피스 이름).
+- **②단계 화면 연결**(2026-12-11, 화면 쪽만): `ExternalAsPage` 가 `EXTERNAL_AS_WRITE_ENABLED` 일 때만 `+ IT 건 등록`·표 고치기·지우기를 보임(false 면 보기만 띠). 등록·고치기·지우기 창 = `ExternalAsForm`·`ExternalAsDeleteDialog`, 결과는 `applyResult` 한 함수(ok → `useExternalAs` 의 `replaceRow`·`removeRow`·`prependRow` 로 그 줄만, gone → 뺌, current(409) → 그 줄로 바꿔 끼우고 창 유지 + 다시 열기, uncertain → [다시 읽어 확인]·등록은 [같은 내용 다시 보내기]).
+  clientKey = 창 열 때 `crypto.randomUUID()`(성공·duplicate 뒤 버림). 이름(by)은 localStorage `it_external_as_by`. **자동 재시도·자동 다시 읽기 없음**(폴링은 최신이라 그대로 덮어씀).
+- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

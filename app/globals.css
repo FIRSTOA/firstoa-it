@@ -2393,6 +2393,48 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .xa-mark{display:inline-block; border-radius:6px; padding:1px 7px; font-size:11.5px; font-weight:700; white-space:nowrap; width:fit-content;}
 .xa-mark.on{background:var(--green-50); color:var(--green-600);}
 .xa-mark.off{background:var(--amber-50); color:var(--amber-600);}
+.xa-act{display:flex; width:100%; margin-bottom:4px; padding:4px 6px; font-size:12px; border-radius:8px; justify-content:center; white-space:nowrap;}
+.xa-act-del{color:var(--red-600); border-color:var(--red-100);}
+.xa-act-del:hover:not(:disabled){background:var(--red-50);}
+/* 등록·수정 창 / 지우기 창 */
+.modal.xa-form-modal{width:760px; max-width:94vw;}
+.modal.xa-del-modal{width:480px; max-width:94vw;}
+.xa-form-info{display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12.5px; color:var(--ink-500); margin-bottom:12px;}
+.xa-form-group{margin-top:16px;}
+.xa-form-group h3{margin:0 0 8px; font-size:13px; font-weight:800; color:var(--ink-700); padding-bottom:5px; border-bottom:1px solid var(--ink-100);}
+.xa-form-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+.xa-form-field{min-width:0;}
+.xa-form-field input, .xa-form-field select, .xa-form-field textarea{width:100%; box-sizing:border-box; min-width:0;}
+.xa-form-field textarea{resize:vertical; line-height:1.5;}
+.xa-form-count{align-self:flex-end; font-size:11px; color:var(--ink-400);}
+.xa-form-hint{font-size:11.5px; color:var(--ink-500); line-height:1.45;}
+.xa-form-inline{display:flex; gap:8px; align-items:stretch;}
+.xa-form-inline input{flex:1 1 auto;}
+.xa-form-inline .btn{flex:0 0 auto; padding:7px 12px; font-size:12.5px; white-space:nowrap;}
+.xa-form-checks{display:flex; flex-wrap:wrap; gap:8px 18px;}
+.xa-form-quick{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; font-size:12px; font-weight:700; color:var(--ink-500);}
+.xa-form-quick .btn{padding:6px 12px; font-size:12.5px;}
+.xa-form-by{display:flex; flex-direction:column; gap:5px; margin-top:18px; padding:12px 14px; background:var(--slate-50); border-radius:10px;}
+.xa-form-by label{font-size:12px; font-weight:700; color:var(--ink-700);}
+.xa-form-by input{border:1px solid var(--ink-200); border-radius:9px; padding:9px 10px; font-size:13px; font-family:inherit; background:#fff; width:100%; box-sizing:border-box; max-width:280px;}
+.xa-form-by input:focus{outline:none; border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.xa-form-notice{margin:10px 0 4px; padding:10px 12px; border-radius:10px; font-size:13px; line-height:1.5; border:1px solid var(--ink-200); background:var(--ink-100); color:var(--ink-700); overflow-wrap:anywhere;}
+.xa-form-notice.tone-bad{background:var(--red-50); border-color:var(--red-100); color:var(--red-600);}
+.xa-form-notice.tone-warn{background:var(--amber-50); border-color:var(--amber-100); color:var(--amber-600);}
+.xa-form-notice-fields{margin-top:3px; font-size:12px; font-weight:700;}
+.xa-form-notice-btns{display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;}
+.xa-form-notice-btns .btn{padding:6px 12px; font-size:12.5px;}
+.xa-form-conflict{margin:8px 0 4px; border:1px solid var(--amber-100); border-radius:10px; overflow:hidden; font-size:12.5px;}
+.xa-form-conflict-title{padding:8px 12px; background:var(--amber-50); color:var(--amber-600); font-weight:700; line-height:1.45;}
+.xa-form-conflict-head, .xa-form-conflict-row{display:grid; grid-template-columns:110px minmax(0,1fr) minmax(0,1fr); gap:10px; padding:7px 12px;}
+.xa-form-conflict-head{background:var(--slate-50); font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.xa-form-conflict-row{border-top:1px solid var(--ink-100); overflow-wrap:anywhere; white-space:pre-line;}
+.xa-form-conflict-name{font-weight:700; color:var(--ink-700);}
+.xa-form-conflict-mine{color:var(--indigo-600); font-weight:600;}
+.xa-del-summary{display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; margin:8px 0 10px; padding:10px 12px; background:var(--slate-50); border-radius:10px; font-size:13.5px;}
+.xa-del-help{font-size:13px; line-height:1.55; color:var(--ink-700); margin-bottom:12px;}
+.xa-del-btn{background:var(--red-600); color:#fff;}
+.xa-del-btn:hover:not(:disabled){background:#b91c1c;}
 @media (max-width:1100px) and (min-width:641px){
   .xa-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}
 }
@@ -2877,6 +2919,19 @@ a.itas-ai-ref:hover{text-decoration:underline;}
   table.xa-table td[data-mr~="full"] .xa-sub{display:inline; margin-right:8px;}
   table.xa-table td[data-mr~="inline"] > div{display:inline; margin-right:6px;}
   table.xa-table .xa-marks{flex-direction:row; flex-wrap:wrap; gap:4px 6px;}
+  .xa-act{display:inline-flex; width:auto; margin:0 8px 0 0; min-height:44px; padding:8px 16px; font-size:14px;}
+  .xa-form-grid{grid-template-columns:minmax(0,1fr);}
+  .xa-form-field input, .xa-form-field select, .xa-form-field textarea, .xa-form-by input{font-size:16px; min-height:44px; max-width:100%;}
+  .xa-form-field textarea{min-height:88px;}
+  .xa-form-inline{flex-direction:column;}
+  .xa-form-inline .btn, .xa-form-quick .btn, .xa-form-notice-btns .btn{min-height:44px; justify-content:center; font-size:14px;}
+  .xa-form-check{min-height:44px;}
+  .xa-form-check input{width:20px; height:20px;}
+  .xa-form-footer .btn{flex:1 1 0; min-height:46px; justify-content:center;}
+  .xa-form-footer{position:sticky; bottom:calc(-14px - env(safe-area-inset-bottom)); background:#fff; padding-bottom:4px;}
+  .xa-form-conflict-head{display:none;}
+  .xa-form-conflict-row{grid-template-columns:minmax(0,1fr); gap:3px;}
+  .xa-form-conflict-row [data-ml]::before{content:attr(data-ml) " : "; font-size:11px; font-weight:700; color:var(--ink-500);}
 }
 
 /* =====================================================================================

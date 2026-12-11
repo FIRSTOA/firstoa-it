@@ -1,6 +1,6 @@
 'use client';
 
-import { daysOf, isKnownStatus, isLate, isOpen } from '@/lib/externalAs/rules';
+import { canDelete, canEdit, daysOf, isKnownStatus, isLate, isOpen } from '@/lib/externalAs/rules';
 import type { ExternalAsRow } from '@/lib/externalAs/types';
 
 function t(v: string | null | undefined): string {
@@ -28,7 +28,21 @@ function Mark({ done, label }: { done: boolean; label: string }) {
   );
 }
 
-function Row({ r, today }: { r: ExternalAsRow; today: string }) {
+function Row({
+  r,
+  today,
+  withActions,
+  onEdit,
+  onDelete,
+}: {
+  r: ExternalAsRow;
+  today: string;
+  withActions: boolean;
+  onEdit?: (row: ExternalAsRow) => void;
+  onDelete?: (row: ExternalAsRow) => void;
+}) {
+  const showEdit = !!onEdit && canEdit(r);
+  const showDelete = !!onDelete && canDelete(r);
   const known = isKnownStatus(r.status);
   const open = isOpen(r);
   const late = isLate(r, today);
@@ -123,12 +137,44 @@ function Row({ r, today }: { r: ExternalAsRow; today: string }) {
           '-'
         )}
       </td>
+      {withActions && (
+        <td className="xa-actions">
+          {showEdit && (
+            <button type="button" className="btn btn-ghost xa-act" onClick={() => onEdit?.(r)}>
+              ✏️ 고치기
+            </button>
+          )}
+          {showDelete && (
+            <button type="button" className="btn btn-ghost xa-act xa-act-del" onClick={() => onDelete?.(r)}>
+              🗑 지우기
+            </button>
+          )}
+        </td>
+      )}
     </tr>
   );
 }
 
 /** 외부AS이관 목록 표(보기만). 핸드폰은 m-cards 카드 */
-export default function ExternalAsTable({ rows, today, emptyText }: { rows: ExternalAsRow[]; today: string; emptyText: string }) {
+export default function ExternalAsTable({
+  rows,
+  today,
+  emptyText,
+  onEdit,
+  onDelete,
+}: {
+  rows: ExternalAsRow[];
+  today: string;
+  emptyText: string;
+  /** 있으면 IT 건(canEdit)인 줄에 [고치기] */
+  onEdit?: (row: ExternalAsRow) => void;
+  /** 있으면 지울 수 있는 줄(canDelete)에 [지우기] */
+  onDelete?: (row: ExternalAsRow) => void;
+}) {
+  const withActions = !!onEdit || !!onDelete;
+  const widths = withActions
+    ? ['8%', '10%', '15%', '17%', '7%', '7%', '12%', '6%', '10%', '8%']
+    : ['9%', '11%', '17%', '18%', '8%', '7%', '13%', '6%', '11%'];
   if (rows.length === 0) {
     return (
       <div className="panel xa-panel">
@@ -147,15 +193,9 @@ export default function ExternalAsTable({ rows, today, emptyText }: { rows: Exte
       <div className="panel xa-panel">
         <table className="m-cards xa-table">
           <colgroup>
-            <col style={{ width: '9%' }} />
-            <col style={{ width: '11%' }} />
-            <col style={{ width: '17%' }} />
-            <col style={{ width: '18%' }} />
-            <col style={{ width: '8%' }} />
-            <col style={{ width: '7%' }} />
-            <col style={{ width: '13%' }} />
-            <col style={{ width: '6%' }} />
-            <col style={{ width: '11%' }} />
+            {widths.map((w, i) => (
+              <col key={i} style={{ width: w }} />
+            ))}
           </colgroup>
           <thead>
             <tr>
@@ -168,11 +208,12 @@ export default function ExternalAsTable({ rows, today, emptyText }: { rows: Exte
               <th data-m="full">처리</th>
               <th data-m="inline">경과</th>
               <th data-m="full">해피콜·청구</th>
+              {withActions && <th data-m="actions">관리</th>}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <Row key={r.id} r={r} today={today} />
+              <Row key={r.id} r={r} today={today} withActions={withActions} onEdit={onEdit} onDelete={onDelete} />
             ))}
           </tbody>
         </table>

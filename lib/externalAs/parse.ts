@@ -2,7 +2,16 @@
  * 외부AS이관 창구 응답 읽기 — 순수(K5). 복합기 오류 글(message)은 읽지 않고 버림 — code·field·fields 만.
  * 줄은 칸 이름을 적어 하나씩 옮겨 담음(펼치기 금지 — 모르는 칸이 화면으로 새지 않게).
  */
-import { EXTERNAL_AS_SCHEMA, type ExternalAsCode, type ExternalAsRow, type ExternalAsWriteResult } from './types';
+import {
+  EXTERNAL_AS_SCHEMA,
+  EXTERNAL_AS_WRITE_FIELDS,
+  type ExternalAsCode,
+  type ExternalAsFieldName,
+  type ExternalAsRow,
+  type ExternalAsWriteAction,
+  type ExternalAsWriteField,
+  type ExternalAsWriteResult,
+} from './types';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -129,27 +138,102 @@ export function parseOneBody(json: unknown): { kind: 'row'; row: ExternalAsRow }
   return { kind: 'row', row: l.rows[0] };
 }
 
-/** 쓰기 응답(②단계) → 결과. 복합기 message 는 버림 */
-export function parseWriteReply(status: number, json: unknown): ExternalAsWriteResult {
-  if (status === 200 && isObj(json) && json.ok === true) {
-    if (json.schema !== EXTERNAL_AS_SCHEMA) return { ok: false, code: 'bad_schema', error: '' };
+// ───────── 쓰기 응답(②단계) ─────────
+
+/** 무엇을 보냈나 — 응답 줄이 이것과 맞아야 반영 */
+export type WriteReplyExpect = {
+  action: ExternalAsWriteAction;
+  /** 고치기·지우기 id(소문자 uuid). 등록은 null */
+  id: string | null;
+  /** 고치기 — 화면이 본 X-n(숫자일 때만 비교) */
+  transferNo?: number | null;
+};
+
+/** 쓰기 응답을 읽은 결과(화면 글·이름표는 window.ts 가 붙임) */
+export type ParsedWriteFail = Omit<Extract<ExternalAsWriteResult, { ok: false }>, 'error' | 'fieldsLabel' | 'retryAfterSec'>;
+export type ParsedWriteReply = Extract<ExternalAsWriteResult, { ok: true }> | ParsedWriteFail;
+
+const isWriteFieldName = (v: string): v is ExternalAsWriteField => (EXTERNAL_AS_WRITE_FIELDS as readonly string[]).includes(v);
+
+/** 400 field → 쓰기 칸 이름(앞의 'before.' 는 뗌). 쓰기 칸이 아니면(''·'action'·'by' 등) null */
+function fieldOf400(v: unknown): ExternalAsWriteField | null {
+  if (typeof v !== 'string') return null;
+  const f = v.startsWith('before.') ? v.slice('before.'.length) : v;
+  return isWriteFieldName(f) ? f : null;
+}
+
+/** 409 fields → 쓰기 칸 이름·'updatedAt' 만(그 밖 글자는 버림), 겹침 없이 30개까지 */
+function fieldsOf409(v: unknown): ExternalAsFieldName[] {
+  if (!Array.isArray(v)) return [];
+  const out: ExternalAsFieldName[] = [];
+  for (const x of v) {
+    if (typeof x !== 'string') continue;
+    const f: ExternalAsFieldName | null = x === 'updatedAt' ? 'updatedAt' : isWriteFieldName(x) ? x : null;
+    if (f && !out.includes(f)) out.push(f);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+/**
+ * 쓰기 응답 → 결과. **복합기 code 만 믿고 message 는 읽지 않음**(Y11).
+ * - 200: schema·action·row(읽기와 같은 parseRow)·id(·고치기 X-n)·팀이 맞을 때만 성공. 하나라도 다르면 반영하지 않고 모름(uncertain) — 200 이라 썼을 수 있음.
+ * - 그 밖: 복합기 봉투({ok:false, schema:'external-as/1', code})일 때만 code 를 믿음.
+ *   uncertain(저장됐는지 모름) = 503 db_unavailable · 500 internal · 5xx(봉투 없음 포함 — 게이트웨이 시간 초과는 함수가 썼을 수 있음) · 200 이 아닌 2xx.
+ *   4xx 는 전부 확실히 안 씀(405·모르는 4xx 포함 — 조정 지시 4). 봉투 없는 404 는 gone 으로 보지 않음(주소가 틀렸을 수 있어 bad_shape).
+ * - 409: current 는 parseRow 를 통과하고 id 가 같을 때만 싣음(모양이 틀리면 current 없이 — 화면이 한 건 다시 읽음).
+ */
+export function parseWriteReply(status: number, json: unknown, expect: WriteReplyExpect): ParsedWriteReply {
+  const unsure = (code: ExternalAsCode): ParsedWriteFail => ({ ok: false, code, uncertain: true });
+  const sure = (code: ExternalAsCode): ParsedWriteFail => ({ ok: false, code, uncertain: false });
+
+  if (status === 200) {
+    if (!isObj(json) || json.ok !== true) return unsure('bad_shape');
+    if (json.schema !== EXTERNAL_AS_SCHEMA) return unsure('bad_schema');
+    if (json.action !== expect.action) return unsure('bad_shape');
     const row = parseRow(json.row);
-    const action = json.action === 'create' || json.action === 'update' || json.action === 'delete' ? json.action : null;
-    if (!row || !action) return { ok: false, code: 'bad_shape', error: '', uncertain: true };
-    return { ok: true, action, row, duplicate: json.duplicate === true };
+    if (!row) return unsure('bad_shape');
+    if (expect.id !== null && row.id.toLowerCase() !== expect.id) return unsure('bad_shape');
+    if (expect.action === 'update' && typeof expect.transferNo === 'number' && row.transferNo !== expect.transferNo) return unsure('bad_shape');
+    if (row.team !== 'it') return unsure('bad_shape'); // 창구는 IT 건만 쓰고 지움 — 다른 팀 줄이 오면 믿지 않음
+    return { ok: true, action: expect.action, row, duplicate: expect.action === 'create' && json.duplicate === true, deleted: expect.action === 'delete' };
   }
-  const code = failCode(status, json);
-  const o: Extract<ExternalAsWriteResult, { ok: false }> = { ok: false, code, error: '' };
-  if (isObj(json)) {
-    if (typeof json.field === 'string') o.field = json.field.slice(0, 60);
-    if (Array.isArray(json.fields)) o.fields = json.fields.filter((x): x is string => typeof x === 'string').slice(0, 30);
-    if (json.current !== undefined) {
-      const cur = parseRow(json.current);
-      if (cur) o.current = cur;
-    }
+  if (status > 200 && status < 300) return unsure('bad_shape');
+
+  const env = isObj(json) && json.ok === false && typeof json.schema === 'string' && typeof json.code === 'string' ? json : null;
+  if (!env) {
+    // 복합기 봉투가 아님(다른 서버·플랫폼 오류 화면 등) — code 를 믿지 않음
+    if (status >= 500) return unsure('internal');
+    if (status === 401) return sure('unauthorized');
+    if (status === 429) return sure('rate_limited');
+    return sure('bad_shape');
   }
-  if (code === 'db_unavailable' || code === 'internal') o.uncertain = true; // DB 는 썼는데 답을 못 받았을 수도
-  return o;
+  if (env.schema !== EXTERNAL_AS_SCHEMA) return status >= 500 ? unsure('bad_schema') : sure('bad_schema');
+
+  const c = env.code as string;
+  if (c === 'db_unavailable') return unsure('db_unavailable');
+  if (c === 'internal' || (status >= 500 && c !== 'not_configured')) return unsure('internal');
+  if (c === 'not_configured') return sure('not_configured');
+  if (c === 'unauthorized') return sure('unauthorized');
+  if (c === 'rate_limited') return sure('rate_limited');
+  if (c === 'not_ours') return sure('not_ours');
+  if (c === 'not_found') return { ok: false, code: 'not_found', uncertain: false, gone: true };
+  if (c === 'conflict') {
+    const o: ParsedWriteFail = { ok: false, code: 'conflict', uncertain: false };
+    const f = fieldsOf409(env.fields);
+    if (f.length) o.fields = f;
+    const cur = env.current === undefined ? null : parseRow(env.current);
+    if (cur && expect.id !== null && cur.id.toLowerCase() === expect.id && cur.team === 'it') o.current = cur;
+    return o;
+  }
+  if (c === 'bad_request') {
+    const o: ParsedWriteFail = { ok: false, code: 'bad_request', uncertain: false };
+    const f = fieldOf400(env.field);
+    if (f) o.fields = [f];
+    return o;
+  }
+  // 405 method_not_allowed·모르는 code 의 4xx — 확실히 안 씀, "개발 담당에게"
+  return sure('bad_request');
 }
 
 // ───────── 진단용 모양 ─────────

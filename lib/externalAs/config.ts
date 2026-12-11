@@ -7,7 +7,7 @@ export const EXTERNAL_AS_WRITE_ENABLED = false;
 
 export const EXTERNAL_AS_LIST_TIMEOUT_MS = 10_000;
 export const EXTERNAL_AS_ONE_TIMEOUT_MS = 8_000;
-export const EXTERNAL_AS_WRITE_TIMEOUT_MS = 15_000;
+// 쓰기 시간 한도는 lib/externalAs/window.ts 의 쓰기 전용 상수(검사실 조건 Y13 — 8~10초)
 export const EXTERNAL_AS_DIAG_WRITE_TIMEOUT_MS = 10_000;
 export const EXTERNAL_AS_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const EXTERNAL_AS_WRITE_BODY_MAX = 16 * 1024;

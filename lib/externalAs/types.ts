@@ -138,7 +138,10 @@ export type ExternalAsCode =
   | 'bad_shape' // 응답 모양 달라 아무것도 안 씀
   | 'bad_schema' // schema 가 external-as/1 아님
   | 'write_off' // 쓰기 스위치 꺼짐(창구를 부르지 않음)
-  | 'too_big'; // 본문 16KB 넘음(부르지 않음)
+  | 'too_big' // 본문 16KB 넘음(부르지 않음)
+  | 'no_change' // 바뀐 칸이 없음(부르지 않음)
+  | 'bad_input' // 우리 서버가 부르기 전에 거절한 값(이름·칸·필수 칸·확인 칸 등 — 부르지 않음)
+  | 'cannot_delete'; // 지울 수 없는 건(IT 가 만든 접수대기만 — 부르지 않음)
 
 /** 목록 읽기 결과 */
 export type ExternalAsListResult =
@@ -151,20 +154,136 @@ export type ExternalAsOneResult =
   | { ok: true; kind: 'gone' }
   | { ok: false; code: ExternalAsCode; error: string };
 
-/** 쓰기 결과(②단계) */
-export type ExternalAsWriteResult =
-  | { ok: true; action: 'create' | 'update' | 'delete'; row: ExternalAsRow; duplicate: boolean }
+// ───────── 쓰기(②단계) — 서버 액션 입력·결과. 화면은 이 타입만 import(window.ts·actions 의 내부 함수 import 금지) ─────────
+
+export type ExternalAsWriteAction = 'create' | 'update' | 'delete';
+
+/** 칸 이름 — 쓰기 칸(snake_case) 또는 지우기 409 의 'updatedAt' */
+export type ExternalAsFieldName = ExternalAsWriteField | 'updatedAt';
+
+/** 사람이 적은 값(snake_case). 서버가 칸 이름·값을 다시 검사·정리함 */
+export type ExternalAsSetValues = Partial<Record<ExternalAsWriteField, ExternalAsWriteValue>>;
+
+/**
+ * 화면이 창을 열 때(또는 표에서 누를 때) 본 줄의 쓰기 칸 값(snake_case) — **정리하지 않은 원래 값 그대로**.
+ * `rules.seenValuesOf(row)` 로 24칸을 통째로 만들어 넘기면 됨(자동 칸 처리일·체크자의 before 도 여기서 꺼냄).
+ */
+export type ExternalAsSeenValues = Partial<Record<ExternalAsWriteField, ExternalAsWriteValue>>;
+
+/** 해피콜·이카운트·세금계산서 체크 칸 */
+export const EXTERNAL_AS_CHECK_FIELDS = ['happy_call_done', 'ecount_entered', 'tax_invoice_done'] as const;
+export type ExternalAsCheckField = (typeof EXTERNAL_AS_CHECK_FIELDS)[number];
+
+/** createExternalAs — clientKey = 창을 열 때 crypto.randomUUID(), 성공(또는 duplicate) 전까지 같은 값(같은 내용 다시 보내기에도 그대로) */
+export type ExternalAsCreateInput = { set: ExternalAsSetValues; by: string; clientKey: string };
+
+/**
+ * updateExternalAs — set = 창의 지금 값(바뀐 칸만이 아니어도 됨 — 서버가 before 와 정리한 값끼리 비교해 다른 칸만 보냄),
+ * before = 창을 연 때 본 값(`seenValuesOf(창을 연 때 줄)` — set 의 칸이 before 에 없으면 거절).
+ * transferNo = 본 줄의 X-n 숫자(선택 — 주면 응답 줄 번호가 다를 때 "모름"으로 돌려줌).
+ */
+export type ExternalAsUpdateInput = {
+  id: string;
+  set: ExternalAsSetValues;
+  before: ExternalAsSeenValues;
+  by: string;
+  transferNo?: number | null;
+};
+
+/** setExternalAsStatus — seen 에 status·sent_date·done_date·checker_name 네 칸이 꼭 있어야 함(`seenValuesOf(row)` 그대로 주면 됨) */
+export type ExternalAsStatusInput = {
+  id: string;
+  status: ExternalAsStatus;
+  seen: ExternalAsSeenValues;
+  by: string;
+  transferNo?: number | null;
+};
+
+/** toggleExternalAsCheck — seen = 그 칸의 본 값(참거짓), next = 바꿀 값 */
+export type ExternalAsCheckInput = {
+  id: string;
+  field: ExternalAsCheckField;
+  next: boolean;
+  seen: boolean;
+  by: string;
+  transferNo?: number | null;
+};
+
+/** deleteExternalAs — expectUpdatedAt = 본 줄 updatedAt 글자 그대로, confirmText = 사람이 친 '삭제' */
+export type ExternalAsDeleteInput = { id: string; expectUpdatedAt: string; confirmText: string; by: string };
+
+/** 쓰기 성공 — 등록·고치기는 row 로 그 줄을 바꿔 끼움(등록은 맨 위에). **deleted 면 row = 지우기 직전 줄 → 바꿔 끼우지 말고 목록에서 뺌** */
+export type ExternalAsWriteOk = {
+  ok: true;
+  action: ExternalAsWriteAction;
+  row: ExternalAsRow;
+  /** 등록 — 같은 clientKey 로 이미 등록된 줄(이번 내용은 안 씀) → "이미 등록된 건이에요" */
+  duplicate: boolean;
+  /** 지우기 성공 */
+  deleted: boolean;
+};
+
+/**
+ * 쓰기 실패. error = 화면에 그대로 보일 쉬운 말(우리 상수로만 만듦 — 복합기 글 없음).
+ * - uncertain: 저장됐는지 모름(시간 초과·끊김·503 db_unavailable·5xx·200 인데 줄 모양 다름) → [다시 읽어 확인](getExternalAsOne 한 번),
+ *   등록은 [같은 내용 다시 보내기](같은 clientKey). 자동 재시도 없음. 그 밖(4xx·우리가 부르기 전 거절)은 **확실히 안 씀**.
+ * - gone: 그 건이 없음(지워졌거나 없는 id) → 목록에서 뺌.
+ * - current: 409(또는 지우기 전 확인에서 읽은 줄) — 복합기 지금 줄(읽기와 같은 파서를 통과한 것만). 그 줄로 바꿔 끼우고 다시 열기.
+ * - fields·fieldsLabel: 409 다른 칸 / 400·bad_input 문제 칸(쓰기 칸 이름표만).
+ * - retryAfterSec: 429 — 몇 초 뒤 다시(안내만, 자동 재시도 없음).
+ */
+export type ExternalAsWriteFail = {
+  ok: false;
+  code: ExternalAsCode;
+  error: string;
+  uncertain: boolean;
+  gone?: boolean;
+  current?: ExternalAsRow;
+  fields?: ExternalAsFieldName[];
+  fieldsLabel?: string[];
+  retryAfterSec?: number;
+};
+
+export type ExternalAsWriteResult = ExternalAsWriteOk | ExternalAsWriteFail;
+
+/** 기기 찾기(K16) 입력 — 자산번호(+ 선택 S/N, 임대리스트를 S/N 으로도 찾음) */
+export type ExternalAsDeviceInput = { assetNo: string; serial?: string };
+
+/** 빈 칸만 채울 값(화면이 지금 **빈 칸에만** 넣음) */
+export type ExternalAsDeviceSuggest = Partial<Record<'model_name' | 'serial_number' | 'asset_number' | 'customer_name', string>>;
+
+/**
+ * 기기 찾기 결과 — 쓰기 0. 키맨 이름·전화·임대 기록 id 없음.
+ * stock: IT재고 — found / none(다섯 탭 다 읽고 없음) / unknown(못 읽은 탭이 있어 없다고 못 함) / skip(자산번호 없음·시트 설정 없음) / error(못 읽음)
+ * rental: 임대리스트(works → 사본) — found / none / skip(찾을 값 없음) / error(둘 다 못 읽음)
+ */
+export type ExternalAsDeviceResult =
   | {
-      ok: false;
-      code: ExternalAsCode;
-      error: string;
-      field?: string;
-      /** 409 — 복합기가 알려 준 다른 칸(snake_case, 지우기는 'updatedAt') */
-      fields?: string[];
-      current?: ExternalAsRow;
-      /** 시간 초과·끊김·503 db_unavailable·500 = 저장됐는지 모름 → 다시 읽어 확인 */
-      uncertain?: boolean;
-    };
+      ok: true;
+      stock:
+        | { state: 'found'; category: string; maker: string; model: string; serial: string }
+        | { state: 'none' | 'unknown' | 'skip' | 'error' };
+      rental:
+        | {
+            state: 'found';
+            customerName: string;
+            site: string;
+            model: string;
+            serial: string;
+            assetNo: string;
+            rentalStatus: string;
+            /** 이 밖에 찾은 기록 수(다른 업체·끝난 임대 등) */
+            others: number;
+            /** 임대리스트 사본 기준(works 를 못 읽음 — 늦을 수 있음) */
+            fromCopy: boolean;
+          }
+        | { state: 'none'; fromCopy: boolean }
+        | { state: 'skip' | 'error' };
+      suggest: ExternalAsDeviceSuggest;
+      /** 쉬운 말 안내 한 줄('' = 없음) */
+      note: string;
+    }
+  | { ok: false; code: 'bad_input' | 'error'; error: string };
 
 /** 진단 — 값 없음(칸 이름·종류·건수·HTTP 숫자·code 만) */
 export type ExternalAsDiag = {

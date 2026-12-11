@@ -45,5 +45,20 @@ export function useExternalAs() {
 
   const { paused } = useAttentivePolling(() => void load(), EXTERNAL_AS_POLL_MS, { lastRunAt: () => lastRunAt.current });
 
-  return { rows, readAt, badRows, loading, error, paused, reload: load };
+  /** 쓰기 결과 반영(K10) — 목록을 다시 읽지 않고 그 줄만. 뒤에 오는 폴링 결과는 최신이라 그대로 덮어써도 됨 */
+  const replaceRow = useCallback((row: ExternalAsRow) => {
+    setRows((cur) => (cur ? cur.map((r) => (r.id === row.id ? row : r)) : cur));
+  }, []);
+  const removeRow = useCallback((id: string) => {
+    setRows((cur) => (cur ? cur.filter((r) => r.id !== id) : cur));
+  }, []);
+  /** 맨 위에 넣기(같은 id 가 이미 있으면 그 줄을 바꿔 끼움) */
+  const prependRow = useCallback((row: ExternalAsRow) => {
+    setRows((cur) => {
+      const base = cur ?? [];
+      return base.some((r) => r.id === row.id) ? base.map((r) => (r.id === row.id ? row : r)) : [row, ...base];
+    });
+  }, []);
+
+  return { rows, readAt, badRows, loading, error, paused, reload: load, replaceRow, removeRow, prependRow };
 }

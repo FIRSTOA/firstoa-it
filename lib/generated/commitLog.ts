@@ -3,6 +3,18 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "b0e40ee6a4",
+    "date": "2026-12-11",
+    "time": "15:54",
+    "subject": "ITAS · CS 원격 시트 못 쓴 건 주황 경고 + 🔁 시트 다시 보내기 · 처리자 비면 저장하는 사람 · 카톡 가림 덜 함 — 사용자 신고(\"필드에 반영되었다는데 상태가 접수로만\", \"처리자 안써짐\", \"증상·처리내용이 가림\")",
+    "crew": [
+      "debugger",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "56a118bf0f",
     "date": "2026-12-11",
     "time": "15:30",
