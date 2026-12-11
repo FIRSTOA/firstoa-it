@@ -3,6 +3,13 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "f7c35ff3c6",
+    "date": "2026-12-11",
+    "time": "17:25",
+    "subject": "SQL 순서표 · 41번(ITAS 멈춘 이유)·42번(그룹웨어 로그인 기록) 실행함 ✅(12-11) — 사용자 \"sql했어\" · 41번은 ITAS 상세 화면에서 'SQL 먼저' 안내가 사라진 것으로 확인",
+    "crew": []
+  },
+  {
     "hash": "d26d5385b5",
     "date": "2026-12-11",
     "time": "17:00",
