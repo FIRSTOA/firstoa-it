@@ -8,12 +8,14 @@ import MobileFilterRows from '@/components/MobileFilterRows';
 import { fmtDateTime } from '@/components/salesConfirms/format';
 import { csReflectOf, type ItasListRowFull } from '@/lib/itas/pushPlan';
 import { isOpenForIt } from '@/lib/itas/rules';
+import { ageDays, isStale, promiseState, STALE_DAYS, STALL_REASONS, stallMeta, type ItasListRowStall, type StallReason } from '@/lib/itas/stall';
 import type { ItasImportResult, ItasImportState, ItasImportStateRow, ItasListFilter, ItasPartResult } from '@/lib/itas/types';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import CsLinkBand, { type ItasLiveRun } from './CsLinkBand';
 import { CsReflectMark } from './PushPanel';
 
-type ItasListRow = ItasListRowFull;
+type ItasListRow = ItasListRowFull & ItasListRowStall;
+type StallState = 'ok' | 'no_table' | 'error';
 
 const INTERVAL_MS = 2 * 60_000;
 const ACTOR_KEY = 'firstoa-it.itas-actor';
@@ -26,15 +28,20 @@ type ListOk = {
   counts: { new: number; doing: number; ours: number; theirs: number };
   truncated: boolean;
   state: ItasImportState | null;
+  today: string;
+  stallState: StallState;
 };
 type ListResult = ListOk | { ok: false; code: 'no_table' | 'db_error'; error: string };
 
-type ViewF = ItasListFilter['view'];
+type ViewF = ItasListFilter['view'] | 'stale';
 type DaysF = ItasListFilter['days'];
 type CardF = 'new' | 'doing' | 'ours' | 'theirs' | null;
+/** 멈춘 이유 거르기: '' 전체 · 'none' 이유 없음 · 그 밖 이유 키 */
+type ReasonF = '' | 'none' | StallReason;
 
 const VIEWS: Array<{ key: ViewF; label: string }> = [
   { key: 'open', label: '미처리' },
+  { key: 'stale', label: `${STALE_DAYS}일 이상 멈춤` },
   { key: 'done', label: '완료' },
   { key: 'all', label: '전체' },
 ];
@@ -91,6 +98,26 @@ function srcBadge(r: ItasListRow): { label: string; cls: string } {
   if (remote) return { label: '원격 시트', cls: 'is-sheet' };
   return { label: '누적 시트', cls: 'is-sheet' };
 }
+/** 미처리 줄만 이유·며칠째를 보임(끝난 줄은 값이 남아 있어도 안 보임) */
+function stallOf(r: ItasListRow) {
+  return isOpenForIt(r, r.work) ? r.stall : null;
+}
+
+/** 목록 '멈춘 이유' 칩 글자·색 — 방문 약속은 날짜 상태(지남 빨강·오늘 주황·앞날 회색) */
+function stallChip(r: ItasListRow, today: string): { text: string; tone: string } | null {
+  const s = stallOf(r);
+  if (!s) return null;
+  const meta = stallMeta(s.reason);
+  if (s.reason === 'visit' && s.promiseDate) {
+    const md = s.promiseDate.slice(5).replace('-', '/');
+    const ps = promiseState(s.promiseDate, today);
+    if (ps === 'past') return { text: `${meta.icon} ${md} 약속 지남`, tone: 'is-past' };
+    if (ps === 'today') return { text: `${meta.icon} 오늘 방문`, tone: 'is-today' };
+    return { text: `${meta.icon} ${md} 방문`, tone: '' };
+  }
+  return { text: `${meta.icon} ${meta.label}`, tone: '' };
+}
+
 const FLAG_LABEL: Record<Exclude<ItasListRow['flag'], ''>, string> = {
   cs_deleted: 'CS 앱에서 지움',
   cs_not_it: 'IT 아님으로 바뀜',
@@ -112,6 +139,9 @@ export default function ItasListView({ initial, staffNames }: Props) {
   const [counts, setCounts] = useState(initial.ok ? initial.counts : { new: 0, doing: 0, ours: 0, theirs: 0 });
   const [truncated, setTruncated] = useState(initial.ok ? initial.truncated : false);
   const [state, setState] = useState<ItasImportState | null>(initial.ok ? initial.state : null);
+  const [today, setToday] = useState(initial.ok ? initial.today : '');
+  const [stallState, setStallState] = useState<StallState>(initial.ok ? initial.stallState : 'ok');
+  const [reasonF, setReasonF] = useState<ReasonF>('');
   const [loadError, setLoadError] = useState(initial.ok ? '' : initial.error);
   const [reloading, setReloading] = useState(false);
 
@@ -158,6 +188,8 @@ export default function ItasListView({ initial, staffNames }: Props) {
         setCounts(res.counts);
         setTruncated(res.truncated);
         setState((prev) => res.state ?? prev);
+        setToday(res.today);
+        setStallState(res.stallState);
         setLoadError('');
         return true;
       }
@@ -254,22 +286,50 @@ export default function ItasListView({ initial, staffNames }: Props) {
   }
 
   const filtered = useMemo(() => {
-    return rows.filter((r) => {
-      if (cardF === 'new') return r.isNew;
-      if (cardF === 'doing') return r.work?.status === '처리중';
-      // 숫자 카드 뜻 = 'CS 반영' 칸(M33 — 서버 counts 와 같은 csReflectOf)
-      if (cardF === 'ours') return csReflectOf(r.compare.state, r.push) === 'unsent';
-      if (cardF === 'theirs') {
-        const x = csReflectOf(r.compare.state, r.push);
-        return x === 'changed' || x === 'failed';
-      }
-      const open = isOpenForIt(r, r.work);
-      if (view === 'open' && !open) return false;
-      if (view === 'done' && open) return false;
-      return true;
-    }).filter((r) => !handler || r.work?.handler === handler);
-  }, [rows, view, handler, cardF]);
+    const list = rows
+      .filter((r) => {
+        if (cardF === 'new') return r.isNew;
+        if (cardF === 'doing') return r.work?.status === '처리중';
+        // 숫자 카드 뜻 = 'CS 반영' 칸(M33 — 서버 counts 와 같은 csReflectOf)
+        if (cardF === 'ours') return csReflectOf(r.compare.state, r.push) === 'unsent';
+        if (cardF === 'theirs') {
+          const x = csReflectOf(r.compare.state, r.push);
+          return x === 'changed' || x === 'failed';
+        }
+        const open = isOpenForIt(r, r.work);
+        if (view === 'open' && !open) return false;
+        if (view === 'done' && open) return false;
+        if (view === 'stale' && !isStale(r, today)) return false;
+        return true;
+      })
+      .filter((r) => !handler || r.work?.handler === handler)
+      .filter((r) => {
+        if (reasonF === '') return true;
+        const s = stallOf(r);
+        return reasonF === 'none' ? !s : s?.reason === reasonF;
+      });
+    // 정렬은 화면에서만: 방문 약속 = 약속 날짜 빠른 것 위, 7일 이상 = 오래된 것 위(그 밖은 서버 순서 = 접수 최신 위)
+    if (reasonF === 'visit') {
+      return [...list].sort((a, b) => (stallOf(a)?.promiseDate ?? '9999').localeCompare(stallOf(b)?.promiseDate ?? '9999'));
+    }
+    if (view === 'stale' && !cardF) {
+      return [...list].sort((a, b) => a.receiptDate.localeCompare(b.receiptDate) || a.receivedAt.localeCompare(b.receivedAt));
+    }
+    return list;
+  }, [rows, view, handler, cardF, reasonF, today]);
   const shown = filtered.slice(0, limit);
+
+  // '7일 이상 멈춤' — 기간이 30일이면 90일로 넓혀 읽음(홈 숫자와 같은 범위)
+  function pickView(v: ViewF) {
+    setView(v);
+    setCardF(null);
+    setLimit(PAGE_SIZE);
+    if (v === 'stale' && days === 30) pickDays(90);
+  }
+  function pickReason(v: ReasonF) {
+    setReasonF(v);
+    setLimit(PAGE_SIZE);
+  }
 
   function toggleCard(k: Exclude<CardF, null>) {
     setCardF((cur) => (cur === k ? null : k));
@@ -336,11 +396,7 @@ export default function ItasListView({ initial, staffNames }: Props) {
                   key={v.key}
                   type="button"
                   className={`chip${view === v.key && !cardF ? ' active' : ''}`}
-                  onClick={() => {
-                    setView(v.key);
-                    setCardF(null);
-                    setLimit(PAGE_SIZE);
-                  }}
+                  onClick={() => pickView(v.key)}
                 >
                   {v.label}
                 </button>
@@ -378,7 +434,30 @@ export default function ItasListView({ initial, staffNames }: Props) {
               </select>
             </div>
           </div>
+          <div className="filter-row">
+            <span className="filter-label">멈춘 이유</span>
+            <div className="chip-group">
+              <button type="button" className={`chip${reasonF === '' ? ' active' : ''}`} onClick={() => pickReason('')}>
+                전체
+              </button>
+              {STALL_REASONS.map((r) => (
+                <button key={r.key} type="button" className={`chip${reasonF === r.key ? ' active' : ''}`} onClick={() => pickReason(r.key)}>
+                  {r.icon} {r.label}
+                </button>
+              ))}
+              <button type="button" className={`chip${reasonF === 'none' ? ' active' : ''}`} onClick={() => pickReason('none')}>
+                이유 없음
+              </button>
+            </div>
+          </div>
         </MobileFilterRows>
+        {view === 'stale' && (
+          <div className="itas-note">
+            {STALE_DAYS}일 이상은 90일 안 접수에서 찾아요 — 홈 숫자와 같은 범위예요(접수일부터 달력으로 세요).
+            {days === 365 ? ' 지금은 1년 보기라 90일이 넘은 것도 같이 보여요.' : ''}
+          </div>
+        )}
+        {stallState === 'error' && <div className="itas-note">멈춘 이유를 못 읽었어요 — 🔄 로 다시 읽어 주세요(접수 며칠째는 그대로 보여요).</div>}
         <div className="itas-note" style={{ paddingBottom: 8 }}>
           <b>{filtered.length}</b>건 보임
           {qApplied ? ` · "${qApplied}" 찾는 중` : ''}
@@ -416,6 +495,9 @@ export default function ItasListView({ initial, staffNames }: Props) {
                   처리자
                 </th>
                 <th data-m="badge">상태</th>
+                <th data-m="inline" data-label="멈춘 이유">
+                  멈춘 이유
+                </th>
                 <th data-m="inline" data-label="CS 반영">
                   CS 반영
                 </th>
@@ -425,9 +507,18 @@ export default function ItasListView({ initial, staffNames }: Props) {
             <tbody>
               {shown.map((r) => {
                 const st = statusLabel(r);
+                const chip = stallChip(r, today);
+                const age = today && isOpenForIt(r, r.work) ? ageDays(r.receiptDate, today) : null;
                 return (
                   <tr key={r.id} className={r.isNew ? 'is-new' : undefined}>
-                    <td className="itas-nw">{fmtDateTime(r.receivedAt)}</td>
+                    <td className="itas-nw itas-recv">
+                      {fmtDateTime(r.receivedAt)}
+                      {age !== null && (
+                        <span className={`itas-days${age >= STALE_DAYS ? ' is-late' : ''}`} title={age >= STALE_DAYS ? `접수 ${STALE_DAYS}일 이상 지남` : '접수한 날부터 지난 날수'}>
+                          D+{age}
+                        </span>
+                      )}
+                    </td>
                     <td className="itas-vendor">
                       <Link href={`/itas/${r.id}`} prefetch={false}>
                         {r.vendor || '(업체 없음)'}
@@ -451,6 +542,9 @@ export default function ItasListView({ initial, staffNames }: Props) {
                     </td>
                     <td className="itas-nw">
                       <span className={`itas-badge ${st.tone}`.trim()}>{st.text}</span>
+                    </td>
+                    <td className="itas-stall-cell">
+                      {chip ? <span className={`itas-stall-chip ${chip.tone}`.trim()}>{chip.text}</span> : '-'}
                     </td>
                     <td className="itas-nw">
                       <CsReflectMark reflect={csReflectOf(r.compare.state, r.push)} />

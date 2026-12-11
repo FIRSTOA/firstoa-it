@@ -70,7 +70,8 @@ steps (no, label) as (
     (37, 'stock_reserve_schema.sql'),
     (38, 'overhaul_specs_schema.sql 블록 B'),
     (39, 'itas_schema.sql 블록 B1'),
-    (40, 'itas_schema.sql 블록 B2')
+    (40, 'itas_schema.sql 블록 B2'),
+    (41, 'itas_schema.sql 블록 B3')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거
@@ -475,7 +476,18 @@ want (no, kind, tbl, item, needle) as (
     (40, 'con',   'it_itas_reports',    'it_itas_reports_kakao_error_form',         null),
     (40, 'con',   'it_itas_reports',    'it_itas_reports_kakao_confirmed_by_len',   null),
     (40, 'con',   'it_itas_reports',    'it_itas_reports_confirm_has_sent',         null),
-    (40, 'trg',   'it_itas_reports',    'it_itas_reports_set_updated_at',           null)
+    (40, 'trg',   'it_itas_reports',    'it_itas_reports_set_updated_at',           null),
+    -- 41 itas_schema.sql 블록 B3 (멈춘 이유 — 검사는 DO 블록으로 더해서 하나씩)
+    (41, 'table', 'it_itas_stall',      null,                                       null),
+    (41, 'idx',   'it_itas_stall',      'it_itas_stall_visit_idx',                  null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_reason_values',              null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_promise_rule',               null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_note_len',                   null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_other_note',                 null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_cleared_note',               null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_since_rule',                 null),
+    (41, 'con',   'it_itas_stall',      'it_itas_stall_by_len',                     null),
+    (41, 'trg',   'it_itas_stall',      'it_itas_stall_set_updated_at',             null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

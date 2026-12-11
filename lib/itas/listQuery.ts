@@ -6,6 +6,8 @@ import { kstYmd, linkTimeOf, shiftYmd, storedCsHandlingOf } from './normalize';
 import { readItasPushAck, type ItasPushAckInfo } from './push';
 import { baseFor, csReflectOf, type ItasListRowFull } from './pushPlan';
 import { compareHandling, csSideOf, isHiddenByDefault, isMissingCsSheetKeyError, isOpenForIt, normSpace } from './rules';
+import { ageDays, STALE_DAYS, STALE_WINDOW_DAYS, type ItasListRowStall } from './stall';
+import { readStallBriefs, readVisitOverdueIds } from './stallStore';
 import type { CsCompare, CsHandling, ItasImportState, ItasListFilter, ItasListRow, ItasStatus, ItasWork, SheetHandling } from './types';
 
 /*
@@ -225,6 +227,9 @@ function matchQuery(t: TicketDbRow, q: string): boolean {
   );
 }
 
+/** 목록 행 = 기존 행 + 접수일·멈춘 이유(메모·since·이름 없음 — ST7) */
+export type ItasListRowWithStall = ItasListRowFull & ItasListRowStall;
+
 /**
  * 목록 — counts(M33): new = 새 접수, doing = 처리 중, ours = "CS 에 안 보냄"(✎), theirs = "CS 에서 바뀜·못 보냄"(↔·⚠).
  * 숫자 칸 이름은 예전 그대로(화면이 글자만 바꿈). 'CS 반영' 표시는 화면이 csReflectOf(compare.state, push) 로(같은 함수).
@@ -232,10 +237,13 @@ function matchQuery(t: TicketDbRow, q: string): boolean {
 export async function loadItasList(f: ItasListFilter): Promise<
   | {
       ok: true;
-      rows: ItasListRowFull[];
+      rows: ItasListRowWithStall[];
       counts: { new: number; doing: number; ours: number; theirs: number };
       truncated: boolean;
       state: ItasImportState | null;
+      /** 한국 오늘 'YYYY-MM-DD'(D+n·약속 지남 계산용) · 멈춘 이유 읽기 결과(no_table = 칩 없음, error = 안내 한 줄) */
+      today: string;
+      stallState: 'ok' | 'no_table' | 'error';
     }
   | { ok: false; code: 'no_table' | 'db_error'; error: string }
 > {
@@ -268,7 +276,13 @@ export async function loadItasList(f: ItasListFilter): Promise<
       tickets.filter((t) => t.has_work).map((t) => t.id),
     );
 
-    const all: Array<{ t: TicketDbRow; row: ItasListRowFull; hidden: boolean }> = [];
+    // 멈춘 이유(ST15) — 처리 줄 있는 접수만, 실패해도 목록은 그대로(stallState 로만 알림)
+    const stalls = await readStallBriefs(
+      sb,
+      tickets.filter((t) => t.has_work).map((t) => t.id),
+    );
+
+    const all: Array<{ t: TicketDbRow; row: ItasListRowWithStall; hidden: boolean }> = [];
     for (const t of tickets) {
       const w = work.get(t.id);
       const hasRemote = !!t.cs_sheet_key;
@@ -276,9 +290,11 @@ export async function loadItasList(f: ItasListFilter): Promise<
       const workBrief = w ? { status: statusOf(w.status), handler: w.handler ?? '', result: w.result ?? '', updatedAt: w.updated_at } : null;
       const flag = flagOf(t);
       const p = w ? push.get(t.id) : undefined;
-      const row: ItasListRowFull = {
+      const row: ItasListRowWithStall = {
         id: t.id,
         receivedAt: t.received_at,
+        receiptDate: String(t.receipt_date ?? '').slice(0, 10),
+        stall: w ? (stalls.map.get(t.id) ?? null) : null,
         vendor: t.vendor ?? '',
         leaseNo: t.lease_no ?? '',
         region: t.region ?? '',
@@ -338,7 +354,7 @@ export async function loadItasList(f: ItasListFilter): Promise<
       .filter(({ t }) => matchQuery(t, f.q ?? ''))
       .map(({ row }) => row);
 
-    return { ok: true, rows, counts, truncated, state };
+    return { ok: true, rows, counts, truncated, state, today: kstYmd(Date.now()), stallState: stalls.state };
   } catch (err) {
     return failOf(err);
   }
@@ -349,9 +365,11 @@ export async function loadItasList(f: ItasListFilter): Promise<
 /**
  * 홈 카드 "ITAS": 새 접수(처리 줄 없고 CS 쪽도 안 끝난 최근 30일 — count head. cs_done 은 받기가 rules.csDoneOf 로 매긴 값 → 목록 isNew 와 같은 판정) ·
  * 처리 중(count head) · CS 에 안 보냄(최근 90일 안 저장한 처리 줄 — 목록과 같은 csReflectOf 'unsent' 계산값).
+ * 2026-12-11 더함: stale = 접수 90일 안 미처리 중 D+7 이상(처리 줄 없는 접수 count head 1번 + 처리 줄 있는 접수는 아래 90일 고리 안에서),
+ * promiseOverdue = 그 미처리 중 방문 약속이 지난 접수(멈춘 이유 표 select 1번 — 표 없음·실패면 0). 앞 세 숫자 계산은 그대로.
  */
 export async function loadItasCounts(): Promise<
-  | { ok: true; new: number; doing: number; ours: number; state: ItasImportState | null }
+  | { ok: true; new: number; doing: number; ours: number; stale: number; promiseOverdue: number; state: ItasImportState | null }
   | { ok: false; code: 'no_table' | 'db_error'; error: string }
 > {
   if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
@@ -377,6 +395,24 @@ export async function loadItasCounts(): Promise<
     check(newRes.error);
     check(doingRes.error);
 
+    // 처리 줄 없는 접수 중 D+7 이상(90일 안) — "새 접수"와 같은 거르기, 날짜 범위만 다름(목록 flagOf 와 맞춤)
+    const today = kstYmd(nowMs);
+    const staleNoWork = await sb
+      .from(ITAS_TICKETS_TABLE)
+      .select('id', { count: 'exact', head: true })
+      .is('merged_into', null)
+      .eq('has_work', false)
+      .eq('cs_done', false)
+      .eq('cs_deleted', false)
+      .eq('cs_not_it', false)
+      .gte('receipt_date', shiftYmd(today, -STALE_WINDOW_DAYS))
+      .lte('receipt_date', shiftYmd(today, -STALE_DAYS))
+      .or(withCsKey ? 'app_key.not.is.null,cs_sheet_key.not.is.null,sheet_gone.eq.false' : 'app_key.not.is.null,sheet_gone.eq.false');
+    check(staleNoWork.error);
+    let stale = staleNoWork.count ?? 0;
+    const openWithWork = new Set<string>();
+    const staleSince = shiftYmd(today, -STALE_WINDOW_DAYS);
+
     const { rows: works } = await readAllPages<WorkDbRow>(
       (from, to) =>
         sb
@@ -392,8 +428,10 @@ export async function loadItasCounts(): Promise<
       works.map((w) => w.ticket_id),
     );
     let ours = 0;
-    type T = KeysOf & { id: string; cs_handling: unknown; sheet_handling: unknown };
-    const tCols = withCsKey ? 'id, app_key, sheet_key, cs_sheet_key, cs_handling, sheet_handling' : 'id, app_key, sheet_key, cs_handling, sheet_handling';
+    type T = KeysOf & { id: string; cs_handling: unknown; sheet_handling: unknown; receipt_date: string; cs_done: boolean; merged_into: string | null };
+    const tCols = withCsKey
+      ? 'id, app_key, sheet_key, cs_sheet_key, cs_handling, sheet_handling, receipt_date, cs_done, merged_into'
+      : 'id, app_key, sheet_key, cs_handling, sheet_handling, receipt_date, cs_done, merged_into';
     for (const part of chunks(works, ID_CHUNK)) {
       const { data, error } = await sb
         .from(ITAS_TICKETS_TABLE)
@@ -408,12 +446,22 @@ export async function loadItasCounts(): Promise<
       for (const w of part) {
         const t = byId.get(w.ticket_id);
         if (!t) continue;
+        const workBrief = { status: statusOf(w.status) };
+        if (!t.merged_into && isOpenForIt({ csDone: t.cs_done === true }, workBrief)) {
+          openWithWork.add(t.id);
+          const rd = String(t.receipt_date ?? '').slice(0, 10);
+          const n = ageDays(rd, today);
+          if (rd >= staleSince && n !== null && n >= STALE_DAYS) stale += 1;
+        }
         const p = push.get(w.ticket_id);
         const c = compareOf(t, w, { app: t.cs_handling, sheet: t.sheet_handling }, p);
         if (csReflectOf(c.state, p && hasCsKey(t) ? p.brief : null) === 'unsent') ours += 1;
       }
     }
-    return { ok: true, new: newRes.count ?? 0, doing: doingRes.count ?? 0, ours, state };
+    const overdue = await readVisitOverdueIds(sb, today);
+    let promiseOverdue = 0;
+    for (const id of overdue.ids) if (openWithWork.has(id)) promiseOverdue += 1;
+    return { ok: true, new: newRes.count ?? 0, doing: doingRes.count ?? 0, ours, stale, promiseOverdue, state };
   } catch (err) {
     return failOf(err);
   }

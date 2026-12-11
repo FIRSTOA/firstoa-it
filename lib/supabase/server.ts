@@ -90,6 +90,8 @@ export const ITAS_AI_RUNS_TABLE = 'it_itas_ai_runs';
 export const ITAS_ALBUMS_TABLE = 'it_itas_albums';
 /** ITAS 처리 보고 카톡(블록 B2 ③) — lib/itas/reportStore.ts 만 씀 */
 export const ITAS_REPORTS_TABLE = 'it_itas_reports';
+/** ITAS ⏸ 멈춘 이유(블록 B3 · 순서표 41, 설계 docs/tasks/2026-12-11-stalled-reasons.md §4-1 — 우리 DB 에만, CS 로 안 감) — lib/itas/stallStore.ts 만 읽고 씀 */
+export const ITAS_STALL_TABLE = 'it_itas_stall';
 /** 오버홀 사양 기록 — 앱 DB 가 원본(supabase/overhaul_specs_schema.sql, 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §A) — lib/overhaulSpec/store.ts 만 읽고 씀 */
 export const OVERHAUL_SPECS_TABLE = 'it_overhaul_specs';
 /** 오버홀 사양 원문(직원 이름·컴퓨터 이름이 섞일 수 있음) — lib/overhaulSpec/rawStore.ts 만 읽고 씀(브라우저·로그로 안 보냄) */

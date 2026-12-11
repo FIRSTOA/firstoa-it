@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getItasDetail, getItasTicketPush, openItasTicket, pushItasTicketNow, saveItasTicketWork } from '@/app/itas/actions';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import PageLoading from '@/components/PageLoading';
-import { matchResultOption } from '@/lib/itas/rules';
+import { isOpenForIt, matchResultOption } from '@/lib/itas/rules';
 import type { ItasPushViewFull, ItasTicketDetailFull } from '@/lib/itas/pushPlan';
 import type { ItasImportResult, ItasStatus, ItasWork, PushField } from '@/lib/itas/types';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
@@ -19,6 +19,7 @@ import ItasReportBox from './ItasReportBox';
 import PushPanel from './PushPanel';
 import ChecklistBox from './ChecklistBox';
 import SimilarPanel from './SimilarPanel';
+import StallBox from './StallBox';
 import { useItasPhotos } from './useItasPhotos';
 
 /** 상세 자동 받기 5분(M35 — CS 가 원격 시트를 바로 읽어 주므로 목록보다 느리게) */
@@ -361,6 +362,15 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
       <div className="itas-detail">
         <CsTicketPanel ticket={ticket} hasWork={!!work} />
         <div className="itas-side">
+          {/* 멈춘 이유 — 처리 폼·CS 보내기와 따로(이 앱에만 저장) */}
+          <StallBox
+            ticketId={id}
+            hasWork={!!work}
+            open={isOpenForIt({ csDone: ticket.csDone }, work ? { status: work.status } : null)}
+            by={by}
+            onByChange={changeBy}
+            onRedirect={goTo}
+          />
           <div className="panel itas-handle">
             <h3>🛠 IT 처리</h3>
             {work ? (

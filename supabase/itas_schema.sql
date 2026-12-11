@@ -121,7 +121,7 @@
 --   블록 B1(⑥-a 점검표 · ④⑤ CS 방문 이관 — 2026-12-10, 설계 docs/tasks/2026-12-10-itas-stage3.md §8) = 새 표 둘:
 --     it_itas_checklists(점검표 한 장 — id 가 공개 링크 /checklist?id= 열쇠) · it_itas_transfers(이관 요청 한 건 — 일정·처리여부·카톡 단계).
 --     둘 다 ① 접수를 가리킴(지우기 막음) → B1 을 실행한 DB 에서 위 되돌리기(① 지우기)는 멈춤 — B1 되돌리기(B1 머리 주석)를 먼저.
---   블록 B2(2026-12-11 · 순서표 40 — 🤖 AI 안내 기록·📷 처리 사진 앨범·📨 처리 보고 카톡 표 셋, ① 접수를 가리킴 → 위 되돌리기 전에 B2 되돌리기도 먼저 — 자세한 것은 B2 머리 주석) · B3(⑥-c 현장 결과) = 아직 없음 · B4(⑥-b AI 점검표 — 옛 B2 계획의 양식 표·점검표 ai_run_id) = 아직 없음.
+--   블록 B2(2026-12-11 · 순서표 40 — 🤖 AI 안내 기록·📷 처리 사진 앨범·📨 처리 보고 카톡 표 셋, ① 접수를 가리킴 → 위 되돌리기 전에 B2 되돌리기도 먼저 — 자세한 것은 B2 머리 주석) · B3(2026-12-11 · 순서표 41 — ⏸ 멈춘 이유 표 it_itas_stall, ① 접수를 가리킴 → 위 되돌리기 전에 B3 되돌리기도 먼저 · 처음 계획의 'B3' 자리 ⑥-c 현장 결과는 아직 없음 — 만들 때 다른 이름으로, B3 머리 주석) · B4(⑥-b AI 점검표 — 옛 B2 계획의 양식 표·점검표 ai_run_id) = 아직 없음.
 -- ==================================================================
 
 
@@ -2704,5 +2704,319 @@ comment on column public.it_itas_reports.sent_at            is '카톡 차지 = 
 comment on column public.it_itas_reports.kakao_error        is '빈 값 · in_flight · uncertain_* · rejected_* · revert_failed — 우리 코드만(소문자·숫자·밑줄), 쉬운 말은 화면이 코드로 만듦';
 comment on column public.it_itas_reports.kakao_confirmed_at is '"갔는지 모름"·"직접 보냈어요"를 사람이 [확인함] — sent_at 이 있어야(검사)';
 comment on column public.it_itas_reports.updated_at         is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq. 카톡 차지는 sent_at';
+
+notify pgrst, 'reload schema';
+
+
+
+-- ==================================================================
+-- 블록 B3 (2026-12-11) — ITAS 멈춘 이유(부품 대기·고객 연락 대기·업체 대기·방문 약속·교체기 준비·그 밖) — 새 표 it_itas_stall(우리만 — CS 로 안 감)
+--
+-- ※ 위 블록 A(·A2·B1·B2)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(앞 블록들도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다. 순서표 41번.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다.
+--    CS 쪽 Supabase(카톡 outbox·CS 창구가 있는 곳)에서 실행하지 마세요 — 거기엔 아무것도 만들지 않습니다. !!
+--
+-- 사용자 말(12-11, 요지): CSNet24 '미결 리스트'·'약속일자별 미결'처럼 — 안 끝난 ITAS 접수마다 며칠째인지·왜 멈춰 있는지,
+--   홈에 "7일 이상 멈춤" → 사용자 답 Q1(칩 6개 그대로)·Q2(7일 이상)·Q3(외부AS이관엔 이번에 안 붙임).
+--   설계: docs/tasks/2026-12-11-stalled-reasons.md §4-1(+ 결정 ST4·ST6~ST13).
+--   블록 이름 주의: 처음 계획(docs/tasks/2026-12-10-itas-stage3.md)은 'B3' 을 ⑥-c(현장 결과 — 점검표 answers 칸) 자리로 적어 두었는데
+--   이 블록이 그 이름을 먼저 씀 → ⑥-c 를 만들 때는 비어 있는 다른 이름(예: B5)으로. 위 B1 본문 주석의 "B3 의 answers"·
+--   "B2·B3 이 칸을 더해도"의 B3 은 그 ⑥-c 를 뜻합니다(이 블록은 점검표 표를 안 건드림).
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   it_itas_stall — 접수 하나 = 한 줄. IT 가 상세의 ⏸ 멈춘 이유 상자에서 고른 이유 하나 + 방문 약속 날짜 + 짧은 메모 + 누가·언제.
+--     이유(칩 6개 — 앱 상수 lib/itas/stall.ts STALL_REASONS 와 같은 글자):
+--       parts 🔩 부품 대기 · customer 📞 고객 연락 대기 · vendor 🏢 업체 대기 · visit 📅 방문 약속(날짜 꼭) ·
+--       swap 💻 교체기 준비 · other ✎ 그 밖(메모 꼭) · 빈 값 = 이유 없음(지움 — 줄은 남김, 진짜 삭제 없음).
+--     since = 이 이유를 처음 고르거나 다른 이유로 바꾼 때(서버가 정함 — 날짜·메모만 고치면 그대로, 지우면 비움).
+--   **CS 로 안 감**: 처리 표(it_itas_work)에 칸을 더하지 않고 따로 둔 까닭 — 처리 줄 updated_at 이 바뀌면 열린 입력 창 가짜 충돌·
+--     CS 보내기 "그새 저장됨"(queued)·카톡 보고 글 비교가 흔들림(설계 ST4). CS 보내기·붙일 값·카톡 보고·AI 코드는 이 표를 모름.
+--   방문 약속 날짜는 통합 캘린더·네이버 일정과 안 이음(설계 ST8).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표(접수·처리·보내기·점검표·이관·AI·사진·보고)는 바꾸지 않습니다
+--   — 새 표가 접수 표를 가리키기만.
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 돌고 있는 앱은 이 표를 모릅니다(먼저 실행해도 그대로).
+--   이 기능 판이 이 블록보다 먼저 배포되면 상세 ⏸ 멈춘 이유 상자만 "SQL 먼저" 안내, 목록 이유 칩·홈 "방문 약속 지남" 없음 —
+--   목록 D+n·홈 "7일 이상 멈춤" 숫자·받기·처리 저장·CS 로 보내기는 그대로(설계 ST15·§4-1).
+--
+-- 먼저 있어야 하는 것: 위 블록 A(접수 표 it_itas_tickets · updated_at 함수). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+--   블록 A2·B1·B2 와는 서로 안 기댐(그것들을 안 한 DB 에서도 됨 — 순서표 번호만 그 뒤).
+-- 여러 번 실행해도 안전합니다: create table if not exists / create index if not exists / drop trigger if exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists) 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 블록 A 가 없음 · updated_at 함수가 없거나 내용이 다름 ·
+--   이 이름이 표가 아닌 것(뷰 등)으로 있음 · 표가 이미 다른 모양(칸·기본 열쇠·연결)으로 있음 · 색인·열쇠 이름이 다른 것에 쓰여 있음.
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수 → 서버(관리자 키, service_role)로만.
+--   정책·grant·뷰를 만들지 않습니다. 기본 열쇠가 uuid(ticket_id)라 번호 시퀀스가 없어 시퀀스 권한 회수는 필요 없습니다.
+--   개인정보: note(100자)는 사람이 적는 짧은 메모라 이름·전화가 섞일 수 있음 → **상세 응답에만**(목록·홈 응답 타입에 칸 없음), 로그 금지.
+--     updated_by = 저장한 IT 직원 이름(20자). 그 밖 칸(이유 코드·날짜·시각)은 개인정보 아님.
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — lib/itas/stallStore.ts 한 곳만 이 표를 읽고 씀):
+--   · 표 없음 판정은 42P01/PGRST205 **만** → 목록은 칩 없이 그대로, 상세 상자만 "SQL 먼저". 권한 오류(42501) 등을 "없음"으로 보지 말 것.
+--   · 처음 = insert(23505 = 다른 사람이 먼저 적음 → conflict), 그 뒤 = update .eq('updated_at', DB 가 준 문자열 그대로)(0줄 → conflict).
+--     JS Date 로 바꾸면 µs 가 잘려 늘 충돌(다른 ITAS 표와 같음).
+--   · 이유를 지울 때(빈 값)도 update — 같은 update 에서 promise_date = null · note = '' · since = null
+--     (검사 셋이 막음 — 하나라도 남기면 23514). 방문 약속(visit)은 promise_date 를 같은 update 에서 꼭, 그 밖 이유는 null.
+--     그 밖(other)은 메모 꼭. 이유가 바뀌면 since 를 같은 update 에서(이유 있음 ⇔ since 있음).
+--   · 문자열 칸은 not null default '' — null 을 보내면 23502.
+--   · 이유를 고를 수 있는 접수 = has_work = true · merged_into is null(설계 ST12 — 처리 줄이 있는 접수는 합치기에서 흡수되지 않아
+--     (블록 A merged_no_work 검사) 이유가 숨은 줄에 남지 않음). DB 는 이것을 못 막음(다른 표 칸) — 서버가 저장 직전에 확인.
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에 줄 값 — 메모 — 이 통째로 들어감).
+--   · 진짜 삭제 없음: 이 표에 delete 를 쓰는 코드를 만들지 말 것. 끝난 접수의 이유도 자동으로 안 지움(설계 ST10).
+--   · 읽기: 목록 = 처리 줄 있는 접수 id 150개씩 .in + reason <> '' (칸 ticket_id·reason·promise_date 셋만, 기본 열쇠 색인),
+--     홈 = reason = 'visit' and promise_date < 오늘(한국) 의 ticket_id 만(아래 부분 색인). 한 번에 1000줄까지(Supabase 한도).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   앱을 먼저 이 기능 전으로 되돌린 뒤에(앱이 남아 있으면 상세 ⏸ 상자만 "SQL 먼저" — 다른 화면은 그대로).
+--   지우면 사람이 고른 멈춘 이유·방문 약속 날짜·메모·"언제부터"가 영구히 사라집니다
+--   (처리 기록·CS 로 보내기·카톡 보고·사진·AI 안내·점검표는 영향 없음 — 이 표를 가리키는 것이 없음).
+--   먼저 셈: select count(*) from public.it_itas_stall where reason <> '';
+--   데이터가 있으면 먼저 Table Editor 에서 it_itas_stall 을 CSV 로 내보내 두세요(note 에 이름·전화가 있을 수 있으니 다 쓴 뒤 지우세요).
+--   drop table if exists public.it_itas_stall;
+--   notify pgrst, 'reload schema';
+--   (색인·트리거·검사는 표와 같이 지워짐. public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다.)
+--   ※ 이 블록을 실행한 DB 에서 블록 A 의 되돌리기(접수 표 지우기)는 이 표가 접수 표를 가리켜서 멈춥니다
+--     (데이터가 조용히 지워지지는 않음) → 그때는 이 B3 되돌리기를 먼저. B1·B2 되돌리기와는 서로 상관없음(서로 안 가리킴).
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- B3 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 블록 A 의 접수 표가 있고 id 가 기본 열쇠인가(새 표가 가리킴)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 이 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 표가 이미 있으면(create table if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뜀)
+--        칸 모양(종류 · not null · 기본값 있음/없음 — 둘 다 봄) · 기본 열쇠(ticket_id) · 연결(접수 → 지우기 막음)
+--   (마) 색인·열쇠 이름이 다른 것에 쓰였나(방문 약속 색인은 유일 색인이 아니라 모양이 달라도 빠르기만 달라짐 — 이름만 봄)
+--   처음 실행이면 표가 없어 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+--   (나중 블록이 칸을 더해도 그대로 통과 — 여기 목록의 칸만 봄)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  ix      record;
+begin
+  -- (가) 블록 A 의 접수 표
+  if to_regclass('public.it_itas_tickets') is null then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 아직 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행한 뒤 블록 B3 을 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_tickets');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_itas_tickets'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 표가 아니거나 id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) updated_at 함수(블록 A·A2·B1·B2 의 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_stall');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_itas_stall 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (라) 멈춘 이유 표
+  if to_regclass('public.it_itas_stall') is not null then
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: promise_date·since 에 기본값이 있으면 "이유 없음인데 날짜 있음"이 조용히 들어감
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        (1, 'ticket_id',    'uuid',                     true,  false),
+        (2, 'reason',       'text',                     true,  true ),
+        (3, 'promise_date', 'date',                     false, false),
+        (4, 'note',         'text',                     true,  true ),
+        (5, 'since',        'timestamp with time zone', false, false),
+        (6, 'created_at',   'timestamp with time zone', true,  true ),
+        (7, 'updated_at',   'timestamp with time zone', true,  true ),
+        (8, 'updated_by',   'text',                     true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_stall'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 멈춘 이유 표(it_itas_stall)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = ticket_id(접수 하나 = 한 줄 — 같이 누른 둘째 insert 가 23505 = "다른 사람이 먼저 적었어요")
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'ticket_id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_stall'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 멈춘 이유 표(it_itas_stall)에 기본 열쇠(ticket_id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 멈춘 이유 → 접수(접수를 지우려 하면 막음 = on delete restrict)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_stall'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 멈춘 이유 표(it_itas_stall)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (마) 색인·열쇠 이름: 있으면 이 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것 — 그대로 두면 아래 만들기가 중간에 실패)
+  for ix in
+    select * from (values
+      ('it_itas_stall_pkey',      'it_itas_stall'),
+      ('it_itas_stall_visit_idx', 'it_itas_stall')
+    ) as v(name, tbl)
+  loop
+    if to_regclass('public.' || ix.name) is not null
+       and not exists (select 1 from pg_index i
+                        where i.indexrelid = to_regclass('public.' || ix.name)
+                          and i.indrelid   = to_regclass('public.' || ix.tbl)) then
+      raise exception '% 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', ix.name;
+    end if;
+  end loop;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 멈춘 이유 — 접수 하나 = 한 줄. lib/itas/stallStore.ts 만 읽고 씀(저장 액션 app/itas/stallActions.ts — CS·시트·네이버·카톡 호출 0).
+--    처음 = insert, 그 뒤 = updated_at 조건부 update. 이유를 지워도 줄은 남김(reason 빈 값 — 진짜 삭제 없음).
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_stall (
+  ticket_id     uuid not null
+                constraint it_itas_stall_pkey primary key
+                constraint it_itas_stall_ticket_id_fkey
+                references public.it_itas_tickets(id) on delete restrict,  -- 접수 하나 = 한 줄, 접수를 지우려 하면 막음
+  reason        text not null default '',          -- '' 이유 없음 · parts · customer · vendor · visit · swap · other (검사)
+  promise_date  date,                              -- 방문 약속 날짜(한국 날짜, 시간 없음) — reason = 'visit' 일 때만 있음(검사)
+  note          text not null default '',          -- 짧은 메모 100자(그 밖이면 꼭, 이유 없음이면 빈 값 — 검사). 상세만·로그 금지
+  since         timestamptz,                       -- 이 이유를 처음 고르거나 다른 이유로 바꾼 때(서버가 정함) — 이유 있음 ⇔ 있음(검사)
+  created_at    timestamptz not null default now(),
+  -- 동시 수정 확인용(트리거가 모든 update 에서 갱신 — DB 가 준 문자열 그대로 .eq)
+  updated_at    timestamptz not null default now(),
+  updated_by    text not null default ''           -- 마지막으로 저장한 사람(20자 — 처리 폼의 "저장하는 사람")
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수 lib/itas/stall.ts 와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- 이유 6개 + 빈 값(이유 없음) — 앱 STALL_REASONS 키와 같은 글자
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_reason_values;
+  alter table public.it_itas_stall add constraint it_itas_stall_reason_values
+    check (reason in ('', 'parts', 'customer', 'vendor', 'visit', 'swap', 'other'));
+
+  -- 방문 약속 ⇔ 날짜 있음(방문 약속이 아니면 날짜 없음 — 이유를 지우면 날짜도 비움)
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_promise_rule;
+  alter table public.it_itas_stall add constraint it_itas_stall_promise_rule
+    check ((reason = 'visit') = (promise_date is not null));
+
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_note_len;
+  alter table public.it_itas_stall add constraint it_itas_stall_note_len
+    check (char_length(note) <= 100);
+
+  -- 그 밖(other)이면 메모 꼭
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_other_note;
+  alter table public.it_itas_stall add constraint it_itas_stall_other_note
+    check (reason <> 'other' or note <> '');
+
+  -- 이유를 지우면(빈 값) 메모도 비움(설계 ST9 — 날짜·since 는 위·아래 검사가 막음)
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_cleared_note;
+  alter table public.it_itas_stall add constraint it_itas_stall_cleared_note
+    check (reason <> '' or note = '');
+
+  -- 이유 있음 ⇔ since 있음(이유 없음이면 since 없음)
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_since_rule;
+  alter table public.it_itas_stall add constraint it_itas_stall_since_rule
+    check ((reason = '') = (since is null));
+
+  alter table public.it_itas_stall drop constraint if exists it_itas_stall_by_len;
+  alter table public.it_itas_stall add constraint it_itas_stall_by_len
+    check (char_length(updated_by) <= 20);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인
+-- ------------------------------------------------------------------
+-- 홈 "방문 약속 지남"(reason = 'visit' and promise_date < 오늘 — ticket_id 만). 목록 읽기는 기본 열쇠(ticket_id) 색인으로 충분,
+-- 접수를 지울 때 연결(restrict)이 이 표를 찾는 것도 기본 열쇠 색인. 표가 작아(접수 하나 한 줄) 그 밖 색인 없음.
+create index if not exists it_itas_stall_visit_idx
+  on public.it_itas_stall (promise_date)
+  where reason = 'visit';
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 블록 A 와 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_itas_stall_set_updated_at on public.it_itas_stall;
+create trigger it_itas_stall_set_updated_at
+  before update on public.it_itas_stall
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(블록 A 와 같은 방식).
+-- (Supabase 는 public 스키마의 새 표에 anon·authenticated 권한을 자동으로 주므로 명시적으로 회수. 시퀀스 없음 — 회수할 것 없음)
+-- ------------------------------------------------------------------
+alter table public.it_itas_stall enable row level security;
+
+revoke all on table public.it_itas_stall from anon, authenticated;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_itas_stall              is 'ITAS — ⏸ 멈춘 이유(접수 하나 한 줄, lib/itas/stallStore.ts 만 읽고 씀). 우리 DB 에만 — CS 보내기·붙일 값·카톡 보고·AI 에 안 들어감. 진짜 삭제 없음(지움 = reason 빈 값)';
+comment on column public.it_itas_stall.reason       is '빈 값(이유 없음·지움) · parts 부품 대기 · customer 고객 연락 대기 · vendor 업체 대기 · visit 방문 약속(promise_date 꼭) · swap 교체기 준비 · other 그 밖(note 꼭) — 앱 lib/itas/stall.ts STALL_REASONS 와 같은 글자';
+comment on column public.it_itas_stall.promise_date is '방문 약속 날짜(한국 날짜, 시간 없음) — reason = visit 일 때만 있음(검사). 통합 캘린더·네이버와 안 이음';
+comment on column public.it_itas_stall.note         is '짧은 메모(100자) — 이름·전화가 섞일 수 있어 상세 응답에만, 목록·홈·로그 금지. 그 밖(other)이면 꼭, 이유 없음이면 빈 값(검사)';
+comment on column public.it_itas_stall.since        is '이 이유를 처음 고르거나 다른 이유로 바꾼 때(서버가 정함 — 날짜·메모만 고치면 그대로). 이유 있음 ⇔ 있음(검사)';
+comment on column public.it_itas_stall.updated_by   is '마지막으로 저장한 사람(20자)';
+comment on column public.it_itas_stall.updated_at   is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
 
 notify pgrst, 'reload schema';

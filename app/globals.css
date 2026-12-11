@@ -2163,6 +2163,29 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .itas-reflect.is-same{color:var(--green-600);}
 .itas-reflect.is-busy{color:var(--blue-600);}
 .itas-reflect.is-unsent{color:var(--ink-700);}
+
+/* ITAS 멈춘 이유·며칠째(설계 2026-12-11-stalled-reasons §6) — 목록 D+n(.itas-days)·이유 칩(.itas-stall-chip)·상세 상자(.itas-stallbox*) · 핸드폰은 아래 "핸드폰 화면" 블록 끝 */
+.itas-recv{line-height:1.45;}
+.itas-days{display:block; font-size:11.5px; font-weight:600; color:var(--ink-500);}
+.itas-days.is-late{color:var(--red-600); font-weight:800;}
+.itas-table td.itas-stall-cell{min-width:104px; max-width:140px;}
+.itas-stall-chip{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:1px 9px; border-radius:999px; background:var(--ink-100); color:var(--ink-700); white-space:nowrap;}
+.itas-stall-chip.is-past{background:var(--red-50); color:var(--red-600);}
+.itas-stall-chip.is-today{background:var(--amber-100); color:var(--amber-600);}
+.itas-stallbox{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-stallbox.is-closed{opacity:.72;}
+.itas-stallbox-head{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.itas-stallbox-head h3{margin:0; font-size:14px;}
+.itas-stallbox-head .btn{padding:4px 10px; font-size:12.5px;}
+.itas-stallbox-body{display:flex; flex-direction:column; gap:10px; min-width:0;}
+.itas-stall-chips{display:flex; flex-wrap:wrap; gap:6px;}
+.itas-stall-field{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:var(--ink-700); min-width:0;}
+.itas-stall-field input{width:100%; box-sizing:border-box; min-width:0; font:inherit; font-size:14px; font-weight:500; padding:8px 10px; border:1px solid var(--ink-300); border-radius:8px; background:#fff; color:var(--ink-900);}
+.itas-stall-field small{font-size:12px; font-weight:500; color:var(--ink-500);}
+.itas-stall-field small.is-red{color:var(--red-600); font-weight:700;}
+.itas-stall-field small.is-warn{color:var(--amber-600); font-weight:700;}
+.itas-stall-actions{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.itas-stall-hint{flex:1 1 180px; min-width:0; font-size:12.5px; color:var(--ink-500); overflow-wrap:anywhere;}
 .itas-reflect.is-changed{color:var(--amber-600);}
 .itas-reflect.is-failed{color:var(--amber-600); background:var(--amber-100); padding:0 9px; border-radius:999px;}
 
@@ -3979,6 +4002,22 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 목록 카드: 새 접수는 왼쪽 빨간 줄이 카드 모서리에 */
   .itas-table.m-cards tr.is-new{box-shadow:inset 3px 0 0 var(--red-600);}
   .itas-table.m-cards tr.is-new td:first-child{box-shadow:none;}
+}
+
+/* ITAS 멈춘 이유·며칠째 핸드폰 — PC 규칙은 위 "ITAS 멈춘 이유·며칠째" */
+@media (max-width:640px){
+  .itas-days{display:inline; margin-left:6px; font-size:12px;}
+  .itas-table td.itas-stall-cell{min-width:0; max-width:none;}
+  .itas-stall-chip{font-size:12.5px; padding:2px 10px;}
+  .itas-stall-chips{gap:8px;}
+  .itas-stall-pick{min-height:40px; padding:6px 12px; font-size:14px;}
+  .itas-stall-field input{font-size:16px; min-height:44px;}
+  .itas-stall-field small, .itas-stall-hint{font-size:13px;}
+  .itas-stall-actions .btn{min-height:44px; flex:1 1 auto; justify-content:center;}
+  .itas-stall-hint{flex:1 1 100%; order:3;}
+  .itas-stallbox-head .btn{min-height:40px;}
+  .home-metric{min-width:0;}
+  .home-metric .l{overflow-wrap:anywhere; line-height:1.3;}
 }
 
 /* 택배·퀵·위탁·상대방이 감(.dlv-*) 핸드폰 — PC 규칙은 위 "택배·퀵·위탁·상대방이 감" 구역 */

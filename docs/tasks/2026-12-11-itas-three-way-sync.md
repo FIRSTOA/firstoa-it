@@ -6,7 +6,7 @@
 앞 설계: `docs/tasks/2026-12-10-itas-window.md`(② — 맨 위 사용자 답 → §12-4 C1~C13 → M1~M47) · `docs/tasks/2026-12-03-itas.md`(「①' 읽기만」 K1~K18) · 시트 쓰기 본보기 = CLAUDE.md 「IT재고 시트 쓰기」(`lib/inventory/sheetCellPlan.ts`) · 시트 = 거울 본보기 = 「오버홀 사양」(`lib/overhaulSpec/*` 스위치).
 **구현 순서**: `docs/tasks/2026-12-11-itas-ai-guide-photos.md`(AI 안내·처리 사진·카톡, SQL 순서표 40) 가 **끝난 뒤** pull 하고 시작(QS4). 그 문서와 겹치는 파일: `ItasDetailView.tsx`·`app/globals.css`·`supabase/itas_schema.sql`·`supabase/README.md`·`supabase/check_applied.sql`·`lib/manual/docs/itas.ts`·`lib/releases.ts`.
 **이 문서가 ② 설계의 C7(시작점 둘)·M26(cs_changed 보류 표시)·M29(처리 표 안 건드림)·M34·M47·Q4·§19("누적 시트 쓰기" 범위 밖)보다 우선.** 결정 표(§1 SY1~SY40)가 본문보다 우선.
-크기: **큼** — 새 외부 쓰기 1곳(누적 시트 처리 세 칸), CS 로 보내는 시작점 1곳 더함, 처리 표를 받기 쪽이 고치게 됨(저장 합치기 필요), SQL 블록 1(순서표 41), 배포 4번(스위치마다).
+크기: **큼** — 새 외부 쓰기 1곳(누적 시트 처리 세 칸), CS 로 보내는 시작점 1곳 더함, 처리 표를 받기 쪽이 고치게 됨(저장 합치기 필요), SQL 블록 1(순서표 41 → **구현 때 42** — 2026-12-11 「멈춘 이유」 블록 B3 이 41 을 먼저 씀, 이 문서의 "41"·"SQL 41번"은 모두 42 로 읽을 것, 블록 이름 A3 은 그대로), 배포 4번(스위치마다).
 
 ---
 

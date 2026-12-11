@@ -3,6 +3,28 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "33e271b255",
+    "date": "2026-12-11",
+    "time": "16:22",
+    "subject": "외부AS이관 · 쓰기 켬 — IT 건 등록·고치기·지우기 단추가 보임 — 사용자 승인(\"우리도 입력을 해야하는데\", \"등록하는 버튼이 없네\", \"응 빨리 해줘\") · 연동 규칙 재검사 통과",
+    "crew": [
+      "integration-rules"
+    ]
+  },
+  {
+    "hash": "f9a082f1b9",
+    "date": "2026-12-11",
+    "time": "16:19",
+    "subject": "외부AS이관 ②단계 — IT 건 등록·고치기·지우기(복합기 창구 쓰기) · 쓰기 스위치는 꺼 둔 채 배포 · 마지막으로 읽은 때 한국 시각 — 사용자 요청(\"우리도 입력을 해야하는데\", \"등록하는 버튼이 없네\")",
+    "crew": [
+      "ui-designer",
+      "developer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "b0e40ee6a4",
     "date": "2026-12-11",
     "time": "15:54",

@@ -614,11 +614,19 @@ export async function loadItasCard(): Promise<WorkCard> {
     metrics: [
       { label: '새 접수', value: r.new, tone: r.new ? 'warn' : 'good' },
       { label: '처리 중', value: r.doing },
+      { label: '7일 이상 멈춤', value: r.stale, tone: r.stale ? 'warn' : 'good' },
       { label: 'CS 에 안 보냄', value: r.ours, tone: r.ours ? 'warn' : 'good' },
       ...(bothFailed ? [{ label: 'CS 앱·시트 받기', value: '실패', tone: 'muted' as const }] : []),
     ],
-    alert: r.new ? `새 ITAS 접수 ${r.new}건` : null,
-    tone: bothFailed ? 'muted' : r.new ? 'warn' : 'good',
+    alert:
+      [
+        r.promiseOverdue ? `방문 약속 지남 ${r.promiseOverdue}건` : '',
+        r.stale ? `7일 이상 멈춘 ITAS ${r.stale}건` : '',
+        r.new ? `새 ITAS 접수 ${r.new}건` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') || null,
+    tone: bothFailed ? 'muted' : r.promiseOverdue ? 'bad' : r.new || r.stale ? 'warn' : 'good',
   };
 }
 

@@ -301,7 +301,12 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
       **스위치 `ITAS_REPORT_KAKAO_ENABLED` — 2026-12-11 켬**(사용자 "사용자가 난데 누구 허락이 필요함?" = 승인, 봇 초대함, 방 이름은 끝 공백 없는 글자 그대로, integration-rules 뒤 — 첫 1건은 사용자와 같이). 비상 끄기 = 그 줄 false(보내기·다시 보내기만 막힘 — 미리 보기·📋 보고 글 복사·[확인함]·사진은 그대로, 설명서 `docs/itas.ts` 카톡 팁 줄도 되돌릴 것).
     - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts` 셋**(+ 출고 `reportActions` 의 비공개 함수) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
-- **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
+  - **⏸ 멈춘 이유 · 며칠째(D+n)**(2026-12-11, 설계 `docs/tasks/2026-12-11-stalled-reasons.md` — 맨 위 사용자 답 Q1~Q3 → ST 표 우선. 사용자 "추천 순서대로 1번부터" — 다른 A/S 솔루션 비교 추천 1번. 답: Q1 이유 6개 그대로 · Q2 **7일 이상** = 오래 멈춤 · Q3 CS·카톡에 **이번엔 안 붙임**):
+    - 표 `it_itas_stall`(SQL 순서표 41번 = `itas_schema.sql` 블록 B3 — 블록 이름 B3 은 예전에 ⑥-c 자리였음, ⑥-c 는 만들 때 다른 이름) — **우리 DB 에만**. 이 값은 CS 보내기(push·pushPlan)·붙일 값(copyFields)·카톡 보고·AI 안내에 **넣지 말 것**(사용자 Q3 — 붙이려면 따로 설계·승인). 처리 표 `it_itas_work` 와 따로라 저장이 CS 보내기 잠금·가짜 충돌을 안 만듦.
+    - 순수 `lib/itas/stall.ts`(이유 6개 `STALL_REASONS` — 바꾸면 SQL 검사도 같이, `STALE_DAYS` 7, D+n = 접수일 기준 한국 날짜 `ageDays`), 읽고 쓰기 `lib/itas/stallStore.ts` 한 곳(server-only), 액션 `app/itas/stallActions.ts`(push·after()·revalidatePath 없음), 화면 `components/itas/StallBox.tsx`(상세 — 열 때 1번, 폴링 없음).
+    - 저장 = 처리 줄 열린 접수만(has_work), 이유 지우기도 delete 없이 update(줄 남김 — since·날짜·메모 비움), 동시 수정은 DB `updated_at` 문자열 그대로. **이유를 지운 줄은 화면에 '줄 없음'(expected '')으로 보이므로 그때는 방금 읽은 updated_at 으로 조건을 거는 것**(안 하면 지운 뒤 다시 저장이 영영 충돌 — 12-11 고침).
+    - 목록 = 처리 줄 있는 접수만 이유 칩(메모는 상세만), `7일 이상 멈춤` 보기는 90일 창, 홈 ITAS 카드 `7일 이상 멈춤`·방문 약속 지남(빨강). 표가 없거나(SQL 41번 전) 읽기 실패면 목록은 그대로 + 칩만 빠짐.
+- **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`·`app/itas/stallActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 
