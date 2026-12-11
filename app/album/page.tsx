@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { getAlbum } from '@/app/shipment-prep/reportActions';
 import AlbumGallery from '@/components/shipmentPrep/AlbumGallery';
+import { getItasAlbum } from '@/lib/itas/album';
 import { getReceivingAlbum } from '@/lib/receivingReport/album';
 import { shortDateLabel } from '@/lib/shipmentPrep';
 import { getWithdrawalAlbum } from '@/lib/withdrawal/album';
@@ -32,7 +33,9 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
   const wd = id && !prep ? await getWithdrawalAlbum(id) : null;
   // (2026-12-02 입고 보고 R15) 둘 다 없으면 입고 보고 — 제목·날짜·사진만(요청자 없음 T7)
   const rr = id && !prep && !wd ? await getReceivingAlbum(id) : null;
-  const album = prep ?? wd ?? rr;
+  // (2026-12-11 ITAS N24) 셋 다 없으면 ITAS 처리 사진(앨범 키 = 앨범 id, 접수 id 아님) — 업체명·접수일·처리 전/후 사진만
+  const ia = id && !prep && !wd && !rr ? await getItasAlbum(id) : null;
+  const album = prep ?? wd ?? rr ?? ia;
   // (2026-12-01 I19) 반출 보고의 영업 확인서 그림 — 있을 때만 맨 위 "📄 영업 확인서" → 아래 "📷 현장사진". 없으면 예전 화면 그대로
   // (2026-12-02 V8) 취소된 반출 보고는 그림이 [] 로 옴(잘못 고른 확인서) → 현장 사진만 + 맨 위 회색 띠
   const confirms = wd?.confirms ?? [];
@@ -43,6 +46,22 @@ export default async function AlbumPage({ searchParams }: { searchParams: Promis
     <main style={{ maxWidth: 1100, margin: '0 auto', padding: '16px', background: '#fff', minHeight: '100vh' }}>
       {!album ? (
         <p style={{ color: '#64748b' }}>앨범을 찾을 수 없어요.</p>
+      ) : ia ? (
+        <>
+          <h1 style={{ fontSize: 18, margin: '4px 0 2px' }}>📷 {ia.title}</h1>
+          <div style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>
+            {ia.date ? `접수 ${shortDateLabel(ia.date)} · ` : ''}
+            {ia.sections.length ? ia.sections.map((s) => `${s.label} ${s.photos.length}장`).join(' · ') : '사진 0장'}
+          </div>
+          {ia.sections.map((s) => (
+            <section key={s.label} style={{ marginBottom: 12 }}>
+              <h2 style={SECTION_TITLE}>
+                📷 {s.label} {s.photos.length}장
+              </h2>
+              <AlbumGallery photos={s.photos} title={`${ia.title} · ${s.label}`} />
+            </section>
+          ))}
+        </>
       ) : (
         <>
           {voided && (

@@ -69,7 +69,8 @@ steps (no, label) as (
     (36, 'overhaul_specs_schema.sql 본문'),
     (37, 'stock_reserve_schema.sql'),
     (38, 'overhaul_specs_schema.sql 블록 B'),
-    (39, 'itas_schema.sql 블록 B1')
+    (39, 'itas_schema.sql 블록 B1'),
+    (40, 'itas_schema.sql 블록 B2')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거
@@ -443,7 +444,38 @@ want (no, kind, tbl, item, needle) as (
     (39, 'con',   'it_itas_transfers',  'it_itas_transfers_test_no_send',           null),
     (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cal_working_has_start',  null),
     (39, 'con',   'it_itas_transfers',  'it_itas_transfers_cancel_has_reason',      null),
-    (39, 'trg',   'it_itas_transfers',  'it_itas_transfers_set_updated_at',         null)
+    (39, 'trg',   'it_itas_transfers',  'it_itas_transfers_set_updated_at',         null),
+    -- 40 itas_schema.sql 블록 B2 (AI 안내 기록·사진 앨범·처리 보고 카톡)
+    (40, 'table', 'it_itas_ai_runs',    null,                                       null),
+    (40, 'idx',   'it_itas_ai_runs',    'it_itas_ai_runs_at_idx',                   null),
+    (40, 'idx',   'it_itas_ai_runs',    'it_itas_ai_runs_ticket_idx',               null),
+    (40, 'idx',   'it_itas_ai_runs',    'it_itas_ai_runs_inflight_uq',              null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_kind_values',              null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_by_len',                   null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_error_code_form',          null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_model_form',               null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_fp_form',                  null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_counts_nonneg',            null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_output_shape',             null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_ok_output',                null),
+    (40, 'con',   'it_itas_ai_runs',    'it_itas_ai_runs_done_when_finished',       null),
+    (40, 'table', 'it_itas_albums',     null,                                       null),
+    (40, 'con',   'it_itas_albums',     'it_itas_albums_id_key',                    null),
+    (40, 'con',   'it_itas_albums',     'it_itas_albums_created_by_len',            null),
+    (40, 'table', 'it_itas_reports',    null,                                       null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_ticket_seq_key',           null),
+    (40, 'idx',   'it_itas_reports',    'it_itas_reports_one_unsent_uq',            null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_seq_range',                null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_room_len',                 null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_message_len',              null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_author_len',               null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_photo_paths_shape',        null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_photo_counts',             null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_work_updated_at_len',      null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_kakao_error_form',         null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_kakao_confirmed_by_len',   null),
+    (40, 'con',   'it_itas_reports',    'it_itas_reports_confirm_has_sent',         null),
+    (40, 'trg',   'it_itas_reports',    'it_itas_reports_set_updated_at',           null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

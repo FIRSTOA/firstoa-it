@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "93e128ee77",
+    "date": "2026-12-10",
+    "time": "20:54",
+    "subject": "오버홀 사양 · 구글시트 거울·IT재고 사양/위치 쓰기 켬(②단계) — 사용자 요청(\"시트에도 적어야하고 재고에도 반영이 되어야해 그리고 위치도 적는칸도 있어야하고 물론 나중에 적어도 될수도 있지만\")",
+    "crew": [
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "a7db53f238",
     "date": "2026-12-10",
     "time": "20:14",

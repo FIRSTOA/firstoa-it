@@ -10,12 +10,16 @@ import { matchResultOption } from '@/lib/itas/rules';
 import type { ItasPushViewFull, ItasTicketDetailFull } from '@/lib/itas/pushPlan';
 import type { ItasImportResult, ItasStatus, ItasWork, PushField } from '@/lib/itas/types';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
+import AiGuidePanel from './AiGuidePanel';
 import CopyHelper from './CopyHelper';
 import CsTicketPanel from './CsTicketPanel';
 import HandlingForm, { draftDiffers, draftFromWork, type HandlingDraft } from './HandlingForm';
+import ItasPhotoBox from './ItasPhotoBox';
+import ItasReportBox from './ItasReportBox';
 import PushPanel from './PushPanel';
 import ChecklistBox from './ChecklistBox';
 import SimilarPanel from './SimilarPanel';
+import { useItasPhotos } from './useItasPhotos';
 
 /** 상세 자동 받기 5분(M35 — CS 가 원격 시트를 바로 읽어 주므로 목록보다 느리게) */
 const INTERVAL_MS = 5 * 60_000;
@@ -206,6 +210,8 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
 
   const dirty = !!work && draftDiffers(draft, work);
   const autoPush = !!viewPush && viewPush.mode !== 'off';
+  // 📷 처리 사진 — 사진 상자·카톡 상자가 같이 씀(처리 줄이 열린 뒤 목록 1번, 폴링 없음)
+  const photos = useItasPhotos(id, !!work, by);
 
   async function save() {
     if (!work || saving) return;
@@ -357,21 +363,34 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
           <div className="panel itas-handle">
             <h3>🛠 IT 처리</h3>
             {work ? (
-              <HandlingForm
-                draft={draft}
-                onChange={setDraft}
-                staffNames={staffNames}
-                by={by}
-                onByChange={changeBy}
-                csApp={ticket.csHandling}
-                csSheet={ticket.sheetHandling}
-                saving={saving}
-                dirty={dirty}
-                savedNote={savedNote}
-                autoPush={autoPush}
-                csUnknown={ticket.csUnknown}
-                onSave={() => void save()}
-              />
+              <>
+                <HandlingForm
+                  draft={draft}
+                  onChange={setDraft}
+                  staffNames={staffNames}
+                  by={by}
+                  onByChange={changeBy}
+                  csApp={ticket.csHandling}
+                  csSheet={ticket.sheetHandling}
+                  saving={saving}
+                  dirty={dirty}
+                  savedNote={savedNote}
+                  autoPush={autoPush}
+                  csUnknown={ticket.csUnknown}
+                  onSave={() => void save()}
+                />
+                {/* 폼 밖 형제 — 핸드폰 sticky 저장 막대가 가리지 않게(설계 §5-1) */}
+                <ItasPhotoBox state={photos} />
+                <ItasReportBox
+                  ticketId={id}
+                  by={by}
+                  dirty={dirty}
+                  photoBusy={photos.busy}
+                  saved={!!savedNote && !dirty}
+                  onReported={() => void photos.reload()}
+                  onRedirect={goTo}
+                />
+              </>
             ) : opening ? (
               <PageLoading label="처리 줄을 여는 중이에요" />
             ) : (
@@ -394,6 +413,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
               />
             </>
           )}
+          <AiGuidePanel ticketId={id} by={by} onUseHandled={addHandledText} onRedirect={goTo} />
           <SimilarPanel ticketId={id} onUseHandled={addHandledText} />
           <ChecklistBox ticketId={id} />
           {csCopyWhy && work && ticket.csHandling && <CopyHelper work={work} side="app" dirty={dirty} csSheetRow={ticket.csSheetRow} why={csCopyWhy} />}

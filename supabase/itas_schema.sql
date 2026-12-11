@@ -121,7 +121,7 @@
 --   블록 B1(⑥-a 점검표 · ④⑤ CS 방문 이관 — 2026-12-10, 설계 docs/tasks/2026-12-10-itas-stage3.md §8) = 새 표 둘:
 --     it_itas_checklists(점검표 한 장 — id 가 공개 링크 /checklist?id= 열쇠) · it_itas_transfers(이관 요청 한 건 — 일정·처리여부·카톡 단계).
 --     둘 다 ① 접수를 가리킴(지우기 막음) → B1 을 실행한 DB 에서 위 되돌리기(① 지우기)는 멈춤 — B1 되돌리기(B1 머리 주석)를 먼저.
---   블록 B2(⑥-b AI·양식)·B3(⑥-c 현장 결과) = 아직 없음(설계 §8).
+--   블록 B2(2026-12-11 · 순서표 40 — 🤖 AI 안내 기록·📷 처리 사진 앨범·📨 처리 보고 카톡 표 셋, ① 접수를 가리킴 → 위 되돌리기 전에 B2 되돌리기도 먼저 — 자세한 것은 B2 머리 주석) · B3(⑥-c 현장 결과) = 아직 없음 · B4(⑥-b AI 점검표 — 옛 B2 계획의 양식 표·점검표 ai_run_id) = 아직 없음.
 -- ==================================================================
 
 
@@ -1977,5 +1977,732 @@ comment on column public.it_itas_transfers.kakao_sent_at        is '카톡 차�
 comment on column public.it_itas_transfers.kakao_error          is '빈 값 · preview · 처리 중·실패·모름 코드(소문자·숫자·밑줄) — 쉬운 말은 화면이 코드로 만듦';
 comment on column public.it_itas_transfers.cancel_cal_state     is '취소 때 일정 지우기 결과 코드(소문자·숫자·밑줄) — 빈 값 = 안 함';
 comment on column public.it_itas_transfers.updated_at           is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq. 단계 차지는 cal_started_at·kakao_sent_at·cancel_kakao_sent_at';
+
+notify pgrst, 'reload schema';
+
+
+
+-- ==================================================================
+-- 블록 B2 (2026-12-11) — ITAS 🤖 AI 안내 기록 · 📷 처리 사진 앨범 · 📨 처리 보고 카톡: 새 표 셋(it_itas_ai_runs · it_itas_albums · it_itas_reports)
+--
+-- ※ 위 블록 A(·A2·B1)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(블록 A·A2·B1 도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다.
+--    CS 쪽 Supabase(카톡 outbox·CS 창구가 있는 곳)에서 실행하지 마세요 — 거기엔 아무것도 만들지 않습니다. !!
+--
+-- 사용자 말(12-11, 요지): "퍼스트가 당장 고객에게 안내할 수 있는 방법 3가지, 저렴하게 처리할 수 있는 방법 3가지 — 3가지만 우선 나오고 펼쳐서" ·
+--   "it 처리할 때 처리 전후 사진 넣는 곳이 안 보여, 저장 완료하면 카톡방으로까지 가야 해"
+--   → 사용자 답 QA1~QA7(AI 는 단추를 누를 때만·결과는 접수마다 저장 / 카톡은 [📨 카톡 보내기] 단추로만).
+--   설계: docs/tasks/2026-12-11-itas-ai-guide-photos.md §6(+ 결정 N5·N13·N20~N24·N28~N33).
+--   처음 계획(docs/tasks/2026-12-10-itas-stage3.md §8)의 B2(AI 기록 + 양식 표 + 점검표 ai_run_id)를 **다시 정의**한 블록입니다 —
+--   양식 표·점검표 ai_run_id 는 ⑥-b 때 새 블록 B4 로 미룸. 위 B1 본문 주석의 "B2 의 ai_run_id"·"template/ai — B2" 는 이제 B4 를 뜻합니다.
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   ① it_itas_ai_runs — [🤖 AI 안내 받기]·[🔄 다시 만들기]를 누를 때마다 한 줄. AI 를 부르기 **전에** 넣음(나간 돈을 빠짐없이 셈).
+--        하루 30번·접수당 하루 5번 한도를 이 표의 줄 수로 셈 — OCR 한도 표(it_ocr_usage)와 따로.
+--        한 접수에 '부르는 중' 줄은 하나뿐(두 사람이 같이 눌러도 AI 는 한 번 — 둘째는 "다른 사람이 만들고 있어요").
+--        검사를 통과한 안내(output — 방법 글 + 지난 접수 번호표)만 저장. 프롬프트·접수 글은 저장하지 않음(지문 input_fp·ticket_fp 만).
+--   ② it_itas_albums — 접수마다 처리 사진 폴더(Storage 공개 버킷 prep-photos 의 itas/<id>/)와 공개 앨범(/album?id=<id>) 열쇠. 첫 사진을 올릴 때 한 줄.
+--        id 는 무작위 — **접수 id 와 다름**(카톡 링크가 새어도 접수 상세 — 연락처·주소 — 로 못 감).
+--   ③ it_itas_reports — 처리 보고 = 카톡 한 번 = 한 줄(n번째 — seq, 진짜 삭제 없음). 보낸 방 이름·글 그대로·그때 사진 경로(카톡에 든 사진 지우기 잠금)·카톡 상태 코드.
+--        한 접수에서 번째가 겹치지 않고, 아직 안 간 줄(sent_at 비어 있음)은 하나뿐(두 사람이 같이 눌러도 카톡 한 번).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표(접수·처리·보내기·점검표·이관)는 바꾸지 않습니다 — 새 표 셋이 접수 표를 가리키기만.
+--   사진 파일은 이 표가 아니라 Storage 에 있습니다 — 버킷 prep-photos 는 이미 있음(출고 준비·반출·입고와 같이 씀), 이 블록은 Storage 를 건드리지 않습니다.
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 돌고 있는 앱은 이 표들을 모릅니다(먼저 실행해도 그대로).
+--   이 기능 판이 이 블록보다 먼저 배포되면 상세의 🤖 AI 안내·📷 처리 사진·📨 카톡 보고 상자만 "SQL 40번 먼저" 띠 —
+--   받기·처리 저장·CS 로 보내기·비슷한 지난 접수·점검표는 그대로(설계 N19·N33).
+--
+-- 먼저 있어야 하는 것: 위 블록 A(접수 표 it_itas_tickets · updated_at 함수). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+--   블록 A2·B1 과는 서로 안 기댐(A2·B1 을 안 한 DB 에서도 됨 — 순서표 번호만 그 뒤).
+-- 여러 번 실행해도 안전합니다: create table if not exists / create index if not exists / drop trigger if exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists) 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 블록 A 가 없음 · updated_at 함수가 없거나 내용이 다름 ·
+--   세 이름이 표가 아닌 것(뷰 등)으로 있음 · 표가 이미 다른 모양(칸·기본 열쇠·겹침 막기·연결·번호 매김)으로 있음 ·
+--   색인·열쇠 이름이 다른 것에 쓰여 있음 · 부분 유일 색인 둘(부르는 중 하나 · 안 간 보고 하나)이 이미 다른 모양으로 있음.
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — 세 표 모두 RLS 켜고 정책 없음 + anon·authenticated 권한 회수
+--   (① 의 번호 시퀀스도 회수 — withdrawal_schema.sql 의 it_ocr_usage 와 같은 방식) → 서버(관리자 키, service_role)로만.
+--   정책·grant·뷰를 만들지 않습니다.
+--   공개 앨범 /album?id= 도 브라우저가 이 표를 직접 읽는 길이 아니라 **서버 페이지**가 관리자 키로 읽어 그립니다(출고 준비·반출·입고 앨범과 같은 방식).
+--   개인정보:
+--     · ① 에는 접수 글·프롬프트를 저장하지 않음(지문만). output = AI 가 만든 안내 글(서버가 주소·전화 꼴을 지운 뒤 — 설계 N16)
+--       + 지난 접수 번호표(우리 접수 id·접수일·처리여부) — 상세 화면에만, 로그 금지.
+--     · ③ message = 카톡으로 나간 글 그대로 — 업체명·접수일·기기·증상 요약·처리여부·처리자·처리내용·사진 장 수·앨범 링크.
+--       연락처·주소·자산번호·시리얼·접수 id·CS 열쇠는 넣지 않음(앱 규칙 — 설계 N27). 상세 응답에만, 로그 금지.
+--     · ② 앨범 열쇠(링크)를 아는 사람은 로그인 없이 처리 사진·업체명·접수일을 봄. 앨범에 다른 칸은 안 나감(설계 N24).
+--     · 상태 칸(① error_code·model, ③ kakao_error)은 우리 코드만(검사 — 글·방 이름·업체명·오류 글이 못 들어감, 설계 N3·K8).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — lib/itas/ai.ts · photoStore.ts · album.ts · reportStore.ts):
+--   · 표 없음 판정은 42P01/PGRST205 **만** → 그 상자만 "SQL 40번 먼저" 띠. 권한 오류(42501) 등을 "없음"으로 보지 말 것.
+--   · ① id 는 DB 가 매김(generated always) — 앱이 id 를 보내면 428C9. insert(…).select('id') 로 받음.
+--     줄을 끝낼 때는 ok 와 done_at 을 **같은 update 에서** 씀(검사 it_itas_ai_runs_done_when_finished — ok 만 쓰면 23514).
+--     한도 넘음(limit_day·limit_ticket)·abandoned 도 같음. output 은 ok = true 일 때 꼭, 그 밖엔 null(검사 it_itas_ai_runs_ok_output).
+--     끝내기는 .eq('id', 내 줄).is('ok', null) 조건부(이 표엔 updated_at 트리거 없음).
+--     접수·kind 마다 '부르는 중'(ok is null) 줄은 하나 — 둘째 insert = 23505 + 메시지에 it_itas_ai_runs_inflight_uq = busy(줄 안 남김).
+--     부분 색인이라 upsert(on conflict)로 못 고름(42P10) → insert + 23505. 3분 넘은 '부르는 중' 줄은 넣기 전에 abandoned 로 끝냄(설계 N5).
+--   · ② 첫 사진 때 insert … on conflict (ticket_id) do nothing → 다시 읽음(ticket_id 가 기본 열쇠라 on conflict 됨).
+--     앨범 id 는 만든 뒤 바꾸지 말 것(사진 폴더 이름·보낸 카톡 링크가 그 값).
+--   · ③ 새 보고 = insert(seq 는 앱이 정함). 23505 + 메시지에 it_itas_reports_ticket_seq_key 또는 it_itas_reports_one_unsent_uq
+--     = "다른 사람이 방금 보냈어요"(아무것도 안 보냄). 안 간 줄 글 다시 쓰기·차지·되돌림은 sent_at 조건부(.is('sent_at', null) / .eq 차지한 문자열).
+--     [확인함] 기록(kakao_confirmed_at)은 sent_at 이 있어야(검사 it_itas_reports_confirm_has_sent) — 실패 줄 "직접 보냈어요"는 sent_at 을 같은 update 에서.
+--     room·message·author 는 기본값 없음(빼먹으면 23502 — 일부러). 다른 문자열 칸은 not null default '' — null 을 보내면 23502.
+--     사진 장 수 검사는 종류마다 0~20·경로 40개까지 — 앱 한도(종류마다 15장·합 30)보다 조금 넓음: 두 사람이 동시에 올리면
+--     드물게 1~2장 넘을 수 있어(설계 §5-2) 그때 카톡 보내기가 검사(23514)에 걸려 멈추지 않게. 한도는 앱이 먼저 지킴.
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에 줄 값 — 카톡 글·안내 글 — 이 통째로 들어감).
+--   · 진짜 삭제 없음: 이 표 셋에 delete 를 쓰는 코드를 만들지 말 것.
+--   · 사진·카톡 보고는 흡수되지 않은 접수(merged_into is null)·처리 줄을 연 접수(has_work = true)에만(설계 N22) —
+--     처리 줄이 있는 접수는 합치기에서 흡수되지 않아(블록 A merged_no_work 검사) 사진·보고가 숨은 줄에 남지 않음.
+--   · 읽기: 접수 하나의 줄은 몇 개뿐. 한도 셈은 count head(오늘 한국 0시 이후 — at 색인), 전체가 필요하면 .order().range() 페이지(1000줄 잘림).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   앱을 먼저 이 기능 전으로 되돌린 뒤에(앱이 남아 있으면 세 상자만 "SQL 40번 먼저" 띠 — 다른 화면은 그대로).
+--   !! 지우면 영구히 사라짐:
+--      · ② 앨범 열쇠 — **이미 카톡으로 보낸 '📷 사진 모아보기' 링크가 전부 "앨범을 찾을 수 없어요"가 됩니다.**
+--        표를 다시 만들어도 새 id 가 매겨져 옛 링크·옛 사진 폴더와 다시 이어지지 않습니다.
+--      · ③ 카톡 처리 보고 기록 — 언제·누가·몇 번째로 무슨 글을 보냈는지, "갔는지 모름" 표시, 카톡에 든 사진의 지우기 잠금.
+--      · ① AI 안내 기록 — 만들어 둔 안내가 사라짐(다시 만들려면 돈이 다시 듦) · 오늘 한도 셈이 0 부터.
+--      먼저 셈:
+--        select count(*) from public.it_itas_reports where sent_at is not null;   -- 0 이 아니면 그만큼의 카톡 속 앨범 링크가 깨짐
+--        select count(*) from public.it_itas_albums;
+--      데이터가 있으면 먼저 Table Editor 에서 세 표를 CSV 로 내보내 두세요(it_itas_reports CSV 의 message 에 처리내용 글,
+--      it_itas_ai_runs CSV 의 output 에 안내 글이 있으니 다 쓴 뒤 지우세요). !!
+--   사진 파일은 표를 지워도 Storage(prep-photos 버킷의 itas/ 폴더)에 **그대로 남습니다** — 공개 버킷이라 사진 주소를 아는 사람은 계속 열 수 있음.
+--     지우려면 사람이 Supabase Storage 화면에서 itas/ 폴더를 직접(이 예시는 사진을 지우지 않음).
+--   세 표는 서로 안 가리킴 — 순서 상관없음:
+--   drop table if exists public.it_itas_reports;
+--   drop table if exists public.it_itas_albums;
+--   drop table if exists public.it_itas_ai_runs;
+--   notify pgrst, 'reload schema';
+--   (색인·트리거·검사·① 번호 시퀀스는 표와 같이 지워짐. public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다.)
+--   ※ 이 블록을 실행한 DB 에서 블록 A 의 되돌리기(접수 표 지우기)는 세 표가 접수 표를 가리켜서 멈춥니다
+--     (데이터가 조용히 지워지지는 않음) → 그때는 이 B2 되돌리기를 먼저.
+--     B1 되돌리기(점검표·이관)는 이 블록과 상관없음 — 이 B2 는 점검표 표를 안 가리킴(B1 머리 주석의 "B2 되돌리기를 먼저"는 옛 B2 계획 기준).
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- B2 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 블록 A 의 접수 표가 있고 id 가 기본 열쇠인가(새 표 셋이 가리킴)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(③ 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 세 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 표가 이미 있으면(create table if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뜀)
+--        칸 모양(종류 · not null · 기본값 있음/없음 — 둘 다 봄) · 기본 열쇠 · 겹침 막기 · 연결(접수 → 지우기 막음) ·
+--        ① id 가 DB 가 매기는 번호(generated always)인가
+--   (마) 색인·열쇠 이름이 다른 것에 쓰였나 · 부분 유일 색인 둘이 이미 있으면 그 모양(유일 · 칸 · 조건)
+--   처음 실행이면 표가 없어 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+--   (나중 블록이 칸을 더해도 그대로 통과 — 여기 목록의 칸만 봄)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  t       text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  ix      record;
+  pred    text;
+begin
+  -- (가) 블록 A 의 접수 표
+  if to_regclass('public.it_itas_tickets') is null then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 아직 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행한 뒤 블록 B2 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_tickets');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_itas_tickets'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception 'ITAS 접수 표(it_itas_tickets)가 표가 아니거나 id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) updated_at 함수(블록 A·A2·B1 의 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  foreach t in array array['it_itas_ai_runs', 'it_itas_albums', 'it_itas_reports'] loop
+    rk := null;
+    select c.relkind into rk from pg_class c where c.oid = to_regclass('public.' || t);
+    if rk is not null and rk not in ('r', 'p') then
+      raise exception '% 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  -- (라-①) AI 안내 기록
+  if to_regclass('public.it_itas_ai_runs') is not null then
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: kind 에 기본값이 있으면 빼먹은 값이 조용히 들어감
+    -- (id 는 번호 매김(identity)이라 기본값 칸이 없음 — 번호 매김은 아래에서 따로 봄)
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'id',         'bigint',                   true,  false),
+        ( 2, 'at',         'timestamp with time zone', true,  true ),
+        ( 3, 'kind',       'text',                     true,  false),
+        ( 4, 'ticket_id',  'uuid',                     true,  false),
+        ( 5, 'by',         'text',                     true,  true ),
+        ( 6, 'ok',         'boolean',                  false, false),
+        ( 7, 'error_code', 'text',                     true,  true ),
+        ( 8, 'model',      'text',                     true,  true ),
+        ( 9, 'input_fp',   'text',                     true,  true ),
+        (10, 'ticket_fp',  'text',                     true,  true ),
+        (11, 'in_tokens',  'integer',                  false, false),
+        (12, 'out_tokens', 'integer',                  false, false),
+        (13, 'ms',         'integer',                  false, false),
+        (14, 'output',     'jsonb',                    false, false),
+        (15, 'done_at',    'timestamp with time zone', false, false)
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_ai_runs'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS AI 안내 기록 표(it_itas_ai_runs)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- id = DB 가 매기는 번호(generated always as identity) — 아니면 id 없이 넣는 앱 insert 가 23502
+    if not exists (
+         select 1 from pg_attribute a
+          where a.attrelid = 'public.it_itas_ai_runs'::regclass and a.attname = 'id'
+            and a.attnum > 0 and not a.attisdropped and a.attidentity = 'a') then
+      raise exception 'ITAS AI 안내 기록 표(it_itas_ai_runs)의 id 가 DB 가 매기는 번호(generated always as identity)가 아니에요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_ai_runs'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS AI 안내 기록 표(it_itas_ai_runs)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- AI 기록 → 접수(접수를 지우려 하면 막음 = on delete restrict)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_ai_runs'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS AI 안내 기록 표(it_itas_ai_runs)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (라-②) 사진 앨범
+  if to_regclass('public.it_itas_albums') is not null then
+    bad := null;
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'ticket_id',  'uuid',                     true,  false),
+        ( 2, 'id',         'uuid',                     true,  true ),
+        ( 3, 'created_by', 'text',                     true,  true ),
+        ( 4, 'created_at', 'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_albums'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 사진 앨범 표(it_itas_albums)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = ticket_id(접수 하나 = 앨범 하나 — on conflict (ticket_id) 가 이것에 기댐)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'ticket_id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_albums'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 사진 앨범 표(it_itas_albums)에 기본 열쇠(ticket_id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 앨범 열쇠 id 겹침 막기(이 이름으로 — 공개 앨범이 id 로 한 줄을 찾음)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_albums'::regclass and c.contype = 'u'
+            and c.conname = 'it_itas_albums_id_key' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 사진 앨범 표(it_itas_albums)에 앨범 열쇠(id) 겹침 막기(it_itas_albums_id_key)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 앨범 → 접수(지우기 막음)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_albums'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 사진 앨범 표(it_itas_albums)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (라-③) 처리 보고(카톡)
+  if to_regclass('public.it_itas_reports') is not null then
+    bad := null;
+    -- 기본값 없음이어야 하는 칸: ticket_id·seq·room·message·author(빼먹으면 23502 — 일부러)
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'id',                 'uuid',                     true,  true ),
+        ( 2, 'ticket_id',          'uuid',                     true,  false),
+        ( 3, 'seq',                'integer',                  true,  false),
+        ( 4, 'room',               'text',                     true,  false),
+        ( 5, 'message',            'text',                     true,  false),
+        ( 6, 'photo_paths',        'jsonb',                    true,  true ),
+        ( 7, 'photo_before',       'integer',                  true,  true ),
+        ( 8, 'photo_after',        'integer',                  true,  true ),
+        ( 9, 'work_updated_at',    'text',                     true,  true ),
+        (10, 'author',             'text',                     true,  false),
+        (11, 'sent_at',            'timestamp with time zone', false, false),
+        (12, 'kakao_tried_at',     'timestamp with time zone', false, false),
+        (13, 'kakao_error',        'text',                     true,  true ),
+        (14, 'kakao_confirmed_at', 'timestamp with time zone', false, false),
+        (15, 'kakao_confirmed_by', 'text',                     true,  true ),
+        (16, 'created_at',         'timestamp with time zone', true,  true ),
+        (17, 'updated_at',         'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_reports'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 처리 보고 표(it_itas_reports)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_reports'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 처리 보고 표(it_itas_reports)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 한 접수에서 번째(seq) 겹침 막기(이 이름으로 — 같이 누른 둘째 insert 가 23505)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a1 on a1.attrelid = c.conrelid and a1.attname = 'ticket_id' and a1.attnum > 0 and not a1.attisdropped
+           join pg_attribute a2 on a2.attrelid = c.conrelid and a2.attname = 'seq'       and a2.attnum > 0 and not a2.attisdropped
+          where c.conrelid = 'public.it_itas_reports'::regclass and c.contype = 'u'
+            and c.conname = 'it_itas_reports_ticket_seq_key' and c.conkey = array[a1.attnum, a2.attnum]) then
+      raise exception 'ITAS 처리 보고 표(it_itas_reports)에 번째 겹침 막기(it_itas_reports_ticket_seq_key — 접수·seq)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 보고 → 접수(지우기 막음)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'        and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_reports'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_tickets'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 처리 보고 표(it_itas_reports)에 접수 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (마) 색인·열쇠 이름: 있으면 그 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것 — 그대로 두면 아래 만들기가 중간에 실패)
+  for ix in
+    select * from (values
+      ('it_itas_ai_runs_pkey',           'it_itas_ai_runs'),
+      ('it_itas_ai_runs_at_idx',         'it_itas_ai_runs'),
+      ('it_itas_ai_runs_ticket_idx',     'it_itas_ai_runs'),
+      ('it_itas_ai_runs_inflight_uq',    'it_itas_ai_runs'),
+      ('it_itas_albums_pkey',            'it_itas_albums'),
+      ('it_itas_albums_id_key',          'it_itas_albums'),
+      ('it_itas_reports_pkey',           'it_itas_reports'),
+      ('it_itas_reports_ticket_seq_key', 'it_itas_reports'),
+      ('it_itas_reports_one_unsent_uq',  'it_itas_reports')
+    ) as v(name, tbl)
+  loop
+    if to_regclass('public.' || ix.name) is not null
+       and not exists (select 1 from pg_index i
+                        where i.indexrelid = to_regclass('public.' || ix.name)
+                          and i.indrelid   = to_regclass('public.' || ix.tbl)) then
+      raise exception '% 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', ix.name;
+    end if;
+  end loop;
+
+  -- '부르는 중' 하나 — 이미 있으면 모양까지(create unique index if not exists 는 이름만 보고 건너뛰어서,
+  --   유일이 아니거나 칸·조건이 다르면 "두 번 부르기 막기"가 소리 없이 빠짐)
+  if to_regclass('public.it_itas_ai_runs_inflight_uq') is not null then
+    pred := null;
+    select pg_get_expr(i.indpred, i.indrelid)
+      into pred
+      from pg_index i
+     where i.indexrelid = to_regclass('public.it_itas_ai_runs_inflight_uq')
+       and i.indisunique
+       and i.indnatts = 2
+       and i.indexprs is null
+       and i.indkey[0] = (select a.attnum from pg_attribute a
+                           where a.attrelid = i.indrelid and a.attname = 'ticket_id'
+                             and a.attnum > 0 and not a.attisdropped)
+       and i.indkey[1] = (select a.attnum from pg_attribute a
+                           where a.attrelid = i.indrelid and a.attname = 'kind'
+                             and a.attnum > 0 and not a.attisdropped);
+
+    if pred is distinct from '(ok IS NULL)' then
+      raise exception 'it_itas_ai_runs_inflight_uq 색인이 이미 다른 모양으로 있어요(유일 · ticket_id·kind 두 칸 · 조건 ok 가 비었음이어야 함) — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- 안 간 보고 하나 — 같은 까닭으로 모양까지
+  if to_regclass('public.it_itas_reports_one_unsent_uq') is not null then
+    pred := null;
+    select pg_get_expr(i.indpred, i.indrelid)
+      into pred
+      from pg_index i
+     where i.indexrelid = to_regclass('public.it_itas_reports_one_unsent_uq')
+       and i.indisunique
+       and i.indnatts = 1
+       and i.indexprs is null
+       and i.indkey[0] = (select a.attnum from pg_attribute a
+                           where a.attrelid = i.indrelid and a.attname = 'ticket_id'
+                             and a.attnum > 0 and not a.attisdropped);
+
+    if pred is distinct from '(sent_at IS NULL)' then
+      raise exception 'it_itas_reports_one_unsent_uq 색인이 이미 다른 모양으로 있어요(유일 · ticket_id 한 칸 · 조건 sent_at 이 비었음이어야 함) — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- ① AI 안내 기록 — 부를 때마다 한 줄(부르기 **전에** 넣음). lib/itas/ai.ts 만 씀.
+--    끝낼 때 한 번 .eq('id').is('ok', null) 조건부로 ok·error_code·output·model·토큰·ms·done_at 을 같이 씀(updated_at 트리거 없음).
+--    한도 셈(설계 N13): 오늘(한국 0시~) 줄 수 · 이 접수 오늘 줄 수 — error_code 가 limit_day·limit_ticket 인 줄은 안 셈(abandoned 는 셈).
+--    kind 'checklist' 는 ⑥-b(AI 점검표 초안 — 블록 B4) 자리 — 지금은 'guide' 만 씀. 한도는 kind 를 다 합쳐 셈.
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_ai_runs (
+  -- 번호는 DB 가 매김(generated always) — 앱은 id 를 보내지 말 것(보내면 428C9). insert(…).select('id') 로 받음.
+  id          bigint generated always as identity
+              constraint it_itas_ai_runs_pkey primary key,
+  at          timestamptz not null default now(),        -- 부른 때(한도 셈 기준)
+  kind        text not null,                             -- guide(🤖 AI 안내) | checklist(⑥-b AI 점검표 초안 — 자리만). 기본값 없음
+  ticket_id   uuid not null
+              constraint it_itas_ai_runs_ticket_id_fkey
+              references public.it_itas_tickets(id) on delete restrict,  -- 접수를 지우려 하면 막음
+  by          text not null default '',                  -- 누른 사람(20자 — 이름 직접, 브라우저 기억)
+  ok          boolean,                                   -- null = 부르는 중 · true = 성공(output 있음) · false = 실패·한도 넘음·abandoned
+  error_code  text not null default '',                  -- 실패 이유 코드만(소문자·숫자·밑줄 40자 — limit_day·limit_ticket·abandoned·timeout·refusal 등)
+  model       text not null default '',                  -- 실제로 답한 모델 이름(fallback 이면 다른 이름 — 소문자·숫자·점·하이픈 80자)
+  input_fp    text not null default '',                  -- 보낸 프롬프트 지문(sha256 16진 64자) 또는 '' — 글은 저장 안 함
+  ticket_fp   text not null default '',                  -- 접수 글(제목·증상·품목·모델) 지문 — 지금 지문과 다르면 화면이 "접수 내용이 바뀌었어요"(설계 N17)
+  in_tokens   integer,                                   -- 입력 토큰 수(모르면 null)
+  out_tokens  integer,                                   -- 출력 토큰 수
+  ms          integer,                                   -- 걸린 시간(밀리초)
+  output      jsonb,                                     -- 검사 통과한 안내 {v, now, cheap, caution, cases} — ok = true 일 때만(32KB 미만, 앱은 16KB 안)
+  done_at     timestamptz                                -- 끝난 때 — ok 와 같이 씀(검사: 둘 다 비었거나 둘 다 있음)
+);
+
+
+-- ------------------------------------------------------------------
+-- ② 사진 앨범 — 접수 하나 = 한 줄. 첫 사진을 올릴 때 insert … on conflict (ticket_id) do nothing → 다시 읽음(lib/itas/photoStore.ts).
+--    id = 공개 앨범 /album?id=<id> 열쇠 + 사진 폴더 itas/<id>/ — 무작위 uuid, 접수 id 와 다름(설계 N21). 만든 뒤 바꾸지 않음.
+--    공개 앨범(lib/itas/album.ts)은 id 로 이 표 두 칸(ticket_id·id)만 읽고 접수 표에서 vendor·receipt_date 만 읽음(설계 N24·K10).
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_albums (
+  ticket_id   uuid not null
+              constraint it_itas_albums_pkey primary key
+              constraint it_itas_albums_ticket_id_fkey
+              references public.it_itas_tickets(id) on delete restrict,  -- 접수 하나 = 앨범 하나, 접수를 지우려 하면 막음
+  id          uuid not null default gen_random_uuid()
+              constraint it_itas_albums_id_key unique,                    -- 공개 앨범 열쇠(무작위 — 순서 번호 아님)
+  created_by  text not null default '',                                  -- 첫 사진을 올린 사람(20자)
+  created_at  timestamptz not null default now()
+);
+
+
+-- ------------------------------------------------------------------
+-- ③ 처리 보고 — 카톡 한 번 = 한 줄(진짜 삭제 없음). lib/itas/reportStore.ts 만 씀.
+--    상태(설계 §5-4): sent_at 없음·kakao_error '' = pending · sent_at 없음·kakao_error 있음 = failed ·
+--      sent_at 있음·kakao_error '' = sent · sent_at 있음·kakao_error 있음 = uncertain(갔는지 모름 → [확인함]).
+--    카톡 한 길(설계 N28 — 입고 보고와 같은 규칙): sent_at is null 조건부 차지(kakao_error='in_flight') → outbox →
+--      확실한 거절만 내가 차지한 값(.eq sent_at 문자열)일 때 되돌림. 차지 뒤 sent_at 다시 안 씀.
+--    여러 번 보내기(설계 N29): 한 접수에 seq 1,2,… — (ticket_id, seq) 겹침 막기 + 안 간 줄 하나(부분 유일 색인).
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_reports (
+  id                  uuid not null default gen_random_uuid()
+                      constraint it_itas_reports_pkey primary key,
+  ticket_id           uuid not null
+                      constraint it_itas_reports_ticket_id_fkey
+                      references public.it_itas_tickets(id) on delete restrict,  -- 접수를 지우려 하면 막음
+  seq                 integer not null,                  -- n번째 보고(1~20 — 앱이 정함, 글 머리 "· n번째"). 기본값 없음
+  room                text not null,                     -- 보낸(보낼) 카톡 방 이름 그대로(상수를 나중에 바꿔도 어디로 갔는지 남음 — 설계 N32). 기본값 없음
+  message             text not null,                     -- 보낸(보낼) 글 그대로(2000자 — 연락처·주소 없음, 상세만·로그 금지). 다시 보내기는 이 글 그대로. 기본값 없음
+  photo_paths         jsonb not null default '[]'::jsonb, -- 그때 사진 경로 ["itas/<앨범 id>/<ms>-<b|a>-<hex12>.jpg", …] — 이 경로의 사진은 못 지움(설계 N23)
+  photo_before        integer not null default 0,        -- 처리 전 사진 장 수(글의 "처리 전 n장")
+  photo_after         integer not null default 0,        -- 처리 후 사진 장 수
+  work_updated_at     text not null default '',          -- 글을 만든 처리 줄(it_itas_work) updated_at — DB 가 준 문자열 그대로(40자)
+  author              text not null,                     -- 보낸 사람(1~20자). 기본값 없음
+  sent_at             timestamptz,                       -- 카톡 차지 = 보냄(sent_at is null 조건부). 차지 뒤 다시 안 씀
+  kakao_tried_at      timestamptz,                       -- 마지막으로 outbox 에 넣으려 한 때
+  kakao_error         text not null default '',          -- '' | in_flight · uncertain_timeout · uncertain_disconnected · uncertain_http_5xx ·
+                                                         --   rejected_no_key · rejected_http_4xx · revert_failed (소문자·숫자·밑줄 40자 — 쉬운 말은 화면이 코드로)
+  kakao_confirmed_at  timestamptz,                       -- "갔는지 모름"·"직접 보냈어요"를 사람이 [확인함](sent_at 이 있어야 — 검사)
+  kakao_confirmed_by  text not null default '',          -- (20자)
+  created_at          timestamptz not null default now(),
+  -- 동시 수정 확인용(트리거가 모든 update 에서 갱신 — 카톡 차지는 sent_at 으로, 이 칸 아님)
+  updated_at          timestamptz not null default now(),
+  constraint it_itas_reports_ticket_seq_key unique (ticket_id, seq)  -- 한 접수에서 번째 겹침 막기(같이 누른 둘째 = 23505)
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1),
+-- jsonb 크기는 pg_column_size(저장 바이트 — 한글 한 글자 ≈ 3바이트).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- ① AI 안내 기록 ----------------------------------------------------
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_kind_values;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_kind_values
+    check (kind in ('guide', 'checklist'));
+
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_by_len;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_by_len
+    check (char_length(by) <= 20);
+
+  -- 우리 코드만: 소문자·숫자·밑줄 40자(AI·SDK 오류 글이 못 들어오게)
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_error_code_form;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_error_code_form
+    check (error_code ~ '^[a-z0-9_]{0,40}$');
+
+  -- 모델 이름 꼴(예 claude-opus-5-5): 소문자·숫자·점·하이픈 80자
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_model_form;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_model_form
+    check (model ~ '^[a-z0-9.-]{0,80}$');
+
+  -- 지문: sha256 16진 64자(소문자) 또는 빈 값
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_fp_form;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_fp_form
+    check (input_fp ~ '^([0-9a-f]{64})?$' and ticket_fp ~ '^([0-9a-f]{64})?$');
+
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_counts_nonneg;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_counts_nonneg
+    check (in_tokens >= 0 and out_tokens >= 0 and ms >= 0);   -- null 은 통과(모름)
+
+  -- 결과: 비었거나 객체({…}) 32KB 미만. case 로 순서를 정함(객체가 아니면 크기를 보기 전에 거절 — 오류 대신 23514).
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_output_shape;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_output_shape
+    check (output is null
+           or case when jsonb_typeof(output) = 'object' then pg_column_size(output) < 32768 else false end);
+
+  -- 성공(ok = true)이면 결과가 꼭 있고, 그 밖(부르는 중·실패)엔 결과가 없음
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_ok_output;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_ok_output
+    check ((ok is true and output is not null) or (ok is not true and output is null));
+
+  -- 부르는 중(ok 비었음) ↔ 끝난 때 비었음 — 끝낼 때 ok·done_at 을 같이 씀
+  alter table public.it_itas_ai_runs drop constraint if exists it_itas_ai_runs_done_when_finished;
+  alter table public.it_itas_ai_runs add constraint it_itas_ai_runs_done_when_finished
+    check ((ok is null) = (done_at is null));
+
+  -- ② 사진 앨범 ------------------------------------------------------
+  alter table public.it_itas_albums drop constraint if exists it_itas_albums_created_by_len;
+  alter table public.it_itas_albums add constraint it_itas_albums_created_by_len
+    check (char_length(created_by) <= 20);
+
+  -- ③ 처리 보고 ------------------------------------------------------
+  -- 접수당 20번까지(앱 ITAS_REPORT_MAX_PER_TICKET = 20 과 같이)
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_seq_range;
+  alter table public.it_itas_reports add constraint it_itas_reports_seq_range
+    check (seq between 1 and 20);
+
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_room_len;
+  alter table public.it_itas_reports add constraint it_itas_reports_room_len
+    check (char_length(room) between 1 and 60);
+
+  -- 글 1~2000자(앱은 1,500자 안으로 만듦)
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_message_len;
+  alter table public.it_itas_reports add constraint it_itas_reports_message_len
+    check (char_length(message) between 1 and 2000);
+
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_author_len;
+  alter table public.it_itas_reports add constraint it_itas_reports_author_len
+    check (char_length(author) between 1 and 20);
+
+  -- 사진 경로: 배열([…])만, 40개까지(앱 한도 합 30 보다 조금 넓게 — 머리 주석). case 로 순서를 정함(배열이 아니면 길이 함수를 부르기 전에 거절).
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_photo_paths_shape;
+  alter table public.it_itas_reports add constraint it_itas_reports_photo_paths_shape
+    check (case when jsonb_typeof(photo_paths) = 'array' then jsonb_array_length(photo_paths) <= 40 else false end);
+
+  -- 사진 장 수: 종류마다 0~20(앱 한도 15 보다 조금 넓게 — 동시에 올려 1~2장 넘은 때도 보내기가 안 멈추게)
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_photo_counts;
+  alter table public.it_itas_reports add constraint it_itas_reports_photo_counts
+    check (photo_before between 0 and 20 and photo_after between 0 and 20);
+
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_work_updated_at_len;
+  alter table public.it_itas_reports add constraint it_itas_reports_work_updated_at_len
+    check (char_length(work_updated_at) <= 40);
+
+  -- 카톡 상태 코드는 우리 코드만: 소문자·숫자·밑줄 40자(설계 §5-4·K8 — 글·방 이름·outbox 오류 글이 못 들어오게)
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_kakao_error_form;
+  alter table public.it_itas_reports add constraint it_itas_reports_kakao_error_form
+    check (kakao_error ~ '^[a-z0-9_]{0,40}$');
+
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_kakao_confirmed_by_len;
+  alter table public.it_itas_reports add constraint it_itas_reports_kakao_confirmed_by_len
+    check (char_length(kakao_confirmed_by) <= 20);
+
+  -- [확인함]은 보낸(또는 직접 보냈다고 한) 줄에만
+  alter table public.it_itas_reports drop constraint if exists it_itas_reports_confirm_has_sent;
+  alter table public.it_itas_reports add constraint it_itas_reports_confirm_has_sent
+    check (kakao_confirmed_at is null or sent_at is not null);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인
+-- ------------------------------------------------------------------
+-- 하루 한도 셈(오늘 한국 0시 이후 줄 수 — count head)
+create index if not exists it_itas_ai_runs_at_idx
+  on public.it_itas_ai_runs (at desc);
+
+-- 한 접수의 최근 안내(열 때 최근 성공 1건)·접수당 하루 한도 셈 + 접수를 지울 때 연결(restrict)이 이 표를 찾는 색인
+create index if not exists it_itas_ai_runs_ticket_idx
+  on public.it_itas_ai_runs (ticket_id, kind, at desc);
+
+-- 접수·kind 마다 '부르는 중' 하나(설계 N5) — 둘째 insert = 23505 + 이 색인 이름 = busy.
+-- 부분 색인이라 upsert(on conflict)로 못 고름 → 앱은 insert + 23505(메시지의 색인 이름으로 구분).
+create unique index if not exists it_itas_ai_runs_inflight_uq
+  on public.it_itas_ai_runs (ticket_id, kind)
+  where ok is null;
+
+-- 접수당 안 간 보고(sent_at 비어 있음 — pending·failed) 하나(설계 N29 ⓒ) — 둘째 insert = 23505 + 이 색인 이름.
+-- (ticket_id, seq) 는 위 겹침 막기의 색인이 한 접수의 보고 목록·연결 찾기를 겸함. ② 앨범은 기본 열쇠(ticket_id)·id 겹침 막기 색인으로 충분.
+create unique index if not exists it_itas_reports_one_unsent_uq
+  on public.it_itas_reports (ticket_id)
+  where sent_at is null;
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 블록 A 와 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ① AI 기록·② 앨범은 updated_at 이 없음(① 은 끝낼 때 조건부 update 한 번, ② 는 만든 뒤 안 바꿈).
+-- ------------------------------------------------------------------
+drop trigger if exists it_itas_reports_set_updated_at on public.it_itas_reports;
+create trigger it_itas_reports_set_updated_at
+  before update on public.it_itas_reports
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(블록 A 와 같은 방식).
+-- (Supabase 는 public 스키마의 새 표·시퀀스에 anon·authenticated 권한을 자동으로 주므로 명시적으로 회수)
+-- 공개 앨범 /album 은 서버 페이지가 관리자 키로 읽음 — 정책으로 여는 것이 아님.
+-- ------------------------------------------------------------------
+alter table public.it_itas_ai_runs enable row level security;
+alter table public.it_itas_albums  enable row level security;
+alter table public.it_itas_reports enable row level security;
+
+revoke all on table
+  public.it_itas_ai_runs,
+  public.it_itas_albums,
+  public.it_itas_reports
+from anon, authenticated;
+
+-- ① 의 번호(identity) 시퀀스도 같은 이유로 회수(시퀀스 이름은 DB 에서 직접 찾음 — withdrawal_schema.sql 의 it_ocr_usage 와 같은 방식).
+do $$
+declare
+  seq_name text := pg_get_serial_sequence('public.it_itas_ai_runs', 'id');
+begin
+  if seq_name is not null then
+    execute format('revoke all on sequence %s from anon, authenticated', seq_name);
+  end if;
+end
+$$;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_itas_ai_runs            is 'ITAS — 🤖 AI 안내를 부를 때마다 한 줄(부르기 전에 넣음, lib/itas/ai.ts 만 씀). 하루 30·접수당 5 한도를 이 줄 수로 셈(OCR 표와 따로). 접수 글·프롬프트는 저장 안 함(지문만). 진짜 삭제 없음';
+comment on column public.it_itas_ai_runs.id         is 'DB 가 매기는 번호(generated always) — 앱은 보내지 않음';
+comment on column public.it_itas_ai_runs.kind       is 'guide(🤖 AI 안내) · checklist(⑥-b AI 점검표 초안 — 블록 B4 자리)';
+comment on column public.it_itas_ai_runs.ok         is 'null = 부르는 중(접수·kind 마다 하나 — it_itas_ai_runs_inflight_uq) · true = 성공(output 있음) · false = 실패·한도·abandoned';
+comment on column public.it_itas_ai_runs.error_code is '실패 이유 코드만(소문자·숫자·밑줄) — limit_day·limit_ticket 줄은 한도 셈에서 빠짐, abandoned(3분 넘게 끝나지 않은 줄)는 셈';
+comment on column public.it_itas_ai_runs.model      is '실제로 답한 모델 이름(서버측 fallback 이면 다른 이름)';
+comment on column public.it_itas_ai_runs.input_fp   is '보낸 프롬프트 sha256(16진) — 글은 저장 안 함';
+comment on column public.it_itas_ai_runs.ticket_fp  is '그때 접수 글(제목·증상·품목·모델) sha256 — 지금과 다르면 화면이 "접수 내용이 바뀌었어요"';
+comment on column public.it_itas_ai_runs.output     is '검사 통과한 안내 {v, now, cheap, caution, cases} — ok = true 일 때만. 상세 화면에만, 로그 금지';
+comment on column public.it_itas_ai_runs.done_at    is '끝난 때 — ok 와 같이 씀(둘 다 비었거나 둘 다 있음 — 검사)';
+
+comment on table  public.it_itas_albums             is 'ITAS — 접수마다 처리 사진 폴더(prep-photos 버킷 itas/<id>/)와 공개 앨범 /album?id=<id> 열쇠. id ≠ 접수 id(무작위). 지우면 보낸 카톡의 앨범 링크가 깨짐';
+comment on column public.it_itas_albums.id          is '공개 앨범 열쇠 + 사진 폴더 이름(무작위 uuid) — 만든 뒤 바꾸지 않음. 링크를 아는 사람은 로그인 없이 사진·업체명·접수일을 봄';
+
+comment on table  public.it_itas_reports                    is 'ITAS — 처리 보고 = 카톡 한 번 = 한 줄(n번째, 진짜 삭제 없음, lib/itas/reportStore.ts 만 씀). message 는 보낸 글 그대로(연락처·주소 없음) — 상세만·로그 금지';
+comment on column public.it_itas_reports.seq                is 'n번째 보고(1~20) — 접수마다 겹치지 않음(it_itas_reports_ticket_seq_key)';
+comment on column public.it_itas_reports.room               is '보낸(보낼) 카톡 방 이름 그대로 — 상수를 나중에 바꿔도 어디로 갔는지 남음';
+comment on column public.it_itas_reports.message            is '보낸(보낼) 글 그대로 — 다시 보내기는 이 글 그대로. 연락처·주소·자산번호·시리얼·접수 id 없음';
+comment on column public.it_itas_reports.photo_paths        is '그때 사진 경로 목록 — 여기 든 사진은 지울 수 없음(카톡 글의 장 수·앨범이 맞게)';
+comment on column public.it_itas_reports.work_updated_at    is '글을 만든 처리 줄 updated_at — DB 가 준 문자열 그대로';
+comment on column public.it_itas_reports.sent_at            is '카톡 차지 = 보냄(sent_at is null 조건부). 차지 뒤 다시 안 씀. 확실한 거절 + 내가 차지한 값일 때만 되돌림. 비어 있는 줄은 접수당 하나(it_itas_reports_one_unsent_uq)';
+comment on column public.it_itas_reports.kakao_error        is '빈 값 · in_flight · uncertain_* · rejected_* · revert_failed — 우리 코드만(소문자·숫자·밑줄), 쉬운 말은 화면이 코드로 만듦';
+comment on column public.it_itas_reports.kakao_confirmed_at is '"갔는지 모름"·"직접 보냈어요"를 사람이 [확인함] — sent_at 이 있어야(검사)';
+comment on column public.it_itas_reports.updated_at         is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq. 카톡 차지는 sent_at';
 
 notify pgrst, 'reload schema';

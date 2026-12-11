@@ -188,6 +188,8 @@
 - **파일**: `lib/stockExport/types.ts`(타입)·`build.ts`(순수)·`serve.ts`(server-only)·`app/api/export/it-stock/route.ts`. **`build.ts` 는 칸 이름을 적어 옮겨 담음 — `...asset`·`...row` 펼치기 금지**(Asset·ForecastConfirmRef 에 칸이 늘어도 저절로 안 나가게). 칸을 더할 때는 §3-3 에 비춰 볼 것.
 - **`serve.ts` 는 이 라우트만 import**(IT 화면·서버 액션·홈 금지). 60초 재사용 + 진행 중 읽기 Promise 공유는 이 창구 전용 — "구글시트 읽은 결과 캐시 금지"의 예외는 **영업웹 창구 두 곳뿐**(이것 + 아래 기기 상세 `deviceServe.ts` — 서로 사본을 나눠 쓰지 않음, 인스턴스마다 따로, 예외 500 은 안 담음). `listAllAssets`·`loadStockForecastData` 는 감싸거나 고치지 않고 부름.
   **진행 중 읽기는 끝없이 기다리지 말 것**(2026-12-10 18:44~18:46 504 — 읽기 하나가 66·80초, 붙은 요청이 전부 60초 504·영업웹 20초 시간 초과. googleapis 는 기본 시간 제한이 없음): 두 창구 모두 `waitLimit.ts` 로 **15초까지만** 기다리고 503 `sheet_unavailable`(글 "오래 걸리고 있어요", failed 다섯 탭 status null) + Retry-After 60, 읽기는 `after()` 로 끝까지 살려 다음 요청이 재사용, 60초(기기 30초) 넘은 진행 중 읽기는 버리고 새로. 느린 읽기는 로그 `느린 읽기 sheet=…ms forecast=…` 로 어디가 느렸는지 남음.
+  **영업웹이 이 503 을 다루는 법**(2026-12-11 영업웹 알림): it-stock/1·it-device/1 둘 다 **503 + code `sheet_unavailable` 일 때만** Retry-After 초(없으면 60, 30~120 으로 제한) 뒤 **딱 1번** 다시 부름 → 또 실패면 사람이 🔄. 그 밖 코드(429 `rate_limited` 등)는 자동 재시도 없음.
+  영업웹 **월·수·금 09:10 "우선 출고 재고" 공지**(영업팀 공지방)가 it-stock/1 을 1번 읽음. → code 이름·Retry-After 를 바꾸거나 빼면 영업웹에 먼저 알릴 것.
 - **영업 확인서 받기 깨우기(S9 B안)**: 새로 읽은 응답이고 확인서 사본이 10분 넘게 묵었으면 응답 **뒤** `after()` 에서 `runSalesConfirmImport({ trigger: 'export' })` 한 번(홈과 같은 조건). trigger `'export'` 는 import 라우트 TRIGGERS 목록에 **안 넣음**(밖에서 HTTP 로 못 고르게). A안(깨우지 않음)으로 가려면 route.ts 의 `after()` 블록만 뺌.
 - 로그 = `[it-stock-export]` + 상태·reused·기기 수·못 읽은 탭 이름·ms 만. 시트 모드만(`DATA_SOURCE==='sheets'`, Supabase 모드면 503).
 - **로그인 붙일 때**: `/api/export/*` 는 **예외로** 둬야 영업웹이 안 끊김(키로만 막음). 재고 현황판 가용재고(수리중 포함)와 이 창구 숫자(내부재고)는 다른 게 정상.
@@ -282,7 +284,25 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     **공개 링크 `/checklist?id=<uuid>`**(로그인 없이 — 링크 열쇠 = 점검표 id, Shell 없음, noindex): `readPublicChecklist` 가 **id·title·body·head·state·confirmed_at 여섯 칸만**(접수 표 join 0 — 연락처·주소·증상·자산이 구조적으로 못 나감), 확정만 보임 — draft·void·틀린 id·읽기 실패는 같은 "없는 점검표예요". 이 select 에 칸을 더하지 말 것. head 는 업체명·점검일·담당자 세 칸만(DB 검사도 막음).
     종이 = `ChecklistPaper`(상세 미리 보기·공개·인쇄 공용, hook 없음, `dangerouslySetInnerHTML` 금지), CSS `.ck-paper*`·`.itas-ck*`·`.ck-public*` + `@page ck`(A4·여백 8mm — 다른 화면 인쇄는 안 바뀜). 인쇄 = 공개 주소 `?print=1` 새 탭(`app/checklist/PrintOnOpen.tsx` — PC 폭에서만 1122px 넘으면 1%씩 줄임, 바닥 0.8). 공유폴더 양식 실측 1011px = 한 장. 양식을 더하면 A4 한 장 다시 잴 것.
     로그인 붙일 때 같이 막을 곳: `app/itas/checklistActions.ts` 전부(같은 사이트 확인만 있음) — `/checklist` 는 예외(링크 열쇠).
-- **로그인 붙일 때 같이 막을 곳(추가)**: `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
+  - **🤖 AI 안내 · 📷 처리 전·후 사진 · 📨 카톡 처리 보고**(2026-12-11, 설계 `docs/tasks/2026-12-11-itas-ai-guide-photos.md` — 맨 위 사용자 답 QA1~QA7 → N1~N36 → §17 검사실 조건 K12~K21 우선. 사용자 "점검표는 너가 만들어주는거 아니였어? 3가지만 우선 나오고 펼쳐서 … 퍼스트가 당장 고객에게 안내할수있는 방법 3가지 저렴하게 처리할수있는 방법 3가지", "처리 전후 사진 … 카톡방으로까지"):
+    - 사용자 답: QA1 AI 는 **[🤖 AI 안내 받기]를 누를 때만**(접수마다 저장, 다시 만들기도 누를 때만) · QA2 싼 방법은 대략 비용 + 누가 내는지(퍼스트/고객/확인 필요) 둘 다 · QA4 카톡은 **[📨 카톡 보내기] 단추로만**(저장으로 저절로 안 감) · QA5 싼 방법 3가지 글은 합쳐 500~1,000자(서버가 1,000자로 맞춤, 웹 검색 없음) · QA6 누가 내는지 = 임대 기기 고장·노후 퍼스트 / 고객 과실·고객 소유·소모품·고객 구매 SW·'유상' 고객 / 그 밖 확인 필요 · QA7 방 **`신)it접수 as`**(④⑤ CS 지역 AS 방과 **다른 방** — 사용자 "다른 방이야").
+    - AI 한 길 = `lib/itas/ai.ts`(server-only) — **`@anthropic-ai/sdk` import 는 저장소 전체에서 이 파일 하나**, ITAS 안 `ANTHROPIC_API_KEY` 읽기도 여기만(ocr·priceSearch 는 예전 fetch 그대로). 모델 `claude-opus-5-5`·effort medium·json_schema·`fallbacks:'default'`(server-side-fallback 베타)·자동 재시도 0·90초. 부르는 곳 = route `POST /api/itas/ai`(maxDuration 120 — 서버 액션은 한 화면에서 줄 서서 [저장]이 멈춤) · 저장된 안내 읽기 `getItasGuide`.
+      AI 에 가는 글 = `aiPrompt.ts`(순수) `scrubForAi` — 업체·주소·성함·자산번호·시리얼·전화·메일·URL·IP·6자리 넘는 숫자 가림(채움 글 '없음'·'모름' 은 가리기 목록에서 뺌). 결과 검사 `aiGuide.ts validateGuide`(DB 에서 읽은 것도 다시), 화면은 글자로만. 한도 하루 30번·접수당 5번(`it_itas_ai_runs` 줄로 셈, 진행 중 하나만). **'use client' 파일이 ai.ts·aiPrompt.ts·SDK 를 import 하지 말 것**(타입은 aiGuide 에서). 한 번 약 110~170원.
+    - 사진 = 공개 버킷 `prep-photos` 의 ITAS 앨범 폴더(경로는 서버가 정함 — **앨범 id ≠ 접수 id**, `it_itas_albums`), JPEG 2MB·처리 전/후 종류마다 15장, 공개 앨범 `/album?id=` 넷째 갈래(출고 → 반출 → 입고 → ITAS). 카톡 보고에 든 사진은 잠김(지우기 409 — 잘못 올린 잠긴 사진은 사람이 Storage 에서). 알고 감: 잠금 확인과 지우기 사이에 보고가 저장되면 막 잠긴 사진이 지워질 수 있음(앨범 장 수가 글보다 하나 적을 뿐, 카톡이 두 번 가진 않음) · 종류마다 15장은 동시 올리기로 조금 넘을 수 있음(글은 15장으로 자름).
+    - 카톡 한 길 = `lib/itas/reportStore.ts deliverItasReportKakao`(반출·입고와 같은 규칙 — sent_at 조건부 차지 뒤에만 outbox, 확실한 거절만 되돌림, 모름은 [확인함], 다시 보내기는 저장된 글). 방 이름 상수는 `lib/itas/reportConfig.ts` 한 곳(바꾸면 설명서 `docs/itas.ts` 와 이 절의 글자도 같이). 글은 **서버가 DB 값으로**(`reportDraft`·`reportMessage` — 화면 seenMessage 는 비교만), 연락처·주소·자산번호·시리얼 0, 1,500자. 접수마다 `n번째` 보고(같은 글·모름 남음이면 거절).
+      **스위치 `ITAS_REPORT_KAKAO_ENABLED = false`** — 켜는 커밋은 사용자 승인 + 방 이름(끝 띄어쓰기 여부)·봇 초대 확인 + integration-rules + 첫 1건을 사용자와 같이. 꺼진 동안은 미리 보기·📋 보고 글 복사·[확인함]만.
+    - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts` 셋**(+ 출고 `reportActions` 의 비공개 함수) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
+    - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
+- **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
+
+## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, 설계만(복합기 창구 기다림)
+
+설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답이 본문보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
+- **원칙 바뀜(사용자 2026-12-11)**: "복합기 백오피스 DB 는 안 건드림" → **복합기 DB 에 직접 붙지 않음, 복합기 쪽이 열어 준 IT 창구로만 읽고 씀**(외부AS 표 하나만). 복합기 service_role 키·공용 계정 로그인은 받지도 쓰지도 말 것. 출고 준비·반출의 "그쪽 표·코드 안 씀"은 그대로.
+- 원본 = 복합기 표 `external_as_transfers` 하나, **우리 DB 엔 사본 없음**(번호 X-n 도 복합기가 매김). IT 건 구분 = 복합기 표 새 칸 `team`('mfp'/'it'). 창구 모양 = 설계 §5(읽기 `GET /api/export/external-as` · 쓰기 `POST …/write`, `external-as/1`). **사용자가 두 앱을 다 만듦** → 복합기 쪽 창구·SQL·화면은 사용자가 **다른 PC 의 백오피스 저장소 Claude** 에게 §5 글을 주어 그쪽에서 만듦(사용자 2026-12-11 "서로 다른 PC에서만 작업")(이 저장소에서 FIRSTOA/first-as-search 에 쓰지 말 것 — 두 곳에서 같은 일을 하게 됨). 우리는 그쪽이 배포한 뒤 창구 모양이 §5 와 같은지 읽어서 확인. 창구 키 2개는 IT 쪽이 만들어 사용자 바탕화면 파일로 줌(그쪽에서 새로 만들지 않음).
+- 사용자 답: Q2 **우리 화면은 IT 건만 고치고 지움**(복합기 건 보기만) · Q3 **고객 담당자 이름·전화 다 보임**(복합기 건 포함 — 로그인 없는 동안 주소를 알면 누구나 봄을 알고 고름) · Q4 처음 보기 = 전체 · 진행중.
+- 새 환경값(이름만, 키를 받은 뒤 한 사람이): `MFP_EXTERNAL_AS_URL`·`MFP_EXTERNAL_AS_READ_KEY`(①) · `MFP_EXTERNAL_AS_WRITE_KEY`(②). 복합기 코드 주석·그쪽 CLAUDE.md 의 실제 업체 이름·시트 ID 는 우리 저장소에 옮기지 말 것.
+- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·액션 전부(연락처가 나감).
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

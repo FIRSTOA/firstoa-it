@@ -9,8 +9,12 @@ import type { ItasSimilarResult } from '@/lib/itas/similarQuery';
 /**
  * ITAS ③-a "비슷한 지난 접수" 상자 — 우리 DB 읽기만(AI 없음). 열 때 1번 + 🔄 만 읽음(자동 새로 고침·폴링 없음).
  * [처리내용에 넣기]는 폼 칸에 글만 더함(저장은 사람이 — 저장하면 ② 로 CS 에도 감). 전화 꼴은 서버가 이미 가렸어요.
+ * 카드는 3건 먼저 + [나머지 n건 더 보기](서버가 최대 8건 — 설계 2026-12-11 N18).
  */
 type Props = { ticketId: string; onUseHandled: (text: string) => void };
+
+/** 처음 보이는 카드 수(사용자 "3가지만 우선 나오고 펼쳐서") */
+const FIRST_SHOW = 3;
 
 function resultTone(r: string): string {
   if (!r) return '';
@@ -67,11 +71,13 @@ export default function SimilarPanel({ ticketId, onUseHandled }: Props) {
   const [res, setRes] = useState<ItasSimilarResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const startedRef = useRef('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setFailed(false);
+    setShowAll(false);
     try {
       setRes(await getItasSimilar(ticketId));
     } catch {
@@ -128,10 +134,15 @@ export default function SimilarPanel({ ticketId, onUseHandled }: Props) {
           )}
           {ok.symptom.length > 0 && (
             <ul className="itas-sim-list">
-              {ok.symptom.map((h) => (
+              {(showAll ? ok.symptom : ok.symptom.slice(0, FIRST_SHOW)).map((h) => (
                 <Card key={h.id} hit={h} onUse={onUseHandled} />
               ))}
             </ul>
+          )}
+          {ok.symptom.length > FIRST_SHOW && (
+            <button type="button" className="itas-sim-more" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? '접기' : `나머지 ${ok.symptom.length - FIRST_SHOW}건 더 보기`}
+            </button>
           )}
           {ok.device.length > 0 && (
             <details className="itas-sim-dev">

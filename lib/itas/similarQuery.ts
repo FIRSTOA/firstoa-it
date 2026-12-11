@@ -18,7 +18,8 @@ const DAYS = 365;
 const CAND_LIMIT = 300;
 const DEVICE_LIMIT = 10;
 const WORK_TOP = 25;
-const SHOW_MAX = 5;
+const SHOW_MAX = 8; // 화면 카드 최대(3건 먼저 + 더 보기 — 설계 2026-12-11 N18). AI 근거는 opts.max(1~12)로 따로
+const OPTS_MAX_CAP = 12;
 const MAX_QUERY_TERMS = 8;
 
 type Supa = ReturnType<typeof createAdminClient>;
@@ -105,7 +106,9 @@ async function readTicketWorks(sb: Supa, ids: string[]): Promise<Map<string, { w
   return out;
 }
 
-export async function loadItasSimilar(ticketId: string): Promise<ItasSimilarResult> {
+export async function loadItasSimilar(ticketId: string, opts?: { max?: number }): Promise<ItasSimilarResult> {
+  const m = opts?.max;
+  const showMax = typeof m === 'number' && Number.isInteger(m) ? Math.max(1, Math.min(OPTS_MAX_CAP, m)) : SHOW_MAX;
   if (!isSupabaseConfigured()) return { ok: false, code: 'no_table', error: 'ITAS 표가 아직 없어요 — SQL 을 먼저 실행해 주세요' };
   const id = (ticketId ?? '').trim().toLowerCase();
   if (!/^[0-9a-f-]{36}$/.test(id)) return { ok: false, code: 'not_found', error: '접수를 찾을 수 없어요' };
@@ -192,13 +195,13 @@ export async function loadItasSimilar(ticketId: string): Promise<ItasSimilarResu
       })
       .filter((h) => !isSkippedResult(h.result));
 
-    // 요약은 증상으로 찾은 것 전부(상위 25 중 거른 뒤) 기준, 카드는 5개만
+    // 요약은 증상으로 찾은 것 전부(상위 25 중 거른 뒤) 기준, 카드는 showMax 개만(화면 8 · AI 근거 opts.max)
     const summary = summarizeSimilar(symptom);
     return {
       ok: true,
       terms: { tags: terms.tags, labels: terms.tags.map((t) => SYMPTOM_TAGS.find((x) => x.tag === t)?.label ?? t), words: terms.words },
       device,
-      symptom: symptom.slice(0, SHOW_MAX),
+      symptom: symptom.slice(0, showMax),
       summary,
       templates: pickChecklists(text, CHECKLIST_TEMPLATES).filter((t) => t.score > 0).map((t) => ({ key: t.key, rev: t.rev, title: t.title, why: t.why })),
       scanned: sympCands.length + devCands.length,

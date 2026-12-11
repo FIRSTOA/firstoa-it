@@ -84,6 +84,12 @@ export const ITAS_PUSH_TABLE = 'it_itas_push';
 /** ITAS ⑥-a 점검표·이관(블록 B1, 설계 docs/tasks/2026-12-10-itas-stage3.md §8) — 점검표는 lib/itas/checklist.ts 만 읽고 씀 */
 export const ITAS_CHECKLISTS_TABLE = 'it_itas_checklists';
 export const ITAS_TRANSFERS_TABLE = 'it_itas_transfers';
+/** ITAS 🤖 AI 안내 기록(블록 B2, 설계 docs/tasks/2026-12-11-itas-ai-guide-photos.md §6 ①) — lib/itas/ai.ts 만 읽고 씀 */
+export const ITAS_AI_RUNS_TABLE = 'it_itas_ai_runs';
+/** ITAS 처리 사진 앨범 열쇠(블록 B2 ② — 앨범 id ≠ 접수 id) — lib/itas/photoStore.ts·album.ts 만 */
+export const ITAS_ALBUMS_TABLE = 'it_itas_albums';
+/** ITAS 처리 보고 카톡(블록 B2 ③) — lib/itas/reportStore.ts 만 씀 */
+export const ITAS_REPORTS_TABLE = 'it_itas_reports';
 /** 오버홀 사양 기록 — 앱 DB 가 원본(supabase/overhaul_specs_schema.sql, 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §A) — lib/overhaulSpec/store.ts 만 읽고 씀 */
 export const OVERHAUL_SPECS_TABLE = 'it_overhaul_specs';
 /** 오버홀 사양 원문(직원 이름·컴퓨터 이름이 섞일 수 있음) — lib/overhaulSpec/rawStore.ts 만 읽고 씀(브라우저·로그로 안 보냄) */
