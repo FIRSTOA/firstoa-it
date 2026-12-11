@@ -11,9 +11,10 @@
  *      보낼 칸은 값 검사(가린 번호 꼴·처리여부 9개·시각 꼴·길이 — M27·C6) → 걸리면 보류 blocked.
  *      [그래도 보내기](include) 는 화면이 본 CS 값(seen)이 지금 CS 와 같을 때만 보냄, 다르면 cs_moved.
  *      P4(2026-12-10 검사실 조건): ④ 중 처리여부만 — 앱 열쇠 + 시트 순번 없음 + 기준 빈칸 + CS 값이 9개 목록 밖이면 보냄(planPush 안 주석).
- *  - pushTargetOf: 갈 곳(M28). P6 — 앱 줄인데 이어진 시트 줄 순번이 비면 '앱만'
+ *  - pushTargetOf: 갈 곳(M28). P6 — 앱 줄인데 CS 가 아직 원격 시트 줄을 안 이었거나(보관 표) 이은 줄 순번이 비면 '지금은 앱만'
+ *  - withSheetResend·sheetResendAllowed: 원격 시트 다시 보내기(2026-12-11 검사실 X1~X6 — 사람 단추만, 같음 칸을 분류 뒤 따로 더함)
  *  - buildHandlingBody: R2 본문 {key, set, before, by} + 8,000바이트(본문 전체 직렬화 UTF-8 — C6). before = 키 조회 원문(null 은 '' — C1·C3)
- *  - pushOutcome: R2 응답 → state·code(§6-3 — CS 의 error·message 글은 안 씀)
+ *  - pushOutcome: R2 응답 → state·code(§6-3 — CS 의 error·message 글은 안 씀). partial 판정은 isSheetMissed 한 곳(X8)
  *  - baseFor·nextBaseOnSave·mergeAck: 기준값(M31·C5) — 칸 단위, "더 나중" 비교는 baseFor 한 곳
  *  - pushAllowed: 스위치·시험 업체 이름(M24·C8)
  *  - pushViewOf: it_itas_push 한 줄 → 화면 상자(ItasPushView), 끊김(M44)
@@ -202,6 +203,51 @@ export function planPush(input: PushPlanInput): PushPlan {
   return { send, held, same, blocked: input.target === 'nowhere' ? 'nowhere' : '' };
 }
 
+// ───────── 원격 시트 다시 보내기(2026-12-11 — 검사실 X1~X6) ─────────
+//
+// 왜: CS 접수리스트는 원격 시트에 이어진 IT 앱 접수의 상태를 **원격 시트 처리여부**로 보여 줌. 그런데 R2 는 원격 시트 줄을
+//     CS 보관 표(매시 17분)로만 찾아서, 접수 직후(아직 안 이어짐)에 보내면 CS 앱 DB 만 바뀌고 시트는 안 씀(no_sheet_row) →
+//     CS DB 는 '완료'인데 목록은 '접수'. 그 뒤엔 우리 값 == CS 앱 값이라 보통 보내기는 "보낼 것 없음"(R2 를 안 부름).
+// 그래서 사람이 🔁 를 누를 때만, 지난 결과가 "앱엔 들어갔는데 시트는 못 씀"이고 지금 갈 곳이 app_and_sheet 이면
+//     같음 칸(비지 않은 것)도 R2 에 실어 보냄 → CS DB 는 'same', CS 가 이어진 원격 시트 줄에 씀.
+
+/**
+ * X1 — 다시 보내기를 해도 되는 지난 결과인가(서버가 **잠금을 잡은 뒤 읽은 it_itas_push 줄**로만 판정 — 화면 값 안 믿음).
+ * 지난 결과 ok·partial · 앱 열쇠로 보냄 · (시트 skipped + code no_sheet_row) 또는 시트 failed.
+ */
+export function sheetResendAllowed(r: Pick<PushDbRow, 'state' | 'push_key' | 'sheet_result' | 'code'>): boolean {
+  const s = pushStateOf(r.state);
+  if (s !== 'ok' && s !== 'partial') return false;
+  if (!(r.push_key ?? '').startsWith('app:')) return false;
+  if (r.sheet_result === 'skipped') return r.code === 'no_sheet_row';
+  return r.sheet_result === 'failed';
+}
+
+/**
+ * X5 — 이번 키 조회 결과로 다시 보내기를 할 수 있나: 앱 열쇠 + 갈 곳 app_and_sheet 만
+ * (nowhere·app_only_no_sheet·app_only_past_month·sheet_only 면 막음 — CS 가 시트를 또 건너뛸 것이라 부를 까닭이 없음).
+ */
+export function sheetResendTargetOk(keyKind: 'app' | 'sheet', target: PushTarget): boolean {
+  return keyKind === 'app' && target === 'app_and_sheet';
+}
+
+/**
+ * X3·X4 — planPush 가 칸을 다 나눈 **뒤** 따로 합침(분류 ①~⑤·held·P4 는 손대지 않음 — 일반 보내기 영향 0).
+ * 더하는 칸 = 같음(same — sameHandlingValue 판정이 먼저 끝난 칸) 중 우리 값이 비지 않고(빈칸은 C1 그대로 안 보냄) 값 검사(blockReasonOf)를 통과한 칸.
+ * same 목록은 그대로 둠(보낸 뒤 ack 가 "보낸 칸 + 같음 칸"을 같은 값일 때만 따라가게 — X6). before 는 buildHandlingBody 가 키 조회 원문으로.
+ */
+export function withSheetResend(plan: PushPlan, ours: PushValues): { plan: PushPlan; added: PushField[] } {
+  const added: PushField[] = [];
+  for (const f of PUSH_FIELDS) {
+    if (!plan.same.includes(f) || plan.send.includes(f)) continue;
+    if (isEmpty(f, ours[f])) continue;
+    if (blockReasonOf(f, ours[f] ?? '')) continue;
+    added.push(f);
+  }
+  const send = PUSH_FIELDS.filter((f) => plan.send.includes(f) || added.includes(f));
+  return { plan: { ...plan, send }, added };
+}
+
 // ───────── 갈 곳(M28) ─────────
 
 const SHEET_KEY_RE = /^sheet:(\d{4}-\d{2}):(.+)$/;
@@ -212,7 +258,11 @@ export function pushTargetOf(
   todayMonth: string,
 ): PushTarget {
   if (row.kind === 'app') {
-    // P6(2026-12-10): CS 가 이은 원격 시트 줄에 순번이 없으면 CS 도 그 줄을 못 찾음(CS 앱 "순번이 없어 시트 반영은 생략") — 앱만
+    // P6(2026-12-10, 2026-12-11 주석 고침 — 로직 그대로): 키 조회 줄의 sheet 는 CS 보관 표(매시 17분)가 이 앱 접수에 이어 둔 원격 시트 줄.
+    //   ⓐ sheet 없음 = **아직 안 이어짐**(접수 직후) 또는 정말 시트 줄 없음 — 시트 줄이 없다는 뜻만은 아님
+    //      (CS 접수리스트는 접수의 시트 줄 번호로 따로 이어서 원격 시트 처리여부('접수')를 보여 줄 수 있음).
+    //   ⓑ 이어진 줄 순번이 빈칸 = CS 도 그 줄을 못 찾음(CS 앱 "순번이 없어 시트 반영은 생략").
+    //   둘 다 "지금은 CS 가 시트에 못 씀" — 이은 뒤엔 같은 접수가 app_and_sheet 가 됨(그때 🔁 시트 다시 보내기 — X5).
     if (!row.sheet || (row.sheet.seq ?? '').trim() === '') return 'app_only_no_sheet';
     return row.sheet.month === todayMonth ? 'app_and_sheet' : 'app_only_past_month';
   }
@@ -307,8 +357,31 @@ function fieldsOf(v: readonly string[]): PushField[] {
   return (v ?? []).filter((x): x is PushField => (PUSH_FIELDS as readonly string[]).includes(x));
 }
 
-/** R2 결과 → 상태·코드(§6-3 표 그대로). keyKind = 보낸 열쇠가 앱인지 시트인지 */
-export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet'): PushOutcome {
+/**
+ * partial(주황 — CS 앱엔 들어갔지만 원격 시트는 못 씀) 판정 한 곳(X8 — pushOutcome 과 push.ts "이미 보냄" 되돌림이 같이 씀):
+ *   ① 앱 열쇠 + 시트 failed + CS 앱 결과 있음(예전 그대로)
+ *   ② 앱 열쇠 + 시트 skipped + 이유 no_sheet_row + 갈 곳 app_and_sheet 또는 app_only_no_sheet
+ *      (팀장 2026-12-11 — 접수 직후엔 R1 키 조회의 시트 정보도 CS 매시 17분 보관 표에서 나와 갈 곳이 app_only_no_sheet 로 잡힘.
+ *       그 건이 바로 CS 접수리스트에 '접수'로 남는 건이라 목록·숫자 카드도 ⚠ 여야 함(사용자 Q1 "주황 경고").
+ *       순번 빈 줄로 이어진 app_only_no_sheet 는 R2 가 skipped 가 아니라 failed 를 주므로 ①로 이미 partial.
+ *       다시 보내기 자체는 여전히 그때 키 조회가 app_and_sheet 일 때만 — sheetResendTargetOk)
+ * 지난달(past_month)·시트 열쇠·그 밖은 아님.
+ */
+export function isSheetMissed(r: { keyKind: 'app' | 'sheet' | ''; db: string; sheet: string; code: string; target: string }): boolean {
+  if (r.keyKind !== 'app') return false;
+  if (r.sheet === 'failed') return r.db === 'applied' || r.db === 'same';
+  if (r.sheet === 'skipped') return r.code === 'no_sheet_row' && (r.target === 'app_and_sheet' || r.target === 'app_only_no_sheet');
+  return false;
+}
+
+/** it_itas_push.push_key → 열쇠 종류('' = 모름) */
+export function keyKindOf(key: string | null | undefined): 'app' | 'sheet' | '' {
+  const k = key ?? '';
+  return k.startsWith('app:') ? 'app' : k.startsWith('sheet:') ? 'sheet' : '';
+}
+
+/** R2 결과 → 상태·코드(§6-3 표 그대로). keyKind = 보낸 열쇠가 앱인지 시트인지, target = 보낼 때 갈 곳(X8 partial 판정) */
+export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet', target: PushTarget | '' = ''): PushOutcome {
   const none = { db: '' as PushDbResult, sheet: '' as PushSheetResult, sheetRow: null, conflictFields: [] as PushField[], current: null };
   if (call.kind === 'fail') {
     // 응답을 못 받음 — 시간 초과·끊김은 "들어갔을 수도"(멱등이라 🔁 안전)
@@ -331,10 +404,12 @@ export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet'): PushO
     if (base.sheet === 'queued') return { ...base, state: 'ok', code: sheetErr === 'empty_skipped' ? 'empty_skipped' : 'ok' };
     if (base.sheet === 'skipped') {
       if (keyKind === 'sheet') return { ...base, state: 'skipped', code: 'past_month' };
-      return { ...base, state: 'ok', code: sheetErr === 'no_sheet_row' ? 'no_sheet_row' : 'past_month' };
+      const code = sheetErr === 'no_sheet_row' ? 'no_sheet_row' : 'past_month';
+      return { ...base, state: isSheetMissed({ keyKind, db: base.db, sheet: base.sheet, code, target }) ? 'partial' : 'ok', code };
     }
     if (base.sheet === 'failed') {
-      return { ...base, state: keyKind === 'app' && base.db !== '' ? 'partial' : 'failed', code: sheetCodeOf(sheetErr) };
+      const code = sheetCodeOf(sheetErr);
+      return { ...base, state: isSheetMissed({ keyKind, db: base.db, sheet: base.sheet, code, target }) ? 'partial' : 'failed', code };
     }
     return { ...base, state: 'failed', code: 'cs_error' };
   }
@@ -353,7 +428,11 @@ export function pushOutcome(call: HandlingCall, keyKind: 'app' | 'sheet'): PushO
   return { ...none, state: 'failed', code: 'cs_error' };
 }
 
-const NO_SHEET_ROW_TEXT = 'CS 앱에만 보냈어요 — 이어진 원격 시트 줄이 없어요(필요하면 붙일 값)';
+/** CS 가 시트 줄을 아직 안 이어 시트를 건너뜀(no_sheet_row) — 🔁 는 서버가 시트 다시 보내기로(X1) */
+const NO_SHEET_ROW_TEXT =
+  "CS 앱엔 들어갔지만 원격 시트엔 못 써서 CS 접수리스트엔 아직 '접수'로 보여요 — CS 가 매시 17분에 시트 줄을 이은 뒤 🔁 CS 로 다시 보내기, 또는 CS 화면에서 [처리 저장 · 시트 반영]";
+/** 갈 곳이 '앱만'인데 CS 가 다른 이유로 시트를 건너뜀(past_month 코드) — 다시 보내기 대상 아님(X1) */
+const APP_ONLY_TEXT = 'CS 앱에만 보냈어요 — 이어진 원격 시트 줄이 없어요(필요하면 붙일 값)';
 
 /** 상자 글(우리 글만 — CS 글 안 씀). code 는 it_itas_push.code */
 export function pushMessage(code: string, sheetRow?: number | null, target?: PushTarget | ''): string {
@@ -369,7 +448,7 @@ export function pushMessage(code: string, sheetRow?: number | null, target?: Pus
       return NO_SHEET_ROW_TEXT;
     case 'past_month':
       // P6 — 갈 곳이 '앱만(이어진 시트 줄 없음)'이면 CS 가 시트를 건너뛴 까닭은 지난달이 아님
-      if (target === 'app_only_no_sheet') return NO_SHEET_ROW_TEXT;
+      if (target === 'app_only_no_sheet') return APP_ONLY_TEXT;
       return '원격 시트가 지난달 줄이라 시트엔 안 썼어요(필요하면 붙일 값)';
     case 'sheet_edit_off':
     case 'sheet_locate':

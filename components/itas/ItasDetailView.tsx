@@ -228,7 +228,8 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
       if (res.ok) {
         setWork(res.work);
         setDraft(draftFromWork(res.work));
-        setSavedNote('저장됨 ✓');
+        // 처리자를 비워 '완료'로 저장했으면 서버가 저장하는 사람으로 채움(X11·X12) — 폼은 위 res.work 로 이미 맞춤
+        setSavedNote(res.filledHandler ? `저장됨 ✓ — 처리자를 비워서 저장한 사람(${res.filledHandler})으로 채웠어요` : '저장됨 ✓');
         pollStartRef.current = 0; // 새 저장이면 120초를 처음부터
         setPollExpired(false);
         setPush(res.push);

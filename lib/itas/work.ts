@@ -506,7 +506,7 @@ function cleanInput(raw: ItasWorkInput): ItasWorkInput {
 export async function saveItasWork(
   input: ItasWorkInput,
   expectedUpdatedAt: string,
-): Promise<{ ok: true; work: ItasWork } | SaveItasFail> {
+): Promise<{ ok: true; work: ItasWork; filledHandler: string } | SaveItasFail> {
   const inp = cleanInput(input);
   if (typeof expectedUpdatedAt !== 'string' || expectedUpdatedAt === '' || expectedUpdatedAt.length > 64) {
     return { ok: false, code: 'invalid', error: '저장 기준 시각이 올바르지 않아요 — 새로 보기를 눌러 주세요' };
@@ -542,12 +542,10 @@ export async function saveItasWork(
     const bad = checkWorkInput(inp, names, { handler: wNow.handler ?? '' });
     if (bad) return { ok: false, code: 'invalid', error: bad };
 
-    const handler = normSpace(inp.handler);
     const result = normSpace(inp.result);
     const startHm = normSpace(inp.startHm);
     const endHm = normSpace(inp.endHm);
     const handled = inp.handled.trim();
-    const status = workStatusOf({ hold: inp.hold, result, startHm, endHm, handler });
 
     // 기준값(C5) — 칸 단위. 보내기 ack 는 읽기만(표가 없거나 못 읽으면 처리 줄 기준만)
     const oldBase = isObj(wNow.cs_base) ? wNow.cs_base : {};
@@ -558,6 +556,18 @@ export async function saveItasWork(
     const stored = storedCsHandlingOf(t.cs_handling);
     const ledger = t.sheet_key ? sheetHandlingOf(t.sheet_handling) : null;
     const side = csSideOf({ appKey: t.app_key, csSheetKey: t.cs_sheet_key, sheetKey: t.sheet_key, csHandling: stored, sheetHandling: ledger });
+
+    // 처리자 저절로 채움(2026-12-11 사용자 Q2 "저장하는 사람으로 채움" · 검사실 X11) — 처리자 빈 채로 '완료'가 CS 로 가던 것
+    const filledHandler = autoHandlerOf({
+      input: inp,
+      result,
+      savedHandler: wNow.handler ?? '',
+      baseHandler: effApp.handler,
+      csHandler: side.handling?.handler ?? null,
+      staffNames: names,
+    });
+    const handler = filledHandler || normSpace(inp.handler);
+    const status = workStatusOf({ hold: inp.hold, result, startHm, endHm, handler });
     const ours5: PushValues = { handler, result, handled, start: startHm, end: endHm };
     const csBase: Record<string, unknown> = {};
     if (side.side === 'app') csBase.app = nextBaseOnSave(effApp, ours5, side.handling, { fields: PUSH_FIELDS, fromSheet: side.fromSheet });
@@ -592,9 +602,34 @@ export async function saveItasWork(
     if (rows.length === 0) {
       return { ok: false, code: 'conflict', error: '다른 사람이 먼저 저장했어요 — [새로 보기]를 눌러 최신 값을 확인한 뒤 다시 저장해 주세요' };
     }
-    return { ok: true, work: workFromRow(rows[0]) };
+    return { ok: true, work: workFromRow(rows[0]), filledHandler };
   } catch (err) {
     const f = failOf(err);
     return { ok: false, code: f.code, error: f.error };
   }
+}
+
+/**
+ * 처리자 저절로 채움(2026-12-11 사용자 Q2 · 검사실 X11) — 아래가 **전부** 맞을 때만 저장하는 사람 이름, 아니면 ''.
+ *  ① 처리여부가 끝난 값(workStatusOf 가 처리여부만으로 완료·이관 — 보류면 아님, 종료 시각만 있는 것도 아님)
+ *  ② 이번에 보낸 처리자 칸이 빈칸 · 저장돼 있던 처리자도 빈칸(사람이 적었거나 일부러 지운 값은 절대 안 덮음)
+ *  ③ CS 기준값(baseFor)의 처리자 빈칸 · CS 지금 사본의 처리자도 빈칸(CS 사람이 적은 처리자와 다른 이름을 만들지 않게 — X11 보다 한 겹 더)
+ *  ④ 이름이 처리자 검사(checkWorkInput — 이름 목록·20자)를 그대로 통과(목록에 없는 이름이면 안 채움)
+ */
+function autoHandlerOf(x: {
+  input: ItasWorkInput;
+  result: string;
+  savedHandler: string;
+  baseHandler: string;
+  csHandler: string | null;
+  staffNames: readonly string[];
+}): string {
+  const done = workStatusOf({ hold: x.input.hold, result: x.result, startHm: '', endHm: '', handler: '' });
+  if (done !== '완료' && done !== '이관') return '';
+  if (normSpace(x.input.handler) !== '' || normSpace(x.savedHandler) !== '') return '';
+  if (normSpace(x.baseHandler) !== '' || normSpace(x.csHandler) !== '') return '';
+  const by = normSpace(x.input.by);
+  if (!by || by.length > 20) return '';
+  if (checkWorkInput({ ...x.input, handler: by }, x.staffNames, { handler: x.savedHandler }) !== null) return '';
+  return by;
 }

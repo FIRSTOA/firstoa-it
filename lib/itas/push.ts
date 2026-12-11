@@ -9,7 +9,9 @@ import {
   buildHandlingBody,
   effectivePushMode,
   emptyPushView,
+  isSheetMissed,
   isTestVendor,
+  keyKindOf,
   mergeAck,
   planPush,
   pushAllowed,
@@ -17,6 +19,9 @@ import {
   pushOutcome,
   pushTargetOf,
   pushViewOf,
+  sheetResendAllowed,
+  sheetResendTargetOk,
+  withSheetResend,
   type CsValues,
   type HandlingBody,
   type HandlingCall,
@@ -39,6 +44,8 @@ import { fetchWindowKey, postWindowHandling } from './window';
  *
  * 시작하는 곳 둘뿐(C7): ⓐ app/itas/actions.ts saveItasTicketWork 저장 성공 뒤 after() → runItasAutoPush
  *                       ⓑ 사람 단추 pushItasTicketNow → pushItasNow. 받기·홈·라우트·cron 은 부르지 않음. 실패 뒤 자동 재시도 없음.
+ * 원격 시트 다시 보내기(2026-12-11 검사실 X1~X6)는 ⓑ 에서만: 지난 결과가 "CS 앱엔 들어갔는데 시트 못 씀"(sheetResendAllowed — 잠금 잡은 뒤 읽은 줄)이고
+ *   이번 키 조회 갈 곳이 app_and_sheet 면 같음 칸(비지 않은 것)도 R2 에 실음(withSheetResend). 갈 곳이 아직 아니면 R2 안 부르고 지난 결과 그대로.
  * 쓰는 표 = it_itas_push 하나. 처리 표(it_itas_work)는 읽기만(M29 — 열린 입력 창이 가짜 충돌을 안 냄),
  * 접수 표(it_itas_tickets)는 읽기만 — 우리 사본 갱신은 importer 의 refreshFromWindowRow·applyPushedHandling 만(C13·I6).
  * 스위치는 세 곳(queueItasPush · pushOnce · pushItasNow)에서 서버가 확인(C8). revalidatePath 0, 구글 API 0.
@@ -386,6 +393,8 @@ async function finish(sb: Supa, id: string, row: PushFullRow, trigger: 'auto' | 
 /** 잠금을 잡은 뒤 한 번 — 처리 줄 최신 값 → 키 조회 → 계획 → R2 → 결과(같은 서버 실행 안 — C4·M25) */
 async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Promise<PushState> {
   const T = o.trigger;
+  // X1·X2 — 원격 시트 다시 보내기 후보: 사람 단추(manual)만, 잠금을 잡은 뒤 읽은 이 줄(지난 결과)로만 판정(화면 값 안 믿음)
+  const sheetPending = T === 'manual' && sheetResendAllowed(row);
   // 1) 처리 줄(잠금 잡은 뒤 읽은 값을 보냄 — C4)
   const { data: wData, error: wErr } = await sb.from(ITAS_WORK_TABLE).select(WORK_PUSH_COLS).eq('ticket_id', id).maybeSingle();
   check(wErr);
@@ -397,7 +406,11 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
     // (pushed_work_at 은 ok·partial 때만 적으므로 state 가 queued·sending 으로 남아 있으면 그 결과로 되돌림 — 끊김으로 안 보이게)
     const prev = pushStateOfRow(row);
     const fix: Record<string, unknown> = { started_at: null };
-    if (prev === 'queued' || prev === 'sending') fix.state = row.sheet_result === 'failed' ? 'partial' : 'ok';
+    if (prev === 'queued' || prev === 'sending') {
+      // partial 판정은 pushOutcome 과 같은 함수(X8) — 지난 결과 칸(열쇠·CS 앱·시트·이유·갈 곳)으로
+      const missed = isSheetMissed({ keyKind: keyKindOf(row.push_key), db: row.db_result, sheet: row.sheet_result, code: row.code, target: row.target });
+      fix.state = missed ? 'partial' : 'ok';
+    }
     const { error } = await sb.from(ITAS_PUSH_TABLE).update(fix).eq('ticket_id', id).eq('started_at', row.started_at as string);
     check(error);
     return (fix.state as PushState | undefined) ?? prev;
@@ -460,7 +473,7 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
   const base = baseFor({ csBase: { app: baseAppOf(w.cs_base) }, updatedAt: workAt }, oldAck);
   const target = pushTargetOf(cur, kstYmd(Date.now()).slice(0, 7));
   const fromSheet = cur.kind === 'sheet' || cur.stale === true;
-  const plan = planPush({
+  const plan0 = planPush({
     ours,
     cs,
     base,
@@ -471,6 +484,10 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
     keyKind,
     sheetSeqEmpty: !cur.sheet || (cur.sheet.seq ?? '').trim() === '', // P4 — 키 조회 줄 기준(cur.sheet 없으면 빈칸)
   });
+  // X3~X5 — 시트 다시 보내기: 이번 키 조회로 갈 곳이 app_and_sheet(앱 열쇠)일 때만, 분류가 끝난 뒤 같음 칸을 따로 더함(일반 보내기 영향 0)
+  const resend = sheetPending && sheetResendTargetOk(keyKind, target) ? withSheetResend(plan0, ours) : null;
+  const plan = resend ? resend.plan : plan0;
+  if (resend) console.info(`[itas-push] 원격 시트 다시 보내기(같음 칸 ${resend.added.length}개 더함)`);
   const sameNow: Partial<Record<PushField, string>> = {};
   for (const f of plan.same) {
     const v = cs[f];
@@ -480,6 +497,25 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
   const common = { key, target, held: plan.held, ack: ackAfterLookup, readWorkAt: workAt, by };
 
   if (plan.blocked === 'nowhere') return finish(sb, id, row, T, { ...common, state: 'skipped', code: 'nowhere' });
+  if (plan.send.length === 0 && sheetPending) {
+    // 시트 다시 보내기를 눌렀는데 보낼 칸이 없음 — 대개 CS 가 아직 시트 줄을 안 이어 갈 곳이 app_and_sheet 가 아님(X5 — R2 안 부름).
+    // 시트는 이번에도 안 썼으니 지난 결과(앱엔 들어감 · 시트 못 씀 · 이유 code)를 그대로 적음 — 'nothing' 으로 덮으면 주황·🔁 가 사라짐.
+    const prevDb = row.db_result === 'applied' || row.db_result === 'same' ? row.db_result : '';
+    const prevSheet = row.sheet_result === 'skipped' || row.sheet_result === 'failed' ? row.sheet_result : '';
+    // 주황 판정은 pushOutcome 과 같은 함수(X8) — 이번 키 조회 갈 곳으로(옛 'ok' + no_sheet_row 줄도 여기서 partial 로 맞춰짐)
+    const missedNow = isSheetMissed({ keyKind: keyKindOf(row.push_key), db: prevDb, sheet: prevSheet, code: row.code, target });
+    // 보류(blocked — 가린 번호 등)로 못 보낸 칸이 남아 있으면 "저장한 처리를 보냄" 표시(sentWorkAt)는 안 적음(검사실 권고 — 안 보낸 표시가 지워지지 않게)
+    const heldBlocked = Object.values(plan.held).some((h) => h?.reason === 'blocked');
+    return finish(sb, id, row, T, {
+      ...common,
+      state: missedNow ? 'partial' : 'ok',
+      code: row.code,
+      db: prevDb,
+      sheet: prevSheet,
+      sheetRow: row.sheet_row,
+      ...(heldBlocked ? {} : { sentWorkAt: workAt }),
+    });
+  }
   if (plan.send.length === 0) {
     const anyBlocked = Object.values(plan.held).some((h) => h?.reason === 'blocked');
     if (anyBlocked) return finish(sb, id, row, T, { ...common, state: 'skipped', code: 'blocked' });
@@ -508,7 +544,7 @@ async function pushOnce(sb: Supa, id: string, row: PushFullRow, o: RunOpts): Pro
 
   // 8) R2(30초 — window.ts). before = 3) 의 키 조회 값(C4·§12-1.4)
   const call = await sendHandling(built.body);
-  const out = pushOutcome(call, keyKind);
+  const out = pushOutcome(call, keyKind, target);
   if (call.kind === 'fail' || out.state === 'failed') console.warn(`[itas-push] 보내기 결과 ${out.state}(${out.code})`);
 
   // 9) 결과 — 들어간 칸은 ack(보낸 뒤 CS == 우리 — M31), 409 conflict 칸은 보류로(상세에만)

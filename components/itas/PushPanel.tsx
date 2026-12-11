@@ -74,6 +74,9 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
   // 회색 안내(보내기 꺼짐 · 표 없음 · 보낼 곳 없음 등 — 보낸 줄이 없을 때)
   const noLine = state === '';
   const off = mode === 'off' || code === 'off';
+  // CS 앱엔 들어갔지만 CS 가 시트 줄을 아직 안 이어 원격 시트를 못 씀(no_sheet_row — CS 접수리스트엔 '접수'로 보임).
+  // state 가 ok 여도(갈 곳이 '앱만'이던 때 보낸 것) 주황 + 🔁 — 서버가 지난 결과를 다시 읽어 시트 다시 보내기로 판정(X1)
+  const sheetNotWritten = code === 'no_sheet_row' && (state === 'ok' || state === 'partial');
 
   let tone: Tone;
   let icon: string;
@@ -90,6 +93,10 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
     tone = 'is-off';
     icon = 'ℹ︎';
     head = view.message || 'CS 로 아직 안 보냈어요';
+  } else if (sheetNotWritten) {
+    tone = 'is-warn';
+    icon = '⚠';
+    head = view.message;
   } else if (state === 'ok' || state === 'skipped') {
     tone = state === 'ok' ? 'is-ok' : 'is-off';
     icon = state === 'ok' ? '✓' : 'ℹ︎';
@@ -112,6 +119,7 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
     }
     if (view.sheetResult === 'queued') parts.push({ label: '원격 시트 ✓ 보냄', tone: 'is-ok' });
     else if (view.sheetResult === 'failed') parts.push({ label: '원격 시트 ⚠ 못 씀', tone: 'is-warn' });
+    else if (view.sheetResult === 'skipped' && sheetNotWritten) parts.push({ label: '원격 시트 ⚠ 아직 못 씀', tone: 'is-warn' });
     else if (view.sheetResult === 'skipped') parts.push({ label: '원격 시트 · 안 씀', tone: 'is-off' });
   }
 
@@ -120,7 +128,7 @@ export default function PushPanel({ view, busy, onRetry, onSendAnyway, onFillFro
   const showRetry =
     mode !== 'off' &&
     !sending &&
-    (state === 'failed' || state === 'partial' || state === 'refused' || view.stuck || (view.unsentSave && state !== '') || firstSend);
+    (state === 'failed' || state === 'partial' || sheetNotWritten || state === 'refused' || view.stuck || (view.unsentSave && state !== '') || firstSend);
 
   const when = whenText(state === 'ok' || state === 'partial' ? view.okAt : view.attemptedAt);
   const meta = [view.pushedBy, when].filter(Boolean).join(' · ');

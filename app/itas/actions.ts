@@ -40,6 +40,7 @@ export async function openItasTicket(id: string) {
  * 저장(M41) — ① saveItasWork(조건부 update) ② 성공이면 queueItasPush(우리 표에 차례 — 스위치·시험 대상·이름·보낼 곳 확인)
  * ③ 저장 응답 바로(CS 를 안 기다림) ④ 차례에 넣었으면 after() 로 runItasAutoPush(잠금 → 키 조회 → R2 — 상세 page maxDuration 120 안).
  * 저장 실패면 차례·after() 0. 차례 넣기 실패(표 없음 등)는 push 상자로만 알림 — 저장 결과를 실패로 돌리지 않음(§12-3 8).
+ * filledHandler(처리자를 비워 저장해 저장하는 사람으로 채운 이름 — '' 면 안 채움, X12)와 work(채운 값·updated_at)를 그대로 돌려줌 — 화면이 폼을 이 값으로 다시 맞춤.
  */
 export async function saveItasTicketWork(input: ItasWorkInput, expectedUpdatedAt: string) {
   const res = await saveItasWork(input, typeof expectedUpdatedAt === 'string' ? expectedUpdatedAt : '');

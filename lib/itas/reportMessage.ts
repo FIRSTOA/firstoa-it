@@ -135,8 +135,24 @@ export function cleanReportBy(v: unknown): string {
 /** 링크(://·www.) — 본문 자유 글에서만 지움(사진 모아보기 줄은 따로 붙임) */
 const URL_RE = /\S*:\/\/\S*|\bwww\.\S+/gi;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-const LONG_DIGITS_RE = /\d{6,}/g;
+/** 숫자 6자리 이상 이어진 **덩어리 전체**(앞이 숫자면 시작이 아님 — KB5034441 의 '034441' 만 잡히지 않게, 검사실 X10) */
+const LONG_DIGITS_RE = /(?<![0-9])\d{6,}/g;
+/**
+ * 영문 바로 뒤 숫자 덩어리는 이 자리 수까지 살림(2026-12-11 사용자 Q3 — KB5034441 은 7자리·0x80070005 는 8자리 = 업데이트·오류 번호).
+ * 10자리부터는 영문 뒤여도 (번호) — 계좌·주민번호·긴 시리얼처럼 사람·기기를 가리키는 번호는 대개 10자리 이상이라
+ * (검사실 예시 11자리보다 한 자리 더 조심). 전화번호는 영문 뒤여도 maskPhones 가 먼저 가림(Tel010… 꼴).
+ */
+const AFTER_LETTER_KEEP_MAX = 9;
 const REDACT_MIN = 2;
+
+/** 숫자 덩어리 → (번호). 바로 앞 글자가 영문이고 AFTER_LETTER_KEEP_MAX 자리까지면 그대로 */
+function maskLongDigits(s: string): string {
+  return s.replace(LONG_DIGITS_RE, (run: string, offset: number, all: string) => {
+    const prev = offset > 0 ? all.charAt(offset - 1) : '';
+    if (/[A-Za-z]/.test(prev) && run.length <= AFTER_LETTER_KEEP_MAX) return run;
+    return '(번호)';
+  });
+}
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -154,10 +170,25 @@ function redactList(words: readonly unknown[] | undefined): string[] {
 
 /** 칸에 흔히 적히는 채움 글 — 가리기 목록에서 뺌(처리내용의 "이상 없음"까지 (가림)되지 않게) */
 const FILLER_WORDS = new Set(
-  ['없음', '모름', '미상', '미확인', '확인불가', '확인 불가', '해당없음', '해당 없음', '불명', '고객', '담당자', '대표', '본인', '사장님', 'n/a', 'na', 'null', 'none', '-', 'x'].map((w) =>
-    w.toLowerCase(),
-  ),
+  [
+    '없음', '모름', '미상', '미확인', '확인불가', '확인 불가', '해당없음', '해당 없음', '불명', '고객', '고객님', '담당자', '담당자님', '담당', '대표', '대표님', '본인', '사장', '사장님',
+    'n/a', 'na', 'null', 'none', '-', 'x',
+    // 직함·부서(2026-12-11 사용자 Q3 — 접수자 칸에 이름 대신 적힌 직함·부서는 사람 이름이 아니라 처리내용의 같은 낱말을 (가림)하지 않음, 검사실 X14).
+    // "홍길동 과장"처럼 이름이 붙으면 채움 글이 아니라 통째로 가림(그대로).
+    '실장', '실장님', '과장', '과장님', '팀장', '팀장님', '부장', '부장님', '차장', '차장님', '대리', '대리님', '주임', '주임님', '사원', '계장', '계장님',
+    '소장', '소장님', '원장', '원장님', '이사', '이사님', '상무', '상무님', '전무', '전무님', '본부장', '본부장님', '센터장', '센터장님', '지점장', '지점장님', '점장', '점장님',
+    '매니저', '매니저님', '선생님', '교장', '교장선생님', '교감', '교감선생님', '간호사', '직원', '직원분', '관리자', '관리자님', '총무', '경리',
+    '행정실', '교무실', '총무팀', '총무과', '총무부', '경리팀', '경리과', '관리팀', '관리부', '관리과', '인사팀', '전산실', '전산팀', 'it팀', '원무과', '사무실', '사무장', '접수처', '데스크', '카운터', '프론트',
+  ].map((w) => w.toLowerCase()),
 );
+
+/** 채움 글인가 — 통째로 목록에 있거나, 띄어 쓴 조각이 전부 목록 낱말("행정실 실장"). 이름이 섞이면("홍길동 과장") 아님 */
+function isFillerText(s: string): boolean {
+  const k = s.toLowerCase();
+  if (FILLER_WORDS.has(k)) return true;
+  const parts = k.split(/[\s/·,]+/).filter(Boolean);
+  return parts.length > 1 && parts.every((p) => FILLER_WORDS.has(p));
+}
 
 /**
  * 그 접수의 가리기 목록(K17 — 서버가 DB 값으로). 채움 글은 빼고:
@@ -167,7 +198,7 @@ export function reportRedactList(t: { receiverName?: string; receiverPhone?: str
   const out: string[] = [];
   const take = (v: string | undefined, ok: (s: string) => boolean) => {
     const s = oneLine(v);
-    if (s && !FILLER_WORDS.has(s.toLowerCase()) && ok(s)) out.push(s);
+    if (s && !isFillerText(s) && ok(s)) out.push(s);
   };
   const codeLike = (s: string) => /\d/.test(s) && cps(s) >= 3;
   take(t.assetNo, codeLike);
@@ -181,7 +212,7 @@ export function reportRedactList(t: { receiverName?: string; receiverPhone?: str
 /**
  * 자유 글 가리기(K17 — 개발자 A 의 aiPrompt.scrubForAi 와 같은 규칙을 이 파일에 따로 둠, 파일 안 겹치게):
  * ① 가리기 목록 낱말(대소문자 무시·낱말 안 공백 수는 상관없이) → (가림) ② 링크 → (링크 생략) ③ 전자우편 → (메일)
- * ④ 전화 꼴 maskPhones ⑤ 숫자 6자리 이상 이어진 것 → (번호). 줄바꿈은 keepLines 일 때만 남김(빈 줄은 뺌).
+ * ④ 전화 꼴 maskPhones ⑤ 숫자 6자리 이상 이어진 덩어리 → (번호)(영문 바로 뒤 9자리까지는 살림 — maskLongDigits). 줄바꿈은 keepLines 일 때만 남김(빈 줄은 뺌).
  */
 export function scrubReportText(text: unknown, redact: readonly unknown[] | undefined, keepLines: boolean): string {
   let s = String(text ?? '').replace(INVISIBLE_RE, '');
@@ -190,7 +221,7 @@ export function scrubReportText(text: unknown, redact: readonly unknown[] | unde
     s = s.replace(new RegExp(pattern, 'gi'), '(가림)');
   }
   s = s.replace(URL_RE, '(링크 생략)').replace(EMAIL_RE, '(메일)');
-  s = maskPhones(s).replace(LONG_DIGITS_RE, '(번호)');
+  s = maskLongDigits(maskPhones(s));
   if (!keepLines) return oneLine(s);
   return s
     .split(/\r\n|\r|\n/)
