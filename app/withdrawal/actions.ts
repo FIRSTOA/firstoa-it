@@ -139,6 +139,7 @@ import type {
   WithdrawalEdit,
   WithdrawalVoidStockNow,
 } from '@/lib/withdrawal/types';
+import { requireUser } from '@/lib/auth/session';
 
 const MSG_MISSING_TABLE =
   '반출 보고 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/withdrawal_schema.sql 을 먼저 실행해 주세요.';
@@ -740,6 +741,7 @@ async function checkReplaces(
  * 화면이 보낸 isTest 같은 칸은 읽지 않음.
  */
 export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft): Promise<WithdrawalSubmitOk | WithdrawalSubmitFail> {
+  await requireUser();
   const requestStartMs = Date.now();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
@@ -1004,6 +1006,7 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
  * 시험 보고는 거절. 이미 보냈거나 확인 필요인 보고는 outbox 를 부르지 않고 지금 상태만 돌려줌.
  */
 export async function retryWithdrawalKakao(id: string): Promise<WithdrawalKakaoRetryOk | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1038,6 +1041,7 @@ export async function confirmWithdrawalKakao(
   id: string,
   expectedSentAt: string | null,
 ): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1060,6 +1064,7 @@ export async function confirmWithdrawalKakao(
 
 /** 상세 — 없으면 notFound */
 export async function getWithdrawalReport(id: string): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
@@ -1078,6 +1083,7 @@ export async function listWithdrawalReports(
   | { ok: true; items: WithdrawalListItem[]; unreturned: WithdrawalUnreturnedLine[]; confirmColumnsMissing?: true; voidColumnsMissing?: true }
   | WithdrawalFail
 > {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   try {
     // 블록 C 전이면 옛 칸으로 읽고 confirmColumnsMissing(화면 "SQL 블록 C 먼저" 띠 — 목록 칸 '확인서'는 비어 보임)
@@ -1101,6 +1107,7 @@ export async function listWithdrawalReports(
 export async function deleteWithdrawalReport(
   id: string,
 ): Promise<{ ok: true; photosRemoved: number; confirmImagesRemoved?: number; warning?: string } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1135,6 +1142,7 @@ export async function attachWithdrawalConfirmImage(
   id: string,
   confirmId: string,
 ): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1184,6 +1192,7 @@ export async function attachWithdrawalConfirmImage(
 
 /** 상세 "📦 IT재고 반영" 상자 — 재고 4칸 + updated_at 만 작게(보낸 직후·🔁 직후 3초마다 90초 동안만 화면이 부름) */
 export async function getWithdrawalStock(id: string): Promise<{ ok: true; stock: WithdrawalStockView } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
@@ -1204,6 +1213,7 @@ export async function retryWithdrawalStock(
   id: string,
   opts?: { locations?: Record<string, string> },
 ): Promise<{ ok: true; started: boolean; message: string } | WithdrawalFail> {
+  await requireUser();
   const requestStartMs = Date.now();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
@@ -1257,6 +1267,7 @@ export async function previewWithdrawalStock(
     stockLocation?: string;
   }[],
 ): Promise<{ ok: true; rows: WithdrawalStockPreviewRow[]; failedTabs: string[] } | WithdrawalFail> {
+  await requireUser();
   if (!Array.isArray(units) || units.length === 0) return { ok: false, error: '기기를 한 대 이상 넣어 주세요.' };
   if (units.length > WITHDRAWAL_MAX_UNITS) return { ok: false, error: `기기는 한 보고에 ${WITHDRAWAL_MAX_UNITS}대까지예요.` };
   const clean: StockPreviewUnit[] = [];
@@ -1294,6 +1305,7 @@ export async function handoffWithdrawalToReceiving(
   id: string,
   unitKey: string,
 ): Promise<{ ok: true; receivingId: string; already: boolean } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1313,6 +1325,7 @@ export async function handoffWithdrawalToReceiving(
 
 /** 재고 위치 제안 목록(S3 — 재고 현황판 선반 코드 표 it_location_floor_map 의 code 만, 시트 안 읽음). 못 읽으면 [](제안일 뿐 — 글로 적을 수 있음) */
 export async function listWithdrawalLocations(): Promise<string[]> {
+  await requireUser();
   if (!isSupabaseConfigured()) return [];
   try {
     return await readZoneLocationNames();
@@ -1330,6 +1343,7 @@ export async function listWithdrawalLocations(): Promise<string[]> {
 export async function lookupWithdrawalSpecs(
   assetIds: string[],
 ): Promise<{ ok: true; specs: Record<string, SpecFound>; failedTabs: string[] } | WithdrawalFail> {
+  await requireUser();
   if (!Array.isArray(assetIds)) return { ok: false, error: '자산번호 목록이 이상해요.' };
   const ids = cleanSpecIds(assetIds);
   if (ids.length === 0) return { ok: true, specs: {}, failedTabs: [] };
@@ -1376,6 +1390,7 @@ export async function voidWithdrawalReport(
   id: string,
   input: { chip: string; text?: string; by: string; confirm: string; expectedUpdatedAt: string },
 ): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1422,6 +1437,7 @@ export async function restoreWithdrawalReport(
   id: string,
   input: { expectedUpdatedAt: string; by?: string },
 ): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1504,6 +1520,7 @@ export async function startWithdrawalRewrite(oldId: string): Promise<
     }
   | WithdrawalFail
 > {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(oldId);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -1569,6 +1586,7 @@ export async function getWithdrawalRewriteHead(oldId: string): Promise<
     }
   | WithdrawalFail
 > {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(oldId);
   if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };
@@ -1609,6 +1627,7 @@ function voidStockLabel(location: string, history: string): string {
 export async function getWithdrawalVoidStock(
   id: string,
 ): Promise<{ ok: true; values: Record<string, WithdrawalVoidStockNow>; failedTabs: string[] } | WithdrawalFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseWithdrawalId(id);
   if (!rid) return { ok: false, notFound: true, error: MSG_BAD_ID };

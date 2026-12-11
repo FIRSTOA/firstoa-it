@@ -647,7 +647,8 @@ async function timed<T>(fn: () => Promise<T>): Promise<{ ms: number; value: T | 
 const speedTone = (ms: number, slow: number): Tone => (ms <= slow ? 'good' : ms <= slow * 3 ? 'warn' : 'bad');
 
 /** 응답 시간은 지금 이 화면을 만들면서 실제로 한 번 재 본 값 */
-export async function loadSystemStatus(): Promise<StatusTile[]> {
+export async function loadSystemStatus(opts: { sheet?: boolean } = {}): Promise<StatusTile[]> {
+  const readSheet = opts.sheet !== false; // false = 공개 상태 창구(/api/health) — 구글시트는 읽지 않음(분당 한도 보호)
   const supabase = isSupabaseConfigured() ? createAdminClient() : null;
   const messengerUrl = process.env.MESSENGER_SUPABASE_URL || 'https://kkdiihazgzesbqxjytqv.supabase.co';
   const messengerKey = process.env.MESSENGER_SUPABASE_ANON_KEY || '';
@@ -659,6 +660,7 @@ export async function loadSystemStatus(): Promise<StatusTile[]> {
       if (error) throw error;
     }),
     timed(async () => {
+      if (!readSheet) return;
       const id = process.env.GOOGLE_INVENTORY_SHEET_ID;
       if (!id) throw new Error('설정 없음');
       await getSheetsClient().spreadsheets.get({ spreadsheetId: id, fields: 'properties.title' });
@@ -747,6 +749,18 @@ export async function loadSystemStatus(): Promise<StatusTile[]> {
   const naverAgeH = naverAt ? (Date.now() - new Date(naverAt).getTime()) / 3600_000 : Infinity;
   const pending = outbox.value as number | null;
 
+  const sheetTiles: StatusTile[] = readSheet
+    ? [
+        {
+          key: 'sheet',
+          label: '구글시트',
+          value: sheet.error ? '응답 없음' : `응답 ${sheet.ms}ms`,
+          detail: sheet.error ?? 'IT재고·확인서·소모품 시트',
+          tone: sheet.error ? 'bad' : speedTone(sheet.ms, 700),
+        },
+      ]
+    : [];
+
   return [
     {
       key: 'db',
@@ -755,13 +769,7 @@ export async function loadSystemStatus(): Promise<StatusTile[]> {
       detail: db.error ?? '서울 리전',
       tone: db.error ? 'bad' : speedTone(db.ms, 300),
     },
-    {
-      key: 'sheet',
-      label: '구글시트',
-      value: sheet.error ? '응답 없음' : `응답 ${sheet.ms}ms`,
-      detail: sheet.error ?? 'IT재고·확인서·소모품 시트',
-      tone: sheet.error ? 'bad' : speedTone(sheet.ms, 700),
-    },
+    ...sheetTiles,
     {
       key: 'naver',
       label: '네이버 캘린더 반영',

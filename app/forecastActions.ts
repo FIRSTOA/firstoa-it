@@ -10,8 +10,10 @@
 import { loadIncomingData, type IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
 import { loadStockForecastData } from '@/lib/stockForecast/load';
 import type { ForecastData } from '@/lib/stockForecast/types';
+import { requireUser } from '@/lib/auth/session';
 
 export async function getStockForecastData(): Promise<{ ok: true; data: ForecastData } | { ok: false; error: string; missingTable?: true }> {
+  await requireUser();
   return loadStockForecastData();
 }
 
@@ -21,5 +23,6 @@ export async function getStockForecastData(): Promise<{ ok: true; data: Forecast
  * 계산은 화면(lib/stockForecast/incoming.ts buildIncoming → mergeIncoming). 로그인 붙일 때 같이 막을 곳(업체명·자산번호가 나감).
  */
 export async function getIncomingForecastData(): Promise<IncomingLoadResult> {
+  await requireUser();
   return loadIncomingData();
 }

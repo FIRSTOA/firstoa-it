@@ -32,6 +32,7 @@ import {
 import { readDeliveryModes, salesDeliveryHints } from '@/lib/salesConfirms/listQuery';
 import { readEventConfirmBadges, saveComputedAutoLink } from '@/lib/salesConfirms/prepLink';
 import type { PrepConfirmBadgeItem } from '@/lib/salesConfirms/types';
+import { requireUser } from '@/lib/auth/session';
 
 const PREP_EVENTS_TABLE = 'it_prep_events';
 const PREP_PEOPLE_TABLE = 'it_prep_people';
@@ -101,6 +102,7 @@ async function loadPrepRows(
 
 /** 별표(네이버 ★ 또는 앱 ⭐) 일정 중 IT 출고 대상만 — 네이버 목록 순서(날짜 → 시각(종일 먼저) → 등록순). */
 export async function listPrepEvents(): Promise<PrepListResult> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
   const supabase = createAdminClient();
   const { data, error } = await supabase
@@ -198,6 +200,7 @@ export async function listPrepEvents(): Promise<PrepListResult> {
  * (listPrepEvents 는 안 바꿈 — 홈도 씀). ★·IT 거르기 없음: 연결된 일정이면 ★ 가 없어도 보고는 열림(설계 위험 10). 읽기만.
  */
 export async function getPrepEventRow(eventId: string): Promise<{ ok: true; event: PrepEventRow } | { ok: false; error: string }> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
   const id = String(eventId ?? '').trim().toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return { ok: false, error: '출고 일정을 못 찾았어요 — 새로고침해 주세요.' };
@@ -282,6 +285,7 @@ export async function setPrepStage(
   stage: PrepStage,
   on: boolean,
 ): Promise<{ ok: true; checks: PrepChecks } | { ok: false; error: string }> {
+  await requireUser();
   const supabase = createAdminClient();
   const { data: cur } = await supabase.from(PREP_EVENTS_TABLE).select('prep_checks').eq('event_id', eventId).maybeSingle();
   const checks = applyPrepStage(((cur as { prep_checks?: PrepChecks } | null)?.prep_checks ?? {}) as PrepChecks, person, stage, on, new Date().toISOString());
@@ -310,6 +314,7 @@ const MSG_CONSIGN_FAIL = '저장하지 못했어요 — 잠시 뒤 다시 해 �
  * 로그인 전이라 누구나 부를 수 있음(다른 출고 준비 액션과 같음) — 누가·언제를 남김. 로그는 code 만.
  */
 export async function setConsignPrep(eventId: string, who: ConsignPrep, actor: string): Promise<ConsignPrepResult> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
   const id = String(eventId ?? '').trim().toLowerCase();
   if (!UUID_RE.test(id)) return { ok: false, error: MSG_CONSIGN_EVENT_GONE };
@@ -386,6 +391,7 @@ export async function setConsignPrep(eventId: string, who: ConsignPrep, actor: s
 
 /** 네이버 일정 제목 앞에 "이름오버홀/준비중/완료" 반영 — 원본 Edge Function prep_tag 이식. */
 export async function syncPrepTitleTag(eventId: string): Promise<TitleTagResult> {
+  await requireUser();
   try {
     if (!isNaverCalDavConfigured()) return { ok: true, skipped: '네이버 연동 설정 없음' };
     const supabase = createAdminClient();
@@ -432,6 +438,7 @@ let lastFullSync = 0;
 
 /** 화면을 열어두면 60초마다 호출 — 네이버 → 통합캘린더 동기화. */
 export async function triggerPrepSync(): Promise<{ ok: boolean; error?: string; results?: unknown }> {
+  await requireUser();
   try {
     // ctag가 별표·완료 같은 속성 변경에 안 바뀔 수 있어, 5분에 한 번은 ctag와 무관하게 전체 대조.
     const full = Date.now() - lastFullSync > 5 * 60_000;
@@ -448,6 +455,7 @@ export async function triggerPrepSync(): Promise<{ ok: boolean; error?: string; 
 export type PrepPerson = { name: string; sortOrder: number; isActive: boolean };
 
 export async function listPrepPeople(): Promise<PrepPerson[]> {
+  await requireUser();
   const supabase = createAdminClient();
   const { data } = await supabase.from(PREP_PEOPLE_TABLE).select('name,sort_order,is_active').order('sort_order').order('name');
   return ((data ?? []) as { name: string; sort_order: number; is_active: boolean }[]).map((p) => ({
@@ -458,6 +466,7 @@ export async function listPrepPeople(): Promise<PrepPerson[]> {
 }
 
 export async function savePrepPeople(people: PrepPerson[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireUser();
   const supabase = createAdminClient();
   const clean = people
     .map((p, i) => ({ name: p.name.trim(), sort_order: i, is_active: p.isActive }))

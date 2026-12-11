@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import InstallAppButton from '@/components/InstallAppButton';
+import SidebarProfile from '@/components/auth/SidebarProfile';
+import WhoAmI from '@/components/auth/WhoAmI';
 import MobileTableCards from '@/components/MobileTableCards';
 
 const SIDEBAR_SECTIONS = [
@@ -123,11 +125,7 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
         <div className="sidebar-collapse" title="닫기" onClick={() => setSidebarOpen(false)}>
           ⟨⟨
         </div>
-        <div className="profile-card">
-          <div className="profile-avatar">🐰</div>
-          <div className="profile-name">손영근</div>
-          <div className="profile-role">IT · 파트장</div>
-        </div>
+        <SidebarProfile />
         <div className="sidebar-fav">⭐ 즐겨찾기</div>
         <div className="sidebar-fav-hint">
           메뉴 옆 ☆ 아이콘으로
@@ -204,9 +202,7 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
             >
               👥 <span>인사관리시스템 ↗</span>
             </a>
-            <div className="logout-btn" title="로그아웃">
-              ⏻
-            </div>
+            <WhoAmI />
           </div>
         </header>
 

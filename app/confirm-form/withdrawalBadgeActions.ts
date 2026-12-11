@@ -11,10 +11,12 @@ import { isConfirmId } from '@/lib/withdrawal/confirmMatch';
 import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import { RETURN_PROGRESS_MAX_IDS, returnProgressForConfirms } from '@/lib/withdrawal/returnProgressSource';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
+import { requireUser } from '@/lib/auth/session';
 
 type WithdrawalProgressResult = { ok: true; data: Record<string, ReturnDone> } | { ok: false; error: string };
 
 export async function getWithdrawalProgress(ids: string[]): Promise<WithdrawalProgressResult> {
+  await requireUser();
   if (!Array.isArray(ids) || ids.length > RETURN_PROGRESS_MAX_IDS || !ids.every(isConfirmId)) {
     return { ok: false, error: '요청 값이 올바르지 않아요 — 새로고침한 뒤 다시 해 주세요.' };
   }

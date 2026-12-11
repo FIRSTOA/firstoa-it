@@ -4,6 +4,7 @@ import { WITHDRAWAL_LOOKUP_MANY_MAX } from '@/lib/withdrawal/config';
 import { lookupRental, lookupRentalMany } from '@/lib/withdrawal/rentalLookup';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import type { RentalLookupManyResult, RentalLookupResult } from '@/lib/withdrawal/types';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -23,6 +24,8 @@ function reply(body: RentalLookupResult | RentalLookupManyResult, status = 200) 
  * 응답엔 W30 칸만(키맨 이름·전화 없음). 읽기만.
  */
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return reply({ state: 'error', error: '이 앱 화면에서만 찾을 수 있어요.' }, 403);
   let body: unknown;
   try {

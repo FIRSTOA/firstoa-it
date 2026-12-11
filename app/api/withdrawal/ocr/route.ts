@@ -6,6 +6,7 @@ import { isSameSiteRequest, parseWithdrawalId } from '@/lib/withdrawal/requestGu
 import { isWithdrawalPhotoPath, listWithdrawalPhotos } from '@/lib/withdrawal/storage';
 import { isMissingTableError, withdrawalReportExists } from '@/lib/withdrawal/store';
 import type { PhotoReadResult } from '@/lib/withdrawal/types';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -33,6 +34,8 @@ function fail(error: string, status: number, extra: Partial<OcrFail> = {}) {
 }
 
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('이 앱 화면에서만 읽을 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   const len = Number(req.headers.get('content-length') ?? '0');

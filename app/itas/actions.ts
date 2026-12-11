@@ -14,6 +14,7 @@ import { pushItasNow, queueItasPush, readItasPush, runItasAutoPush } from '@/lib
 import type { ItasPushViewFull, PushNowResultFull } from '@/lib/itas/pushPlan';
 import type { ItasListFilter, ItasWorkInput, PushNowInput } from '@/lib/itas/types';
 import { loadItasDetail, openItasWork, saveItasWork } from '@/lib/itas/work';
+import { requireUser } from '@/lib/auth/session';
 
 /** 화면이 보낸 필터를 믿지 않고 다듬음 */
 function cleanFilter(f: ItasListFilter): ItasListFilter {
@@ -25,14 +26,17 @@ function cleanFilter(f: ItasListFilter): ItasListFilter {
 }
 
 export async function getItasList(f: ItasListFilter) {
+  await requireUser();
   return loadItasList(cleanFilter(f));
 }
 
 export async function getItasDetail(id: string) {
+  await requireUser();
   return loadItasDetail(typeof id === 'string' ? id : '');
 }
 
 export async function openItasTicket(id: string) {
+  await requireUser();
   return openItasWork(typeof id === 'string' ? id : '');
 }
 
@@ -43,6 +47,7 @@ export async function openItasTicket(id: string) {
  * filledHandler(처리자를 비워 저장해 저장하는 사람으로 채운 이름 — '' 면 안 채움, X12)와 work(채운 값·updated_at)를 그대로 돌려줌 — 화면이 폼을 이 값으로 다시 맞춤.
  */
 export async function saveItasTicketWork(input: ItasWorkInput, expectedUpdatedAt: string) {
+  await requireUser();
   const res = await saveItasWork(input, typeof expectedUpdatedAt === 'string' ? expectedUpdatedAt : '');
   if (!res.ok) return res;
   const by = typeof input?.by === 'string' ? input.by : '';
@@ -59,6 +64,7 @@ export async function saveItasTicketWork(input: ItasWorkInput, expectedUpdatedAt
  * include·seen 은 push.ts 가 다듬음(seen 은 "그 사이 CS 가 또 바뀌었나" 확인에만 — before 로 쓰지 않음).
  */
 export async function pushItasTicketNow(input: PushNowInput): Promise<PushNowResultFull> {
+  await requireUser();
   const r = await pushItasNow(input);
   if (!r.ok) return r;
   const d = await loadItasDetail(typeof input?.ticketId === 'string' ? input.ticketId : '');
@@ -68,6 +74,7 @@ export async function pushItasTicketNow(input: PushNowInput): Promise<PushNowRes
 
 /** 보내기 상자 다시 읽기(화면이 저장 뒤 3초마다 최대 120초) — 우리 표 한 줄만, CS 호출 0. held 포함(상세 전용) */
 export async function getItasTicketPush(id: string): Promise<ItasPushViewFull | null> {
+  await requireUser();
   const tid = typeof id === 'string' ? id : '';
   const m = await readItasPush([tid], { withHeld: true });
   return m.get(tid.toLowerCase()) ?? null;
@@ -75,5 +82,6 @@ export async function getItasTicketPush(id: string): Promise<ItasPushViewFull | 
 
 /** ③-a 비슷한 지난 접수 — 읽기만(우리 DB). 상세가 열릴 때 1번 + 🔄 만 부름. 자동 새로 고침·받기·저장에 붙이지 않음 */
 export async function getItasSimilar(ticketId: string): Promise<ItasSimilarResult> {
+  await requireUser();
   return loadItasSimilar(typeof ticketId === 'string' ? ticketId : '');
 }

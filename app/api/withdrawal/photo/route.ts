@@ -23,6 +23,7 @@ import {
   withdrawalPublicUrl,
 } from '@/lib/withdrawal/storage';
 import { isMissingTableError, readConfirmImageTarget, withdrawalReportExists } from '@/lib/withdrawal/store';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -88,6 +89,8 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export async function GET(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers, { allowNoHeaders: true })) return fail('이 앱 화면에서만 볼 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   const id = parseWithdrawalId(new URL(req.url).searchParams.get('id'));
@@ -178,6 +181,8 @@ async function postConfirmImage(req: Request): Promise<NextResponse> {
 }
 
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('이 앱 화면에서만 올릴 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   // 확인서 그림(FormData) — 현장 사진(JSON base64) 길은 아래 그대로
@@ -231,6 +236,8 @@ async function deleteConfirmImages(req: Request): Promise<NextResponse> {
 }
 
 export async function DELETE(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('이 앱 화면에서만 지울 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   // 확인서 그림(?confirm=) — 현장 사진(JSON paths) 길은 아래 그대로

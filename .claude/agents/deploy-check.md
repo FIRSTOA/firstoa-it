@@ -21,6 +21,7 @@ color: orange
 6. `gh api repos/FIRSTOA/firstoa-it/commits/<해시>/status --jq '.state'` — pending 이면 15초 간격으로 기다리고, success 면 다음, failure/error 면 `--jq '.statuses[].target_url'` 와 함께 실패 보고.
 7. 라이브: `curl -s -o /dev/null -w "%{http_code}" https://firstoa-it.vercel.app/home` 이 200, 이번 변경의 고유 문구(호출자가 준 것, 없으면 git diff 에서 새로 추가된 한국어 문자열 하나)가 /home 또는 바뀐 화면 HTML 에 있는지 grep.
 8. PWA: `/manifest.webmanifest` 200, 아이폰 UA(`Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1`)로 받은 / 의 HTML 에서 `rel="manifest"` 위치가 `</head>` 보다 앞인지(CLAUDE.md "깨지기 쉬운 것").
+9. **로그인 잠금 뒤**(`lib/auth/config.ts` `AUTH_MODE` 가 `'on'` — CLAUDE.md 🔐 절): 로그인 없는 curl 은 `/home`·`/` 가 307 → `/login` 이 정상. 그때 7번은 `/login` 200 + **`/api/health` 의 `commit` = 푸시한 해시 앞 7자**(배포 확인), 새 문구 grep 은 `/login`·`/manual/<key>` 에 있을 때만(없으면 "화면 문구는 점검용 크롬 창에서 — 미확인"). 8번 아이폰 UA 검사는 `/` 대신 **`/login`** 으로. `'test'` 모드에선 지금처럼(아무것도 안 막힘 — 응답 머리 `x-it-auth` 만 붙음).
 
 보고 형식
 - 첫 줄: 통과 / 실패 / 배포 후 확인 완료.

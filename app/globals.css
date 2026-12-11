@@ -2462,6 +2462,39 @@ a.itas-ai-ref:hover{text-decoration:underline;}
   .xa-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}
 }
 
+/* --- 로그인(/login) · 위 오른쪽 이름·로그아웃(WhoAmI) --- */
+.login-page{
+  min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center;
+  padding:32px 16px; background:var(--slate-50);
+}
+.login-card{
+  width:420px; max-width:100%; box-sizing:border-box; background:#fff; border:1px solid var(--ink-200); border-radius:18px;
+  padding:36px 32px 28px; text-align:center; box-shadow:0 30px 60px -30px rgba(15,23,42,.25);
+  display:flex; flex-direction:column; align-items:stretch; gap:14px;
+}
+.login-logo{width:72px; height:72px; border-radius:18px; margin:0 auto;}
+.login-title{margin:0; font-size:22px; letter-spacing:-0.02em;}
+.login-sub{margin:-6px 0 4px; font-size:13.5px; color:var(--ink-500);}
+.login-msg{text-align:left; font-size:13.5px; line-height:1.55; border-radius:10px; padding:10px 12px; border:1px solid var(--ink-200); background:var(--slate-50); color:var(--ink-700);}
+.login-msg-info{background:var(--indigo-50); border-color:var(--indigo-100); color:var(--indigo-700);}
+.login-msg-warn{background:#fffbeb; border-color:#fde68a; color:#92400e;}
+.login-msg-bad{background:#fef2f2; border-color:#fecaca; color:var(--red-600);}
+.login-msg-link{display:inline-block; margin-left:8px; font-weight:700; color:inherit; text-decoration:underline;}
+.login-btn{justify-content:center; min-height:48px; font-size:15px; text-decoration:none;}
+.login-btn-off{opacity:.55; cursor:not-allowed; pointer-events:none; box-shadow:none;}
+.login-note{margin:0; font-size:12.5px; line-height:1.55; color:var(--ink-500);}
+.login-manual{font-size:13px; font-weight:600; color:var(--indigo-600); text-decoration:none; padding:8px; }
+.login-manual:hover{text-decoration:underline;}
+.who-wrap{display:flex; align-items:center; gap:8px;}
+.who-name{font-size:13px; font-weight:600; color:var(--ink-700); white-space:nowrap;}
+.who-btn{padding:0; font-family:inherit;}
+.who-login{
+  display:inline-flex; align-items:center; height:32px; padding:0 12px; border-radius:8px; border:1px solid var(--ink-200);
+  background:#fff; color:var(--indigo-600); font-size:13px; font-weight:700; text-decoration:none; white-space:nowrap;
+}
+.who-login:hover{background:var(--indigo-50);}
+.modal-overlay.who-overlay{z-index:80;} /* 열린 서랍(60)·설치 안내(70)보다 위 */
+
 /* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
@@ -2481,6 +2514,13 @@ a.itas-ai-ref:hover{text-decoration:underline;}
   .topnav-right{gap:6px;}
   .hr-pill{padding:6px 8px;}
   .logout-btn{width:30px; height:30px;}
+  .who-name{display:none;}
+  .who-login{height:30px; padding:0 9px; font-size:12.5px;}
+  .login-page{padding:max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));}
+  .login-card{width:100%; padding:28px 20px 22px; border-radius:16px;}
+  .login-btn{min-height:52px;}
+  .login-manual{min-height:44px; display:flex; align-items:center; justify-content:center;}
+  .who-footer .btn{min-height:44px;}
 
   /* --- 화면 제목 줄 --- */
   .breadcrumb-bar{padding:12px 12px 0; gap:8px;}

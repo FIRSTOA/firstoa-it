@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { unstable_isUnrecognizedActionError } from 'next/navigation';
 import { loadStocktakeLocations } from '@/app/stocktake/actions';
+import { isLoginRequiredMessage } from '@/lib/auth/rules';
 
 export type StocktakeLocationsState = {
   /** 조사 대상 선반(선반 열쇠 shelfKeyOf — "B1수리중"은 "B1"에 포함) — 조사 시작·남은 위치·다음 후보 */
@@ -35,6 +36,10 @@ const CONNECTION_RETRY_MS = 3_000;
  * 조사 화면의 다른 단추(재고 반영·다음 조사 시작)도 같이 씀.
  */
 export function actionFailureMessage(err: unknown, what: string): string {
+  // 로그인이 끊김(문지기가 서버 액션에 401 text/plain 으로 답함 → Next 가 그 글로 오류를 냄) — 그 글 그대로
+  if (err instanceof Error && isLoginRequiredMessage(err.message)) {
+    return `${what}. ${err.message}`;
+  }
   if (unstable_isUnrecognizedActionError(err)) {
     return `${what} — 앱이 새로 바뀌어서 이 화면이 옛것이에요. 화면을 새로 고쳐 주세요(홈 화면 앱이면 앱을 닫았다가 다시 열기).`;
   }

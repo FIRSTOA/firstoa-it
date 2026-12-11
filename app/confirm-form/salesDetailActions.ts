@@ -69,6 +69,7 @@ import {
   type WorkRow,
 } from '@/lib/salesConfirms/work';
 import { SALES_CONFIRMS_TABLE, SALES_CONFIRM_UNITS_TABLE, SALES_CONFIRM_WORK_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import { requireUser } from '@/lib/auth/session';
 
 type Json = Record<string, unknown>;
 
@@ -214,6 +215,7 @@ async function currentLines(supabase: Supa, confirmId: string) {
  * 결과 data 는 SalesConfirmDetailData + 더 있는 칸(work.ts SalesDetailExtras — progress·salesChanges·assetElsewhere·notices).
  */
 export async function openSalesConfirm(input: { id: string; actor: string }): Promise<SalesDetailLoadResult> {
+  await requireUser();
   if (!isConfirmId(input?.id)) return { ok: false, notFound: true, error: '확인서를 못 찾았어요 — 주소를 확인해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   try {
@@ -314,6 +316,7 @@ export async function saveSalesUnit(input: {
   acks: DiffItem[];
   actor: string;
 }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   const slotKey = typeof input.slotKey === 'string' ? input.slotKey : '';
   const unitNo = Math.floor(Number(input.unitNo));
@@ -387,6 +390,7 @@ export async function applyLineValues(input: {
   acks: DiffItem[];
   actor: string;
 }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   const itemIndex = Math.floor(Number(input.itemIndex));
   if (!Number.isFinite(itemIndex) || itemIndex < 0) return { ok: false, error: '품목을 정해 주세요.' };
@@ -477,6 +481,7 @@ export async function applyLineValues(input: {
  * acks 는 지금 확인 안 된 차이를 전부 담아야 함(빠진 게 있으면 needAck). 차이가 없으면 acks 빈 배열로 스냅숏만 갱신.
  */
 export async function ackUnitDiffs(input: { confirmId: string; unitId: string; acks: DiffItem[]; actor: string }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId) || !isUuid(input?.unitId)) return { ok: false, error: '칸을 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   const acks = cleanAcks(input.acks);
@@ -526,6 +531,7 @@ export async function ackDiffsForPrint(input: {
   acks: { unitId: string; diffs: DiffItem[] }[];
   actor: string;
 }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   const actor = cleanActor(input.actor);
@@ -585,6 +591,7 @@ export async function ackDiffsForPrint(input: {
  * (출고 값과 새 영업 요청이 다르면 그 칸은 계속 "다시 확인 필요" — ackUnitDiffs 로 따로 확인). 바뀐 칸들을 돌려줌.
  */
 export async function ackSnapshot(input: { confirmId: string; itemIndex: number; actor: string }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   const itemIndex = Math.floor(Number(input.itemIndex));
   if (!Number.isFinite(itemIndex) || itemIndex < 0) return { ok: false, error: '품목을 정해 주세요.' };
@@ -627,6 +634,7 @@ export async function moveOrphanUnit(input: {
   toUnitNo: number;
   actor: string;
 }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId) || !isUuid(input?.unitId)) return { ok: false, error: '칸을 정해 주세요.' };
   const toSlotKey = typeof input.toSlotKey === 'string' ? input.toSlotKey : '';
   const toUnitNo = Math.floor(Number(input.toUnitNo));
@@ -673,6 +681,7 @@ export async function moveOrphanUnit(input: {
 
 /** 영업에서 빠진 칸 지우기(④ 만 — 소프트웨어 칸이어도 계약관리 대장 좌석·키는 그대로). 지금 품목에 있는 칸은 거절 */
 export async function deleteOrphanUnit(input: { confirmId: string; unitId: string; actor: string }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId) || !isUuid(input?.unitId)) return { ok: false, error: '칸을 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   try {
@@ -706,6 +715,7 @@ export async function deleteOrphanUnit(input: { confirmId: string; unitId: strin
  * 값은 화면의 칸 카드가 평소처럼 저장(saveSalesUnit). 같은 번호가 그 사이 생기면(23505) 다시 읽어 한 번 더. SQL 블록 A 전 → needSql.
  */
 export async function addSalesUnit(input: { confirmId: string; itemIndex: number; actor: string }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   const itemIndex = Math.floor(Number(input.itemIndex));
   if (!Number.isFinite(itemIndex) || itemIndex < 0) return { ok: false, error: '품목을 정해 주세요.' };
@@ -756,6 +766,7 @@ export async function removeAddedSalesUnit(input: {
   expectedUpdatedAt: string;
   actor: string;
 }): Promise<SalesUnitSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId) || !isUuid(input?.unitId)) return { ok: false, error: '칸을 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   const expected = typeof input.expectedUpdatedAt === 'string' ? input.expectedUpdatedAt : '';
@@ -803,6 +814,7 @@ export async function saveSalesWork(input: {
   };
   actor: string;
 }): Promise<SalesWorkSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   const p = input.patch && typeof input.patch === 'object' ? input.patch : {};
@@ -922,6 +934,7 @@ export async function lookupSalesUnitAsset(input: {
   /** 못 찾아도 다른 확인서에 같은 자산번호가 있으면 dupes(화면이 링크로 경고) */
   | { ok: false; error: string; dupes?: { confirmId: string; docNo: string; company: string }[]; dupesError?: string }
 > {
+  await requireUser();
   const key = assetText(input?.assetId);
   if (!key) return { ok: false, error: '자산번호를 적어 주세요.' };
   let dupesError = '';
@@ -971,6 +984,7 @@ export async function lookupSalesUnitAsset(input: {
  * ver 는 지금 영업 판보다 클 수 없음. SQL 블록 A 전이면 printed_at 만. 새 updated_at 을 돌려줌(화면 workUpdatedAt 갱신).
  */
 export async function markSalesConfirmPrinted(input: { confirmId: string; ver: number; actor: string }): Promise<SalesWorkSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: '확인서를 정해 주세요.' };
   const ver = Math.floor(Number(input.ver));
   if (!Number.isFinite(ver) || ver < 0) return { ok: false, error: '판 값이 올바르지 않아요.' };

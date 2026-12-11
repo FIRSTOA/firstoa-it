@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { runSalesConfirmImport } from '@/lib/salesConfirms/importer';
 import type { SalesImportTrigger } from '@/lib/salesConfirms/types';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -18,6 +19,8 @@ const ID_PATTERN = /^[a-z0-9]{6,32}$/;
  *   한 건(E1): { id, trigger: 'detail' | 'print' } — 그 확인서 한 건만(⑤ 'one' 줄 3초 간격)
  */
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   let body: unknown = null;
   try {
     body = await req.json();

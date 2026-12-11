@@ -18,6 +18,7 @@ color: cyan
 3. 홈 업무 카드에 "못 읽었어요"가 있으면 그 데이터 원본(Supabase/구글시트) 문제 — 카드 이름과 문구를 그대로 적는다.
 4. 배포: `gh api repos/FIRSTOA/firstoa-it/commits/main/status --jq '.state'` 와 `git log origin/main -1 --format='%h %ad %s' --date=format:'%m-%d %H:%M'`. 배포 버전(2번)의 해시와 같은지.
 5. PWA: /manifest.webmanifest 200, 아이폰 UA 로 받은 HTML 에서 rel="manifest" 가 </head> 앞인지.
+6. **로그인 잠금 뒤**(`lib/auth/config.ts` `AUTH_MODE` 가 `'on'` — CLAUDE.md 🔐 절): 로그인 없는 curl 은 화면이 307 → `/login` 이 정상(이상 아님). 1번은 `/login` 응답 시간으로, 2번은 **`GET /api/health`**(로그인 없이 — 배포 해시·DB·네이버 반영·카톡 대기·받기 경과·마지막 완료 보고)로 대신. 구글시트 상태·3번 업무 카드는 health 에 없음 → "미확인(로그인 필요)" — 사람이 열어 둔 점검용 크롬 창이 있으면 그 창으로 보기만(쿠키 읽기·저장 금지). 5번 아이폰 UA 검사는 `/login` 으로. 로그인을 우회하려 하지 말 것.
 
 보고 형식(한국어, 표 하나)
 | 항목 | 상태(정상/주의/이상) | 근거(값·시각 KST) |

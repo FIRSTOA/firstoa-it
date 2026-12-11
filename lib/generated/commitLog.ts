@@ -3,6 +3,28 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "e27cb7b59e",
+    "date": "2026-12-11",
+    "time": "16:39",
+    "subject": "ITAS 목록 · 멈춘 이유 칩을 접수 칸(며칠째 아래)으로 — 1280 폭에서 표가 79px 넘쳐 '열기'가 잘리던 것",
+    "crew": []
+  },
+  {
+    "hash": "9c610bcabe",
+    "date": "2026-12-11",
+    "time": "16:30",
+    "subject": "ITAS · 멈춘 이유 · 며칠째(D+n) · 7일 이상 멈춤 — 사용자 요청(\"추천 순서대로 1번부터 해줘\" — 다른 A/S 솔루션 비교 추천 1번)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "developer",
+      "ui-designer",
+      "sql-review",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "33e271b255",
     "date": "2026-12-11",
     "time": "16:22",

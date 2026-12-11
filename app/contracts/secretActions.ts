@@ -21,6 +21,7 @@ import {
   writeSecret,
 } from '@/lib/contracts/secrets';
 import type { ActionResult, SecretField, SecretLogRow, SecretOwner, UnlockResult, UnlockState } from '@/lib/contracts/types';
+import { requireUser } from '@/lib/auth/session';
 
 /*
  * 계약 관리 — 소프트웨어 탭 잠금·비밀 칸 서버 액션(D13: 비밀번호 하나로 소프트웨어 탭 전체, 2시간 쿠키).
@@ -61,6 +62,7 @@ function cleanName(raw: unknown): string {
 
 /** 지금 잠금 상태 — 던지지 않음(못 읽으면 잠김·미설정으로) */
 export async function getUnlockState(): Promise<UnlockState> {
+  await requireUser();
   try {
     return await readUnlockState();
   } catch (err) {
@@ -71,6 +73,7 @@ export async function getUnlockState(): Promise<UnlockState> {
 
 /** 처음 비밀번호 정하기 — 아직 안 정했을 때만(4자 이상). 성공하면 이 기기는 바로 열림 */
 export async function setFirstPassword(password: string, name?: string): Promise<UnlockResult> {
+  await requireUser();
   try {
     const res = await setInitialPassword(typeof password === 'string' ? password : '', cleanName(name));
     if (!res.ok) return res;
@@ -84,6 +87,7 @@ export async function setFirstPassword(password: string, name?: string): Promise
 
 /** 비밀번호 넣어 열기 — 같은 기기 15분 안 5회 / 전체 30회 틀리면 15분 잠금 */
 export async function unlockSecrets(password: string, name?: string): Promise<UnlockResult> {
+  await requireUser();
   if (typeof password !== 'string' || password.length === 0) return { ok: false, error: '비밀번호를 넣어 주세요.' };
   if (password.length > 200) return { ok: false, error: '비밀번호가 맞지 않아요.' };
   try {
@@ -99,6 +103,7 @@ export async function unlockSecrets(password: string, name?: string): Promise<Un
 
 /** 잠그기 = 쿠키 지우기 + 기록(lock) */
 export async function lockSecrets(): Promise<ActionResult> {
+  await requireUser();
   try {
     let actor: string | null = null;
     try {
@@ -118,6 +123,7 @@ export async function lockSecrets(): Promise<ActionResult> {
 
 /** 비밀번호 바꾸기 — 열려 있고 지금 비밀번호가 맞아야. 다른 기기는 다시 잠기고 이 기기는 계속 열림 */
 export async function changePassword(current: string, next: string): Promise<ActionResult> {
+  await requireUser();
   try {
     const res = await replacePassword(typeof current === 'string' ? current : '', typeof next === 'string' ? next : '');
     if (!res.ok) return res;
@@ -132,6 +138,7 @@ export async function changePassword(current: string, next: string): Promise<Act
 
 /** 비밀 한 칸 저장(빈 값 = 삭제). 열려 있을 때만, 기록(edit / delete — 값 없이) */
 export async function saveSecret(owner: SecretOwner, field: SecretField, value: string): Promise<ActionResult> {
+  await requireUser();
   const g = await guard();
   if (!g.ok) return g;
   const o = parseSecretOwner(owner);
@@ -161,6 +168,7 @@ export async function saveSecret(owner: SecretOwner, field: SecretField, value: 
 
 /** 좌석 삭제(좌석 삭제는 여기로 일원화) — 열려 있을 때만. 비밀 칸은 cascade 로 같이 지워지고, 있었으면 기록 */
 export async function deleteSwSeat(id: string): Promise<ActionResult> {
+  await requireUser();
   const g = await guard();
   if (!g.ok) return g;
   const o = parseSecretOwner({ seatId: id });
@@ -195,6 +203,7 @@ export async function deleteSwSeat(id: string): Promise<ActionResult> {
  * 열려 있을 때만. 없는 id 는 무시하고 실제 지운 수를 돌려줌. 지웠으면 기록 한 줄(값 없이 개수만).
  */
 export async function deleteSwSeats(ids: string[]): Promise<ActionResult<{ deleted: number }>> {
+  await requireUser();
   const g = await guard();
   if (!g.ok) return g;
   const cleaned = cleanSeatIds(ids);
@@ -229,6 +238,7 @@ export async function deleteSwSeats(ids: string[]): Promise<ActionResult<{ delet
 
 /** 기록(최근 limit 건, 최대 500) + 최근 24시간 틀린 시도 수 — 열려 있을 때만 */
 export async function listSecretLog(limit: number = 200): Promise<ActionResult<{ rows: SecretLogRow[]; failed24h: number }>> {
+  await requireUser();
   const g = await guard();
   if (!g.ok) return g;
   try {

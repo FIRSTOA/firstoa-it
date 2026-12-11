@@ -15,6 +15,7 @@ import { ITAS_PHOTO_MAX_BYTES, ITAS_PHOTO_MAX_PER_KIND, ITAS_REPORT_PHOTO_PATHS_
 import type { ItasPhotoFail, ItasPhotoFailCode, ItasPhotoWithLock } from '@/lib/itas/reportMessage';
 import { lockedPhotoPaths } from '@/lib/itas/reportStore';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -84,6 +85,8 @@ const TICKET_FAIL: Record<'not_found' | 'merged' | 'no_work', [ItasPhotoFailCode
 };
 
 export async function GET(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers, { allowNoHeaders: true })) return fail('denied', '이 앱 화면에서만 볼 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const tid = parseUuid(new URL(req.url).searchParams.get('ticketId'));
@@ -99,6 +102,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('denied', '이 앱 화면에서만 올릴 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const body = await readBody(req);
@@ -134,6 +139,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('denied', '이 앱 화면에서만 지울 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const body = await readBody(req);

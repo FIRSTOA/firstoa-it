@@ -9,9 +9,11 @@
 import { headers } from 'next/headers';
 import { readItasGuide, type ItasGuideState } from '@/lib/itas/ai';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
+import { requireUser } from '@/lib/auth/session';
 
 /** 상세 AI 상자가 열 때 1번 — 최근 성공 안내 + 오늘 셈 + 진행 중 여부 */
 export async function getItasGuide(ticketId: string): Promise<ItasGuideState> {
+  await requireUser();
   if (!isSameSiteRequest(await headers())) return { ok: false, code: 'not_found', error: '이 앱 화면에서만 볼 수 있어요' };
   return readItasGuide(typeof ticketId === 'string' ? ticketId : '');
 }

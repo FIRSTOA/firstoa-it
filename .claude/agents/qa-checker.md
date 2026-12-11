@@ -18,6 +18,7 @@ color: yellow
 6. 비밀값: 바뀐 내용에서 `eyJ`, `sk-`, `service_role`, `BEGIN PRIVATE KEY`, `password=` grep. .env* 파일이 커밋에 섞였는지.
 7. 핸드폰: 새·바뀐 목록 표에 `m-cards`·`data-m` 이 있는지, 고정 너비·100vh·16px 미만 입력칸이 없는지 코드로 점검.
    가능하면 Playwright(node_modules/playwright, 실행 파일 C:/Program Files/Google/Chrome/Application/chrome.exe)로 390×844 화면을 열어 가로 넘침(scrollWidth − clientWidth)이 0인지. 로컬은 Supabase 키가 비어 Supabase 화면이 안 나오므로 그 화면은 "로컬 확인 불가 — 배포 뒤 확인"으로 적는다.
+   로그인(CLAUDE.md 🔐 절): 로컬 개발 서버(localhost)는 문지기가 통과시킴. 배포 사이트가 `AUTH_MODE='on'` 이면 로그인 없이 화면이 안 열림 → 배포 화면 확인은 사람이 로그인해 둔 "점검용 크롬 창"으로만(보기만·쿠키 읽기/저장 금지), 없으면 "배포 화면 미확인(로그인 필요)"으로 적는다. 로그인을 우회하는 코드·쿠키를 만들지 말 것.
 8. 기록: 사람이 알아야 할 변화면 lib/releases.ts 맨 위에 쉬운 말 한 줄, 새 규칙·주의면 CLAUDE.md 에 적었는지.
 
 보고 형식

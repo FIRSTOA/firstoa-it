@@ -16,11 +16,13 @@ import {
   type ReturnDevicesResult,
   type ReturnSummariesResult,
 } from '@/lib/stockForecast/returnDeviceLoad';
+import { requireUser } from '@/lib/auth/session';
 
 const BAD_REQUEST = '요청 값이 올바르지 않아요 — 새로고침한 뒤 다시 해 주세요.';
 
 /** 목록 '품목 · 사양' 칸 회수 요약(철수·교체 줄만 — ids 는 최대 200개) */
 export async function listReturnDeviceSummaries(ids: string[]): Promise<ReturnSummariesResult> {
+  await requireUser();
   if (!Array.isArray(ids) || ids.length > RETURN_SUMMARY_MAX_IDS || !ids.every(isConfirmId)) return { ok: false, error: BAD_REQUEST };
   if (ids.length === 0) return { ok: true, summaries: {}, sheet: { state: 'skipped', failedTabs: [], quota: false } };
   if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
@@ -34,6 +36,7 @@ export async function listReturnDeviceSummaries(ids: string[]): Promise<ReturnSu
 
 /** 상세 '회수할 기기'(한 건 — 줄마다 구분·사양·IT재고 상태·반출 상태) */
 export async function getReturnDevices(id: string): Promise<ReturnDevicesResult> {
+  await requireUser();
   if (typeof id !== 'string' || !isConfirmId(id)) return { ok: false, error: BAD_REQUEST };
   if (!isSupabaseConfigured()) return { ok: false, error: 'Supabase 설정이 필요해요.' };
   try {

@@ -31,6 +31,7 @@ import {
 } from '@/lib/shipmentPrep';
 import { CALENDAR_TABLE, createAdminClient, RENTAL_TABLE } from '@/lib/supabase/server';
 import { sheetFailReason } from '@/lib/syncFailure';
+import { requireUser } from '@/lib/auth/session';
 
 const REPORTS_TABLE = 'it_prep_reports';
 const PHOTO_ITEMS_TABLE = 'it_prep_photo_items';
@@ -121,6 +122,7 @@ function ackMessage(need: PrepReportAckKind[], dropped: PrepUnitRef[]): string {
 export async function getPrepReport(
   eventId: string,
 ): Promise<Result<{ report: PrepReport | null; photoItems: CheckItem[]; linked: LinkedReportSource | null; linkWarning?: string }>> {
+  await requireUser();
   const supabase = createAdminClient();
   const [rep, items, link] = await Promise.all([
     supabase.from(REPORTS_TABLE).select('*').eq('event_id', eventId).maybeSingle(),
@@ -161,6 +163,7 @@ export async function savePrepReport(
   draft: ReportDraft,
   opts?: PrepReportSaveOptions,
 ): Promise<({ ok: true } & PrepReportSaved) | PrepReportFail> {
+  await requireUser();
   return saveReport(eventId, draft, 'save', opts);
 }
 
@@ -273,6 +276,7 @@ async function ensureBucket() {
 
 /** 리사이즈된 사진(base64 JPEG)을 올리고 보고에 추가합니다. */
 export async function uploadPrepPhoto(eventId: string, base64: string, mediaType: string): Promise<Result<{ photo: PrepPhoto }>> {
+  await requireUser();
   try {
     await ensureBucket();
     const report = await ensureReport(eventId);
@@ -294,6 +298,7 @@ export async function uploadPrepPhoto(eventId: string, base64: string, mediaType
 
 /** 저장소에만 올림(DB 안 건드림) — 여러 장을 동시에 올릴 수 있게. 목록 저장은 appendPrepPhotos 한 번. */
 export async function storePrepPhotoFile(eventId: string, base64: string, mediaType: string): Promise<Result<{ photo: PrepPhoto }>> {
+  await requireUser();
   try {
     await ensureBucket();
     const supabase = createAdminClient();
@@ -309,6 +314,7 @@ export async function storePrepPhotoFile(eventId: string, base64: string, mediaT
 
 /** 올린 사진들을 보고서 목록에 한 번에 추가(최신 목록에 이어 붙임). */
 export async function appendPrepPhotos(eventId: string, added: PrepPhoto[]): Promise<Result<{ photos: PrepPhoto[] }>> {
+  await requireUser();
   const report = await ensureReport(eventId);
   const supabase = createAdminClient();
   const { data: fresh } = await supabase.from(REPORTS_TABLE).select('photos').eq('id', report.id).single();
@@ -321,6 +327,7 @@ export async function appendPrepPhotos(eventId: string, added: PrepPhoto[]): Pro
 }
 
 export async function deletePrepPhotos(eventId: string, paths: string[]): Promise<Result<{ photos: PrepPhoto[] }>> {
+  await requireUser();
   const supabase = createAdminClient();
   const report = await ensureReport(eventId);
   const remove = new Set(paths);
@@ -333,6 +340,7 @@ export async function deletePrepPhotos(eventId: string, paths: string[]): Promis
 
 /** 사진에서 시리얼·자산번호 읽기(Claude Vision). */
 export async function ocrPrepPhoto(base64: string, mediaType: string): Promise<Result<{ serial: string; assetId: string; model: string }>> {
+  await requireUser();
   if (!isOcrConfigured()) return { ok: false, error: 'OCR 키(ANTHROPIC_API_KEY)가 설정되지 않았어요.' };
   try {
     const r = await extractSaleInfoFromImage(base64, mediaType);
@@ -360,6 +368,7 @@ export type UnitLookup = {
  * 없으면 임대리스트(firstoa-works 사본)의 모델명·시리얼·옵션.
  */
 export async function lookupUnitByAsset(assetId: string, hint = ''): Promise<UnitLookup> {
+  await requireUser();
   const key = assetId.trim().toUpperCase();
   const empty: UnitLookup = { serials: [], model: '', gubun: '', spec: '', category: '', source: '' };
   if (!/^[A-Z0-9._-]{2,}$/.test(key)) return empty;
@@ -415,6 +424,7 @@ export async function lookupUnitByAsset(assetId: string, hint = ''): Promise<Uni
 
 /** 자산번호 → 시리얼 후보(임대리스트 = firstoa-works 사본, 없으면 IT재고). */
 export async function lookupSerialsByAsset(assetId: string): Promise<string[]> {
+  await requireUser();
   const key = assetId.trim().toUpperCase();
   if (!/^[A-Z0-9._-]{2,}$/.test(key)) return [];
   const { data } = await createAdminClient().from(RENTAL_TABLE).select('serial_number').eq('asset_code', key).limit(50);
@@ -427,6 +437,7 @@ export async function lookupSerialsByAsset(assetId: string): Promise<string[]> {
 // ── 사진 체크리스트 항목 ─────────────────────────────────────
 
 export async function addPhotoItem(label: string, grp = '기타'): Promise<Result> {
+  await requireUser();
   const l = label.trim();
   if (!l) return { ok: false, error: '항목 이름을 입력해주세요.' };
   const supabase = createAdminClient();
@@ -440,6 +451,7 @@ export async function addPhotoItem(label: string, grp = '기타'): Promise<Resul
 }
 
 export async function deletePhotoItem(label: string): Promise<Result> {
+  await requireUser();
   const { error } = await createAdminClient().from(PHOTO_ITEMS_TABLE).delete().eq('label', label);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
@@ -481,6 +493,7 @@ export async function sendPrepReport(
   /** 4-2: 화면 확인을 거친 것(noUnits·dropUnits) — lib/salesConfirms/types.ts 4-2 절 */
   opts?: PrepReportSaveOptions,
 ): Promise<({ ok: true; message: string; stockPending: number } & PrepReportSaved) | PrepReportFail> {
+  await requireUser();
   // 4-2(F14): 처음 발송인데 이미 보낸 보고면 저장보다 먼저 거절 — 보낸 뒤 보고 사본(기기)이 안 바뀌게
   if (mode === 'send') {
     const { data: cur, error: curError } = await createAdminClient().from(REPORTS_TABLE).select('sent_at').eq('event_id', eventId).maybeSingle();
@@ -689,6 +702,7 @@ async function applyStockForReport(reportId: string, ids: string[], ctx: StockCo
 
 /** 재고 반영 상태만 다시 읽기(완료 보고 창이 발송 뒤 몇 초마다 확인) — 사진 항목은 안 읽음. */
 export async function getPrepStock(eventId: string): Promise<Result<{ report: PrepReport | null }>> {
+  await requireUser();
   const { data, error } = await createAdminClient().from(REPORTS_TABLE).select('*').eq('event_id', eventId).maybeSingle();
   if (error) return { ok: false, error: error.message };
   return { ok: true, report: data ? toReport(data as ReportRow) : null };
@@ -703,6 +717,7 @@ export async function retryPrepStock(
   eventId: string,
   skip: string[] = [],
 ): Promise<Result<{ outcomes: StockOutcome[]; remaining: number }>> {
+  await requireUser();
   try {
     const supabase = createAdminClient();
     const { data: rep, error } = await supabase.from(REPORTS_TABLE).select('*').eq('event_id', eventId).maybeSingle();
@@ -740,6 +755,7 @@ export async function getAlbum(id: string): Promise<{ title: string; date: strin
 
 /** 카톡은 이미 나갔는데 "발송 완료"가 저장되지 않은 보고를 발송됨으로 표시(카톡 다시 안 보냄). */
 export async function markPrepReportSent(eventId: string): Promise<Result> {
+  await requireUser();
   const report = await ensureReport(eventId);
   if (report.sent_at) return { ok: true };
   const { error } = await createAdminClient()

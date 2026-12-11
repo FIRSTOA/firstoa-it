@@ -53,6 +53,7 @@ import type {
   ReceivingUnreportedOk,
 } from '@/lib/receivingReport/types';
 import { parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+import { requireUser } from '@/lib/auth/session';
 
 const MSG_MISSING_TABLE =
   '입고 보고 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/receiving_report_schema.sql 을 먼저 실행해 주세요. (입고완료는 그대로 돼요)';
@@ -172,6 +173,7 @@ function skippedWarnings(s: ReceivingSkipped): string[] {
  * 스위치가 꺼져 있으면 disabled(화면은 카톡 상자를 숨김).
  */
 export async function newReceivingReportId(): Promise<ReceivingReportIdOk | ReceivingReportFail> {
+  await requireUser();
   if (!RECEIVING_KAKAO_ENABLED) return { ok: false, disabled: true, error: MSG_DISABLED };
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const id = createReceivingReportId();
@@ -198,6 +200,7 @@ export async function sendReceivingReport(input: {
   author: string;
   note?: string;
 }): Promise<ReceivingSendOk | ReceivingSendFail> {
+  await requireUser();
   if (!RECEIVING_KAKAO_ENABLED) return { ok: false, disabled: true, error: MSG_DISABLED };
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const src = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -327,6 +330,7 @@ export async function sendReceivingReport(input: {
  * 이미 보냈거나 확인 필요(uncertain — 처리 중 끊김 포함)인 보고는 outbox 를 부르지 않고 지금 상태만 돌려줌([확인함]으로만).
  */
 export async function retryReceivingKakao(id: string): Promise<ReceivingKakaoActionOk | ReceivingReportFail> {
+  await requireUser();
   if (!RECEIVING_KAKAO_ENABLED) return { ok: false, disabled: true, error: MSG_DISABLED };
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseUuid(id);
@@ -360,6 +364,7 @@ export async function confirmReceivingKakao(
   id: string,
   expectedSentAt: string | null,
 ): Promise<ReceivingKakaoActionOk | ReceivingReportFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseUuid(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -379,6 +384,7 @@ export async function confirmReceivingKakao(
 
 /** 목록(최근 14일, 최근 것부터 — 칸 좁게: units·message·photos 원문 없음). 화면이 열릴 때 한 번 + 보낸 뒤에만(자동 새로 고침 없음) */
 export async function listReceivingReports(): Promise<{ ok: true; items: ReceivingReportListItem[] } | ReceivingReportFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   try {
     return { ok: true, items: await readReceivingReportList() };
@@ -391,6 +397,7 @@ export async function listReceivingReports(): Promise<{ ok: true; items: Receivi
 export async function getReceivingReportMessage(
   id: string,
 ): Promise<{ ok: true; message: string; kakao: ReceivingKakaoState } | ReceivingReportFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const rid = parseUuid(id);
   if (!rid) return { ok: false, error: MSG_BAD_ID };
@@ -408,6 +415,7 @@ export async function getReceivingReportMessage(
  * 쓰기 없음. 화면은 eligible 로 미리보기(같은 순수 함수)를 만들고 sendReceivingReport 에 넘김(서버가 다시 확인).
  */
 export async function findUnreportedReceivingIds(receivingIds: string[]): Promise<ReceivingUnreportedOk | ReceivingReportFail> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
   const ci = cleanReceivingIds(receivingIds);
   if (!ci.ok) return { ok: false, error: ci.error };

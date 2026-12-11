@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { runItasGuide, type ItasGuideRunResult } from '@/lib/itas/ai';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120; // AI 한 번 최대 90초(ITAS_AI_TIMEOUT_MS) + DB 읽기·쓰기
@@ -17,6 +18,8 @@ const BODY_MAX = 1024;
  * 로그인 붙일 때 같이 막을 곳(N36): 이 라우트 · app/itas/aiActions.ts.
  */
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) {
     return reply({ ok: false, code: 'off', error: '이 앱 화면에서만 부를 수 있어요' }, 403);
   }

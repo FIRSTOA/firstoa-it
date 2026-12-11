@@ -46,6 +46,7 @@ import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { lookupRental } from '@/lib/withdrawal/rentalLookup';
 import { isSameSiteRequest, parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
 import { cleanSpecIds } from '@/lib/withdrawal/specView';
+import { requireUser } from '@/lib/auth/session';
 
 /**
  * 외부AS이관 서버 액션 — ① 읽기·한 건·진단 + ② 쓰기(등록·고치기·상태·체크·지우기)·기기 찾기. async 함수만 export('use server').
@@ -69,6 +70,7 @@ function bad(error: string): { ok: false; code: 'bad_request'; error: string } {
 
 /** 목록 읽기 — 열 때·다시 읽기·5분 폴링. team 은 화면 거름이라 늘 전체를 읽음(숫자 카드·팀 칩을 화면에서 계산) */
 export async function loadExternalAs(): Promise<ExternalAsListResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return bad(g);
   try {
@@ -80,6 +82,7 @@ export async function loadExternalAs(): Promise<ExternalAsListResult> {
 
 /** 한 건 다시 읽기(수정 창 열 때·저장됐는지 확인) */
 export async function getExternalAsOne(id: string): Promise<ExternalAsOneResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return bad(g);
   const uuid = parseWithdrawalId(id);
@@ -93,6 +96,7 @@ export async function getExternalAsOne(id: string): Promise<ExternalAsOneResult>
 
 /** 첫 연결 진단(⋯ 메뉴, 사람이 누를 때만) — 값 없이 칸 이름·종류·건수·HTTP·code */
 export async function diagExternalAs(): Promise<{ ok: true; diag: ExternalAsDiag } | { ok: false; error: string }> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return { ok: false, error: g };
   try {
@@ -163,6 +167,7 @@ function seenOf(seen: Record<string, unknown>, f: ExternalAsWriteField): Externa
  * 응답 duplicate = 같은 clientKey 로 이미 등록된 줄(이번 내용은 안 씀) → 화면이 "이미 등록된 건이에요".
  */
 export async function createExternalAs(input: ExternalAsCreateInput): Promise<ExternalAsWriteResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return stop('bad_input', g);
   try {
@@ -208,6 +213,7 @@ export async function createExternalAs(input: ExternalAsCreateInput): Promise<Ex
  * 읽기 값과 DB 값 글자가 다르면 asset_number 를 보낼 때마다 영구 409 가 날 수 있음 — E3 첫 시험에서 확인할 것.
  */
 export async function updateExternalAs(input: ExternalAsUpdateInput): Promise<ExternalAsWriteResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return stop('bad_input', g);
   try {
@@ -236,6 +242,7 @@ export async function updateExternalAs(input: ExternalAsUpdateInput): Promise<Ex
  * seen = 화면이 본 줄 값 — status·sent_date·done_date·checker_name 네 칸이 꼭 있어야 함(자동 칸의 before 도 여기서 — 안 채우면 복합기 400 before.<칸>).
  */
 export async function setExternalAsStatus(input: ExternalAsStatusInput): Promise<ExternalAsWriteResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return stop('bad_input', g);
   try {
@@ -281,6 +288,7 @@ export async function setExternalAsStatus(input: ExternalAsStatusInput): Promise
 
 /** 해피콜·이카운트·세금계산서 체크 하나(Y21) — set 그 칸 하나 · before 그 칸 하나(본 값) */
 export async function toggleExternalAsCheck(input: ExternalAsCheckInput): Promise<ExternalAsWriteResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return stop('bad_input', g);
   try {
@@ -310,6 +318,7 @@ export async function toggleExternalAsCheck(input: ExternalAsCheckInput): Promis
  * 성공 결과 deleted:true · row = 지우기 직전 줄 → 화면은 그 줄을 목록에서 뺌(바꿔 끼우지 않음).
  */
 export async function deleteExternalAs(input: ExternalAsDeleteInput): Promise<ExternalAsWriteResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return stop('bad_input', g);
   try {
@@ -416,6 +425,7 @@ async function readRental(
  * 둘 다 못 읽었으면 ok:false(없음으로 보지 않음).
  */
 export async function lookupExternalAsDevice(input: ExternalAsDeviceInput): Promise<ExternalAsDeviceResult> {
+  await requireUser();
   const g = await siteGuard();
   if (g) return { ok: false, code: 'bad_input', error: g };
   const assetRaw = typeof input?.assetNo === 'string' ? input.assetNo.trim() : '';

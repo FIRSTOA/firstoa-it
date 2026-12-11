@@ -30,6 +30,7 @@ import type {
   LedgerClientChoice,
   LicenseActionResult,
 } from '@/lib/salesConfirms/types';
+import { requireUser } from '@/lib/auth/session';
 
 type Failure = Exclude<LicenseActionResult<unknown>, { ok: true }>;
 
@@ -71,12 +72,14 @@ function choiceOf(v: unknown): LedgerClientChoice | null {
 
 /** 상세를 열 때·새로 고칠 때 — 잠겨 있어도 ok(키 값만 null). 풀려 있으면 키 값까지 + view_bulk 기록 */
 export async function getConfirmLicenseState(input: { confirmId: string }): Promise<LicenseActionResult<ConfirmLicenseState>> {
+  await requireUser();
   const i = obj(input);
   return run('상태 읽기', () => getLicenseState(i.confirmId, { logView: true }));
 }
 
 /** 거래처 고르기 창 후보(이름이 맞는 거래처·새 거래처·미분류·나머지) — 잠금 해제 필요 */
 export async function listLedgerClientCandidates(input: { confirmId: string }): Promise<LicenseActionResult<LedgerClientCandidate[]>> {
+  await requireUser();
   const i = obj(input);
   return run('거래처 후보', () => clientCandidatesForConfirm(i.confirmId));
 }
@@ -91,6 +94,7 @@ export async function saveUnitLicenseKey(input: {
   client?: LedgerClientChoice;
   actor: string;
 }): Promise<LicenseActionResult<ConfirmLicenseState>> {
+  await requireUser();
   const i = obj(input);
   return run('키 저장', () =>
     saveUnitLicenseKeyCore({
@@ -113,6 +117,7 @@ export async function saveLineLicenseKey(input: {
   client?: LedgerClientChoice;
   actor: string;
 }): Promise<LicenseActionResult<ConfirmLicenseState>> {
+  await requireUser();
   const i = obj(input);
   return run('줄 키 저장', () =>
     saveLineLicenseKeyCore({
@@ -132,6 +137,7 @@ export async function pushUnitsToLedger(input: {
   client?: LedgerClientChoice;
   actor: string;
 }): Promise<LicenseActionResult<ConfirmLicenseState>> {
+  await requireUser();
   const i = obj(input);
   return run('대장 반영', () =>
     pushUnitToLedger({
@@ -145,6 +151,7 @@ export async function pushUnitsToLedger(input: {
 
 /** 출력 창 — ④ id → 키(잠금 해제 필요, view_bulk 기록). 값은 출력 창 메모리에만 */
 export async function getSalesPrintKeys(input: { confirmId: string }): Promise<LicenseActionResult<Record<string, string>>> {
+  await requireUser();
   const i = obj(input);
   return run('출력용 키', () => getPrintKeys(i.confirmId));
 }

@@ -71,7 +71,8 @@ steps (no, label) as (
     (38, 'overhaul_specs_schema.sql 블록 B'),
     (39, 'itas_schema.sql 블록 B1'),
     (40, 'itas_schema.sql 블록 B2'),
-    (41, 'itas_schema.sql 블록 B3')
+    (41, 'itas_schema.sql 블록 B3'),
+    (42, 'auth_schema.sql')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거
@@ -487,7 +488,23 @@ want (no, kind, tbl, item, needle) as (
     (41, 'con',   'it_itas_stall',      'it_itas_stall_cleared_note',               null),
     (41, 'con',   'it_itas_stall',      'it_itas_stall_since_rule',                 null),
     (41, 'con',   'it_itas_stall',      'it_itas_stall_by_len',                     null),
-    (41, 'trg',   'it_itas_stall',      'it_itas_stall_set_updated_at',             null)
+    (41, 'trg',   'it_itas_stall',      'it_itas_stall_set_updated_at',             null),
+    -- 42 auth_schema.sql (그룹웨어 로그인 기록 — 검사는 DO 블록으로 더해서 하나씩, 트리거 없음)
+    (42, 'table', 'it_auth_sessions',   null,                                       null),
+    (42, 'idx',   'it_auth_sessions',   'it_auth_sessions_sub_created_idx',         null),
+    (42, 'idx',   'it_auth_sessions',   'it_auth_sessions_created_idx',             null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_sub_len',                 null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_username_len',            null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_name_len',                null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_emp_no_len',              null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_department_len',          null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_position_len',            null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_role_values',             null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_revoked_reason_values',   null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_device_len',              null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_ip_hash_len',             null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_expires_after_created',   null),
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_revoked_pair',            null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

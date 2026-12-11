@@ -1,7 +1,10 @@
+import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import ManualFrame from '@/components/manual/ManualFrame';
 import Shell from '@/components/Shell';
 import { DEFAULT_MANUAL_KEY, MANUAL_GROUPS, manualDocMetas } from '@/lib/manual';
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /**
  * 사용설명서 — 설명서마다 주소가 따로(/manual/<화면>) 있는 정적 화면(DB·시트 안 읽음, 빌드 때 미리 만듦).

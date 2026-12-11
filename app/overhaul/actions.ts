@@ -104,6 +104,7 @@ import type {
   PasteBlockView,
   StockResult,
 } from '@/lib/overhaulSpec/types';
+import { requireUser } from '@/lib/auth/session';
 
 /** page maxDuration(300초)과 맞춤 — 남은 시간이 OVERHAUL_MIN_REMAINING_MS 미만이면 IT재고 쓰기를 멈춤 */
 const FUNCTION_MAX_MS = 300_000;
@@ -291,6 +292,7 @@ async function readSameDay(keys: string[], date: string): Promise<Map<string, Ov
 export async function previewOverhaulPaste(
   input: OverhaulPreviewInput,
 ): Promise<OverhaulPreviewResult | (Extract<OverhaulPreviewResult, { ok: true }> & { missingTable?: true; error?: string })> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
@@ -408,6 +410,7 @@ async function writeSaveWorkTimes(results: OverhaulSaveRow[], minutesByIndex: Ma
  * 결과 = 조각마다 new·updated·already·skipped·failed + 거울·IT재고 결과.
  */
 export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<OverhaulSaveResult | MissingTable> {
+  await requireUser();
   const startedAt = Date.now();
   const g = await guard();
   if (g) return fail(g);
@@ -657,6 +660,7 @@ const SHEET_OFF: OverhaulSheetStatus = { state: 'off', message: '오버홀 시�
  * + 위치 적기·사양 다름·확인 필요 목록 + 최근 기록. 화면 열 때·🔄 때만(자동 새로 고침 없음).
  */
 export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | MissingTable> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
@@ -786,6 +790,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
 
 /** 📥 시트 기록 들여오기 — 한 번에 OVERHAUL_IMPORT_BATCH 줄(시트 위에서부터, 앱 DB 만 씀) */
 export async function importOverhaulSheet(): Promise<OverhaulImportResult | MissingTable> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
@@ -804,6 +809,7 @@ export async function importOverhaulSheet(): Promise<OverhaulImportResult | Miss
 
 /** 위치 적기 — 기기마다 IT재고 J(+ ☑ 면 B). 서버가 판정·위치 검사를 다시(apply.ts). 한 번에 OVERHAUL_STOCK_MAX_DEVICES 대 */
 export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<OverhaulPlaceResult | MissingTable> {
+  await requireUser();
   const startedAt = Date.now();
   const g = await guard();
   if (g) return fail(g);
@@ -860,6 +866,7 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
 
 /** 🔁 다시 적기 — 못 적은 기록(pending·error·5분 넘은 writing·conflict). ids 를 주면 그 기록만 */
 export async function retryOverhaulMirror(input: OverhaulRetryMirrorInput): Promise<OverhaulRetryMirrorResult | MissingTable> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
@@ -875,6 +882,7 @@ export async function retryOverhaulMirror(input: OverhaulRetryMirrorInput): Prom
 
 /** 기록 취소(M19 — 진짜 삭제 없음, 이유 필수). 시트에 이미 쓴 줄은 안 지움(sheetRowLeft) */
 export async function voidOverhaulRecord(input: OverhaulVoidInput): Promise<OverhaulVoidResult | MissingTable> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
@@ -900,6 +908,7 @@ export async function voidOverhaulRecord(input: OverhaulVoidInput): Promise<Over
 
 /** 최근 기록 소요시간 적기·고치기·지우기(빈 칸) — 앱 DB 한 칸만(시트·IT재고 안 씀). updated_at 조건부 */
 export async function setOverhaulWorkTime(input: OverhaulWorkTimeInput): Promise<OverhaulWorkTimeResult | MissingTable> {
+  await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {

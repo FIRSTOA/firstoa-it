@@ -29,6 +29,7 @@ import {
   type SalesWorkSaveResult,
   type SheetCompareResult,
 } from '@/lib/salesConfirms/types';
+import { requireUser } from '@/lib/auth/session';
 
 type Json = Record<string, unknown>;
 const NOT_CONFIGURED = 'Supabase 설정이 필요해요.';
@@ -107,6 +108,7 @@ async function saveWork(
 
 /** 가져오기 뒤(changed > 0) 화면이 다시 부름 — loadSalesConfirmList 와 같은 결과 */
 export async function listSalesConfirms(): Promise<SalesConfirmListResult> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   return loadSalesConfirmList();
 }
@@ -117,6 +119,7 @@ export async function setSalesConfirmStatus(input: {
   actor: string;
   expectedUpdatedAt: string | null;
 }): Promise<SalesWorkSaveResult> {
+  await requireUser();
   if (!input?.id) return { ok: false, error: '확인서를 정해 주세요.' };
   if (!isSalesConfirmStatus(input.status)) return { ok: false, error: '처리여부 값이 올바르지 않아요.' };
   const status = input.status;
@@ -137,6 +140,7 @@ export async function setSalesConfirmProcessors(input: {
   actor: string;
   expectedUpdatedAt: string | null;
 }): Promise<SalesWorkSaveResult> {
+  await requireUser();
   if (!input?.id) return { ok: false, error: '확인서를 정해 주세요.' };
   const seen = new Set<string>();
   for (const p of Array.isArray(input.processors) ? input.processors : []) {
@@ -211,6 +215,7 @@ export async function openSalesConfirmPreview(input: {
   id: string;
   actor: string;
 }): Promise<{ ok: true; data: SalesConfirmPreviewData } | { ok: false; error: string }> {
+  await requireUser();
   if (!input?.id) return { ok: false, error: '확인서를 정해 주세요.' };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   const actor = cleanActor(input.actor);
@@ -323,6 +328,7 @@ export async function acknowledgeSalesConfirmChange(input: {
   payloadHash: string;
   actor: string;
 }): Promise<SalesWorkSaveResult> {
+  await requireUser();
   if (!input?.id) return { ok: false, error: '확인서를 정해 주세요.' };
   const ver = Math.floor(Number(input.ver));
   if (!Number.isFinite(ver) || ver < 0) return { ok: false, error: '버전 값이 올바르지 않아요.' };
@@ -366,6 +372,7 @@ export async function acknowledgeSalesConfirmChange(input: {
 
 /** 시트와 비교(읽기만) — 고른 목록 줄들을 'IT확인서리스트' 탭과 맞춰 봄. 시트는 1번만 읽음 */
 export async function compareSalesConfirmsWithSheet(ids: string[]): Promise<SheetCompareResult> {
+  await requireUser();
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   let rows;
   try {

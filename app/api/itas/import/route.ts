@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { runItasDiag, runItasImport } from '@/lib/itas/importer';
 import type { ItasImportTrigger } from '@/lib/itas/types';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // 시트 batchGet 2~3번(8초씩) + CS 읽기(창구: 목록 15초 + 확인 읽기 25초 예산) + 우리 표 쓰기
@@ -22,6 +23,8 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
  * 로그인 붙일 때 같이 막을 곳(J16): /itas · /itas/[id] · app/itas/actions.ts · 이 라우트(진단이 CS 창구를 부름).
  */
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) {
     return NextResponse.json({ ok: false, error: '이 화면에서만 부를 수 있어요' }, { status: 403, headers: NO_STORE });
   }

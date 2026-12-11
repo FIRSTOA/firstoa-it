@@ -1,6 +1,7 @@
 import { claimImportGap, readSalesConfirmType } from '@/lib/salesConfirms/importer';
 import { fetchSalesFormHtml, SALES_ID_PATTERN } from '@/lib/salesConfirms/source';
 import type { SalesFormHtmlResult } from '@/lib/salesConfirms/types';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -25,6 +26,8 @@ function fail(reason: Extract<SalesFormHtmlResult, { ok: false }>['reason'], mes
 }
 
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   // 끄는 스위치 — 늘 받아 둔 사본으로
   if (process.env.SALES_FORM_SOURCE === 'copy') {
     return fail('copy_only', '영업 양식을 직접 받지 않도록 꺼 두었어요 — 받아 둔 양식으로 그려요');

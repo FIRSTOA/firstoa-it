@@ -9,6 +9,7 @@ import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { applyReservation, type ApplyReservationFail } from '@/lib/stockReserve/apply';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
+import { requireUser } from '@/lib/auth/session';
 
 export type ReserveItemFailure = { assetId: string; message: string };
 
@@ -49,6 +50,7 @@ function failMessage(r: ApplyReservationFail): string {
 
 /** 예약 걸기 — 기기 한 대 이상(최대 RESERVE_IT_BATCH_MAX), 차례로. 바뀐 게 있을 때만 revalidatePath 한 번 */
 export async function reserveAssets(items: { assetId: string; category: string }[], name: string): Promise<ReserveBatchResult> {
+  await requireUser();
   if (DATA_SOURCE !== 'sheets') return batchError(OFF_MESSAGE);
   if (!Array.isArray(items) || items.length === 0) return batchError('예약할 기기가 없어요.');
   if (items.length > RESERVE_IT_BATCH_MAX) {
@@ -87,6 +89,7 @@ export async function reserveAssets(items: { assetId: string; category: string }
 
 /** 예약 취소 — 화면에서 본 예약자(expectBy)가 지금 시트 이름일 때만 */
 export async function cancelReservation(input: { assetId: string; category: string; expectBy: string }): Promise<ReserveBatchResult> {
+  await requireUser();
   if (DATA_SOURCE !== 'sheets') return batchError(OFF_MESSAGE);
   const assetId = typeof input?.assetId === 'string' ? input.assetId : '';
   const category = typeof input?.category === 'string' ? input.category : '';

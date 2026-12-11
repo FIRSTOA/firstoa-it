@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractSaleInfoFromImage, extractWithdrawalFormFromImage, isOcrConfigured } from '@/lib/ocr';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -12,6 +13,8 @@ export const maxDuration = 60;
  * 문자열이 짧아 해당 없어서 그대로 Server Action에 둡니다.
  */
 export async function POST(req: NextRequest) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isOcrConfigured()) {
     return NextResponse.json({ ok: false, error: 'OCR 기능을 쓰려면 관리자가 ANTHROPIC_API_KEY를 설정해야 해요.' });
   }

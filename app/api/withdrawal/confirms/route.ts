@@ -15,6 +15,7 @@ import { kstToday, reportDateLabel } from '@/lib/withdrawal/message';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { computeReturnProgress, earlierMissingLines, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ConfirmEarlierLine, ConfirmEarlierMissing, ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -40,6 +41,8 @@ const rangeLabel = (r: { from: string; to: string }) => `${reportDateLabel(r.fro
  * - 로그는 code 와 읽은 양(장 수·바이트 — 값 없음)만. 서버 쪽 반복 읽기 없음.
  */
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return reply({ state: 'error', error: '이 앱 화면에서만 찾을 수 있어요.' }, 403);
   let body: unknown;
   try {

@@ -41,6 +41,7 @@ import {
   type SwContractInput,
   type SwSeatInput,
 } from '@/lib/contracts/types';
+import { requireUser } from '@/lib/auth/session';
 
 // ---------- 공용 ----------
 
@@ -121,12 +122,14 @@ function oneOf<T extends string>(v: string, allowed: readonly string[], label: s
 // ---------- 읽기 ----------
 
 export async function getContractsOverview(tab: ContractTab): Promise<ActionResult<{ overview: ContractsOverview }>> {
+  await requireUser();
   // 2단계 PC 유지보수 탭은 잠금 없이(지금), 소프트웨어 탭은 잠금 확인 뒤에만
   if (tab === 'pcm') return run(false, async () => ({ overview: await buildContractsOverview('pcm') }));
   return runLocked(false, async () => ({ overview: await buildContractsOverview('sw') }));
 }
 
 export async function getClientDetail(key: string): Promise<ActionResult<{ detail: ClientDetail }>> {
+  await requireUser();
   return runLocked(false, async ({ name }) => {
     const detail = await buildClientDetail(String(key ?? ''));
     // 열림 상태에서만 비밀 값을 채움(값은 응답에만 — 기록·로그엔 개수만)
@@ -165,6 +168,7 @@ async function assertNameKeyFree(key: string, exceptId: string | null): Promise<
 }
 
 export async function saveClient(input: ClientInput, actor: string): Promise<ActionResult<{ id: string }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     const name = text(input.name, 200);
@@ -209,6 +213,7 @@ export async function saveClient(input: ClientInput, actor: string): Promise<Act
 
 /** 합치기 — works 의 다른 표기 거래처('new:…')를 이 거래처의 다른 표기로 더함. 이미 저장된 다른 거래처면 거절 */
 export async function addClientAlias(clientId: string, otherKey: string, actor: string): Promise<ActionResult> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     if (!otherKey.startsWith('new:')) {
@@ -237,11 +242,13 @@ export async function addClientAlias(clientId: string, otherKey: string, actor: 
 }
 
 export async function createManualClient(name: string, actor: string): Promise<ActionResult<{ id: string }>> {
+  await requireUser();
   return runLocked(true, async () => ({ id: await createManualClientRow(name, cleanActor(actor)) }));
 }
 
 /** 계약 상품이 0개일 때만 지움 */
 export async function deleteClient(id: string, actor: string): Promise<ActionResult> {
+  await requireUser();
   return runLocked(true, async () => {
     const supabase = db();
     const { count, error: cErr } = await supabase
@@ -284,6 +291,7 @@ function contractFields(input: SwContractInput) {
 }
 
 export async function saveSwContract(input: SwContractInput, actor: string): Promise<ActionResult<{ id: string; clientId: string }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     const fields = contractFields(input);
@@ -316,6 +324,7 @@ export async function saveSwContract(input: SwContractInput, actor: string): Pro
 
 /** 좌석 0개일 때만(계약 단위 비밀 칸은 같이 지워짐 — 열림 상태에서만 이 액션이 실행되므로 D2 충족) */
 export async function deleteSwContract(id: string): Promise<ActionResult> {
+  await requireUser();
   return runLocked(true, async ({ name }) => {
     const supabase = db();
     const { count, error: cErr } = await supabase
@@ -332,6 +341,7 @@ export async function deleteSwContract(id: string): Promise<ActionResult> {
 }
 
 export async function moveSwContract(contractId: string, clientKey: string, actor: string): Promise<ActionResult<{ clientId: string }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     const supabase = db();
@@ -351,6 +361,7 @@ export async function moveSwContract(contractId: string, clientKey: string, acto
 
 /** 갱신 처리 — 계약 갱신일과 사용 중 좌석의 갱신일을 구독 단위(월 구독 1개월, 아니면 1년)만큼 뒤로(오늘 이후가 될 때까지) */
 export async function renewSwContract(id: string, actor: string): Promise<ActionResult<{ renewsOn: string | null }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     const supabase = db();
@@ -400,6 +411,7 @@ export async function renewSwContract(id: string, actor: string): Promise<Action
 // ---------- 좌석(비밀 칸 제외) ----------
 
 export async function saveSwSeat(input: SwSeatInput, actor: string): Promise<ActionResult<{ id: string }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     if (input.worksAssetId != null && !Number.isInteger(input.worksAssetId)) throw new UserError('임대 건 번호가 올바르지 않아요.');
@@ -452,6 +464,7 @@ export async function saveSwSeat(input: SwSeatInput, actor: string): Promise<Act
 
 /** 빈 좌석 n개(미배정) 한꺼번에 — 최대 200 */
 export async function addSwSeats(contractId: string, count: number, actor: string): Promise<ActionResult<{ ids: string[] }>> {
+  await requireUser();
   return runLocked(true, async () => {
     const by = cleanActor(actor);
     if (!Number.isInteger(count) || count < 1 || count > 200) throw new UserError('한 번에 1~200개까지 추가할 수 있어요.');

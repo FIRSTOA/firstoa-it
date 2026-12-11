@@ -10,6 +10,7 @@ import {
 } from '@/lib/receivingReport/storage';
 import { isMissingTableError, receivingReportExists } from '@/lib/receivingReport/store';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -72,6 +73,8 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export async function GET(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers, { allowNoHeaders: true })) return fail('이 앱 화면에서만 볼 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   const id = parseUuid(new URL(req.url).searchParams.get('id'));
@@ -88,6 +91,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('이 앱 화면에서만 올릴 수 있어요.', 403);
   if (!RECEIVING_KAKAO_ENABLED) return fail('입고 보고 카톡이 꺼져 있어 사진을 올리지 않아요.', 403, { disabled: true });
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
@@ -117,6 +122,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const gate = await requireApiUser();
+  if (!gate.ok) return gate.response;
   if (!isSameSiteRequest(req.headers)) return fail('이 앱 화면에서만 지울 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요.', 503);
   const body = await readBody(req);

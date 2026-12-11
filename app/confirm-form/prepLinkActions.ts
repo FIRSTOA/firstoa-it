@@ -52,6 +52,7 @@ import {
 import type { PrepUnit } from '@/lib/shipmentPrep';
 import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { sheetFailReason } from '@/lib/syncFailure';
+import { requireUser } from '@/lib/auth/session';
 
 const NOT_CONFIGURED = 'Supabase 설정이 필요해요.';
 const MSG_READ_FAIL = '출고 준비 연결을 읽지 못했어요 — 잠시 뒤 다시 해 주세요.';
@@ -102,6 +103,7 @@ function logLinkChange(confirmId: string, res: PrepLinkSaveResult) {
 
 /** 확인서 하나의 연결 상태 + 후보(상세 출고 준비 상자 — 연결·풀기 뒤 다시 그리기용). 후보의 준비 기록·완료 보고까지 */
 export async function getConfirmPrepLink(input: { confirmId: string }): Promise<PrepLinkReadResult<PrepLinkState>> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: MSG_LINK_CONFIRM_GONE };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
   try {
@@ -118,6 +120,7 @@ export async function getConfirmPrepLink(input: { confirmId: string }): Promise<
  * 목록 60초 가져오기 고리에 넣지 말 것 — 목록 열 때·5분마다(§9-11).
  */
 export async function listConfirmPrepBadges(input: { confirmIds: string[] }): Promise<PrepLinkReadResult<Record<string, PrepLinkState>>> {
+  await requireUser();
   const ids = cleanIds(input?.confirmIds, isConfirmId, MAX_CONFIRM_BADGES);
   if (!ids) return { ok: false, error: MSG_BAD_INPUT };
   if (!ids.length) return { ok: true, data: {} };
@@ -134,6 +137,7 @@ export async function listConfirmPrepBadges(input: { confirmIds: string[] }): Pr
  * listPrepEvents 모양은 안 바꿈(H14 — 홈도 씀). 확인서 표가 없으면 missingTable → 화면은 배지 없이 그대로(§4-G).
  */
 export async function listEventConfirmBadges(input: { eventIds: string[] }): Promise<PrepLinkReadResult<Record<string, PrepConfirmBadge>>> {
+  await requireUser();
   const ids = cleanIds(input?.eventIds, isEventId, MAX_EVENT_BADGES);
   if (!ids) return { ok: false, error: MSG_BAD_INPUT };
   if (!ids.length) return { ok: true, data: {} };
@@ -154,6 +158,7 @@ export async function linkConfirmPrepEvent(input: {
   expectedUpdatedAt: string | null;
   actor: string;
 }): Promise<PrepLinkSaveResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: MSG_LINK_CONFIRM_GONE };
   if (!isEventId(input?.eventId)) return { ok: false, error: MSG_LINK_EVENT_GONE };
   if (!isExpected(input?.expectedUpdatedAt) || !isActor(input?.actor)) return { ok: false, error: MSG_BAD_INPUT };
@@ -182,6 +187,7 @@ export async function unlinkConfirmPrepEvent(input: {
   expectedUpdatedAt: string | null;
   actor: string;
 }): Promise<PrepLinkSaveResult> {
+  await requireUser();
   return writeEmpty(input, 'none', '출고 준비 연결 풀기');
 }
 
@@ -191,6 +197,7 @@ export async function resetConfirmPrepLink(input: {
   expectedUpdatedAt: string | null;
   actor: string;
 }): Promise<PrepLinkSaveResult> {
+  await requireUser();
   return writeEmpty(input, '', '출고 준비 연결 되돌리기');
 }
 
@@ -233,6 +240,7 @@ export async function getConfirmPrepReport(input: {
   confirmId: string;
   eventId: string;
 }): Promise<PrepLinkReadResult<{ event: PrepEventRow; linked: LinkedReportSource; role: 'source' | 'excluded' | 'notLinked' }>> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: MSG_LINK_CONFIRM_GONE };
   if (!isEventId(input?.eventId)) return { ok: false, error: MSG_LINK_EVENT_GONE };
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
@@ -262,6 +270,7 @@ export async function importReportUnitsToConfirm(input: {
   eventId: string;
   actor: string;
 }): Promise<ReportUnitsImportResult> {
+  await requireUser();
   if (!isConfirmId(input?.confirmId)) return { ok: false, error: MSG_LINK_CONFIRM_GONE };
   if (!isEventId(input?.eventId)) return { ok: false, error: MSG_LINK_EVENT_GONE };
   if (!isActor(input?.actor)) return { ok: false, error: MSG_BAD_INPUT };

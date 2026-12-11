@@ -8,12 +8,15 @@
  */
 import { readItasStall, saveItasStall } from '@/lib/itas/stallStore';
 import type { StallInput } from '@/lib/itas/stall';
+import { requireUser } from '@/lib/auth/session';
 
 export async function getItasStall(ticketId: string) {
+  await requireUser();
   return readItasStall(typeof ticketId === 'string' ? ticketId : '');
 }
 
 /** 화면이 보낸 값을 믿지 않고 stallStore 가 다시 검사함 */
 export async function saveItasTicketStall(input: StallInput, expectedUpdatedAt: string) {
+  await requireUser();
   return saveItasStall(input, typeof expectedUpdatedAt === 'string' ? expectedUpdatedAt : '');
 }

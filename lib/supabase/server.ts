@@ -100,3 +100,5 @@ export const OVERHAUL_SPEC_RAW_TABLE = 'it_overhaul_spec_raw';
 export const STOCK_RESERVE_LOG_TABLE = 'it_stock_reserve_log';
 /** 지금 걸린 예약 중 앱이 건 것의 표식(자산번호마다 한 줄) — lib/stockReserve/store.ts 만 읽고 씀 */
 export const STOCK_RESERVE_MARKS_TABLE = 'it_stock_reserve_marks';
+/** 그룹웨어 로그인 기록(SQL 42 — supabase/auth_schema.sql, 설계 docs/tasks/2026-12-11-groupware-login.md §7) — lib/auth/sessionStore.ts 만 읽고 씀 */
+export const AUTH_SESSIONS_TABLE = 'it_auth_sessions';

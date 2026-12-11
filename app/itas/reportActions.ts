@@ -38,6 +38,7 @@ import {
   upsertItasReportForSend,
 } from '@/lib/itas/reportStore';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+import { requireUser } from '@/lib/auth/session';
 
 const TEXT: Record<ItasReportFailCode, string> = {
   off: '카톡 보내기는 준비 중이에요 — 📋 글 복사로 카톡방에 붙여 주세요.',
@@ -124,6 +125,7 @@ async function reportAfter(reportId: string, fallback: Omit<ItasReportView, 'sta
  * 번째 = nextItasReportSeq(안 간 줄이 있으면 그 seq, 없으면 마지막 + 1) — 보내기와 같은 규칙이라 글 머리가 같음(K12).
  */
 export async function previewItasReport(ticketId: string): Promise<ItasReportPreviewOk | ItasReportFail> {
+  await requireUser();
   const g = await guard();
   if ('fail' in g) return g.fail;
   const tid = parseUuid(ticketId);
@@ -162,6 +164,7 @@ export async function sendItasReport(input: {
   by: string;
   seenMessage: string;
 }): Promise<ItasReportSendOk | ItasReportChanged | ItasReportFail> {
+  await requireUser();
   const g = await guard();
   if ('fail' in g) return g.fail;
   if (!ITAS_REPORT_KAKAO_ENABLED) return fail('off');
@@ -216,6 +219,7 @@ export async function sendItasReport(input: {
  * 이미 보낸 줄은 outbox 없이 지금 상태(already), 모름 줄은 거절([확인함]으로만 — outbox 0).
  */
 export async function retryItasReportKakao(input: { reportId: string; by: string }): Promise<ItasReportActionOk | ItasReportFail> {
+  await requireUser();
   const g = await guard();
   if ('fail' in g) return g.fail;
   if (!ITAS_REPORT_KAKAO_ENABLED) return fail('off');
@@ -251,6 +255,7 @@ export async function confirmItasReportKakao(input: {
   expectedSentAt: string | null;
   by: string;
 }): Promise<ItasReportConfirmOk | ItasReportFail> {
+  await requireUser();
   const g = await guard();
   if ('fail' in g) return g.fail;
   const by = cleanReportBy(input?.by);
@@ -272,6 +277,7 @@ export async function confirmItasReportKakao(input: {
 
 /** 접수의 보고 목록(seq 내림, 20줄 이하 — 글 포함, 연락처 없음). 상자를 열 때 1번 + 보낸 뒤만(자동 새로 고침 없음) */
 export async function listItasReports(ticketId: string): Promise<ItasReportListOk | ItasReportFail> {
+  await requireUser();
   const g = await guard();
   if ('fail' in g) return g.fail;
   const tid = parseUuid(ticketId);
