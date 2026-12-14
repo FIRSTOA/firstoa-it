@@ -5,7 +5,7 @@
  * - 전부 첫 줄 requireUser() — 사람이 없으면(null) login_needed(시험 모드여도, NT3). 'on' 의 throw 는 잡지 않고 그대로.
  * - 같은 사이트 요청만(isSameSiteRequest), 화면 값을 믿지 않음(길이·방 열쇠·uuid·예약 값 서버가 다시 검사).
  * - 이름 칸 = 로그인 이름(NOTICE_BY_MAX 로 자름). 보내기·다시 보내기·확인함·미리 보기는 sendActions.ts(다른 파일).
- * - revalidatePath 없음, 로그·오류엔 code 만(글·방·이름 없음). 카톡·시트·네이버 호출 0 — 공지 표만 씀.
+ * - revalidatePath 없음, 로그·오류엔 code 만(글·방·이름 없음). 카톡·시트·네이버 호출 0 — 공지 표만 씀(지우기만 그 공지 사진 폴더도 정리).
  * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(이미 막음).
  */
 import { headers } from 'next/headers';
@@ -20,9 +20,11 @@ import {
   noticeRoomByKey,
 } from '@/lib/notice/config';
 import { nextOccurrence, validateRuleSpec } from '@/lib/notice/schedule';
+import { listNoticePhotos, removeNoticePhotos } from '@/lib/notice/photoStore';
 import {
   archiveNoticeRow,
   countActiveRules,
+  deleteNoticeRows,
   insertNotice,
   isNoticeMissingTable,
   kstTodayYmd,
@@ -63,6 +65,8 @@ const TEXT: Record<string, string> = {
   starts: '시작일은 오늘이거나 앞날이어야 해요.',
   ends: '끝나는 날은 시작일 뒤 1년 안으로 정해 주세요.',
   once_day: '한 번 보내기는 고른 날의 요일과 맞아야 해요.',
+  sent_keep: '카톡에 보낸 공지는 지울 수 없어요 — 시험 공지(제목에 시험·테스트)만 지울 수 있어요. 목록에서 빼려면 [보관하기]를 써 주세요.',
+  sending: '지금 카톡으로 보내는 중이에요 — 2분쯤 뒤에 다시 해 주세요.',
   error: '처리하지 못했어요 — 잠시 뒤 다시 해 주세요.',
 };
 
@@ -191,6 +195,37 @@ export async function archiveNotice(id: string): Promise<{ ok: true; notice: Not
     return notice ? { ok: true, notice } : fail('not_found');
   } catch (err) {
     return failFrom(err, '보관 실패');
+  }
+}
+
+/**
+ * 공지 진짜 지우기(2026-12-14 사용자 "시험 공지와 안 보낸 공지만") — 판정·지우기는 store.deleteNoticeRows 한 곳(방금 읽은 값으로).
+ * 공지·예약·보낸 기록을 지운 뒤 사진 파일을 정리(실패해도 공지는 지운 것 — photoWarning 만). 카톡·시트·네이버 호출 0.
+ */
+export async function deleteNotice(input: { id: string; expectedUpdatedAt: string }): Promise<{ ok: true; photoWarning: string } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(input?.id);
+  const expected = typeof input?.expectedUpdatedAt === 'string' ? input.expectedUpdatedAt : '';
+  if (!nid || !expected || expected.length > 64) return fail('invalid');
+  try {
+    const r = await deleteNoticeRows(nid, expected);
+    if (r.kind !== 'ok') return fail(r.kind);
+    let photoWarning = '';
+    try {
+      const photos = await listNoticePhotos(r.albumId);
+      await removeNoticePhotos(
+        r.albumId,
+        photos.map((p) => p.path),
+      );
+    } catch (err) {
+      console.warn('[notice-action] 지운 공지 사진 정리 실패', String((err as { code?: unknown } | null)?.code ?? 'exception').slice(0, 12));
+      photoWarning = '공지는 지웠는데 사진 파일 일부를 못 지웠어요(화면엔 안 보여요).';
+    }
+    console.info('[notice-action] 공지 지움');
+    return { ok: true, photoWarning };
+  } catch (err) {
+    return failFrom(err, '지우기 실패');
   }
 }
 

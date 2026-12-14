@@ -2540,6 +2540,9 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .nt-back:hover{text-decoration:underline;}
 .nt-head h2{margin:0; font-size:17px; min-width:0; overflow-wrap:anywhere;}
 .nt-head-actions{margin-left:auto; display:flex; align-items:center; gap:8px;}
+.nt-head-actions .ct-menu button.nt-menu-danger{color:var(--red-600);}
+.nt-head-actions .ct-menu button.nt-menu-danger:hover{background:var(--red-50);}
+.nt-head-actions .ct-menu button:disabled{color:var(--ink-400); cursor:not-allowed; background:none; font-weight:500;}
 /* 상세 두 칸: 왼쪽 글쓰기(남는 폭) · 오른쪽 미리 보기+예약(300~400px). 1280 에서 본문 980px → 왼쪽 564px 이상 */
 .nt-detail{display:grid; grid-template-columns:minmax(0,1fr) minmax(300px,400px); gap:16px; align-items:start;}
 .nt-col{display:flex; flex-direction:column; gap:16px; min-width:0;}

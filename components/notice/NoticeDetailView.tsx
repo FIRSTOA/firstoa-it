@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
+import { noticeDeletable } from '@/lib/notice/message';
 import type { NoticeDetail, NoticeRuleView, NoticeSendRow } from '@/lib/notice/types';
 import NoticeEditor, { type NoticeDraft } from './NoticeEditor';
 import NoticePhotoBox from './NoticePhotoBox';
@@ -142,6 +143,22 @@ export default function NoticeDetailView({ id }: { id: string }) {
     } else show('bad', r.error);
   }
 
+  // 지우기(사용자 12-14 "시험 공지와 안 보낸 공지만") — 화면은 단추만 가림, 서버가 다시 판정
+  async function doDelete(everSent: boolean) {
+    if (!notice || busy) return;
+    setMenuOpen(false);
+    const ask = ['이 공지를 지울까요? 되돌릴 수 없어요.', '공지·예약·보낸 기록·사진이 모두 사라져요.'];
+    if (everSent) ask.push('카톡방에 이미 올라간 글은 그대로 남고, 그 글의 사진 링크는 더 안 열려요.');
+    if (!window.confirm(ask.join('\n'))) return;
+    setBusy(true);
+    const r = await noticeApi.remove({ id: notice.id, expectedUpdatedAt: notice.updatedAt });
+    setBusy(false);
+    if (r.ok) {
+      if (r.photoWarning) window.alert(r.photoWarning);
+      router.push('/notice');
+    } else show('bad', r.error);
+  }
+
   if (phase === 'loading') {
     return (
       <div className="app">
@@ -201,6 +218,8 @@ export default function NoticeDetailView({ id }: { id: string }) {
   const archived = !!notice.archivedAt;
   const hasSent = !!sends?.some((s) => s.state === 'sent' || s.state === 'uncertain');
   const uncertainOpen = !!sends?.some((s) => s.state === 'uncertain');
+  const everSent = !!sends?.some((s) => !!s.sentAt);
+  const canDelete = sends !== null && noticeDeletable(notice.title, everSent);
   const refreshKey = `${notice.updatedAt}|${photos.photos.length}|${bump}`;
 
   return (
@@ -256,6 +275,17 @@ export default function NoticeDetailView({ id }: { id: string }) {
                     <button type="button" onClick={() => void doArchive()}>
                       보관하기
                     </button>
+                  )}
+                  {canDelete ? (
+                    <button type="button" className="nt-menu-danger" onClick={() => void doDelete(everSent)}>
+                      🗑 지우기
+                    </button>
+                  ) : (
+                    sends !== null && (
+                      <button type="button" disabled title="카톡에 보낸 공지는 시험 공지(제목에 시험·테스트)만 지울 수 있어요">
+                        🗑 지우기 — 보낸 공지는 보관만
+                      </button>
+                    )
                   )}
                 </div>
               </>

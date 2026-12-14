@@ -8,6 +8,21 @@ export const NOTICE_BODY_MAX = 1000;
 /** 처리 중(in_flight)이 이 시간을 넘으면 '모름' */
 export const NOTICE_IN_FLIGHT_MS = 2 * 60_000;
 
+/**
+ * 시험 공지 제목 낱말 — 지우기 판정(noticeDeletable) 한 곳. 영어 test 는 앞뒤가 영문자가 아닐 때만(latest·contest 는 아님).
+ * 뒤돌아보기(?<!) 는 옛 아이폰 Safari 가 못 읽어 화면이 깨지므로 쓰지 말 것.
+ */
+export const NOTICE_TEST_TITLE_RE = /시험|테스트|(^|[^a-z])test([^a-z]|$)/i;
+
+/**
+ * 공지를 진짜로 지워도 되나(사용자 2026-12-14 "시험 공지와 안 보낸 공지만"):
+ * 제목에 시험·테스트·test 가 들었거나, 카톡에 넣은 적(sent_at 있는 보내는 줄 — 보냄·모름·보내는 중)이 없을 때만.
+ * 화면은 단추를 보일지에만 쓰고, 서버(store.deleteNoticeRows)가 방금 읽은 값으로 다시 판정함.
+ */
+export function noticeDeletable(title: string, everSent: boolean): boolean {
+  return NOTICE_TEST_TITLE_RE.test(String(title ?? '')) || !everSent;
+}
+
 export type NoticeSendState = 'sent' | 'pending' | 'failed' | 'uncertain' | 'skipped' | 'missed';
 
 /** 줄바꿈 \r\n→\n, 제어 문자 제거(탭은 띄어쓰기), 줄 끝 공백 제거, 빈 줄 3개 이상 → 2개(= 연속 \n 3개 넘으면 \n\n), 앞뒤 trim */

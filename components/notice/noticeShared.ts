@@ -7,6 +7,7 @@ import {
   archiveNotice,
   copyNotice,
   createNotice,
+  deleteNotice,
   getNotice,
   listNotices,
   restoreNotice,
@@ -49,6 +50,7 @@ export const noticeApi = {
   copy: (id: string) => run<{ id: string }>(() => f(copyNotice)(id)),
   archive: (id: string) => run<{ notice: NoticeDetail }>(() => f(archiveNotice)(id)),
   restore: (id: string) => run<{ notice: NoticeDetail }>(() => f(restoreNotice)(id)),
+  remove: (a: { id: string; expectedUpdatedAt: string }) => run<{ photoWarning: string }>(() => f(deleteNotice)(a)),
   saveRule: (a: { noticeId: string; expectedRev: number; enabled: boolean; spec: NoticeRuleSpec }) =>
     run<{ rule: NoticeRuleView }>(() => f(saveNoticeRule)(a)),
   setRuleEnabled: (a: { noticeId: string; expectedRev: number; enabled: boolean }) =>

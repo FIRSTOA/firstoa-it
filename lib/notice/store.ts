@@ -5,12 +5,14 @@ import 'server-only';
  * - **lib/auth/session 을 import 하지 않음**(N2 — 깨움 경로엔 사람이 없음). 이름은 부르는 액션이 인자로 넘김.
  * - 오류는 던짐(noticeStoreError — code 만 담음, 행 값·details 금지). 표 없음 = 42P01/PGRST205 만(isNoticeMissingTable).
  * - 글 고치기 동시 수정 = DB 가 준 updated_at 문자열 그대로 .eq. 규칙 동시 수정 = rev(사람이 저장할 때만 +1) — updated_at 쓰지 않음(NT8).
- * - 끌 때(enabled=false)는 next_run_at·skip_at 을 같은 update 에서 null(DB 검사). 진짜 삭제 없음(delete 안 씀).
+ * - 끌 때(enabled=false)는 next_run_at·skip_at 을 같은 update 에서 null(DB 검사).
+ * - 진짜 삭제는 deleteNoticeRows 한 곳(2026-12-14 사용자 — 시험 공지·카톡에 넣은 적 없는 공지만, 판정 message.noticeDeletable). 그 밖은 보관.
  * - 목록 select 는 본문(body)을 읽지 않음(N14).
  */
-import { createAdminClient, NOTICES_TABLE, NOTICE_RULES_TABLE } from '@/lib/supabase/server';
+import { createAdminClient, NOTICES_TABLE, NOTICE_RULES_TABLE, NOTICE_SENDS_TABLE } from '@/lib/supabase/server';
 import { parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
 import { NOTICE_BY_MAX, noticeRoomByKey } from './config';
+import { NOTICE_IN_FLIGHT_MS, noticeDeletable } from './message';
 import { describeRule, type NoticeRuleSpec } from './schedule';
 import type { NoticeDetail, NoticeListRow, NoticeRuleView } from './types';
 
@@ -257,6 +259,59 @@ export async function archiveNoticeRow(id: string, by: string): Promise<NoticeDe
     .eq('notice_id', nid);
   if (re) throw noticeStoreError('보관한 공지의 예약을 못 껐어요', re);
   return readNotice(nid);
+}
+
+export type NoticeDeleteResult =
+  | { kind: 'ok'; albumId: string }
+  | { kind: 'not_found' }
+  | { kind: 'conflict' }
+  | { kind: 'sent_keep' }
+  | { kind: 'sending' };
+
+/**
+ * 공지 진짜 지우기(2026-12-14 사용자 "시험 공지와 안 보낸 공지만") — 이 파일의 유일한 delete.
+ * 방금 읽은 공지 updated_at 이 화면이 본 값과 같고, noticeDeletable(제목, 카톡에 넣은 적) 일 때만.
+ * 카톡으로 보내는 중(처리 중 표시가 2분 안)이면 sending. 순서 = 예약 끔(깨움이 새 줄을 못 넣게) → 보낸 기록 → 예약 → 공지
+ * (표 연결이 on delete restrict 라 아래부터). 사진 파일은 부른 액션이 뒤에 정리(albumId 돌려줌). 오류는 throw.
+ */
+export async function deleteNoticeRows(id: string, expectedUpdatedAt: string): Promise<NoticeDeleteResult> {
+  const nid = parseUuid(id);
+  if (!nid) return { kind: 'not_found' };
+  const sb = createAdminClient();
+  const { data: n, error: ne } = await sb.from(NOTICES_TABLE).select('id,title,album_id,updated_at').eq('id', nid).maybeSingle();
+  if (ne) throw noticeStoreError('지울 공지를 못 읽었어요', ne);
+  const row = n as { id: string; title: string; album_id: string; updated_at: string } | null;
+  if (!row) return { kind: 'not_found' };
+  if (row.updated_at !== expectedUpdatedAt) return { kind: 'conflict' };
+
+  // 카톡에 넣은 적(sent_at 있는 줄) — 가장 늦은 한 줄만
+  const { data: sent, error: se } = await sb
+    .from(NOTICE_SENDS_TABLE)
+    .select('sent_at,kakao_error')
+    .eq('notice_id', nid)
+    .not('sent_at', 'is', null)
+    .order('sent_at', { ascending: false })
+    .limit(1);
+  if (se) throw noticeStoreError('보낸 기록을 못 읽었어요', se);
+  const last = ((sent ?? []) as { sent_at: string | null; kakao_error: string | null }[])[0];
+  if (!noticeDeletable(row.title, !!last)) return { kind: 'sent_keep' };
+  if (last && last.kakao_error === 'in_flight' && last.sent_at && Date.now() - Date.parse(last.sent_at) < NOTICE_IN_FLIGHT_MS) {
+    return { kind: 'sending' };
+  }
+
+  const { error: offErr } = await sb
+    .from(NOTICE_RULES_TABLE)
+    .update({ enabled: false, next_run_at: null, skip_at: null })
+    .eq('notice_id', nid);
+  if (offErr) throw noticeStoreError('지울 공지의 예약을 못 껐어요', offErr);
+  const { error: sdErr } = await sb.from(NOTICE_SENDS_TABLE).delete().eq('notice_id', nid);
+  if (sdErr) throw noticeStoreError('보낸 기록을 못 지웠어요', sdErr);
+  const { error: rdErr } = await sb.from(NOTICE_RULES_TABLE).delete().eq('notice_id', nid);
+  if (rdErr) throw noticeStoreError('예약을 못 지웠어요', rdErr);
+  const { data: gone, error: ndErr } = await sb.from(NOTICES_TABLE).delete().eq('id', nid).select('id');
+  if (ndErr) throw noticeStoreError('공지를 못 지웠어요', ndErr);
+  if (!gone || gone.length === 0) return { kind: 'not_found' };
+  return { kind: 'ok', albumId: row.album_id };
 }
 
 /** 되살리기 — archived 만 비움(예약은 꺼진 채). 반환 = 지금 줄 */
