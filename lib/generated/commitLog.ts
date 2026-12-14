@@ -3,6 +3,22 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "8b5c698feb",
+    "date": "2026-12-14",
+    "time": "12:32",
+    "subject": "공지 메뉴 ① — 글·사진을 카톡방에 바로 또는 매일·평일·요일·한 번 예약 · 카톡·예약 스위치 끈 채 배포 — 사용자 요청(\"공지메뉴 하나 만들어줘 / 사진 올리고 카톡방에 올리거나 / 예약을 매일이나 매주 주기를 설정해서 가게할꺼야\") · 12-14 \"추천대로 해줘\"",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "ui-designer",
+      "developer",
+      "sql-review",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "b32d5ec0f3",
     "date": "2026-12-11",
     "time": "18:28",
