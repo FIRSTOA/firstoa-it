@@ -15,11 +15,18 @@ import { RECEIVING_KAKAO_ROOM } from '@/lib/receivingReport/config';
 import { ITAS_REPORT_KAKAO_ROOM } from '@/lib/itas/reportConfig';
 
 /**
- * 공지에서 고를 수 있는 카톡방. 방 글자(room)는 각 기능 상수가 원본 — 표에는 열쇠(key)와 보낸 순간 글자만 저장.
+ * 공지 전용 카톡방 — 공지만 쓰는 방이라 이 상수 한 줄이 원본(2026-12-14 사용자가 카톡에 보이는 글자 그대로 확인 + 봇 초대함).
+ * 글자는 소문자 it · 띄어쓰기 하나 · 반각 괄호. 바꾸면 카톡이 안 감 — 사용자에게 글자를 다시 받은 뒤에만.
+ */
+export const NOTICE_IT_ROOM = 'it 공지(신)';
+
+/**
+ * 공지에서 고를 수 있는 카톡방. 맨 앞 = 새 공지 기본 방. 방 글자(room)는 각 기능 상수가 원본 — 표에는 열쇠(key)와 보낸 순간 글자만 저장.
  * key = ^[a-z0-9_]{1,20}$ . 글자는 띄어쓰기·괄호·느낌표까지 정확해야 함(한 글자만 틀려도 안 감).
  * 다른 방은 사용자가 글자 그대로 이름을 주고 봇을 초대한 뒤 한 줄씩 더함(이 목록 한 곳).
  */
 export const NOTICE_ROOMS: readonly { key: string; label: string; room: string }[] = [
+  { key: 'it_notice', label: 'IT 공지방', room: NOTICE_IT_ROOM },
   { key: 'it_ship', label: 'IT 출고방', room: KAKAO_ROOM },
   { key: 'it_return', label: 'IT 반출방', room: WITHDRAWAL_KAKAO_ROOM },
   { key: 'it_receive', label: 'IT 입고방', room: RECEIVING_KAKAO_ROOM },
