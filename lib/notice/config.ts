@@ -31,8 +31,8 @@ export function noticeRoomByKey(key: string): { key: string; label: string; room
   return NOTICE_ROOMS.find((r) => r.key === key) ?? null;
 }
 
-/** '지금 보내기'·다시 보내기·예약 보내기 모두의 바깥 스위치. 켜는 커밋은 사용자 승인 + integration-rules 뒤에만 */
-export const NOTICE_KAKAO_ENABLED: boolean = false;
+/** '지금 보내기'·다시 보내기·예약 보내기 모두의 바깥 스위치. 켜는 커밋은 사용자 승인 + integration-rules 뒤에만 — 2026-12-14 켬(사용자 "공지 카톡 켜"). 비상 끄기 = false 한 줄 */
+export const NOTICE_KAKAO_ENABLED: boolean = true;
 /** 깨움 라우트가 실제로 보낼지(끄면 '꺼짐' 기록만). 켜는 커밋은 사용자 승인 뒤 */
 export const NOTICE_SCHEDULE_ENABLED: boolean = false;
 
