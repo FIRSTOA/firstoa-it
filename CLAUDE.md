@@ -38,6 +38,7 @@
 - 로그인 기록 표 `it_auth_sessions`(SQL 순서표 42 — `supabase/auth_schema.sql`) — 읽고 쓰기 `lib/auth/sessionStore.ts` 한 곳, 이메일·IP 원문 없음. 표가 없거나 DB 가 실패해도 **로그인은 됨**.
 - **잠근 뒤 우리 검사**: 배포 확인 = 공개 `/api/health` 의 commit 7자, PWA 검사 = `/login`, 화면 확인 = 사람이 로그인해 둔 **점검용 크롬 창**에 Playwright 가 붙어 보기만(쿠키 읽기·저장 금지, 쓰는 단추 안 누름, 다 보면 창 닫기 — 7일마다 사람이 다시 로그인) 또는 공개 `/manual` 틀에 CSS 덧입히기. 로컬 개발 서버(localhost)는 문지기가 통과. 로그인을 우회하는 코드·쿠키를 만들지 말 것.
 - ①에서 안 하는 것(②): 권한 나누기(피드백 답변·외부AS 복합기 건·계약·지우기류) · 화면 이름 칸 자동 채움 · 로그인 기록 화면 · 한 사람만 끊기 · 그룹웨어 로그아웃 연동 · 나머지 서버 액션 2차 확인.
+  ②에 꼭 넣을 것(2026-12-14 기획실 발견): `app/receiving/actions.ts sendPurchaseApprovalToKakaoBot(text)` 는 **아무 글이나 받아** '구매 승인방' 카톡에 넣고 requireUser 가 없음 — 문을 잠그기('on') 전엔 액션 번호만 알면 누구나 그 방에 글을 넣을 수 있음(옛 길 `lib/kakaoBot.ts` — 다른 환경값, 아래 outbox 목록과 별개).
 - Next 16 으로 올리면 middleware → proxy 이름 변경 확인. 문지기가 보안 경계 — Next 보안 패치를 챙길 것.
 
 ## AI 에이전트 팀 (팀장 규칙) — 2026-11-19
@@ -315,7 +316,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 카톡 한 길 = `lib/itas/reportStore.ts deliverItasReportKakao`(반출·입고와 같은 규칙 — sent_at 조건부 차지 뒤에만 outbox, 확실한 거절만 되돌림, 모름은 [확인함], 다시 보내기는 저장된 글). 방 이름 상수는 `lib/itas/reportConfig.ts` 한 곳(바꾸면 설명서 `docs/itas.ts` 와 이 절의 글자도 같이). 글은 **서버가 DB 값으로**(`reportDraft`·`reportMessage` — 화면 seenMessage 는 비교만), 연락처·주소·자산번호·시리얼 0, 1,500자. 접수마다 `n번째` 보고(같은 글·모름 남음이면 거절).
       가리기(12-11 사용자 Q3): 접수자 칸이 직함·부서뿐(`FILLER_WORDS` — 실장·행정실 등, "행정실 실장"처럼 조각 전부)이면 가리기 목록에서 뺌("홍길동 과장"은 통째로 가림 그대로) · 숫자 6자리 이상 덩어리는 (번호)인데 **영문 바로 뒤 9자리까지는 살림**(KB5034441·0x80070005 — 10자리부터·한글 뒤는 가림, 전화는 maskPhones 가 먼저). 이 접수 자산번호·시리얼은 정확히 가림 그대로. AI 쪽 `scrubForAi` 는 안 바꿈.
       **스위치 `ITAS_REPORT_KAKAO_ENABLED` — 2026-12-11 켬**(사용자 "사용자가 난데 누구 허락이 필요함?" = 승인, 봇 초대함, 방 이름은 끝 공백 없는 글자 그대로, integration-rules 뒤 — 첫 1건은 사용자와 같이). 비상 끄기 = 그 줄 false(보내기·다시 보내기만 막힘 — 미리 보기·📋 보고 글 복사·[확인함]·사진은 그대로, 설명서 `docs/itas.ts` 카톡 팁 줄도 되돌릴 것).
-    - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts` 셋**(+ 출고 `reportActions` 의 비공개 함수) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
+    - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts`·공지 `lib/notice/sendStore.ts` 넷**(+ 출고 `reportActions` 의 비공개 함수 · 구매 승인방은 옛 길 `lib/kakaoBot.ts` 따로) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
   - **⏸ 멈춘 이유 · 며칠째(D+n)**(2026-12-11, 설계 `docs/tasks/2026-12-11-stalled-reasons.md` — 맨 위 사용자 답 Q1~Q3 → ST 표 우선. 사용자 "추천 순서대로 1번부터" — 다른 A/S 솔루션 비교 추천 1번. 답: Q1 이유 6개 그대로 · Q2 **7일 이상** = 오래 멈춤 · Q3 CS·카톡에 **이번엔 안 붙임**):
     - 표 `it_itas_stall`(SQL 순서표 41번 = `itas_schema.sql` 블록 B3 — 블록 이름 B3 은 예전에 ⑥-c 자리였음, ⑥-c 는 만들 때 다른 이름) — **우리 DB 에만**. 이 값은 CS 보내기(push·pushPlan)·붙일 값(copyFields)·카톡 보고·AI 안내에 **넣지 말 것**(사용자 Q3 — 붙이려면 따로 설계·승인). 처리 표 `it_itas_work` 와 따로라 저장이 CS 보내기 잠금·가짜 충돌을 안 만듦.
@@ -323,6 +324,21 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 저장 = 처리 줄 열린 접수만(has_work), 이유 지우기도 delete 없이 update(줄 남김 — since·날짜·메모 비움), 동시 수정은 DB `updated_at` 문자열 그대로. **이유를 지운 줄은 화면에 '줄 없음'(expected '')으로 보이므로 그때는 방금 읽은 updated_at 으로 조건을 거는 것**(안 하면 지운 뒤 다시 저장이 영영 충돌 — 12-11 고침).
     - 목록 = 처리 줄 있는 접수만 이유 칩(메모는 상세만), `7일 이상 멈춤` 보기는 90일 창, 홈 ITAS 카드 `7일 이상 멈춤`·방문 약속 지남(빨강). 표가 없거나(SQL 41번 전) 읽기 실패면 목록은 그대로 + 칩만 빠짐.
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`·`app/itas/stallActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
+
+## 공지 (/notice — 글·사진을 카톡방에 바로 또는 매일·평일·요일·한 번 예약) — 2026-12-14, 카톡 끔(①)
+
+설계 `docs/tasks/2026-12-11-notice-kakao.md`(맨 위 사용자 답 → §16 연동 검사 N1~N14 → §17 B·C·D 약속 → §4~§10 본문). 사용자 요청(12-11): "공지메뉴 하나 만들어줘 / 사진 올리고 카톡방에 올리거나 / 예약을 매일이나 매주 주기를 설정해서 가게할꺼야". 12-14 "추천대로 해줘" = Q1~Q4 추천안.
+- 사용자 답: Q1 방은 공지마다 **코드 목록에서만** 고름(처음 목록 = 봇이 이미 있는 IT 방 넷 — 다른 방은 사용자가 글자 그대로 이름을 주고 봇을 초대한 뒤 한 줄씩) · Q2 사진은 "📷 사진 n장 보기" **링크**(봇은 글만 — 링크 공개·사진 바꾸면 예전 링크도 바뀜) · Q3 [매일] [평일] [요일 고르기] [한 번] + 시각 하나, 공휴일 자동 없음 → [다음 한 번 건너뛰기] · Q4 깨우는 장치 = **Supabase pg_cron + pg_net + Vault**.
+- **스위치** `lib/notice/config.ts`: `NOTICE_KAKAO_ENABLED`(지금 보내기·다시 보내기·예약 보내기 바깥 스위치) · `NOTICE_SCHEDULE_ENABLED`(깨움이 실제로 보낼지 — 끄면 switch_off 기록만, 다시 켜도 지난 회차는 놓침). **둘 다 false 로 배포 — 켜는 커밋은 그때마다 사용자 승인 + integration-rules, 첫 1건은 사용자와 같이.** 켜는 순서 = 로그인 값·그룹웨어 허용목록(공지는 로그인한 사람만) → KAKAO 켬 + [시험] 1건 → SQL 44 + Vault + CRON_SECRET → SCHEDULE 켬 + 5분 뒤 '한 번' 예약 1건.
+- **방 글자는 각 기능 상수가 원본**(`NOTICE_ROOMS` 는 KAKAO_ROOM·WITHDRAWAL_KAKAO_ROOM·RECEIVING_KAKAO_ROOM·ITAS_REPORT_KAKAO_ROOM 을 import — 사본 글자 금지, 그 네 파일은 값 import 없는 순수 상수 파일로 유지할 것). 표엔 방 열쇠(room_key)와 보낸 순간 글자(sends.room)만, 차지 때 다르면 안 보냄.
+- **로그인한 사람만**: 공지 액션·사진 API 는 `requireUser()`/`requireApiUser()` 가 사람 null 이면 거절(시험 모드여도) — 그래서 로그인 값을 넣기 전엔 아무도 공지를 못 씀. 이름 = 로그인 이름. 깨움 경로(`store.ts`·`sendStore.ts`·`dispatch.ts`·`compose.ts`)는 `lib/auth/session` import 금지(사람이 없음). 비상으로 `AUTH_MODE='off'` 면 공지 쓰기·지금 보내기도 멈춤(켜 둔 예약은 계속 감).
+- **카톡 한 길** `lib/notice/sendStore.ts deliverNoticeKakao`(반출·입고·ITAS 와 같은 규칙 — `sent_at` 조건부 차지·확실한 거절만 되돌림·모름은 [확인함]·자동 재시도 0, 깨움도 실패 줄을 다시 안 보냄). 글은 서버가 DB 값으로 `lib/notice/compose.ts` 한 곳(지금 보내기·깨움·미리 보기), 머리 `📢 {제목}` 고정, 1,500자, 연락처 가리기 없음(사람이 일부러 쓰는 글). 회차 하나 = 줄 하나(`occ_key` 유일 — 예약 `<rule id>@<한국 분>`, 바로 `now:<uuid>`, DB 검사가 꼴까지 봄).
+- **깨움** `GET /api/cron/notice-dispatch`(문지기 `/api/cron/*` GET 예외) — `CRON_SECRET` 없음·32자 미만 503, 다르면 401(sha256 + timingSafeEqual, DB 읽기 전). pg_cron 일 `it-notice-dispatch` 가 1분마다 "켜졌고 next_run_at 이 지난 규칙"이 **있을 때만** 부름(주소·비밀값은 Vault `it_notice_cron_base`·`it_notice_cron_secret` — 파일에 없음, 주소는 되돌려 보내기(3xx) 없는 최종 주소 — pg_net 은 따라가지 않을 수 있음). 한 번에 6건·3개씩, 30분 넘게 늦으면 놓침(missed), 깨운 뒤 next_run_at 은 반드시 앞으로 가거나 null(안 그러면 1분마다 깸 — 기록 insert 가 실패해도 옮김). 같은 공지에 모름이 남아 있으면 예약도 건너뜀(uncertain_open). 하루 전체 30건(한국 날짜)·공지 하나 바로 5·같은 공지 10분 안 다시 = 확인·켜진 예약 20·시각 06:00~22:00.
+- `CRON_SECRET` 을 Vercel 에 넣으면 기존 하루 1번 네이버 동기화 cron 도 같이 잠김(Vercel 이 Bearer 를 자동으로 실음 — 안 끊김). 값을 바꾸면 Vault 값도 같이(아니면 401 → 예약 멈춤 → 목록 빨간 띠·홈 빨강). Vercel 에 '민감'으로 넣은 값은 다시 못 보므로 아는 사람이 없으면 새 값으로 둘 다.
+- 표 `supabase/notice_schema.sql` — 순서표 **43 = 본문(it_notices·it_notice_rules·it_notice_sends)**, **44 = 블록 W(깨우는 장치 — 예약 켤 때, Vault 값 먼저)**. 43 실행 때 블록 W 를 같이 복사하지 말 것. 예약을 끌 때(보관·bad_rule·끔)는 next_run_at·skip_at 을 같은 update 에서 null(DB 검사). 규칙 동시 수정은 `rev`(사람만 올림 — updated_at 은 깨움이 바꿔 가짜 충돌).
+- 사진 = 공개 버킷 `prep-photos` 의 `notice/<앨범 id>/`(앨범 id ≠ 공지 id, 서버가 정함), 10장·2MB. 공개 앨범 `/album?id=` 다섯째 갈래(출고 → 반출 → 입고 → ITAS → 공지) — 공지 **제목 한 칸**과 사진만. 진짜 삭제 없음 = 보관(예약 꺼짐).
+- 화면 `components/notice/*`(열 때 1번 + 🔄, 목록 5분·기록 2분 `useAttentivePolling`), CSS `.nt-*`, 위 메뉴 '공지'(ITAS 다음)·왼쪽 묶음 '공지', 홈 공지 카드, 설명서 `notice`.
+  **위 메뉴 8개**: 1366px 이하(641 이상)에서 탭 여백을 줄이고 인사관리 단추는 👥 만(globals.css `.nt-*` 구역의 주석 — 12-14 배포 화면에 탭·로그인 이름 칸을 덧붙여 잼: 1280 에서 63px 넘침 → 71px 남음). 위 메뉴에 탭을 더 넣으면 1280 + 로그인 이름 칸으로 다시 잴 것.
 
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 

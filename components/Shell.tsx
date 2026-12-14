@@ -35,6 +35,10 @@ const SIDEBAR_SECTIONS = [
     ],
   },
   {
+    label: '공지',
+    items: [{ label: '공지·카톡 예약', href: '/notice' }],
+  },
+  {
     label: '임대·청구',
     items: [
       { label: '임대리스트', href: '/rentals' },
@@ -57,6 +61,7 @@ const TOP_TABS = [
   { label: '홈', href: '/home' },
   { label: '통합 캘린더', href: '/calendar' },
   { label: 'ITAS', href: '/itas' },
+  { label: '공지', href: '/notice' },
   { label: '재고관리', href: '/' },
   { label: '임대·청구', href: '/rentals' },
   { label: '계약관리', href: '/contracts?tab=sw' },
@@ -71,6 +76,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   if (p.startsWith('/home')) return '홈';
   if (p.startsWith('/calendar')) return '통합 캘린더';
   if (p.startsWith('/itas') || p.startsWith('/external-as')) return 'ITAS';
+  if (p.startsWith('/notice')) return '공지';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';
@@ -198,6 +204,8 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
               href="https://firstoa-hr.fly.dev/login"
               target="_blank"
               rel="noopener noreferrer"
+              title="인사관리시스템(새 창)"
+              aria-label="인사관리시스템(새 창)"
               style={{ textDecoration: 'none' }}
             >
               👥 <span>인사관리시스템 ↗</span>

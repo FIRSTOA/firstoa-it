@@ -2496,6 +2496,145 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .modal-overlay.who-overlay{z-index:80;} /* 열린 서랍(60)·설치 안내(70)보다 위 */
 
 /* =====================================================================================
+   공지(/notice) — components/notice/*  (설계 docs/tasks/2026-12-11-notice-kakao.md §15 화면 틀 지시서)
+   PC 규칙은 여기(핸드폰 블록 앞), 핸드폰은 파일 끝 쪽 "공지(.nt-*) 핸드폰" 블록.
+   띠·메뉴·칩·패널·창은 기존 .ct-band / .ct-menu / .chip / .panel / .modal 을 그대로 씀. 사진 칸은 .itas-photo-* 안쪽 부품을 그대로 씀.
+   ===================================================================================== */
+/* 숫자 카드 3개(예약 켜짐 · 오늘 보냄 · 실패·모름) */
+.nt-kpis{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:14px;}
+.nt-kpi{cursor:default;}
+.nt-kpi:hover{transform:none; box-shadow:none;}
+.nt-kpi.tone-bad{border-color:var(--red-100);}
+.nt-kpi.tone-bad .stat-num{color:var(--red-600);}
+.nt-kpi.tone-warn .stat-num{color:var(--amber-600);}
+.nt-kpi-sub{font-size:11.5px; color:var(--ink-400); margin-top:2px; line-height:1.4;}
+/* 목록 위 줄: 건수 왼쪽 · 단추 오른쪽 */
+.nt-listbar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;}
+.nt-listbar .nt-grow{flex:1 1 auto; min-width:0;}
+.nt-filters{padding-bottom:6px;}
+/* 목록 표 — 1920·1280 모두 옆 스크롤 없이(열 폭 합 100%), 좁은 창(<860)만 스크롤 */
+.nt-panel{padding:0; overflow-x:auto;}
+.nt-table{width:100%; min-width:820px; table-layout:fixed; border-collapse:collapse; font-size:13px; line-height:1.5;}
+.nt-table thead th{padding:10px 10px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.nt-table tbody td{vertical-align:top; overflow-wrap:anywhere; word-break:keep-all;}
+.nt-table tr.is-archived td{color:var(--ink-500);}
+.nt-title{font-weight:800; color:var(--ink-900); text-decoration:none;}
+.nt-title:hover{color:var(--indigo-600); text-decoration:underline;}
+.nt-sub{font-size:12px; color:var(--ink-500); line-height:1.45;}
+.nt-nw{white-space:nowrap;}
+.nt-next{font-weight:700; color:var(--ink-900); white-space:nowrap;}
+.nt-next .is-skip{color:var(--ink-400); text-decoration:line-through; font-weight:600; margin-right:6px;}
+.nt-next.is-late{color:var(--red-600);}
+.nt-off{color:var(--ink-400); font-weight:600;}
+/* 보낸 상태 칩 6가지 — 보냄 초록 · 대기 파랑 · 실패 빨강 · 모름 주황 · 건너뜀 회색(점선) · 놓침 회색(진하게) */
+.nt-st{display:inline-block; font-size:11.5px; font-weight:700; line-height:1.5; padding:2px 9px; border-radius:999px; white-space:nowrap; background:var(--ink-100); color:var(--ink-500);}
+.nt-st.is-sent{background:var(--green-100); color:var(--green-600);}
+.nt-st.is-pending{background:var(--blue-100); color:var(--blue-600);}
+.nt-st.is-fail{background:var(--red-100); color:var(--red-600);}
+.nt-st.is-unsure{background:var(--amber-100); color:var(--amber-600);}
+.nt-st.is-skip{background:var(--ink-100); color:var(--ink-500); border:1px dashed var(--ink-300);}
+.nt-st.is-miss{background:var(--ink-200); color:var(--ink-700);}
+/* 상세 머리 */
+.nt-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;}
+.nt-back{font-size:13px; font-weight:700; color:var(--indigo-600); text-decoration:none; white-space:nowrap;}
+.nt-back:hover{text-decoration:underline;}
+.nt-head h2{margin:0; font-size:17px; min-width:0; overflow-wrap:anywhere;}
+.nt-head-actions{margin-left:auto; display:flex; align-items:center; gap:8px;}
+/* 상세 두 칸: 왼쪽 글쓰기(남는 폭) · 오른쪽 미리 보기+예약(300~400px). 1280 에서 본문 980px → 왼쪽 564px 이상 */
+.nt-detail{display:grid; grid-template-columns:minmax(0,1fr) minmax(300px,400px); gap:16px; align-items:start;}
+.nt-col{display:flex; flex-direction:column; gap:16px; min-width:0;}
+.nt-col > .panel{margin-bottom:0;}
+.nt-box{padding:16px 18px 16px; min-width:0;}
+.nt-box-title{display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 10px;}
+.nt-box-title h3{margin:0; font-size:14px;}
+.nt-box-title .nt-sub{margin-left:auto;}
+/* 글쓰기 칸 */
+.nt-field{display:flex; flex-direction:column; gap:5px; margin-bottom:12px; min-width:0;}
+.nt-field > label{font-size:12px; font-weight:700; color:var(--ink-700);}
+.nt-input{width:100%; box-sizing:border-box; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:9px 10px; font-size:13.5px; font-family:inherit; background:#fff; color:var(--ink-900); outline:none; transition:.15s border-color,.15s box-shadow;}
+.nt-input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.nt-input:disabled{background:var(--ink-100); color:var(--ink-500);}
+textarea.nt-input{min-height:200px; line-height:1.6; resize:vertical;}
+.nt-count{align-self:flex-end; font-size:11.5px; color:var(--ink-400);}
+.nt-count.is-over{color:var(--red-600); font-weight:700;}
+.nt-hint{font-size:12px; color:var(--ink-500); line-height:1.55; overflow-wrap:anywhere;}
+.nt-savebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+.nt-savebar .nt-dirty{font-size:12.5px; font-weight:700; color:var(--amber-600);}
+.nt-savebar .nt-saved{font-size:12.5px; font-weight:700; color:var(--green-600);}
+/* 사진 상자 바깥 — 안쪽은 .itas-photo-* 그대로 */
+.nt-photo{display:flex; flex-direction:column; gap:10px; min-width:0;}
+/* 안내 줄(카톡 꺼짐·표 없음·저장 충돌 등 상자 안 알림) */
+.nt-note{margin:0 0 10px; padding:9px 12px; border-radius:10px; font-size:12.5px; font-weight:600; line-height:1.55; border:1px solid var(--ink-200); background:var(--ink-100); color:var(--ink-700); overflow-wrap:anywhere;}
+.nt-note.tone-good{background:var(--green-50); border-color:var(--green-100); color:var(--green-600);}
+.nt-note.tone-warn{background:var(--amber-50); border-color:var(--amber-100); color:var(--amber-600);}
+.nt-note.tone-bad{background:var(--red-50); border-color:var(--red-100); color:var(--red-600);}
+.nt-note .btn{margin-top:6px; padding:5px 12px; font-size:12.5px;}
+/* 미리 보기 — 카톡 말풍선 모양(이 모양 그대로 확인 창에도 씀) */
+.nt-chat{background:#dfe8f1; border-radius:12px; padding:14px 12px; display:flex; flex-direction:column; gap:6px; min-width:0;}
+.nt-chat-room{font-size:11.5px; font-weight:700; color:var(--ink-500); overflow-wrap:anywhere;}
+.nt-bubble{align-self:flex-start; max-width:92%; background:#fff; border-radius:4px 14px 14px 14px; padding:10px 12px; font-size:13.5px; line-height:1.6; color:var(--ink-900); white-space:pre-wrap; overflow-wrap:anywhere; word-break:keep-all; box-shadow:0 1px 2px rgba(15,23,42,.12);}
+.nt-bubble.is-draft{opacity:.6; border:1px dashed var(--ink-300);}
+.nt-bubble-photo{margin-top:8px; padding-top:8px; border-top:1px solid var(--ink-100); color:var(--indigo-600); font-weight:700;}
+.nt-bubble-meta{font-size:11px; color:var(--ink-500); align-self:flex-start;}
+.nt-preview-note{margin-top:8px; font-size:12px; color:var(--ink-500); line-height:1.5;}
+.nt-sendbar{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px;}
+.nt-sendbar .btn-primary{flex:1 1 auto; justify-content:center;}
+.nt-sendbar .nt-why{flex:1 1 100%; font-size:12px; color:var(--ink-500); line-height:1.5;}
+/* 예약 상자 */
+.nt-sched-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;}
+.nt-sched-head h3{margin:0; font-size:14px;}
+.nt-sched-head .chip-group{margin-left:auto;}
+.nt-chip-on{background:var(--green-600) !important; border-color:var(--green-600) !important; color:#fff !important;}
+.nt-label{display:block; font-size:12px; font-weight:700; color:var(--ink-700); margin:12px 0 5px;}
+.nt-days{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px;}
+.nt-day{padding:6px 0 !important; text-align:center; min-width:0;}
+.nt-sched-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px;}
+.nt-sched-grid .nt-field{margin-bottom:0;}
+.nt-next-box{margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--indigo-50); border:1px solid var(--indigo-100); font-size:13px; line-height:1.6; color:var(--ink-700);}
+.nt-next-box b{color:var(--indigo-600);}
+.nt-next-box.is-none{background:var(--ink-100); border-color:var(--ink-200); color:var(--ink-500);}
+.nt-next-list{display:flex; flex-wrap:wrap; gap:4px 12px; margin:4px 0 0; padding:0; list-style:none; font-size:12.5px;}
+.nt-next-list .is-skip{color:var(--ink-400); text-decoration:line-through;}
+.nt-sched-actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+.nt-sched-rule{margin-top:10px; font-size:12px; color:var(--amber-600); background:var(--amber-50); border:1px solid var(--amber-100); border-radius:8px; padding:7px 10px; line-height:1.5;}
+/* 접는 상자(핸드폰에서 예약·기록을 접어 둠 — PC 에선 늘 펼침 모양) */
+.nt-fold > summary{cursor:pointer; list-style:none; font-size:14px; font-weight:800; color:var(--ink-900); padding:2px 0;}
+.nt-fold > summary::-webkit-details-marker{display:none;}
+.nt-fold > summary::after{content:'펼치기 ▾'; float:right; font-size:12px; font-weight:600; color:var(--ink-500);}
+.nt-fold[open] > summary::after{content:'접기 ▴';}
+.nt-fold[open] > summary{margin-bottom:10px;}
+/* 보낸 기록 표 */
+.nt-hist{width:100%; table-layout:fixed; border-collapse:collapse; font-size:13px; line-height:1.5;}
+.nt-hist thead th{padding:9px 10px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.nt-hist tbody td{vertical-align:top; overflow-wrap:anywhere; word-break:keep-all;}
+.nt-hist-why{font-size:12px; color:var(--ink-500); line-height:1.5;}
+.nt-hist-acts{display:flex; gap:6px; flex-wrap:wrap;}
+.nt-hist-acts .btn{padding:4px 10px; font-size:12px;}
+.nt-hist-more td{background:var(--slate-50);}
+.nt-hist-pre{margin:0; padding:10px 12px; border:1px solid var(--ink-200); border-radius:10px; background:#fff; font:inherit; font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto;}
+/* 확인 창(지금 보내기) — 공용 .modal-overlay.open > .modal.nt-confirm */
+.modal.nt-confirm{width:520px;}
+.nt-confirm-room{margin:8px 0 12px; padding:12px 14px; border-radius:12px; background:var(--indigo-50); border:1px solid var(--indigo-100); text-align:center;}
+.nt-confirm-room small{display:block; font-size:11.5px; font-weight:700; color:var(--ink-500); margin-bottom:2px;}
+.nt-confirm-room b{display:block; font-size:21px; font-weight:800; letter-spacing:-0.01em; color:var(--indigo-700); overflow-wrap:anywhere;}
+.nt-confirm .nt-chat{max-height:42vh; overflow:auto; margin-bottom:10px;}
+.nt-confirm-ask{margin:10px 0 0; font-size:15px; font-weight:800; color:var(--ink-900); text-align:center;}
+.nt-confirm-sub{margin:2px 0 0; font-size:12px; color:var(--ink-500); text-align:center;}
+.modal.nt-new{width:440px;}
+/* 위 메뉴가 8개가 된 뒤 1280 폭 한 줄 유지(공지 추가) — 1366px 이하에서만 탭 여백을 조금 줄이고 인사관리 단추는 👥 만(글자는 title).
+   2026-12-14 배포 화면에 탭·로그인 이름 칸을 덧붙여 잰 값: 1280 에서 줄이기 전 탭 줄 63px 넘침 → 줄인 뒤 71px 남음. 핸드폰(≤640)은 아래 핸드폰 블록이 그대로 */
+@media (max-width:1366px) and (min-width:641px){
+  .topnav{padding:0 16px; gap:14px;}
+  .topnav-left{gap:16px;}
+  .topnav-tabs{gap:2px;}
+  .topnav-tab{padding:8px 9px; font-size:13px;}
+  .hr-pill > span{display:none;}
+}
+@media (max-width:1100px) and (min-width:641px){
+  .nt-detail{grid-template-columns:minmax(0,1fr);}
+}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -4270,6 +4409,79 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .itas-ck-heads input{min-height:44px; font-size:16px;}
   .itas-ck-preview{--ck-view:1; max-height:none; padding:6px; overflow:visible;}
   .itas-ck-preview-over{font-size:13.5px;}
+}
+
+/* 공지(.nt-*) 핸드폰 — PC 규칙은 위 "공지(/notice)" 구역. 입력칸 16px 은 위 공용 규칙(input·select·textarea)이 이미 적용 */
+@media (max-width:640px){
+  .nt-kpis{grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-bottom:10px;}
+  .nt-kpi{padding:7px 8px 6px; border-radius:10px;}
+  .nt-kpi-sub{display:none;}
+  .nt-listbar .btn{min-height:44px; justify-content:center;}
+  .nt-listbar .btn-primary{flex:1 1 auto;}
+  .nt-panel{overflow-x:visible;}
+  /* 목록 표는 m-cards 카드가 됨 — 줄 모양만 */
+  .nt-table{min-width:0;}
+  .nt-table tr.is-archived{background:var(--slate-50);}
+  .nt-table td .btn{min-height:44px; padding:8px 14px; font-size:14px;}
+  .nt-next{white-space:normal;}
+  /* 상세: 한 줄 흐름(글쓰기 → 사진 → 미리 보기 → 예약 → 기록), 바닥 고정 [지금 보내기] 자리만큼 아래 여백 */
+  .nt-detail{grid-template-columns:minmax(0,1fr); gap:12px; padding-bottom:calc(88px + env(safe-area-inset-bottom));}
+  .nt-col{gap:12px;}
+  .nt-box{padding:12px 12px 12px;}
+  .nt-head{gap:8px;}
+  .nt-head h2{font-size:16px; flex:1 1 100%; order:3;}
+  .nt-head-actions{margin-left:auto;}
+  .nt-head .btn, .nt-head-actions .btn{min-height:44px;}
+  .nt-input{min-height:44px; padding:10px 12px;}
+  textarea.nt-input{min-height:180px;}
+  .nt-hint, .nt-preview-note, .nt-note{font-size:13px;}
+  .nt-savebar .btn{flex:1 1 auto; min-height:44px; justify-content:center;}
+  .nt-chat{padding:12px 10px;}
+  .nt-bubble{max-width:100%; font-size:15px;}
+  /* 바닥 고정 보내기 줄 — 홈바 안전 영역, 서랍(60)·창(50)보다 아래 */
+  .nt-sendbar{
+    position:fixed; left:0; right:0; bottom:0; z-index:30; margin:0; gap:8px; flex-wrap:nowrap;
+    padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--ink-200);
+    box-shadow:0 -8px 20px -14px rgba(15,23,42,.4);
+  }
+  .nt-sendbar .btn{min-height:48px; font-size:15px; justify-content:center; box-shadow:none;}
+  .nt-sendbar .btn-primary{flex:1 1 0;}
+  .nt-sendbar .btn-ghost{flex:0 0 auto; padding:0 14px;}
+  .nt-sendbar .nt-why{position:absolute; left:12px; right:12px; bottom:100%; margin:0 0 4px; padding:6px 10px; border-radius:8px; background:var(--amber-50); border:1px solid var(--amber-100); color:var(--amber-600); font-size:12.5px; font-weight:600;}
+  /* 카톡이 꺼져 있어 보내기 단추가 없을 땐 복사 단추만 — 바닥 줄 대신 본문 안에 */
+  .nt-sendbar.is-static{position:static; border:0; box-shadow:none; padding:0; background:transparent; margin-top:10px;}
+  .nt-sendbar.is-static .btn-ghost{flex:1 1 auto;}
+  /* 예약 상자 */
+  .nt-sched-head .chip-group{margin-left:0; width:100%;}
+  .nt-sched-head .chip-group .chip{flex:1 1 0; min-height:44px;}
+  .chip-group.nt-repeat .chip{flex:1 1 calc(50% - 6px); min-height:44px;}
+  .nt-day{min-height:44px; font-size:14px;}
+  .nt-days{gap:3px;}
+  .nt-sched-grid{grid-template-columns:minmax(0,1fr);}
+  .nt-next-box{font-size:14px;}
+  .nt-next-list{flex-direction:column; gap:2px;}
+  .nt-sched-actions .btn{flex:1 1 100%; min-height:44px; justify-content:center;}
+  .nt-sched-rule{font-size:13px;}
+  .nt-fold > summary{min-height:44px; display:flex; align-items:center; font-size:15px;}
+  .nt-fold > summary::after{margin-left:auto; float:none;}
+  /* 보낸 기록은 m-cards 카드 — 글 펼침 줄은 앞 카드에 붙여 보임 */
+  .nt-hist{min-width:0;}
+  .nt-hist-acts{width:100%;}
+  .nt-hist-acts .btn{flex:1 1 auto; min-height:44px; font-size:14px; justify-content:center;}
+  table.m-cards tr.nt-hist-more{margin-top:-10px; border-top:0; border-radius:0 0 12px 12px; background:var(--slate-50);}
+  table.m-cards tr.nt-hist-more > td{order:0; flex:1 1 100%; font-size:13.5px;}
+  table.m-cards tr.nt-hist-more > td::before{display:none !important;}
+  .nt-hist-pre{font-size:14px;}
+  /* 확인 창: 아래 시트(공용), 방 이름 크게, 단추 줄은 창 바닥에 붙음 */
+  .modal.nt-confirm, .modal.nt-new{width:100% !important;}
+  .nt-confirm-room b{font-size:22px;}
+  .nt-confirm .nt-chat{max-height:calc(92dvh - 330px);}
+  .modal-footer.nt-foot{
+    position:sticky; bottom:calc(-14px - env(safe-area-inset-bottom)); margin:14px -16px 0; padding:10px 16px calc(10px + env(safe-area-inset-bottom));
+    background:#fff; border-top:1px solid var(--ink-200); box-shadow:0 -6px 16px -12px rgba(15,23,42,.35); z-index:2;
+  }
+  .modal-footer.nt-foot .btn{flex:1 1 0; min-height:48px; font-size:15px; justify-content:center;}
+  .modal-footer.nt-foot .btn-primary{flex:2 1 0;}
 }
 
 /* =====================================================================================

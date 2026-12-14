@@ -12,6 +12,8 @@ import { buildContractsOverview } from '@/lib/contracts/clients';
 import { readItasImportState } from '@/lib/itas/importer';
 import { loadItasCounts } from '@/lib/itas/listQuery';
 import type { ItasImportState } from '@/lib/itas/types';
+import { countProblemSends, countSendsToday } from '@/lib/notice/sendStore';
+import { isNoticeMissingTable } from '@/lib/notice/store';
 import { nextBusinessDay } from '@/lib/businessDay';
 import { whoGoes } from '@/lib/salesConfirms/deliveryMode';
 import { readDeliveryHints } from '@/lib/salesConfirms/listQuery';
@@ -31,6 +33,7 @@ import { isPrepDone, isPrepInProgress, shortDateLabel } from '@/lib/shipmentPrep
 import {
   BILLING_LINES_TABLE,
   CALENDAR_TABLE,
+  NOTICE_RULES_TABLE,
   RECEIVING_TABLE,
   SALES_CONFIRMS_TABLE,
   SALES_CONFIRM_WORK_TABLE,
@@ -628,6 +631,56 @@ export async function loadItasCard(): Promise<WorkCard> {
         .join(' · ') || null,
     tone: bothFailed ? 'muted' : r.promiseOverdue ? 'bad' : r.new || r.stale ? 'warn' : 'good',
   };
+}
+
+/**
+ * 공지 — 켜진 예약 · 오늘 보냄 · 실패·모름 · 밀린 예약(켜졌는데 보낼 시각이 10분 넘게 지남 — 깨우는 장치 의심).
+ * 건수만(count head — 예약은 부분 색인 it_notice_rules_due_idx, 실패·모름은 it_notice_sends_attention_idx, 오늘 보냄은 created_at 색인 — 설계 N14).
+ * 실패·모름·밀림이 있으면 bad, 표가 없으면(순서표 43번 전) muted.
+ */
+export async function loadNoticeCard(): Promise<WorkCard> {
+  const href = '/notice';
+  const title = '공지';
+  const icon = '📢';
+  if (!isSupabaseConfigured()) return errorCard('notice', title, icon, href, 'Supabase 설정이 필요해요.');
+  try {
+    const supabase = createAdminClient();
+    const lateIso = new Date(Date.now() - 10 * 60_000).toISOString();
+    const [onRes, lateRes, sentToday, problems] = await Promise.all([
+      supabase.from(NOTICE_RULES_TABLE).select('id', { count: 'exact', head: true }).eq('enabled', true).not('next_run_at', 'is', null),
+      supabase.from(NOTICE_RULES_TABLE).select('id', { count: 'exact', head: true }).eq('enabled', true).lt('next_run_at', lateIso),
+      countSendsToday(),
+      countProblemSends(),
+    ]);
+    if (onRes.error) throw onRes.error;
+    if (lateRes.error) throw lateRes.error;
+    const late = lateRes.count ?? 0;
+    return {
+      key: 'notice',
+      title,
+      icon,
+      href,
+      metrics: [
+        { label: '켜진 예약', value: onRes.count ?? 0 },
+        { label: '오늘 보냄', value: sentToday },
+        { label: '실패·모름', value: problems, tone: problems ? 'bad' : 'good' },
+        { label: '밀린 예약', value: late, tone: late ? 'bad' : 'good' },
+      ],
+      alert:
+        [
+          late ? `보낼 시각이 10분 넘게 지났는데 안 간 예약 ${late}건 — 예약 장치 확인` : '',
+          problems ? `카톡 실패·모름 공지 ${problems}건 — 보낸 기록에서 확인` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || null,
+      tone: late || problems ? 'bad' : 'good',
+    };
+  } catch (err) {
+    if (isNoticeMissingTable(err)) {
+      return { key: 'notice', title, icon, href, metrics: [], alert: '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저', tone: 'muted' };
+    }
+    return errorCard('notice', title, icon, href, '공지 숫자를 읽지 못했어요');
+  }
 }
 
 // ---------- 운영·시스템 상태 ----------

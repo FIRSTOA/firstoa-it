@@ -102,3 +102,7 @@ export const STOCK_RESERVE_LOG_TABLE = 'it_stock_reserve_log';
 export const STOCK_RESERVE_MARKS_TABLE = 'it_stock_reserve_marks';
 /** 그룹웨어 로그인 기록(SQL 42 — supabase/auth_schema.sql, 설계 docs/tasks/2026-12-11-groupware-login.md §7) — lib/auth/sessionStore.ts 만 읽고 씀 */
 export const AUTH_SESSIONS_TABLE = 'it_auth_sessions';
+/** 공지·카톡 예약(SQL 43 — supabase/notice_schema.sql, 설계 docs/tasks/2026-12-11-notice-kakao.md §4) — 공지·규칙은 lib/notice/store.ts, 보낸 기록은 lib/notice/sendStore.ts·dispatch.ts */
+export const NOTICES_TABLE = 'it_notices';
+export const NOTICE_RULES_TABLE = 'it_notice_rules';
+export const NOTICE_SENDS_TABLE = 'it_notice_sends';

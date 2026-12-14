@@ -1,0 +1,58 @@
+// 공지(/notice) 스위치·카톡방 목록·한도 — 비밀 없음(브라우저도 읽음). 값 import 는 순수 상수 파일에서만. 설계 docs/tasks/2026-12-11-notice-kakao.md §5-3.
+// 시각 범위·글자 수 한도의 숫자는 schedule.ts·message.ts(순수 파일)에 한 곳씩 두고 여기서 다시 내보냄.
+
+export {
+  NOTICE_TIME_MIN,
+  NOTICE_TIME_MAX,
+  NOTICE_RULE_MAX_SPAN_DAYS,
+} from './schedule';
+export { NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_MESSAGE_MAX } from './message';
+
+// 방 글자는 각 기능의 상수 한 줄이 원본 — 여기서 글자를 다시 적지 않음
+import { KAKAO_ROOM } from '@/lib/shipmentPrep';
+import { WITHDRAWAL_KAKAO_ROOM } from '@/lib/withdrawal/config';
+import { RECEIVING_KAKAO_ROOM } from '@/lib/receivingReport/config';
+import { ITAS_REPORT_KAKAO_ROOM } from '@/lib/itas/reportConfig';
+
+/**
+ * 공지에서 고를 수 있는 카톡방. 방 글자(room)는 각 기능 상수가 원본 — 표에는 열쇠(key)와 보낸 순간 글자만 저장.
+ * key = ^[a-z0-9_]{1,20}$ . 글자는 띄어쓰기·괄호·느낌표까지 정확해야 함(한 글자만 틀려도 안 감).
+ * 다른 방은 사용자가 글자 그대로 이름을 주고 봇을 초대한 뒤 한 줄씩 더함(이 목록 한 곳).
+ */
+export const NOTICE_ROOMS: readonly { key: string; label: string; room: string }[] = [
+  { key: 'it_ship', label: 'IT 출고방', room: KAKAO_ROOM },
+  { key: 'it_return', label: 'IT 반출방', room: WITHDRAWAL_KAKAO_ROOM },
+  { key: 'it_receive', label: 'IT 입고방', room: RECEIVING_KAKAO_ROOM },
+  { key: 'itas_report', label: 'ITAS 접수방', room: ITAS_REPORT_KAKAO_ROOM },
+];
+
+/** 방 열쇠로 찾기 — 목록에 없으면 null(room_unknown) */
+export function noticeRoomByKey(key: string): { key: string; label: string; room: string } | null {
+  return NOTICE_ROOMS.find((r) => r.key === key) ?? null;
+}
+
+/** '지금 보내기'·다시 보내기·예약 보내기 모두의 바깥 스위치. 켜는 커밋은 사용자 승인 + integration-rules 뒤에만 */
+export const NOTICE_KAKAO_ENABLED: boolean = false;
+/** 깨움 라우트가 실제로 보낼지(끄면 '꺼짐' 기록만). 켜는 커밋은 사용자 승인 뒤 */
+export const NOTICE_SCHEDULE_ENABLED: boolean = false;
+
+export const NOTICE_PHOTO_MAX = 10;
+export const NOTICE_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
+export const NOTICE_PHOTO_BUCKET = 'prep-photos';
+export const NOTICE_PHOTO_FOLDER = 'notice';
+
+/** 하루 전체(바로+예약) 보내는 줄 수 */
+export const NOTICE_DAILY_MAX = 30;
+/** 공지 하나 '지금 보내기' 하루 횟수 */
+export const NOTICE_NOW_PER_NOTICE_DAY = 5;
+/** 같은 공지·같은 방을 이 분 안에 다시 보내면 한 번 더 확인 */
+export const NOTICE_AGAIN_MINUTES = 10;
+/** 켜진 예약 최대 */
+export const NOTICE_RULES_ACTIVE_MAX = 20;
+/** 늦게 깨면 이 분 안 = 보냄, 넘으면 놓침 */
+export const NOTICE_GRACE_MINUTES = 30;
+/** 깨움 한 번 최대 건수·동시 처리 수 */
+export const NOTICE_TICK_MAX = 6;
+export const NOTICE_TICK_PARALLEL = 3;
+/** 로그인 이름 최대 글자 */
+export const NOTICE_BY_MAX = 20;

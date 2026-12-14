@@ -20,7 +20,8 @@
 --   "표 X 없음(n번 먼저)" = 그 번호가 기대는 앞 번호가 아직이라는 뜻 → n번부터.
 --
 -- 판정 방법: 카탈로그만 — to_regclass(표) · pg_attribute(칸) · pg_indexes(색인) · pg_constraint(제약, 값 목록이
---   바뀐 블록은 pg_get_constraintdef 에 그 글자가 들어 있는지) · pg_trigger(트리거) · to_regprocedure(함수).
+--   바뀐 블록은 pg_get_constraintdef 에 그 글자가 들어 있는지) · pg_trigger(트리거) · to_regprocedure(함수) ·
+--   pg_extension(확장 — 44번 pg_cron·pg_net·supabase_vault. 예약 일(cron.job)은 표 안의 줄이라 보지 않음).
 --   create table 안에 같이 적힌 칸·제약은 표와 같이 생기므로 따로 보지 않습니다(add column·DO 블록으로 더한 것만 봄).
 --
 -- 새 SQL 블록을 더하면: 아래 steps 에 순서표와 같은 번호 한 줄 + want 에 그 블록이 만든 대상 전부.
@@ -72,10 +73,12 @@ steps (no, label) as (
     (39, 'itas_schema.sql 블록 B1'),
     (40, 'itas_schema.sql 블록 B2'),
     (41, 'itas_schema.sql 블록 B3'),
-    (42, 'auth_schema.sql')
+    (42, 'auth_schema.sql'),
+    (43, 'notice_schema.sql 본문'),
+    (44, 'notice_schema.sql 블록 W (예약 켤 때만 — 전엔 △ 정상)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
---   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거
+--   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
 want (no, kind, tbl, item, needle) as (
   values
     -- 1 schema.sql 본문
@@ -504,7 +507,54 @@ want (no, kind, tbl, item, needle) as (
     (42, 'con',   'it_auth_sessions',   'it_auth_sessions_device_len',              null),
     (42, 'con',   'it_auth_sessions',   'it_auth_sessions_ip_hash_len',             null),
     (42, 'con',   'it_auth_sessions',   'it_auth_sessions_expires_after_created',   null),
-    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_revoked_pair',            null)
+    (42, 'con',   'it_auth_sessions',   'it_auth_sessions_revoked_pair',            null),
+    -- 43 notice_schema.sql 본문 (공지 표 셋 — 검사는 DO 블록으로 더해서 하나씩, 유일·연결은 표와 같이 생기지만 핵심이라 이름까지)
+    (43, 'table', 'it_notices',         null,                                       null),
+    (43, 'idx',   'it_notices',         'it_notices_archived_updated_idx',          null),
+    (43, 'con',   'it_notices',         'it_notices_album_id_key',                  null),
+    (43, 'con',   'it_notices',         'it_notices_title_len',                     null),
+    (43, 'con',   'it_notices',         'it_notices_body_len',                      null),
+    (43, 'con',   'it_notices',         'it_notices_room_key_form',                 null),
+    (43, 'con',   'it_notices',         'it_notices_by_len',                        null),
+    (43, 'trg',   'it_notices',         'it_notices_set_updated_at',                null),
+    (43, 'table', 'it_notice_rules',    null,                                       null),
+    (43, 'idx',   'it_notice_rules',    'it_notice_rules_due_idx',                  null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_notice_id_key',            null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_notice_id_fkey',           null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_days_range',               null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_at_time_form',             null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_ends_range',               null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_next_only_enabled',        null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_skip_only_enabled',        null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_rev_positive',             null),
+    (43, 'con',   'it_notice_rules',    'it_notice_rules_updated_by_len',           null),
+    (43, 'trg',   'it_notice_rules',    'it_notice_rules_set_updated_at',           null),
+    (43, 'table', 'it_notice_sends',    null,                                       null),
+    (43, 'idx',   'it_notice_sends',    'it_notice_sends_notice_created_idx',       null),
+    (43, 'idx',   'it_notice_sends',    'it_notice_sends_created_idx',              null),
+    (43, 'idx',   'it_notice_sends',    'it_notice_sends_attention_idx',            null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_occ_key_key',              null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_notice_id_fkey',           null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_rule_id_fkey',             null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_kind_values',              null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_kind_shape',               null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_outcome_values',           null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_skip_reason_form',         null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_skip_reason_rule',         null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_missed_count_range',       null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_room_len',                 null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_message_len',              null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_photo_count_range',        null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_kakao_error_form',         null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_not_sending_clean',        null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_confirm_has_sent',         null),
+    (43, 'con',   'it_notice_sends',    'it_notice_sends_by_len',                   null),
+    (43, 'trg',   'it_notice_sends',    'it_notice_sends_set_updated_at',           null),
+    -- 44 notice_schema.sql 블록 W — 확장 셋만(카탈로그 pg_extension). supabase_vault 는 Supabase 에 기본으로 켜져 있어
+    --    실행 전엔 △(pg_cron·pg_net 없음)가 정상. 예약 일 두 개(cron.job)는 표 안의 줄이라 여기서 안 봄 — 블록 끝 확인 표로.
+    (44, 'ext',   null,                 'pg_cron',                                  null),
+    (44, 'ext',   null,                 'pg_net',                                   null),
+    (44, 'ext',   null,                 'supabase_vault',                           null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (
@@ -532,6 +582,8 @@ eval as (
                                         where g.tgrelid = to_regclass('public.' || w.tbl)
                                           and g.tgname = w.item
                                           and not g.tgisinternal)
+           when 'ext'     then exists (select 1 from pg_extension x
+                                        where x.extname = w.item)
          end as ok
     from want w
 ),
@@ -540,6 +592,7 @@ miss as (
   select distinct e.no,
          case
            when e.kind = 'fn'    then '함수 public.set_updated_at()'
+           when e.kind = 'ext'   then '확장 ' || e.item || ' 없음'
            when e.kind = 'table' then '표 ' || e.tbl || ' 없음'
            when to_regclass('public.' || e.tbl) is null
              then '표 ' || e.tbl || ' 없음'
@@ -551,7 +604,7 @@ miss as (
            when e.kind = 'con_has' then '제약 ' || e.item || ' 에 ' || e.needle || ' 없음'
            when e.kind = 'trg'     then '트리거 ' || e.item
          end as txt,
-         case when e.kind in ('fn', 'table') or to_regclass('public.' || e.tbl) is null then 0 else 1 end as grp
+         case when e.kind in ('fn', 'ext', 'table') or to_regclass('public.' || e.tbl) is null then 0 else 1 end as grp
     from eval e
    where not e.ok
 )

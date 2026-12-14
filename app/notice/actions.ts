@@ -1,0 +1,311 @@
+'use server';
+
+/**
+ * 공지 화면 액션 — async 함수만 export('use server'). 설계 docs/tasks/2026-12-11-notice-kakao.md §6-4 · §17 · 검사실 N1.
+ * - 전부 첫 줄 requireUser() — 사람이 없으면(null) login_needed(시험 모드여도, NT3). 'on' 의 throw 는 잡지 않고 그대로.
+ * - 같은 사이트 요청만(isSameSiteRequest), 화면 값을 믿지 않음(길이·방 열쇠·uuid·예약 값 서버가 다시 검사).
+ * - 이름 칸 = 로그인 이름(NOTICE_BY_MAX 로 자름). 보내기·다시 보내기·확인함·미리 보기는 sendActions.ts(다른 파일).
+ * - revalidatePath 없음, 로그·오류엔 code 만(글·방·이름 없음). 카톡·시트·네이버 호출 0 — 공지 표만 씀.
+ * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(이미 막음).
+ */
+import { headers } from 'next/headers';
+import { requireUser } from '@/lib/auth/session';
+import { isSupabaseConfigured } from '@/lib/supabase/server';
+import {
+  NOTICE_BODY_MAX,
+  NOTICE_BY_MAX,
+  NOTICE_RULES_ACTIVE_MAX,
+  NOTICE_SCHEDULE_ENABLED,
+  NOTICE_TITLE_MAX,
+  noticeRoomByKey,
+} from '@/lib/notice/config';
+import { nextOccurrence, validateRuleSpec } from '@/lib/notice/schedule';
+import {
+  archiveNoticeRow,
+  countActiveRules,
+  insertNotice,
+  isNoticeMissingTable,
+  kstTodayYmd,
+  listNoticeRows,
+  readNotice,
+  readRule,
+  restoreNoticeRow,
+  saveRule,
+  setRuleEnabledRow,
+  skipRuleRow,
+  unskipRuleRow,
+  updateNoticeRow,
+  type RuleSaveResult,
+} from '@/lib/notice/store';
+import { countProblemSends, countSendsToday, readLastSendByNotice } from '@/lib/notice/sendStore';
+import type { NoticeActionFail, NoticeDetail, NoticeListRow, NoticeRuleSpec, NoticeRuleView } from '@/lib/notice/types';
+import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+
+type Fail = NoticeActionFail;
+
+const TEXT: Record<string, string> = {
+  login_needed: '로그인한 뒤 쓸 수 있어요 — 화면을 새로 고쳐 주세요.',
+  denied: '이 앱 화면에서만 할 수 있어요.',
+  no_table: '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저 실행해 주세요.',
+  invalid: '번호나 입력 모양이 이상해요 — 화면을 새로 고쳐 주세요.',
+  not_found: '없는 공지예요 — 목록을 새로 고쳐 주세요.',
+  title: `제목은 1~${NOTICE_TITLE_MAX}자로 적어 주세요.`,
+  body: `본문은 ${NOTICE_BODY_MAX}자까지예요.`,
+  room_unknown: '보낼 카톡방을 목록에서 골라 주세요.',
+  archived: '보관한 공지예요 — 되살린 뒤 고쳐 주세요.',
+  conflict: '다른 사람이 먼저 고쳤어요 — 새로 읽은 뒤 다시 해 주세요.',
+  busy: '다른 사람이 방금 예약을 만들었어요 — 새로 읽은 뒤 다시 해 주세요.',
+  switch_off: '예약 보내기는 아직 꺼져 있어요 — 저장은 되지만 켤 수 없어요.',
+  too_many_rules: `켜진 예약은 ${NOTICE_RULES_ACTIVE_MAX}개까지예요 — 안 쓰는 예약을 먼저 꺼 주세요.`,
+  at_range: '시각은 06:00~22:00(한국 시각)만 고를 수 있어요.',
+  at: '시각을 HH:MM 으로 적어 주세요.',
+  days: '요일을 하나 이상 골라 주세요.',
+  starts: '시작일은 오늘이거나 앞날이어야 해요.',
+  ends: '끝나는 날은 시작일 뒤 1년 안으로 정해 주세요.',
+  once_day: '한 번 보내기는 고른 날의 요일과 맞아야 해요.',
+  error: '처리하지 못했어요 — 잠시 뒤 다시 해 주세요.',
+};
+
+function fail(code: string, error?: string): Fail {
+  return { ok: false, code, error: error ?? TEXT[code] ?? TEXT.error };
+}
+
+function failFrom(err: unknown, what: string): Fail {
+  if (isNoticeMissingTable(err)) return fail('no_table');
+  console.warn(`[notice-action] ${what}`, String((err as { code?: unknown } | null)?.code ?? 'exception').slice(0, 12));
+  return fail('error');
+}
+
+/** 로그인 사람 + 같은 사이트 + Supabase 설정 확인 — 통과하면 이름(20자), 아니면 실패 값 */
+async function gate(): Promise<{ ok: true; by: string } | Fail> {
+  const u = await requireUser(); // 'on' 의 throw 는 잡지 않음
+  if (!u) return fail('login_needed');
+  if (!isSameSiteRequest(await headers())) return fail('denied');
+  if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.');
+  return { ok: true, by: [...String(u.name ?? '')].slice(0, NOTICE_BY_MAX).join('') };
+}
+
+const isFail = (g: { ok: true; by: string } | Fail): g is Fail => g.ok === false;
+
+/** 제목·본문·방 검사(코드포인트 길이) — 통과하면 다듬은 값 */
+function checkText(input: { title?: unknown; body?: unknown; roomKey?: unknown }): { ok: true; title: string; body: string; roomKey: string } | Fail {
+  const title = typeof input.title === 'string' ? input.title.replace(/[\r\n]+/g, ' ').replace(/ {2,}/g, ' ').trim() : '';
+  if ([...title].length < 1 || [...title].length > NOTICE_TITLE_MAX) return fail('title');
+  const body = typeof input.body === 'string' ? input.body.replace(/\r\n?/g, '\n') : '';
+  if ([...body].length > NOTICE_BODY_MAX) return fail('body');
+  const roomKey = typeof input.roomKey === 'string' ? input.roomKey : '';
+  if (!noticeRoomByKey(roomKey)) return fail('room_unknown');
+  return { ok: true, title, body, roomKey };
+}
+
+// ───────── 목록·상세 ─────────
+
+export async function listNotices(input: {
+  archived: boolean;
+}): Promise<{ ok: true; rows: NoticeListRow[]; counts: { rulesOn: number; sentToday: number; problems: number } } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  try {
+    const rows = await listNoticeRows({ archived: input?.archived === true });
+    const last = rows.length ? await readLastSendByNotice(rows.map((r) => r.id)) : new Map();
+    for (const r of rows) r.lastSend = last.get(r.id) ?? null;
+    const [rulesOn, sentToday, problems] = await Promise.all([countActiveRules(), countSendsToday(), countProblemSends()]);
+    return { ok: true, rows, counts: { rulesOn, sentToday, problems } };
+  } catch (err) {
+    return failFrom(err, '목록 실패');
+  }
+}
+
+export async function getNotice(id: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(id);
+  if (!nid) return fail('invalid');
+  try {
+    const notice = await readNotice(nid);
+    return notice ? { ok: true, notice } : fail('not_found');
+  } catch (err) {
+    return failFrom(err, '상세 실패');
+  }
+}
+
+// ───────── 공지 만들기·고치기·복사·보관 ─────────
+
+export async function createNotice(input: { title: string; body: string; roomKey: string }): Promise<{ ok: true; id: string } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const t = checkText(input ?? {});
+  if (!t.ok) return t;
+  try {
+    return { ok: true, id: await insertNotice({ title: t.title, body: t.body, roomKey: t.roomKey, by: g.by }) };
+  } catch (err) {
+    return failFrom(err, '만들기 실패');
+  }
+}
+
+export async function updateNotice(input: {
+  id: string;
+  expectedUpdatedAt: string;
+  title: string;
+  body: string;
+  roomKey: string;
+}): Promise<{ ok: true; notice: NoticeDetail } | (Fail & { notice?: NoticeDetail })> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(input?.id);
+  if (!nid || typeof input.expectedUpdatedAt !== 'string' || !input.expectedUpdatedAt) return fail('invalid');
+  const t = checkText(input);
+  if (!t.ok) return t;
+  try {
+    const r = await updateNoticeRow({ id: nid, expectedUpdatedAt: input.expectedUpdatedAt, title: t.title, body: t.body, roomKey: t.roomKey, by: g.by });
+    if (r.kind === 'ok') return { ok: true, notice: r.notice };
+    if (r.kind === 'conflict') return { ...fail('conflict'), notice: r.notice };
+    return fail(r.kind);
+  } catch (err) {
+    return failFrom(err, '저장 실패');
+  }
+}
+
+/** 글·방만 복사(사진·예약은 안 옮김) */
+export async function copyNotice(id: string): Promise<{ ok: true; id: string } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(id);
+  if (!nid) return fail('invalid');
+  try {
+    const n = await readNotice(nid);
+    if (!n) return fail('not_found');
+    return { ok: true, id: await insertNotice({ title: n.title, body: n.body, roomKey: n.roomKey, by: g.by }) };
+  } catch (err) {
+    return failFrom(err, '복사 실패');
+  }
+}
+
+export async function archiveNotice(id: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(id);
+  if (!nid) return fail('invalid');
+  try {
+    const notice = await archiveNoticeRow(nid, g.by);
+    return notice ? { ok: true, notice } : fail('not_found');
+  } catch (err) {
+    return failFrom(err, '보관 실패');
+  }
+}
+
+export async function restoreNotice(id: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(id);
+  if (!nid) return fail('invalid');
+  try {
+    const notice = await restoreNoticeRow(nid, g.by);
+    return notice ? { ok: true, notice } : fail('not_found');
+  } catch (err) {
+    return failFrom(err, '되살리기 실패');
+  }
+}
+
+// ───────── 예약 ─────────
+
+type RuleOk = { ok: true; rule: NoticeRuleView };
+
+function ruleResult(r: RuleSaveResult): RuleOk | Fail {
+  return r.kind === 'ok' ? { ok: true, rule: r.rule } : fail(r.kind);
+}
+
+/** 켤 수 있는지(스위치·보관·켜진 예약 수) — 켜는 저장·켬 전환에만 */
+async function checkCanEnable(noticeId: string): Promise<Fail | null> {
+  if (!NOTICE_SCHEDULE_ENABLED) return fail('switch_off');
+  const n = await readNotice(noticeId);
+  if (!n) return fail('not_found');
+  if (n.archivedAt) return fail('archived');
+  if ((await countActiveRules(noticeId)) >= NOTICE_RULES_ACTIVE_MAX) return fail('too_many_rules');
+  return null;
+}
+
+const nextIsoOf = (spec: NoticeRuleSpec): string | null => {
+  const ms = nextOccurrence(spec, Date.now());
+  return ms === null ? null : new Date(ms).toISOString();
+};
+
+export async function saveNoticeRule(input: {
+  noticeId: string;
+  expectedRev: number | null;
+  enabled: boolean;
+  spec: NoticeRuleSpec;
+}): Promise<RuleOk | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(input?.noticeId);
+  if (!nid) return fail('invalid');
+  const expectedRev = typeof input.expectedRev === 'number' && Number.isInteger(input.expectedRev) ? input.expectedRev : null;
+  const enabled = input.enabled === true;
+  try {
+    // 저장된 규칙을 시작일 그대로 다시 저장할 때는 과거 시작일도 통과(allowPastStart)
+    const have = await readRule(nid);
+    const raw = (input.spec && typeof input.spec === 'object' ? input.spec : {}) as Record<string, unknown>;
+    const v = validateRuleSpec(raw, kstTodayYmd(), { allowPastStart: have !== null && have.spec.startsOn === raw.startsOn });
+    if (!v.ok) return fail(v.code);
+    const n = await readNotice(nid);
+    if (!n) return fail('not_found');
+    if (n.archivedAt && enabled) return fail('archived');
+    if (enabled) {
+      const no = await checkCanEnable(nid);
+      if (no) return no;
+    }
+    // next_run_at = 켜짐이면 지금 뒤 첫 회차(null = 이미 끝난 예약 — 화면이 "끝났어요"로 보임), 끔이면 null. skip_at 은 저장 때 비움
+    return ruleResult(
+      await saveRule({ noticeId: nid, expectedRev, enabled, spec: v.spec, nextRunAt: enabled ? nextIsoOf(v.spec) : null, by: g.by }),
+    );
+  } catch (err) {
+    return failFrom(err, '예약 저장 실패');
+  }
+}
+
+export async function setNoticeRuleEnabled(input: { noticeId: string; expectedRev: number; enabled: boolean }): Promise<RuleOk | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(input?.noticeId);
+  if (!nid || typeof input.expectedRev !== 'number' || !Number.isInteger(input.expectedRev)) return fail('invalid');
+  const enabled = input.enabled === true;
+  try {
+    const rule = await readRule(nid);
+    if (!rule) return fail('not_found');
+    if (enabled) {
+      const no = await checkCanEnable(nid);
+      if (no) return no;
+    }
+    return ruleResult(
+      await setRuleEnabledRow({ noticeId: nid, expectedRev: input.expectedRev, enabled, nextRunAt: enabled ? nextIsoOf(rule.spec) : null, by: g.by }),
+    );
+  } catch (err) {
+    return failFrom(err, '예약 켬/끔 실패');
+  }
+}
+
+export async function skipNextNotice(input: { noticeId: string; expectedNext: string }): Promise<RuleOk | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(input?.noticeId);
+  const ms = typeof input?.expectedNext === 'string' ? Date.parse(input.expectedNext) : NaN;
+  if (!nid || !Number.isFinite(ms)) return fail('invalid');
+  try {
+    return ruleResult(await skipRuleRow(nid, new Date(ms).toISOString()));
+  } catch (err) {
+    return failFrom(err, '건너뛰기 실패');
+  }
+}
+
+export async function unskipNotice(noticeId: string): Promise<RuleOk | Fail> {
+  const g = await gate();
+  if (isFail(g)) return g;
+  const nid = parseUuid(noticeId);
+  if (!nid) return fail('invalid');
+  try {
+    return ruleResult(await unskipRuleRow(nid));
+  } catch (err) {
+    return failFrom(err, '건너뛰기 취소 실패');
+  }
+}
