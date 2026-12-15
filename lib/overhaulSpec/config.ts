@@ -462,3 +462,100 @@ export const OVERHAUL_MIN_REMAINING_MS = 30_000;
 export const OVERHAUL_SHELF_HINT_COUNT = 3;
 /** 로그 머리(V21 — 뒤에는 단계·건수·code 만, 자산번호·시리얼·원문·작업자 이름·시트 ID 금지) */
 export const OVERHAUL_LOG_TAG = '[overhaul-spec]';
+
+// ───────── CMD 올리기 창구(설계 docs/tasks/2026-12-15-overhaul-collect.md §2-7) ─────────
+//
+// 오버홀한 PC 의 수집 스크립트가 POST /api/export/overhaul/collect 로 **사양 원문만** 올립니다(파일 안 남김 — 파이프).
+// 올리는 길은 구글시트·IT재고에 **한 글자도 안 씁니다**(시트 등록 🔁·선반 위치는 나중에 사람이 화면에서).
+// 아래 값 목록·한도는 supabase/overhaul_specs_schema.sql **블록 D**(표 it_overhaul_inbox)의 검사와 같아야 함(고치면 둘 다).
+
+/**
+ * 창구 스위치 — false 면 키를 읽기 전에 503(비상 끄기 = 이 줄만 false).
+ * 진짜 문은 키(아래 환경값)입니다 — 환경값을 지우고 재배포해도 503.
+ */
+export const OVERHAUL_COLLECT_ENABLED = true;
+
+/** 창구 열쇠 환경값 **이름만**(값은 Vercel Production·Sensitive 에만, 32자 이상 — lib/stockExport/keyCheck.ts 가 검사) */
+export const OVERHAUL_COLLECT_KEY_ENV = 'IT_OVERHAUL_COLLECT_KEY';
+
+/** 다른 창구 열쇠와 **같은 값**이면 창구를 안 켬(503 not_configured — 예약 창구와 같은 규칙) */
+export const OVERHAUL_COLLECT_OTHER_KEY_ENVS: readonly string[] = [
+  'IT_STOCK_EXPORT_KEY',
+  'IT_STOCK_RESERVE_KEY',
+  'SALES_EXPORT_KEY',
+];
+
+/** 본문 한도 — 붙여넣기 칸과 같은 값(400KB · 40조각) */
+export const OVERHAUL_COLLECT_MAX_BYTES = OVERHAUL_PASTE_MAX_BYTES;
+export const OVERHAUL_COLLECT_MAX_BLOCKS = OVERHAUL_PASTE_MAX_BLOCKS;
+
+/** 손볼 것(state 'new')이 이만큼 쌓이면 그만 받음 — 429 inbox_full */
+export const OVERHAUL_COLLECT_INBOX_MAX = 200;
+/** 최근 10분에 받은 줄이 이만큼이면 그만 받음 — 429 rate_limited(열쇠가 새도 표가 안 터지게) */
+export const OVERHAUL_COLLECT_RATE_PER_10MIN = 60;
+/** 폭주 막기 창(10분) · 그만 받을 때 Retry-After 초 */
+export const OVERHAUL_COLLECT_RATE_WINDOW_MS = 10 * 60_000;
+export const OVERHAUL_COLLECT_RETRY_AFTER_SEC = 600;
+
+/** 화면 목록 한 번에 */
+export const OVERHAUL_COLLECT_LIST_MAX = 50;
+
+/** 창구가 만든 기록의 created_by — **사람 이름이 아님**(CMD 는 사람을 모름, 작업자 worker 는 '') */
+export const OVERHAUL_COLLECT_CREATED_BY = 'CMD';
+
+/** 깨짐 의심(§2-2 (2)5) — 고른 글에 `\uFFFD` 가 이만큼 이상이거나, euc-kr 쪽인데 서유럽 글자가 이 수를 넘으면 기록을 안 만들고 손볼 것으로 */
+export const OVERHAUL_COLLECT_BROKEN_FFFD_MAX = 3;
+export const OVERHAUL_COLLECT_BROKEN_LATIN_MAX = 20;
+
+/** 응답 머리 x-it-collect-schema(칸 더하기는 1 그대로, 빼거나 뜻 바꾸면 2) · 응답 글 최대 바이트 */
+export const OVERHAUL_COLLECT_SCHEMA = 'it-overhaul-collect/1';
+export const OVERHAUL_COLLECT_REPLY_MAX_BYTES = 4 * 1024;
+
+/** 창구 로그 머리(뒤에는 상태·code·조각 수·바이트 수·ms 만 — 원문·자산번호·호스트네임·키 금지) */
+export const OVERHAUL_COLLECT_LOG_TAG = '[overhaul-collect]';
+
+// ───────── 받은 원문함 표 값 목록(블록 D 검사와 같은 글자) ─────────
+
+/** 줄 상태 — new 손볼 것 · done 기록됨 · void 치움(진짜 삭제 없음) */
+export const OVERHAUL_INBOX_STATES = ['new', 'done', 'void'] as const;
+export type OverhaulInboxState = (typeof OVERHAUL_INBOX_STATES)[number];
+
+/** 기록을 못 만든 이유 코드(§2-4 — 쉬운 말은 화면·창구 응답이 만듦). DB 검사는 `^[a-z0-9_]{0,40}$` 꼴만 봄 */
+export const OVERHAUL_INBOX_PROBLEMS = [
+  'no_asset_id',
+  'unreadable',
+  'broken_text',
+  'too_long',
+  'same_day',
+  'stock_read_failed',
+  'db_error',
+] as const;
+export type OverhaulInboxProblem = (typeof OVERHAUL_INBOX_PROBLEMS)[number];
+
+/** 어느 길로 기록이 됐나 — '' 아직 · collect 창구가 바로 · screen 사람이 화면에서 */
+export const OVERHAUL_INBOX_DONE_VIAS = ['', 'collect', 'screen'] as const;
+export type OverhaulInboxDoneVia = (typeof OVERHAUL_INBOX_DONE_VIAS)[number];
+
+/** 어느 길로 올라왔나(지금은 cmd 하나 — DB 검사 `^[a-z0-9_]{1,20}$`) */
+export const OVERHAUL_INBOX_VIA_CMD = 'cmd';
+
+/** 받은 원문함에 담는 원문 판 — 머리말이 있는 셋만(other·none 은 안 담음, DB check 23514) */
+export const OVERHAUL_INBOX_RAW_FORMATS = ['new', 'hostname', 'old'] as const;
+export type OverhaulInboxRawFormat = (typeof OVERHAUL_INBOX_RAW_FORMATS)[number];
+
+/** 바이트를 어느 쪽으로 읽었는지(DB check — 둘뿐) */
+export const OVERHAUL_COLLECT_CHARSETS = ['utf-8', 'euc-kr'] as const;
+export type OverhaulCollectCharset = (typeof OVERHAUL_COLLECT_CHARSETS)[number];
+
+/** 받은 원문함 글자 길이(블록 D 검사와 같은 값) */
+export const OVERHAUL_INBOX_FIELD_MAX = {
+  raw_text: OVERHAUL_FIELD_MAX.raw_text,
+  asset_hint: 60,
+  done_by: 40,
+  voided_by: 40,
+} as const;
+
+/** 담은 원문 판이 표가 받는 셋 중 하나인지(아니면 줄을 만들지 말 것 — 23505 아닌 23514 로 묶음이 통째로 실패) */
+export function isOverhaulInboxRawFormat(v: string): v is OverhaulInboxRawFormat {
+  return (OVERHAUL_INBOX_RAW_FORMATS as readonly string[]).includes(v);
+}

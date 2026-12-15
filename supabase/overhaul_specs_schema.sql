@@ -554,3 +554,403 @@ end $$;
 comment on column public.it_overhaul_specs.mac_address is 'MAC 주소(랜카드 물리 주소) — 원문 [MAC 주소] 토막, 랜카드가 여러 개면 전부. IP 는 안 넣음. 빈 값 = 없음/못 읽음. 시트 ''오버홀사양'' R 칸 ''MAC IP''와 짝';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 D (2026-12-15) — CMD 창구로 받은 사양 원문함(기록이 된 것·손볼 것) — 새 표 it_overhaul_inbox
+--
+-- ※ 위 블록(본문·B·C)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(앞 블록들도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다. 순서표 47번.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다. CS 앱·메신저·영업웹 쪽이 아닙니다. !!
+--
+-- **블록 C(45번 — MAC 주소)와 상관없습니다.** 이 블록은 it_overhaul_specs 의 **id 하나만** 가리키고,
+--   그 표에 칸을 더하지도 읽지도 않습니다(mac_address·work_minutes 를 쓰는 줄이 한 줄도 없음)
+--   → 45번을 아직 안 한 DB 에서도, 45번 뒤에도 똑같이 돌아갑니다. 순서표 '먼저' = **36번(본문)** 하나뿐.
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   오버홀한 PC 에서 수집 스크립트가 창구(POST /api/export/overhaul/collect)로 **사양 원문을 바로 올립니다.**
+--   그 PC 에는 파일을 하나도 안 남기므로(파이프로만 보냄) **올라온 원문의 유일한 사본이 이 표**입니다.
+--   it_overhaul_inbox — 올라온 원문 한 덩어리(기기 한 대) = 한 줄.
+--     · 바로 기록이 된 것      → state 'done' + spec_id(어느 기록이 됐는지) + done_via 'collect'
+--     · 기록을 못 만든 것      → state 'new' + problem(이유 코드) — 사람이 /overhaul 화면에서 [담기] → [미리보기] → [저장]
+--     · 쓸모 없어 치운 것      → state 'void'(보관 — 진짜 삭제 없음. 같은 글이 다시 올라오면 'new' 로 되살림)
+--   설계: docs/tasks/2026-12-15-overhaul-collect.md (§0 결정표 → §2-3 처리 순서 → §2-4 손볼 것 → §3 칸).
+--   **올리는 길은 구글시트·IT재고에 한 글자도 안 씁니다**(시트 등록 🔁·선반 위치는 나중에 사람이 화면에서).
+--   it_overhaul_specs 에는 **새 칸을 만들지 않습니다** — "사람이 아직 안 봤음"은 이 표의 state·done_via 로 충분하고,
+--   source 값 목록은 'app'|'sheet' 그대로입니다(창구가 만든 기록도 source = 'app').
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표(기록·원문)는 바꾸지 않습니다 — 새 표가 기록 표를 가리키기만.
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 돌고 있는 앱은 이 표를 모릅니다(먼저 실행해도 그대로).
+--   이 기능 판이 이 블록보다 먼저 배포되면 창구는 **503 no_table**(아무 기록도 안 만듦 — 반쪽 상태 금지),
+--   화면은 "SQL 먼저 — 받은 원문함 표(47번)를 아직 안 만들었어요" 띠. 붙여넣기·저장·시트 거울·위치 적기는 그대로 됩니다.
+--
+-- 먼저 있어야 하는 것: 이 파일 **본문**(36번 — 기록 표 it_overhaul_specs + updated_at 함수 public.set_updated_at).
+--   없으면 맨 앞 확인에서 아무것도 바꾸기 전에 쉬운 말로 멈춥니다.
+-- 여러 번 실행해도 안전합니다: create table if not exists / create index if not exists / drop trigger if exists /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없고, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists) 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 멈추는 경우: 본문(36번)이 없음 · updated_at 함수가 없거나 내용이 다름 · 이 이름이 표가 아닌 것(뷰 등)으로 있음 ·
+--   표가 이미 다른 모양(칸·기본 열쇠·지문 유일·기록 연결)으로 있음 · 색인·열쇠 이름이 이미 다른 것에 쓰여 있음.
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — RLS 켜고 **정책은 만들지 않음** + anon·authenticated 권한 회수
+--   → 서버(관리자 키, service_role)로만. 정책·grant·뷰를 만들지 않습니다(뷰는 anon 권한이 자동으로 붙고 RLS 를 건너뜀).
+--   기본 열쇠가 uuid 라 번호 시퀀스가 없어 시퀀스 권한 회수는 필요 없습니다.
+--   개인정보: **raw_text 는 수집 스크립트 출력 원문**이라 컴퓨터 이름·사용자 이름이 섞일 수 있습니다(기록 원문 표와 같은 수준).
+--     → 목록·로그·창구 응답·오류 문구에 **절대 싣지 말 것**. asset_hint(자산번호 힌트)·done_by·voided_by(사람 이름 20~40자)만 화면에.
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — lib/overhaulSpec/collectStore.ts **한 파일만** 이 표를 읽고 씁니다):
+--   · 표 없음 판정은 42P01/PGRST205 **만**(권한 오류 42501 등을 "없음"으로 보지 말 것) → 창구 503 no_table·화면 "SQL 먼저".
+--   · 담기는 insert — 같은 글(raw_hash)이 이미 있으면 23505. 묶음으로 넣다가 한 줄이라도 23505 면 그 묶음 전체가 안 들어가므로
+--     **지문으로 먼저 거른 뒤** 넣고, 그래도 23505 가 나면 그 묶음만 한 줄씩 다시(기록 표와 같은 방식).
+--   · 목록 select 에 **raw_text 를 적지 말 것**(그래서 text_chars 칸을 따로 둠 — "2,310자"는 이 칸으로 보여 줌).
+--     원문이 브라우저로 가는 길은 [담기](readInboxTexts — 사람이 고른 줄만) 하나뿐.
+--   · 글자 칸은 not null default '' 또는 기본값 없음 — null 을 보내면 23502(batch_id·batch_index·raw_text·raw_hash·text_chars·
+--     raw_format·charset 은 기본값이 없어 빼먹으면 바로 걸립니다).
+--   · 'done' 으로 바꿀 때 done_at·done_via 를 **같은 update 에서**(검사가 막음 — 23514), problem 도 같은 update 에서 비울 것
+--     (problem 비우기는 검사가 아니라 약속 — 안 비우면 '기록됨'인데 이유가 남아 헷갈립니다).
+--   · 'void' 로 바꿀 때 voided_at 을 같은 update 에서(검사). 되살림은 state 만 'new' 로 — voided_at·voided_by 는 지난 기록으로 남겨 둡니다.
+--   · spec_id 는 **쓴 뒤 표시**일 뿐입니다. 기록을 지우면(앱은 안 지움 — 취소만) 이 칸만 null 이 되고 줄은 남습니다(on delete set null).
+--     그래서 "done 이면 spec_id 가 있다"는 검사를 **일부러 만들지 않았습니다** — 그 검사가 있으면 set null 이 막혀 기록 지우기가 실패합니다.
+--   · 동시 수정 확인은 DB 가 준 updated_at 문자열 그대로 .eq(JS Date 로 바꾸면 µs 가 잘려 늘 충돌 — 다른 표와 같음).
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에는 줄 값 — 원문 — 이 통째로 들어갑니다).
+--   · 폭주 막기(창구): state='new' 가 200줄 이상이면 429 inbox_full · 최근 10분에 받은 줄이 60줄 이상이면 429 rate_limited.
+--   · 진짜 삭제 없음: 이 표에 delete 를 쓰는 코드를 만들지 말 것(치우기 = state 'void').
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   !! 이 표가 **CMD 로 올라온 원문의 유일한 사본**입니다(오버홀 PC 에는 파일을 안 남김).
+--      지우면 아직 기록이 안 된 '손볼 것' 원문이 영구히 사라집니다(이미 기록이 된 것은 it_overhaul_specs·it_overhaul_spec_raw 에 남음).
+--      지우기 전에 Table Editor 에서 CSV 로 내보내 두세요(원문에 컴퓨터·사용자 이름이 섞일 수 있으니 보관 주의). !!
+--   먼저 셈: select count(*) from public.it_overhaul_inbox where state = 'new';
+--   drop table if exists public.it_overhaul_inbox;
+--   notify pgrst, 'reload schema';
+--   (색인·트리거·검사는 표와 같이 지워짐. public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다.)
+--   ※ 이 블록을 실행한 DB 에서 **본문(36번)의 되돌리기**(drop table it_overhaul_specs)는 이 표가 기록 표를 가리켜서 멈춥니다
+--     (데이터가 조용히 지워지지는 않음) → 그때는 이 블록 되돌리기를 먼저.
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- D 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 본문(36번)의 기록 표가 있고 id 가 기본 열쇠인가(새 표가 가리킴 — 칸은 하나도 안 봄: 블록 B·C 와 무관)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 이 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 표가 이미 있으면(create table if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뜀)
+--        칸 모양(종류 · not null · 기본값 있음/없음 — 둘 다 봄) · 기본 열쇠(id) · 지문 유일(raw_hash) · 기록 연결(set null)
+--   (마) 색인·열쇠 이름이 이미 다른 것에 쓰였나(그대로 두면 아래 만들기가 중간에 실패)
+--   처음 실행이면 표가 없어 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  ix      record;
+begin
+  -- (가) 본문(36번)의 기록 표
+  if to_regclass('public.it_overhaul_specs') is null then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 아직 없어요 — 이 파일 본문(순서표 36번)을 먼저 실행한 뒤 블록 D 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_overhaul_specs');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_overhaul_specs'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 표가 아니거나 id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) updated_at 함수(본문 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 본문(순서표 36번)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_overhaul_inbox');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_overhaul_inbox 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (라) 받은 원문함 표
+  if to_regclass('public.it_overhaul_inbox') is not null then
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: raw_hash·charset 에 기본값이 생기면 빼먹은 값이 조용히 들어감
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'id',          'uuid',                     true,  true ),
+        ( 2, 'batch_id',    'uuid',                     true,  false),
+        ( 3, 'batch_index', 'integer',                  true,  false),
+        ( 4, 'raw_text',    'text',                     true,  false),
+        ( 5, 'raw_hash',    'text',                     true,  false),
+        ( 6, 'text_chars',  'integer',                  true,  false),
+        ( 7, 'raw_format',  'text',                     true,  false),
+        ( 8, 'asset_hint',  'text',                     true,  true ),
+        ( 9, 'charset',     'text',                     true,  false),
+        (10, 'via',         'text',                     true,  true ),
+        (11, 'received_at', 'timestamp with time zone', true,  true ),
+        (12, 'state',       'text',                     true,  true ),
+        (13, 'problem',     'text',                     true,  true ),
+        (14, 'spec_id',     'uuid',                     false, false),
+        (15, 'done_via',    'text',                     true,  true ),
+        (16, 'done_at',     'timestamp with time zone', false, false),
+        (17, 'done_by',     'text',                     true,  true ),
+        (18, 'voided_at',   'timestamp with time zone', false, false),
+        (19, 'voided_by',   'text',                     true,  true ),
+        (20, 'updated_at',  'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_overhaul_inbox'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception '받은 원문함 표(it_overhaul_inbox)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = id
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_overhaul_inbox'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception '받은 원문함 표(it_overhaul_inbox)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 지문 유일(raw_hash) — 같은 글을 두 번 올려도 한 줄. 이게 없으면 다시 올릴 때마다 줄이 늘어남
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'raw_hash' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_overhaul_inbox'::regclass and c.contype = 'u' and c.conkey = array[a.attnum]) then
+      raise exception '받은 원문함 표(it_overhaul_inbox)에 지문 유일(raw_hash)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 받은 원문 → 기록(기록을 지우면 이 칸만 비움 = on delete set null. restrict 면 기록 쪽이 막힘)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'spec_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'id'      and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_overhaul_inbox'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_overhaul_specs'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'n') then
+      raise exception '받은 원문함 표(it_overhaul_inbox)에 기록 표로 이어 주는 연결(spec_id → it_overhaul_specs.id, 지우면 비움)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (마) 색인·열쇠 이름: 있으면 이 표의 것이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  for ix in
+    select * from (values
+      ('it_overhaul_inbox_pkey',         'it_overhaul_inbox'),
+      ('it_overhaul_inbox_raw_hash_key', 'it_overhaul_inbox'),
+      ('it_overhaul_inbox_new_idx',      'it_overhaul_inbox'),
+      ('it_overhaul_inbox_state_recent_idx', 'it_overhaul_inbox')
+    ) as v(name, tbl)
+  loop
+    if to_regclass('public.' || ix.name) is not null
+       and not exists (select 1 from pg_index i
+                        where i.indexrelid = to_regclass('public.' || ix.name)
+                          and i.indrelid   = to_regclass('public.' || ix.tbl)) then
+      raise exception '% 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', ix.name;
+    end if;
+  end loop;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 받은 원문함 — 창구로 올라온 원문 한 덩어리(기기 한 대) = 한 줄.
+--   lib/overhaulSpec/collectStore.ts 한 파일만 읽고 씀(창구 app/api/export/overhaul/collect · 화면 액션 app/overhaul/inboxActions.ts).
+--   원문은 정리한 글자(config overhaulRawCanonical — BOM 뗌·CRLF→LF·줄 끝 공백 뗌) — raw_hash 가 이 글자의 sha256.
+-- ------------------------------------------------------------------
+create table if not exists public.it_overhaul_inbox (
+  id          uuid not null default gen_random_uuid()
+              constraint it_overhaul_inbox_pkey primary key,
+
+  batch_id    uuid    not null,                 -- 한 번에 올린 묶음(여러 대여도 요청 하나) — 기본값 없음(빼먹으면 23502)
+  batch_index integer not null,                 -- 그 묶음 안 몇 번째 조각인지(0부터)
+
+  raw_text    text    not null,                 -- 받은 원문(정리한 글자, 1~20,000자). **오버홀 PC 에 파일이 없으니 여기가 유일한 사본**
+                                                --   컴퓨터·사용자 이름이 섞일 수 있음 → 목록 select 에 넣지 말 것(로그·응답 금지)
+  raw_hash    text    not null                  -- 원문 정리 글자의 sha256(hex 64자, rawStore.overhaulRawHash 그대로)
+              constraint it_overhaul_inbox_raw_hash_key unique,  -- 같은 글을 두 번 올려도 한 줄(두 번째 insert = 23505)
+  text_chars  integer not null,                 -- 원문 글자 수 — 목록이 raw_text 를 **안 읽고** "2,310자"를 보여 주려고
+  raw_format  text    not null,                 -- 원문 판: new([자산번호]) | hostname([호스트네임]) | old(PC 정보 보고서) — paste.rawFormatOf
+  asset_hint  text    not null default '',      -- 원문에서 읽은 자산번호 힌트(paste.rawAssetIdOf, 60자). '' = 번호를 못 읽음 → 목록 "번호 없음"
+  charset     text    not null,                 -- 바이트를 어느 쪽으로 읽었는지: utf-8 | euc-kr (글자 깨짐 추적용 — 글은 안 남김)
+  via         text    not null default 'cmd',   -- 어느 길로 올라왔나(지금은 cmd 하나 — 나중에 다른 길이 생길 때)
+  received_at timestamptz not null default now(),
+
+  state       text    not null default 'new',   -- new 손볼 것 | done 기록됨 | void 치움(보관 — 진짜 삭제 없음, 다시 올라오면 new)
+  problem     text    not null default '',      -- new 인 이유 코드(쉬운 말은 화면이): no_asset_id · unreadable · broken_text ·
+                                                --   too_long · same_day · stock_read_failed · db_error. 값·원문·메시지를 넣지 말 것(검사 = 코드 꼴)
+  spec_id     uuid                              -- **쓴 뒤 표시 — 어느 기록이 됐는지.** 기록을 지우면 이 칸만 비고 줄은 남음
+              constraint it_overhaul_inbox_spec_id_fkey
+              references public.it_overhaul_specs(id) on delete set null,
+  done_via    text    not null default '',      -- '' 아직 | collect 창구가 바로 | screen 사람이 화면에서 [담기] → [저장]
+  done_at     timestamptz,                      -- 기록이 된 때(state = done 이면 꼭 — 검사)
+  done_by     text    not null default '',      -- 화면에서 저장한 사람 이름(40자). 창구는 '' (CMD 는 사람을 모름)
+  voided_at   timestamptz,                      -- 치운 때(state = void 이면 꼭 — 검사). 되살려도 지난 기록으로 남겨 둠
+  voided_by   text    not null default '',
+
+  -- 동시 수정 확인용(트리거가 모든 update 에서 갱신 — DB 가 준 문자열 그대로 .eq)
+  updated_at  timestamptz not null default now()
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 lib/overhaulSpec/config.ts 와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1).
+-- 일부러 안 만든 검사: "state = done 이면 spec_id 가 있어야 함" — 그 검사가 있으면 기록을 지울 때 on delete set null 이
+--   이 줄을 못 고쳐 기록 지우기가 통째로 실패합니다(머리 주석 '앱이 지킬 약속' 참고).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- 줄 상태 셋(앱 상수와 같은 글자)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_state_values;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_state_values
+    check (state in ('new', 'done', 'void'));
+
+  -- 원문 판 — 머리말이 있는 조각만 담음(paste.rawFormatOf 의 other·none 은 담지 않음 → 창구가 400 no_header)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_raw_format_values;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_raw_format_values
+    check (raw_format in ('new', 'hostname', 'old'));
+
+  -- 어느 쪽으로 읽었나(설계 §2-2 — 머리말이 보이는 쪽을 고름)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_charset_values;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_charset_values
+    check (charset in ('utf-8', 'euc-kr'));
+
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_done_via_values;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_done_via_values
+    check (done_via in ('', 'collect', 'screen'));
+
+  -- 지문은 hex 64자(빈 값 없음 — 원문이 있어야 줄이 생김)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_raw_hash_form;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_raw_hash_form
+    check (raw_hash ~ '^[0-9a-f]{64}$');
+
+  -- 원문 길이(붙여넣기 조각 하나 최대 = 20,000자 — 원문 표 it_overhaul_spec_raw 와 같은 한도)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_raw_text_len;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_raw_text_len
+    check (char_length(raw_text) between 1 and 20000);
+
+  -- 글자 수는 보여 주기용 숫자(세는 자리가 달라도 막지 않게 범위만 봄 — raw_text 와 같은지는 검사하지 않음)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_text_chars_range;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_text_chars_range
+    check (text_chars between 1 and 20000);
+
+  -- 묶음 안 자리(한 번에 40조각까지 — 한도를 올려도 안 걸리게 넉넉히)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_batch_index_range;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_batch_index_range
+    check (batch_index between 0 and 999);
+
+  -- 이유·길은 **코드 꼴만**(영문 소문자·숫자·밑줄) — 사람 말·값·원문이 들어오지 못하게. 이유는 빈 값 허용(= 이유 없음)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_problem_form;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_problem_form
+    check (problem ~ '^[a-z0-9_]{0,40}$');
+
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_via_form;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_via_form
+    check (via ~ '^[a-z0-9_]{1,20}$');
+
+  -- 글자 길이(앱 OVERHAUL_FIELD_MAX 와 같은 값 — asset_hint 60 · 이름 40)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_lengths;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_lengths
+    check (char_length(asset_hint) <= 60
+           and char_length(done_by) <= 40
+           and char_length(voided_by) <= 40);
+
+  -- 기록됨이면 언제·어느 길로인지 같이(spec_id 는 일부러 안 봄 — 위 주석)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_done_shape;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_done_shape
+    check (state <> 'done' or (done_at is not null and done_via <> ''));
+
+  -- 치움이면 언제인지(되살림은 state 만 바꿈 — voided_at 은 남겨 둬도 됨)
+  alter table public.it_overhaul_inbox drop constraint if exists it_overhaul_inbox_void_shape;
+  alter table public.it_overhaul_inbox add constraint it_overhaul_inbox_void_shape
+    check (state <> 'void' or voided_at is not null);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인
+-- ------------------------------------------------------------------
+-- 손볼 것 목록·"손볼 것 n건"·폭주 막기(state='new' 가 200줄 이상이면 그만 받음) — 가장 자주 읽는 길
+create index if not exists it_overhaul_inbox_new_idx
+  on public.it_overhaul_inbox (received_at desc)
+  where state = 'new';
+
+-- 접힌 "받은 것 전부"(상태별 최근 50줄)
+create index if not exists it_overhaul_inbox_state_recent_idx
+  on public.it_overhaul_inbox (state, received_at desc);
+
+-- (최근 10분에 받은 줄 세기는 표가 작아 훑어도 됩니다 — 많이 쌓이면 received_at 색인을 따로 만들 것.
+--  spec_id 로 거슬러 찾는 길도 지금은 없음 — 기록은 지우지 않고 취소만 하므로 연결 확인이 거의 안 돌아감)
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 본문과 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_overhaul_inbox_set_updated_at on public.it_overhaul_inbox;
+create trigger it_overhaul_inbox_set_updated_at
+  before update on public.it_overhaul_inbox
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(본문과 같은 방식).
+-- (Supabase 는 public 스키마의 새 표에 anon·authenticated 권한을 자동으로 주므로 명시적으로 회수. 시퀀스 없음 — 회수할 것 없음)
+-- ------------------------------------------------------------------
+alter table public.it_overhaul_inbox enable row level security;
+
+revoke all on table public.it_overhaul_inbox from anon, authenticated;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_overhaul_inbox             is 'CMD 창구로 받은 오버홀 사양 원문함 — 올라온 원문 한 덩어리(기기 한 대) = 한 줄. 기록이 됐으면 done + spec_id, 아니면 new + problem(손볼 것). 진짜 삭제 없음(치움 = void). 서버 lib/overhaulSpec/collectStore.ts 만 읽고 씀';
+comment on column public.it_overhaul_inbox.batch_id    is '한 번에 올린 묶음(요청 하나) — 여러 대를 한 번에 올려도 묶음 하나';
+comment on column public.it_overhaul_inbox.raw_text    is '받은 원문(정리한 글자, 1~20,000자). 오버홀 PC 에 파일이 없으니 여기가 유일한 사본 — 컴퓨터·사용자 이름이 섞일 수 있어 목록 select·로그·응답에 넣지 말 것([담기] 때만 브라우저로)';
+comment on column public.it_overhaul_inbox.raw_hash    is '원문 정리 글자의 sha256(hex 64자) — 같은 글을 두 번 올려도 한 줄(유일), 기록(it_overhaul_specs.raw_hash)과 잇는 열쇠';
+comment on column public.it_overhaul_inbox.text_chars  is '원문 글자 수 — 목록이 raw_text 를 안 읽고 "2,310자"를 보여 주려고(보여 주기용 숫자)';
+comment on column public.it_overhaul_inbox.raw_format  is '원문 판: new([자산번호]) / hostname([호스트네임]) / old(PC 정보 보고서) — paste.rawFormatOf';
+comment on column public.it_overhaul_inbox.asset_hint  is '원문에서 읽은 자산번호 힌트(paste.rawAssetIdOf). 빈 값 = 못 읽음 → 화면 "번호 없음"';
+comment on column public.it_overhaul_inbox.charset     is '바이트를 어느 쪽으로 읽었는지: utf-8 / euc-kr (글자 깨짐 추적 — 글자는 안 남김)';
+comment on column public.it_overhaul_inbox.state       is 'new 손볼 것 / done 기록됨 / void 치움(보관 — 진짜 삭제 없음, 같은 글이 다시 올라오면 new 로 되살림)';
+comment on column public.it_overhaul_inbox.problem     is 'new 인 이유 코드(쉬운 말은 화면이): no_asset_id / unreadable / broken_text / too_long / same_day / stock_read_failed / db_error. 코드 꼴만(값·원문 금지 — 검사)';
+comment on column public.it_overhaul_inbox.spec_id     is '어느 기록(it_overhaul_specs)이 됐는지 — 쓴 뒤 표시. 기록을 지우면 이 칸만 비고 줄은 남음(on delete set null)';
+comment on column public.it_overhaul_inbox.done_via    is '빈 값 아직 / collect 창구가 바로 / screen 사람이 화면에서 [담기] → [저장]';
+comment on column public.it_overhaul_inbox.updated_at  is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
+
+notify pgrst, 'reload schema';

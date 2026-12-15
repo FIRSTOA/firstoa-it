@@ -1,0 +1,198 @@
+'use server';
+
+/**
+ * 📥 CMD 로 받은 원문함(it_overhaul_inbox) 화면 액션 — 설계 docs/tasks/2026-12-15-overhaul-collect.md §4·C5.
+ * async 함수만 export('use server'). revalidatePath 없음(돌려준 값으로 화면이 갱신 — CLAUDE.md 속도 절).
+ *
+ * 지킬 것
+ *  - 표를 읽고 쓰는 길은 lib/overhaulSpec/collectStore.ts 한 곳(여기서는 부르기만) — 기록 표는 store.ts 의 읽기 하나만.
+ *  - **원문(raw_text)이 브라우저로 가는 길은 takeOverhaulInbox([담기]) 하나** — 목록·[기록됨] 표시·오류 문구에 원문·호스트네임을 넣지 말 것.
+ *  - [기록됨] 표시는 **화면 말을 믿지 않음**: 줄마다 지문(raw_hash)으로 살아 있는 기록이 정말 있는지 서버가 다시 보고,
+ *    동시 수정은 DB 가 준 updated_at 글자 그대로(그 사이 누가 손댔으면 건너뜀).
+ *  - 여기서 구글시트·IT재고·카톡에 쓰는 코드를 만들지 말 것(시트 등록 🔁·위치 적기는 기존 길 그대로).
+ * 로그인(G): 전부 requireUser() + 같은 사이트 요청 확인. 창구(POST /api/export/overhaul/collect)는 열쇠로만 막는 예외 자리.
+ */
+import { headers } from 'next/headers';
+import { requireUser } from '@/lib/auth/session';
+import { isSupabaseConfigured } from '@/lib/supabase/server';
+import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
+import { OVERHAUL_COLLECT_LOG_TAG, OVERHAUL_INBOX_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import {
+  countInboxNew,
+  isOverhaulInboxError,
+  listInbox,
+  markInboxDoneByScreen,
+  readInboxTexts,
+  voidInboxRows,
+} from '@/lib/overhaulSpec/collectStore';
+import { str } from '@/lib/overhaulSpec/prepare';
+import { isOverhaulStoreError, readOverhaulIdsByRawHash } from '@/lib/overhaulSpec/store';
+import type {
+  OverhaulInboxListResult,
+  OverhaulInboxMarkResult,
+  OverhaulInboxRowView,
+  OverhaulInboxTakeResult,
+  OverhaulInboxVoidResult,
+} from '@/lib/overhaulSpec/types';
+
+/** 한 번에 다룰 줄 수(collectStore 도 40 으로 자름) */
+const IDS_MAX = 40;
+
+type Fail = { ok: false; error: string; missingTable?: boolean };
+
+const fail = (error: string): Fail => ({ ok: false, error });
+
+async function guard(): Promise<string | null> {
+  const h = await headers();
+  return isSameSiteRequest(h) ? null : '이 앱 화면에서만 할 수 있어요.';
+}
+
+/** 예외 → 화면 문구(값 없음). 표 없음(SQL 47 전)은 missingTable → 화면 "SQL 먼저" 띠 */
+function failFrom(err: unknown, step: string): Fail {
+  if (isOverhaulInboxError(err) || isOverhaulStoreError(err)) {
+    return err.missingTable ? { ok: false, error: err.message, missingTable: true } : { ok: false, error: err.message };
+  }
+  const e = err as { code?: unknown; name?: unknown } | null;
+  console.error(`${OVERHAUL_COLLECT_LOG_TAG} 화면 ${step} 실패`, String(e?.code ?? e?.name ?? 'unknown'));
+  return fail('처리하지 못했어요 — 잠시 뒤 다시 해 주세요.');
+}
+
+/** uuid 꼴만, 겹침 빼고 IDS_MAX 까지(화면이 보낸 값을 믿지 않음) */
+function parseIds(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const one of list) {
+    const id = parseUuid(one);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= IDS_MAX) break;
+  }
+  return out;
+}
+
+/** 적는 사람 — 로그인 이름이 있으면 그것, 없으면 화면이 넘긴 이름('' 도 됨) */
+function nameOf(user: { name?: string } | null, given: unknown, max: number): string {
+  const login = str(user?.name ?? '', max);
+  return login || str(given, max);
+}
+
+const NO_DB = 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.';
+
+// ───────── ① 목록(열 때 1번 + 🔄 — 폴링 없음) ─────────
+
+/**
+ * 받은 원문 목록 — 손볼 것(state 'new') 먼저 읽고, 접힌 "받은 것 전부"에 쓸 최근 줄을 같이.
+ * **raw_text 는 안 읽음**(collectStore LIST_COLS). newCount 는 목록 한도와 상관없는 전체 건수.
+ */
+export async function listOverhaulInbox(): Promise<OverhaulInboxListResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  try {
+    const [todo, recent, newCount] = await Promise.all([listInbox({ state: 'new' }), listInbox({ state: 'all' }), countInboxNew()]);
+    // 손볼 것이 오래돼 최근 줄 목록에서 밀려도 [담기] 할 수 있게 둘을 합침(받은 순 최신)
+    const byId = new Map<string, OverhaulInboxRowView>();
+    for (const r of [...todo, ...recent]) if (r.id && !byId.has(r.id)) byId.set(r.id, r);
+    const rows = [...byId.values()].sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : a.receivedAt > b.receivedAt ? -1 : 0));
+    return { ok: true, rows, newCount, readAt: new Date().toISOString() };
+  } catch (err) {
+    return failFrom(err, 'list');
+  }
+}
+
+// ───────── ② [담기] — 원문을 붙여넣기 칸으로 ─────────
+
+/**
+ * 고른 줄의 원문을 돌려줌(사람이 누를 때, 고른 줄만 — **원문이 브라우저로 가는 유일한 길**).
+ * 담기만 해서는 아무것도 저장되지 않음 — 화면에서 [미리보기] → [저장] 을 해야 기록이 됨(그 뒤 markOverhaulInboxDone).
+ */
+export async function takeOverhaulInbox(input: { ids: string[] }): Promise<OverhaulInboxTakeResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const ids = parseIds(input?.ids);
+  if (!ids.length) return fail('담을 줄을 골라 주세요.');
+  try {
+    const rows = await readInboxTexts(ids);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    // 고른 차례 그대로(화면이 붙여넣기 칸에 이어 붙임)
+    const items = ids
+      .map((id) => byId.get(id))
+      .filter((r): r is NonNullable<typeof r> => !!r && r.text.trim() !== '')
+      .map((r) => ({ id: r.id, assetHint: r.assetHint, text: r.text }));
+    if (!items.length) return fail('그 줄의 원문을 찾지 못했어요 — 🔄 로 다시 읽어 주세요.');
+    return { ok: true, items };
+  } catch (err) {
+    return failFrom(err, 'take');
+  }
+}
+
+// ───────── ③ 저장 성공 뒤 '기록됨' 표시 ─────────
+
+/**
+ * 화면에서 [저장]이 끝난 뒤 그 줄을 '기록됨'(done_via 'screen')으로.
+ * **서버가 지문으로 다시 확인** — 줄의 raw_hash 와 같은 **취소 안 된** 기록이 실제로 있을 때만 바꿈(없으면 그냥 건너뜀).
+ * 동시 수정은 방금 읽은 updated_at 글자 그대로 — 그 사이 누가 손댔거나 목록에서 밀린 줄은 skipped(손볼 것으로 남음).
+ */
+export async function markOverhaulInboxDone(input: { ids: string[]; by?: string }): Promise<OverhaulInboxMarkResult> {
+  const user = await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const ids = parseIds(input?.ids);
+  if (!ids.length) return { ok: true, done: 0, skipped: 0 };
+  const by = nameOf(user, input?.by, OVERHAUL_INBOX_FIELD_MAX.done_by);
+  try {
+    // 원문도 같이 오지만 **서버 안에서만** 씀 — 여기서는 지문(raw_hash)만 봄
+    const [taken, todo] = await Promise.all([readInboxTexts(ids), listInbox({ state: 'new' })]);
+    const hashById = new Map(taken.map((r) => [r.id, r.rawHash]));
+    const hashes = [...new Set(taken.map((r) => r.rawHash).filter(Boolean))];
+    if (!hashes.length) return { ok: true, done: 0, skipped: ids.length };
+
+    const live = new Map<string, string>(); // 지문 → 살아 있는 기록 id
+    for (const r of await readOverhaulIdsByRawHash(hashes)) {
+      if (r.voided_at || !r.raw_hash || live.has(r.raw_hash)) continue;
+      live.set(r.raw_hash, r.id);
+    }
+    const seenAt = new Map(todo.map((r) => [r.id, r.updatedAt]));
+
+    let done = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const hash = hashById.get(id) ?? '';
+      const specId = hash ? live.get(hash) : undefined;
+      const expectUpdatedAt = seenAt.get(id);
+      if (!specId || !expectUpdatedAt) {
+        skipped += 1;
+        continue;
+      }
+      if ((await markInboxDoneByScreen({ id, specId, by, expectUpdatedAt })) === 'ok') done += 1;
+      else skipped += 1;
+    }
+    return { ok: true, done, skipped };
+  } catch (err) {
+    return failFrom(err, 'mark');
+  }
+}
+
+// ───────── ④ [🗑 지우기] = 보관(진짜 삭제 없음) ─────────
+
+/** 손볼 것 줄을 치움(state 'void') — 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림 */
+export async function voidOverhaulInbox(input: { ids: string[]; by?: string }): Promise<OverhaulInboxVoidResult> {
+  const user = await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const ids = parseIds(input?.ids);
+  if (!ids.length) return fail('치울 줄을 골라 주세요.');
+  try {
+    const voided = await voidInboxRows({ ids, by: nameOf(user, input?.by, OVERHAUL_INBOX_FIELD_MAX.voided_by) });
+    return { ok: true, voided };
+  } catch (err) {
+    return failFrom(err, 'void');
+  }
+}

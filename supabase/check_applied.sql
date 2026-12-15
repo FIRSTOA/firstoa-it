@@ -76,7 +76,9 @@ steps (no, label) as (
     (42, 'auth_schema.sql'),
     (43, 'notice_schema.sql 본문'),
     (44, 'notice_schema.sql 블록 W (예약 켤 때만 — 전엔 △ 정상)'),
-    (45, 'overhaul_specs_schema.sql 블록 C')
+    (45, 'overhaul_specs_schema.sql 블록 C'),
+    (46, 'dispatch_schema.sql 블록 A'),
+    (47, 'overhaul_specs_schema.sql 블록 D')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -558,7 +560,37 @@ want (no, kind, tbl, item, needle) as (
     (44, 'ext',   null,                 'supabase_vault',                           null),
     -- 45 overhaul_specs_schema.sql 블록 C (MAC 주소 — add column 으로 더해서 칸·제약 하나씩)
     (45, 'col',   'it_overhaul_specs',  'mac_address',                              null),
-    (45, 'con',   'it_overhaul_specs',  'it_overhaul_specs_mac_address_check',      null)
+    (45, 'con',   'it_overhaul_specs',  'it_overhaul_specs_mac_address_check',      null),
+    -- 46 dispatch_schema.sql 블록 A (내부 출고 — add column 으로 더해서 칸·검사 하나씩. 구분은 기존 type 칸이라 새 색인 없음)
+    (46, 'col',   'it_dispatch_log',    'out_to',                                   null),
+    (46, 'col',   'it_dispatch_log',    'units',                                    null),
+    (46, 'col',   'it_dispatch_log',    'stock_started_at',                         null),
+    (46, 'col',   'it_dispatch_log',    'stock_applied',                            null),
+    (46, 'col',   'it_dispatch_log',    'stock_issues',                             null),
+    (46, 'con',   'it_dispatch_log',    'it_dispatch_log_units_shape',              null),
+    (46, 'con',   'it_dispatch_log',    'it_dispatch_log_stock_applied_is_array',   null),
+    (46, 'con',   'it_dispatch_log',    'it_dispatch_log_stock_issues_is_array',    null),
+    (46, 'con',   'it_dispatch_log',    'it_dispatch_log_out_to_len',               null),
+    -- 47 overhaul_specs_schema.sql 블록 D (CMD 창구 받은 원문함 — 새 표. 검사는 DO 블록으로 더해서 하나씩, 유일·연결은 표와 같이 생기지만 핵심이라 이름까지)
+    (47, 'table', 'it_overhaul_inbox',  null,                                       null),
+    (47, 'idx',   'it_overhaul_inbox',  'it_overhaul_inbox_new_idx',                null),
+    (47, 'idx',   'it_overhaul_inbox',  'it_overhaul_inbox_state_recent_idx',       null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_raw_hash_key',           null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_spec_id_fkey',           null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_state_values',           null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_raw_format_values',      null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_charset_values',         null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_done_via_values',        null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_raw_hash_form',          null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_raw_text_len',           null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_text_chars_range',       null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_batch_index_range',      null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_problem_form',           null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_via_form',               null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_lengths',                null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_done_shape',             null),
+    (47, 'con',   'it_overhaul_inbox',  'it_overhaul_inbox_void_shape',             null),
+    (47, 'trg',   'it_overhaul_inbox',  'it_overhaul_inbox_set_updated_at',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

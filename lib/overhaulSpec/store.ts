@@ -423,6 +423,42 @@ export async function readOverhaulIndex(): Promise<OverhaulIndexRow[]> {
 }
 
 /**
+ * 지문(raw_hash)으로 기록 찾기 — 받은 원문함 줄을 '기록됨'으로 바꾸기 전 **서버가 다시 확인**할 때만
+ * (설계 docs/tasks/2026-12-15-overhaul-collect.md C5 — 화면 말을 믿지 않음). 칸은 다섯 개만, 쓰기 0.
+ * 취소된 기록도 같이 돌려줌 — 살아 있는 기록인지(voided_at === null)는 부르는 쪽이 봄.
+ */
+export type OverhaulRawHashRow = {
+  id: string;
+  raw_hash: string;
+  asset_id: string;
+  overhaul_date: string | null;
+  voided_at: string | null;
+};
+
+const RAW_HASH_COLS = 'id,raw_hash,asset_id,overhaul_date,voided_at';
+
+export async function readOverhaulIdsByRawHash(hashes: readonly string[]): Promise<OverhaulRawHashRow[]> {
+  const list = uniq(hashes);
+  if (!list.length) return [];
+  const supabase = admin();
+  const out: OverhaulRawHashRow[] = [];
+  for (const part of chunks(list, KEY_CHUNK)) {
+    const { data, error } = await supabase.from(T).select(RAW_HASH_COLS).in('raw_hash', part);
+    if (error) throw storeFail('read_by_raw_hash', error);
+    for (const r of (data ?? []) as unknown as Record<string, unknown>[]) {
+      out.push({
+        id: String(r.id ?? ''),
+        raw_hash: String(r.raw_hash ?? ''),
+        asset_id: String(r.asset_id ?? ''),
+        overhaul_date: r.overhaul_date == null ? null : String(r.overhaul_date),
+        voided_at: r.voided_at == null ? null : String(r.voided_at),
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * 거울 할 일(M13) — pending · error · 5분 넘은 writing(+ includeConflict 면 conflict). ids 를 주면 그 기록만.
  * 한 번에 limit 개까지(오래된 것부터).
  */

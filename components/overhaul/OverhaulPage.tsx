@@ -11,13 +11,21 @@ import {
   setOverhaulWorkTime,
   voidOverhaulRecord,
 } from '@/app/overhaul/actions';
+import {
+  listOverhaulInbox,
+  markOverhaulInboxDone,
+  takeOverhaulInbox,
+  voidOverhaulInbox,
+} from '@/app/overhaul/inboxActions';
 import { parseWorkTime } from '@/lib/overhaulSpec/workTime';
 import {
   OVERHAUL_PASTE_DATE_PAST_DAYS,
   OVERHAUL_SHEET_MIRROR,
   OVERHAUL_STOCK_WRITE,
 } from '@/lib/overhaulSpec/config';
+import type { OverhaulInboxListResult } from '@/lib/overhaulSpec/types';
 import OverhaulApplyDialog, { type ApplyPhase } from './OverhaulApplyDialog';
+import OverhaulInboxBox from './OverhaulInboxBox';
 import OverhaulPasteBox from './OverhaulPasteBox';
 import OverhaulPlaceList, { isStockShelf, type PlaceItem, type PlaceOutcome } from './OverhaulPlaceList';
 import OverhaulRecentList from './OverhaulRecentList';
@@ -98,6 +106,15 @@ export default function OverhaulPage() {
   const [importMsg, setImportMsg] = useState('');
   const importLock = useRef(false);
 
+  // 📥 CMD 로 받은 원문(열 때 1번 + 🔄 — 자동 새로 고침 없음)
+  const [inbox, setInbox] = useState<OverhaulInboxListResult | null>(null);
+  const [inboxLoading, setInboxLoading] = useState(true);
+  const [inboxError, setInboxError] = useState('');
+  const [inboxKey, setInboxKey] = useState(0);
+  const [inboxBusy, setInboxBusy] = useState<string[]>([]);
+  // [담기]로 붙여넣기 칸에 들어간 줄 — 저장이 끝나면 이 줄들을 '기록됨'으로(서버가 지문으로 다시 확인)
+  const [takenIds, setTakenIds] = useState<string[]>([]);
+
   // 브라우저 기억(작업자) · 핸드폰은 붙여넣기 칸을 접어 둠
   useEffect(() => {
     try {
@@ -133,11 +150,96 @@ export default function OverhaulPage() {
     void loadBoard();
   }, [loadBoard, boardKey]);
 
+  const loadInbox = useCallback(async () => {
+    setInboxLoading(true);
+    setInboxError('');
+    try {
+      const res = await listOverhaulInbox();
+      setInbox(res);
+      if (!res.ok && res.missingTable) setSqlMissing(res.error);
+    } catch {
+      setInboxError('받은 원문을 읽다가 끊겼어요. 🔄 를 눌러 주세요.');
+    } finally {
+      setInboxLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInbox();
+  }, [loadInbox, inboxKey]);
+
+  const lockInbox = (ids: string[], on: boolean) =>
+    setInboxBusy((p) => (on ? [...new Set([...p, ...ids])] : p.filter((id) => !ids.includes(id))));
+
+  /** [담기] — 고른 줄의 원문을 붙여넣기 칸에 이어 붙임(그 뒤는 지금과 똑같이 미리보기 → 저장) */
+  const takeInbox = async (ids: string[]) => {
+    if (!ids.length) return;
+    lockInbox(ids, true);
+    setInboxError('');
+    try {
+      const res = await takeOverhaulInbox({ ids });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        setInboxError(res.error || '담지 못했어요');
+        return;
+      }
+      const joined = res.items.map((i) => i.text.trim()).filter(Boolean).join('\n\n');
+      if (!joined) {
+        setInboxError('그 줄의 원문이 비어 있어요 — 🔄 로 다시 읽어 주세요.');
+        return;
+      }
+      setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${joined}` : joined));
+      setTakenIds((p) => [...new Set([...p, ...res.items.map((i) => i.id)])]);
+      setPasteOpen(true);
+      setBlocks(null);
+      setPreviewError('');
+    } catch {
+      setInboxError('담다가 끊겼어요. 🔄 로 다시 읽은 뒤 해 주세요.');
+    } finally {
+      lockInbox(ids, false);
+    }
+  };
+
+  /** [🗑 지우기] = 보관(진짜 삭제 없음 — 같은 글이 다시 올라오면 되살아나요) */
+  const voidInbox = async (ids: string[]) => {
+    if (!ids.length) return;
+    lockInbox(ids, true);
+    setInboxError('');
+    try {
+      const res = await voidOverhaulInbox({ ids, by: worker.trim() });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        setInboxError(res.error || '치우지 못했어요');
+        return;
+      }
+      setTakenIds((p) => p.filter((id) => !ids.includes(id)));
+      setInboxKey((k) => k + 1);
+    } catch {
+      setInboxError('치우다가 끊겼어요. 🔄 로 치워졌는지 확인해 주세요.');
+    } finally {
+      lockInbox(ids, false);
+    }
+  };
+
+  /** 저장이 끝난 뒤 — 담았던 줄을 '기록됨'으로(서버가 지문으로 다시 확인하므로 못 저장된 줄은 손볼 것으로 남음) */
+  const markTaken = async (ids: string[]) => {
+    try {
+      const res = await markOverhaulInboxDone({ ids, by: worker.trim() });
+      if (!res.ok && res.missingTable) setSqlMissing(res.error);
+    } catch {
+      // 표시만 못 한 것 — 기록은 저장됐어요. 🔄 로 다시 읽으면 맞춰져요
+    } finally {
+      setInboxKey((k) => k + 1);
+    }
+  };
+
   // 서버가 스위치 값을 안 보냄 - 상수(config)로 보고, 시트가 꺼져 있으면(sheet.state 'off') 거울도 꺼진 것으로
   const sheetOff = board?.sheet.state === 'off';
   const stockWriteOn = OVERHAUL_STOCK_WRITE;
   const mirrorOn = OVERHAUL_SHEET_MIRROR && !sheetOff;
   const tableMissing = !!sqlMissing;
+  // 핸드폰 토글 배지 — 접혀 있어도 손볼 것이 몇 건인지 보이게
+  const inboxTodo = inbox && inbox.ok ? inbox.newCount : 0;
 
   const inputKey = `${text}\u0001${date}\u0001${worker.trim()}`;
   const stale = !!blocks && previewKey !== inputKey;
@@ -224,6 +326,11 @@ export default function OverhaulPage() {
           setBlocks(null);
           setEdits({});
           setSkip(new Set());
+        }
+        if (takenIds.length) {
+          const ids = takenIds;
+          setTakenIds([]);
+          void markTaken(ids);
         }
         void loadBoard();
       } else {
@@ -393,10 +500,19 @@ export default function OverhaulPage() {
         <h2 className="oh-sec-title">
           <span className="oh-step">1</span> 원본 붙여넣기
           <button type="button" className="oh-paste-toggle" aria-expanded={pasteOpen} onClick={() => setPasteOpen((o) => !o)}>
-            {pasteOpen ? '접기 ▴' : '＋ 원본 붙여넣기'}
+            {pasteOpen ? '접기 ▴' : `＋ 원본 붙여넣기${inboxTodo > 0 ? ` (손볼 것 ${inboxTodo})` : ''}`}
           </button>
         </h2>
         <div className={`oh-paste-body${pasteOpen ? ' open' : ''}`}>
+          <OverhaulInboxBox
+            list={inbox}
+            loading={inboxLoading}
+            error={inboxError}
+            onRefresh={() => setInboxKey((k) => k + 1)}
+            onTake={(ids) => void takeInbox(ids)}
+            onVoid={(ids) => void voidInbox(ids)}
+            busyIds={inboxBusy}
+          />
           <OverhaulPasteBox
             text={text}
             onText={setText}
@@ -412,6 +528,7 @@ export default function OverhaulPage() {
               setText('');
               setBlocks(null);
               setPreviewError('');
+              setTakenIds([]); // 담아 둔 글을 지웠으니 '기록됨' 표시 대상도 비움(줄은 손볼 것으로 남아요)
             }}
           />
           {previewError ? <div className="oh-band is-bad">{previewError}</div> : null}

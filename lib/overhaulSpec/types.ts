@@ -12,6 +12,11 @@
 import type {
   OverhaulCategory,
   OverhaulCol,
+  OverhaulCollectCharset,
+  OverhaulInboxDoneVia,
+  OverhaulInboxProblem,
+  OverhaulInboxRawFormat,
+  OverhaulInboxState,
   OverhaulMirrorState,
   OverhaulRawFormat,
   OverhaulSerialCheck,
@@ -685,3 +690,69 @@ export type OverhaulAssetMac = {
   /** 그 기록의 오버홀 날짜(yyyy-mm-dd). 없으면 null */
   at: string | null;
 };
+
+// ═════════════════════════ CMD 올리기 창구 — 받은 원문함(설계 docs/tasks/2026-12-15-overhaul-collect.md §3·§4) ═════════════════════════
+//
+// 표 it_overhaul_inbox(SQL 47 — 블록 D)를 읽고 쓰는 곳은 lib/overhaulSpec/collectStore.ts **한 곳**.
+// 화면(1단계 상자 `📥 CMD 로 받은 원문`)은 아래 타입만 봄 — **원문(raw_text)은 [담기](Take) 에만** 들어 있음.
+
+/** 받은 원문 한 줄(목록용 — 원문 글자 없음) */
+export type OverhaulInboxRowView = {
+  id: string;
+  /** 받은 때(ISO) */
+  receivedAt: string;
+  /** new 손볼 것 · done 기록됨 · void 치움 */
+  state: OverhaulInboxState;
+  /**
+   * 손볼 것 이유 코드('' = 이유 없음). 쉬운 말은 화면이 만듦.
+   * state 'done' 이면 늘 ''(기록될 때 같은 update 에서 비움).
+   */
+  problem: OverhaulInboxProblem | '';
+  /** 원문에서 읽은 자산번호('' = 못 읽음 → "번호 없음") */
+  assetHint: string;
+  /** 원문 글자 수("2,310자" — 원문은 안 읽음) */
+  textChars: number;
+  rawFormat: OverhaulInboxRawFormat;
+  /** 바이트를 어느 쪽으로 읽었는지(깨짐 추적) */
+  charset: OverhaulCollectCharset;
+  /** 어느 길로 올라왔나(지금은 'cmd') */
+  via: string;
+  /**
+   * 어느 기록(it_overhaul_specs)이 됐는지. **state 'done' 인데 null 이면 그 기록이 지워진 것**(on delete set null —
+   * 앱은 기록을 지우지 않고 [취소]만 하므로 거의 없음, 그때는 화면에 "기록이 지워졌어요"로).
+   */
+  specId: string | null;
+  /** '' 아직 · collect 창구가 바로 · screen 사람이 화면에서 */
+  doneVia: OverhaulInboxDoneVia;
+  doneAt: string | null;
+  doneBy: string;
+  /** 동시 수정 확인 — DB 가 준 글자 그대로 다시 보낼 것 */
+  updatedAt: string;
+};
+
+/** 📥 목록(열 때 1번 + 🔄) — 표가 없으면 missingTable(화면 "SQL 먼저 — 47번") */
+export type OverhaulInboxListResult =
+  | {
+      ok: true;
+      /** 손볼 것(state 'new') 먼저 — 접힌 "받은 것 전부"는 rows 에서 화면이 거름 */
+      rows: OverhaulInboxRowView[];
+      /** 손볼 것 전체 건수(목록 한도와 상관없이) */
+      newCount: number;
+      readAt: string;
+    }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/** [담기] — 고른 줄의 원문을 붙여넣기 칸으로(원문이 브라우저로 가는 **유일한 길**) */
+export type OverhaulInboxTakeResult =
+  | { ok: true; items: { id: string; assetHint: string; text: string }[] }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/** 저장 성공 뒤 줄을 '기록됨'으로(서버가 **지문으로 확인한 것만**) */
+export type OverhaulInboxMarkResult =
+  | { ok: true; done: number; skipped: number }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/** [🗑 지우기](보관 — 진짜 삭제 없음) */
+export type OverhaulInboxVoidResult =
+  | { ok: true; voided: number }
+  | { ok: false; error: string; missingTable?: boolean };

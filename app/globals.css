@@ -2369,6 +2369,14 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .oh-recent-table td .oh-badge{margin:0 4px 4px 0;}
 .oh-recent-table td .btn + .btn{margin-left:6px;}
 .oh-rented > summary{color:var(--ink-500);}
+/* 📥 CMD 로 받은 원문 상자 */
+.oh-inbox{margin:0 0 12px; padding:10px 12px; border:1px solid var(--amber-100); background:#fff; border-radius:12px;}
+.oh-inbox.is-empty{border-color:var(--ink-200); padding:6px 12px;}
+.oh-inbox-head{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13.5px; margin-bottom:6px;}
+.oh-inbox.is-empty .oh-inbox-head{margin-bottom:0;}
+.oh-inbox-bar{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px;}
+.oh-inbox-table td .btn + .btn{margin-left:6px;}
+.oh-inbox-all{margin-top:8px;}
 .oh-progress{height:6px; border-radius:6px; background:var(--ink-100); overflow:hidden; margin:14px 0;}
 .oh-progress > span{display:block; width:40%; height:100%; background:var(--indigo-600); border-radius:6px; animation:oh-slide 1.1s ease-in-out infinite;}
 @keyframes oh-slide{0%{transform:translateX(-100%);} 100%{transform:translateX(260%);}}
@@ -4625,6 +4633,11 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 최근 기록 */
   .oh-recent > summary{min-height:44px; display:flex; align-items:center;}
   .oh-recent-table td .btn{min-height:44px;}
+  /* 받은 원문 상자 */
+  .oh-inbox-head .btn, .oh-inbox-bar .btn{min-height:44px;}
+  .oh-inbox-bar{flex-direction:column; align-items:stretch;}
+  .oh-inbox-bar .btn{width:100%;}
+  .oh-inbox-table td .btn{min-height:44px;}
 }
 
 /* ITAS ⑥-a 점검표(.ck-paper·.ck-public·.itas-ck) 핸드폰 — PC 규칙은 위 "ITAS ⑥-a 점검표".

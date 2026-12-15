@@ -659,6 +659,29 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **소요시간**(2026-12-10 사용자 "얼마나 걸렸는지 쓰는 란이 없네"): `work_minutes`(분, SQL 블록 B — 1~4320) = 사람이 적음(미리보기 줄 ⏱ · 최근 기록 `setOverhaulWorkTime`). 글 읽기 = 순수 `workTime.ts` 한 곳(화면·서버 공용).
   **`LIST_COLS` 에 넣지 말 것** — store 의 `readOverhaulWorkMinutes`·`setOverhaulWorkMinutes` 만 읽고 씀(블록 B 전이면 그 둘만 no_column → 칸 숨김, 나머지 읽기는 그대로). 시트 O 거울·들여오기는 아직 안 함(거울 켤 때 integration-rules 와 같이 정할 것).
 
+### CMD 가 바로 올리는 창구 (`POST /api/export/overhaul/collect`) — it-overhaul-collect/1 — 2026-12-15
+
+설계 `docs/tasks/2026-12-15-overhaul-collect.md`(맨 위 §0 결정표가 본문보다 우선 → §2 창구 · §3 표 · §6 CMD). 사용자 요청 "cmd 스크립트에서 로그인없이 넣을수있는 방법" ·
+**"오버홀 시트랑 연결안하고 웹앱에만 넣고 나중에 다시 날짜와 상세 내용등을 볼수있게 해주고 데이터 처리는 나중에 웹앱에서 등록하는거랑 위치랑 수행하게 해줘"**(= 올릴 땐 바깥에 안 씀, 시트 등록·IT재고 사양·선반 위치는 사람이).
+- **올리는 길은 바깥(구글시트·네이버·카톡)에 한 글자도 안 씀** — IT재고 `listAllAssets` **읽기 1회**뿐. `sheetMirror`·`apply`·`runOverhaulMirror`·`enqueueOutbox` 를 창구 네 파일(`collect.ts`·`collectStore.ts`·`collectRun.ts`·route)에서 **import 하지 말 것**.
+  그래서 integration-rules 를 안 끼웠음 — **받자마자 거울·IT재고로 가게 바꾸면 반드시 끼울 것.**
+- **기록 `mirror_state` = 거울 켜짐이면 `pending`**(`off` 는 영영 시트에 안 붙음 — 위 1단계 줄 참고). `source='app'`(DB check 가 app|sheet 뿐 — 바꾸지 말 것) · `created_by='CMD'` · `worker=''`(작업자는 화면에서 적음).
+- **자리 = `/api/export` 아래**라 `middleware.ts`·`lib/auth/rules.ts` **변경 0**(그 아래가 이미 로그인 예외 — 키로만 막음). `requireApiUser` 안 붙임. 열쇠 = `IT_OVERHAUL_COLLECT_KEY`(32자↑, 다른 세 창구 키와 **다른 값** — 같으면 503),
+  검사는 `lib/stockExport/keyCheck.ts` 그대로. 끄기 = 환경값 지우고 재배포(503 `not_configured`) 또는 `config.ts OVERHAUL_COLLECT_ENABLED=false` 한 줄.
+- **응답은 JSON 이 아니라 `text/plain` 한국어 한 줄**(읽는 쪽이 검은 창의 사람 눈) — 첫 낱말 ASCII `OK`/`OK(주의)`/`FAIL`, 4KB. 기계용은 HTTP 상태 + `x-it-collect` · `x-it-collect-schema: it-overhaul-collect/1`. no-store·CORS 없음·POST 만(405).
+- **인코딩**(`collect.ts decodeCollectBody`, 순수): BOM 뗌 → UTF-8(fatal) → euc-kr → **머리말이 보이는 쪽**(`rawFormatOf !== other/none`)을 고름(둘 다면 UTF-8). 둘 다 안 보이면 400 `no_header`.
+  `\uFFFD` 3개↑ 또는 euc-kr 쪽인데 서유럽 글자 20자↑ = **원문함엔 담고 기록은 안 만듦**(`broken_text`) — 조용히 깨진 값이 저장되면 안 되고 원문도 잃으면 안 되므로. `.bat` 가 CP949 면 머리말+값이 섞여 서버로도 못 고침 → **사람이 UTF-8(BOM 없음)·CRLF 로 저장**해야 함.
+- 표 `it_overhaul_inbox`(SQL 순서표 **47번** = `overhaul_specs_schema.sql` 블록 D — 45번 블록 C 와 독립). 읽고 쓰기 `lib/overhaulSpec/collectStore.ts` **한 곳**.
+  **`raw_text` 는 올라온 원문의 유일한 사본**(오버홀 PC 엔 파일이 없음) → 목록 select 에 적지 말 것 · 로그·응답·오류 문구에 원문·호스트네임 금지 · Supabase 오류는 **code 만**(`details` 에 줄 값이 통째로 들어감). 원문이 브라우저로 가는 곳은 `takeOverhaulInbox`([담기]) 하나.
+  DB 가 `raw_format` 을 `new|hostname|old` 셋만 받음 → **넣기 전에** 확인하고 아니면 400 `no_header`(안 그러면 23514 로 올리기 전체가 실패하고 원문을 잃음). `done` 으로 바꿀 때 `problem` 도 같은 update 에서 비울 것. `spec_id` FK 는 **set null**("done 인데 spec_id 없음" = 기록이 지워진 것).
+  `too_long`(2만 자 넘음)은 **담지 못함** — 응답으로만 알리고 그 기기만 빠짐(자르면 원문이 아니게 됨).
+- 같은 원문 두 번 = 기록 하나(`raw_hash` unique) → **끊겼을 때 스크립트를 그냥 다시 돌려도 됨**. 폭주 막기 = 손볼 것 200 · 10분 60(429 + Retry-After 600).
+- 화면 `components/overhaul/OverhaulInboxBox.tsx`(값은 전부 props) + `app/overhaul/inboxActions.ts`(전부 `requireUser` — `actions.ts` 와 같은 방식) · CSS `.oh-inbox*` · 설명서 `overhaul` 의 `CMD 로 올리기` 꼭지. 열 때 1번 + 🔄 — **폴링 금지**.
+  [담기] → 붙여넣기 칸 → 기존 [미리보기]·[저장] 그대로. 저장 성공 뒤 `markOverhaulInboxDone` 이 **지문으로 다시 확인한 줄만** `done`(화면 말을 안 믿음).
+- CMD 스크립트(설계 §6, 이 PC 에서 실측): 수집을 `:COLLECT` 로 떼고 **`"%~f0" COLLECT | powershell …`**(자기 재호출 파이프 — `call :LABEL |` 은 안 됨). **임시 파일 금지**(오버홀 PC = 출고할 기기).
+  `chcp 65001 > nul` 과 `if /i "%~1"=="COLLECT" goto :COLLECT` 는 **맨 위 두 줄**(`cls` 는 그 뒤 — 수집 쪽에서 돌면 파이프에 0x0C 섞임), 메인 끝 `goto :EOF` 빠뜨리면 수집이 두 번.
+  PowerShell → 네이티브 파이프는 **첫 줄이 사라짐**(쓰지 말 것). `catch` 에서 `InnerException` 을 따라가야 서버 글이 보임. `curl --fail-with-body` 는 7.76+ 라 안 씀. **열쇠가 .bat 안에 글자로 들어감**(그 열쇠로는 원문 올리기만 — 읽기·시트·카톡 불가).
+- **로그인 붙일 때**: `/api/export/*` 예외 그대로(키로만 막음). `app/overhaul/inboxActions.ts` 는 이미 `requireUser`.
 ## IT재고 시트 쓰기 — 앱이 쓰는 칸·수식 칸 (2026-11-30)
 
 설계 `docs/tasks/2026-11-27-pc-spec-edit.md`(맨 위 "사용자 답" → G1~G16 → 맨 끝 "연동 규칙 기준" A~E — 시트 쓰기를 고치면 이 기준으로 integration-rules 전후 검사).
