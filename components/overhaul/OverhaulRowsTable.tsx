@@ -1,6 +1,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import { isStockShelfLocation } from '@/lib/overhaulSpec/judge';
 import { WORK_TIME_INPUT_MAX, parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { PART_LABELS, SLOT_NAMES, shortDate, verdictShort, type BlockEdit, type PasteBlockView, type Tone } from './ohTypes';
 
@@ -59,6 +61,60 @@ export function WorkTimeField({
         )
       ) : null}
     </label>
+  );
+}
+
+/**
+ * 📍 선반 위치 칸(필수 아님 — 2026-12-15 사용자 "필수는 아니고 넣을수있게 칸만들어줘").
+ * 적으면 [저장]할 때 IT재고 J 도 같이 바뀜(서버가 judge.checkPlaceLocation·판정을 다시 봄 — 화면 값 그대로 안 씀).
+ * 위치 적기 대상이 아닌 기기(임대중·이미 선반 등)는 칸 대신 이유 한 줄만.
+ */
+export function PlaceField({
+  value,
+  onChange,
+  block,
+  stockWriteOn,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  block: PasteBlockView;
+  stockWriteOn: boolean;
+}) {
+  const category = block.stock?.category ?? '';
+  if (!block.place.place) {
+    return <div className="oh-line oh-dim">📍 위치 — {block.place.text}</div>;
+  }
+  const typed = value.trim();
+  const valid = typed === '' || isStockShelfLocation(typed, category);
+  return (
+    <div className="oh-wt">
+      <span className="oh-wt-label">📍 위치 (안 적어도 돼요)</span>
+      <div className="oh-shelf">
+        <input
+          className="oh-input oh-shelf-input"
+          value={value}
+          maxLength={OVERHAUL_FIELD_MAX.placed_location}
+          placeholder="선반 (예: C2)"
+          aria-label="선반 위치"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(ev) => onChange(ev.target.value)}
+        />
+        {block.shelfHints.length ? (
+          <div className="oh-chips" aria-label="추천 선반">
+            {block.shelfHints.map((h) => (
+              <button key={h} type="button" className={`chip oh-chip${typed === h ? ' active' : ''}`} onClick={() => onChange(h)}>
+                {h}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {typed && !valid ? <div className="oh-hint is-warn">재고 선반이 아니에요(예: C2). 이 위치로는 저장 안 돼요.</div> : null}
+        {typed && valid && !stockWriteOn ? <div className="oh-hint is-warn">IT재고 쓰기가 아직 꺼져 있어요 — 앱에만 적어요.</div> : null}
+      </div>
+    </div>
   );
 }
 
@@ -335,6 +391,9 @@ export default function OverhaulRowsTable({
               </td>
               <td>
                 {headless || !workTimeOn ? null : <WorkTimeField value={e?.workTime ?? ''} onChange={(v) => onEdit(b.index, { workTime: v })} />}
+                {headless || !b.stock ? null : (
+                  <PlaceField value={e?.location ?? ''} onChange={(v) => onEdit(b.index, { location: v })} block={b} stockWriteOn={stockWriteOn} />
+                )}
                 {headless ? null : (
                   <details className="oh-more">
                     <summary>✎ 고치기</summary>

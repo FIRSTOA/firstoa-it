@@ -486,6 +486,10 @@ export type PasteBlockView = {
   reshipped: string;
   specDiffers: boolean;
   specToStockDefault: boolean;
+  /** 위치 적기 대상인지(V14) — place=false 면 화면이 위치 칸 대신 이유만 보여 줌 */
+  place: PlaceCheck;
+  /** 추천 선반(place 일 때만 채움, 최대 OVERHAUL_SHELF_HINT_COUNT 개) */
+  shelfHints: string[];
   /** 저장 못 하는 조각 이유: headless 머리 없는 글 · too_long 20,000자 넘음 · no_asset_id 번호 없음 · unreadable 부품 못 읽음(칸을 직접 적으면 저장됨) */
   problem: '' | 'headless' | 'too_long' | 'no_asset_id' | 'unreadable';
 };
@@ -504,6 +508,8 @@ export type OverhaulSaveEdit = {
   caseName?: string;
   /** 소요시간 — 사람이 적은 글 그대로(서버가 workTime.parseWorkTime 으로 다시 읽음). 빈 칸·없음 = 안 적음(이미 적힌 값은 그대로) */
   workTime?: string;
+  /** 선반 위치 — 사람이 적은 글 그대로(서버가 judge.checkPlaceLocation 으로 다시 검사). 빈 칸·없음 = 위치 안 씀(필수 아님) */
+  location?: string;
   /** 같은 날 다른 원문 기록을 이 값으로 바꾸기(M6) */
   replaceSameDay?: boolean;
   /** IT재고 B 도 바꾸기(스위치 켜졌을 때만 실제로 씀) */
@@ -540,6 +546,8 @@ export type OverhaulSaveRow = {
   reason?: string;
   mirror?: MirrorResult;
   stockSpec?: StockResult;
+  /** 위치를 적었을 때만 — IT재고 J 쓰기 결과 */
+  stockPlace?: StockResult;
   /** 소요시간을 적었을 때만 — written · no_column(SQL 블록 B 전) · failed */
   workTime?: { state: 'written' | 'no_column' | 'failed'; text: string };
 };
@@ -665,3 +673,15 @@ export type OverhaulWorkTimeInput = { id: string; updatedAt: string; text: strin
 export type OverhaulWorkTimeResult =
   | { ok: true; minutes: number | null; updatedAt: string }
   | { ok: false; error: string; conflict?: boolean; noColumn?: boolean };
+
+/**
+ * ⑦ IT 재고 자산 상세에서 보여 줄 MAC(getAssetOverhaulMac) — 그 기기의 가장 최근 오버홀 기록 한 줄에서.
+ * 시트 O~Y(오버홀 펼침)에는 MAC 이 없어서(IMPORTRANGE 가 A2:M·P2:P 만 가져감) 앱 DB 에서만 읽습니다.
+ * 읽기 실패·표 없음·SQL 블록 C 전이면 mac '' — 상세 화면은 그대로 뜹니다.
+ */
+export type OverhaulAssetMac = {
+  /** 가장 최근 오버홀 기록의 MAC. 없으면 '' */
+  mac: string;
+  /** 그 기록의 오버홀 날짜(yyyy-mm-dd). 없으면 null */
+  at: string | null;
+};

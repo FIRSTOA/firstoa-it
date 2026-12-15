@@ -75,6 +75,7 @@ import type {
   JudgeRecord,
   JudgeWithdrawalUnit,
   MirrorResult,
+  OverhaulAssetMac,
   OverhaulBoardResult,
   OverhaulDeviceFind,
   OverhaulDeviceView,
@@ -335,6 +336,8 @@ export async function previewOverhaulPaste(
         reshipped: j.reshipped,
         specDiffers: j.specDiffers,
         specToStockDefault: j.specToStockDefault,
+        place: j.placeCheck,
+        shelfHints: j.placeCheck.place && p.stock ? shelfHints(inv.assets, p.stock.category, p.stock.gubunCode, OVERHAUL_SHELF_HINT_COUNT) : [],
         problem: p.problem,
       };
     });
@@ -451,7 +454,8 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
     const savedIds: string[] = [];
     /** 거울 'off' 기록(거울이 꺼져 있을 때 만든 것 — M14, 나중에 켜도 안 붙임) */
     const offIds = new Set<string>();
-    const stockWanted: { index: number; recordId: string; p: Prepared }[] = [];
+    /** IT재고에 쓸 기기 — spec = ☑ 사양도 바꾸기 · location = 사람이 적은 선반(빈 칸이면 위치 안 씀) */
+    const stockWanted: { index: number; recordId: string; p: Prepared; spec: boolean; location: string }[] = [];
     for (let i = 0; i < prepared.length; i++) {
       const p = prepared[i];
       const idx = p.block.index;
@@ -495,10 +499,14 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       const j = judge(ctx, { overhaulDate: d.date, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
       const sameDay = same.get(p.assetKey) ?? [];
       const sameRaw = sameDay.find((r) => r.raw_hash !== '' && r.raw_hash === p.rawHash);
-      const wantStock = edit?.specToStock === true;
+      const wantSpec = edit?.specToStock === true;
+      // 위치는 필수가 아님 — 적었을 때만 IT재고 J 를 씀(서버가 checkPlaceLocation·판정을 다시 봄)
+      const wantLocation = str(edit?.location, OVERHAUL_FIELD_MAX.placed_location + 1);
+      const wantStock = wantSpec || wantLocation !== '';
+      const stockOf = (recordId: string) => ({ index: idx, recordId, p, spec: wantSpec, location: wantLocation });
       if (sameRaw) {
         results.push({ index: idx, saved: 'already', recordId: sameRaw.id, reason: '같은 원문이 이미 저장돼 있어요.' });
-        if (wantStock) stockWanted.push({ index: idx, recordId: sameRaw.id, p });
+        if (wantStock) stockWanted.push(stockOf(sameRaw.id));
         continue;
       }
       if (sameDay.length) {
@@ -543,7 +551,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
           results.push({ index: idx, saved: 'updated', recordId: cur.id });
           savedIds.push(cur.id);
           if (cur.mirror_state === 'off') offIds.add(cur.id);
-          if (wantStock) stockWanted.push({ index: idx, recordId: cur.id, p });
+          if (wantStock) stockWanted.push(stockOf(cur.id));
         } else if (res.kind === 'conflict') {
           results.push({ index: idx, saved: 'failed', reason: '그 사이 다른 곳에서 이 기록이 바뀌었어요 — 다시 읽기 후 해 주세요.' });
         } else if (res.kind === 'invalid') {
@@ -558,7 +566,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
         results.push({ index: idx, saved: 'new', recordId: out.id });
         savedIds.push(out.id);
         if (!mirrorOn) offIds.add(out.id);
-        if (wantStock) stockWanted.push({ index: idx, recordId: out.id, p });
+        if (wantStock) stockWanted.push(stockOf(out.id));
       } else if (out.kind === 'duplicate' && out.index === 'asset_day') {
         // 그 사이 같은 기기·같은 날 기록이 생김(다른 창) — 같은 원문인지 다시 봄
         const again = (await readSameDay([p.assetKey], d.date))?.get(p.assetKey) ?? [];
@@ -598,7 +606,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       }
     }
 
-    // IT재고 B(☑ 한 것만 — 그 기기 가장 최근 기록일 때만, 서버가 판정을 다시)
+    // IT재고 B(☑ 한 것만)·J(위치를 적은 것만) — 그 기기 가장 최근 기록일 때만, 서버가 판정을 다시
     if (stockWanted.length) {
       const latest = await readOverhaulLatestByKeys(stockWanted.map((w) => w.p.assetKey));
       const tasks: OverhaulStockTask[] = [];
@@ -607,7 +615,9 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
         const rec = latest.get(w.p.assetKey);
         if (!res) continue;
         if (!rec || rec.id !== w.recordId) {
-          res.stockSpec = { state: 'skipped', text: '이 기기에 더 최근 오버홀 기록이 있어 IT재고 사양은 안 바꿨어요.' };
+          const skipped = { state: 'skipped' as const, text: '이 기기에 더 최근 오버홀 기록이 있어 IT재고를 안 바꿨어요.' };
+          if (w.spec) res.stockSpec = skipped;
+          if (w.location) res.stockPlace = skipped;
           continue;
         }
         tasks.push({
@@ -616,13 +626,16 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
           missing: w.p.find === 'found' ? undefined : w.p.find === 'not_pc' || w.p.find === 'read_failed' ? w.p.find : 'not_found',
           record: { id: rec.id, specLabel: rec.spec_label, overhaulDate: rec.overhaul_date },
           judgement: judge(ctx, judgeRecordOf(rec), w.p.stock),
-          spec: true,
+          location: w.location || undefined,
+          spec: w.spec,
         });
       }
       const applied = await applyOverhaulStock(tasks, { stopAtMs: startedAt + FUNCTION_MAX_MS - OVERHAUL_MIN_REMAINING_MS });
       for (const o of applied.results) {
         const res = results.find((r) => String(r.index) === o.key);
-        if (res && o.spec) res.stockSpec = o.spec;
+        if (!res) continue;
+        if (o.spec) res.stockSpec = o.spec;
+        if (o.location) res.stockPlace = o.location;
       }
     }
     console.info(`${OVERHAUL_LOG_TAG} save`, results.length, results.filter((r) => r.saved === 'new' || r.saved === 'updated').length);
@@ -934,5 +947,26 @@ export async function setOverhaulWorkTime(input: OverhaulWorkTimeInput): Promise
     return fail('기록을 찾지 못했어요(취소됐을 수 있어요).');
   } catch (err) {
     return failFrom(err, 'work_time');
+  }
+}
+
+// ───────── ⑦ IT 재고 자산 상세에서 MAC 보기 ─────────
+
+/**
+ * 자산 상세(components/AssetDetailModal)에서 보여 줄 MAC — 그 기기의 가장 최근 오버홀 기록 한 줄.
+ * 앱 DB 만 읽음(시트·IT재고 읽기 0, 쓰기 0). 표·칸이 없거나 읽기가 실패하면 빈 값으로 — 상세 화면을 막지 않음.
+ */
+export async function getAssetOverhaulMac(assetId: string): Promise<OverhaulAssetMac> {
+  await requireUser();
+  const none: OverhaulAssetMac = { mac: '', at: null };
+  if (await guard()) return none;
+  const key = overhaulAssetKey(typeof assetId === 'string' ? assetId : '');
+  if (!key || !isSupabaseConfigured()) return none;
+  try {
+    const row = (await readOverhaulLatestByKeys([key])).get(key);
+    if (!row) return none;
+    return { mac: String(row.mac_address ?? ''), at: row.overhaul_date ?? null };
+  } catch {
+    return none;
   }
 }

@@ -285,6 +285,13 @@ export function checkPlaceLocation(value: string, category: string, history: str
 }
 
 /**
+ * 화면이 사람이 적는 동안 "선반 꼴인가"만 볼 때(저장은 서버가 checkPlaceLocation 으로 다시 검사 — 규칙은 이 파일 한 곳).
+ */
+export function isStockShelfLocation(value: string, category: string): boolean {
+  return checkPlaceLocation(value, category, '').ok;
+}
+
+/**
  * 추천 선반(V15) — 지금 IT재고에서 같은 품목·같은 구분 기기가 놓인 선반 많은 순(같으면 이름순) n개.
  * 구분이 비었거나 같은 구분이 하나도 없으면 같은 품목 기준. 시트 추가 읽기 0(이미 읽은 줄만).
  */

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { listAssetMovements, logAssetNote, type AssetNoteEntry } from '@/app/actions';
 import { getAssetAsRecords } from '@/app/asset-history/actions';
+import { getAssetOverhaulMac } from '@/app/overhaul/actions';
 import { createBillingLine, getAssetBillingLines, getAssetRentalHistory } from '@/app/billing/actions';
 import type { AsRecord } from '@/lib/as/sheet';
 import { computeRecoveryRate, computeRentalTerm, type BillingLine, type RentalHistoryEntry } from '@/lib/billing';
@@ -74,6 +75,26 @@ export default function AssetDetailModal({
   const assetId = item?.assetId ?? '';
   const category = item?.category ?? '';
   const serialNo = item?.serialNo ?? '';
+
+  // MAC 은 IT재고 시트 O~Y(오버홀 펼침)에 없어서(IMPORTRANGE 가 A2:M·P2:P 만) 앱 DB 오버홀 기록에서 따로 읽습니다.
+  const [overhaulMac, setOverhaulMac] = useState('');
+  useEffect(() => {
+    if (!open || !assetId) {
+      setOverhaulMac('');
+      return;
+    }
+    let cancelled = false;
+    getAssetOverhaulMac(assetId)
+      .then((r) => {
+        if (!cancelled) setOverhaulMac(r.mac);
+      })
+      .catch(() => {
+        if (!cancelled) setOverhaulMac('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, assetId]);
 
   const [asRecords, setAsRecords] = useState<AsRecord[] | null>(null);
   useEffect(() => {
@@ -268,6 +289,7 @@ export default function AssetDetailModal({
           <Field label="HDD (오버홀 기록)" value={hdd || ''} />
           <Field label="POWER" value={item.power} />
           <Field label="케이스" value={item.caseName} />
+          <Field label="MAC 주소 (오버홀 기록)" value={overhaulMac} />
           <Field label="용도구분" value={item.usageClass} />
         </div>
 

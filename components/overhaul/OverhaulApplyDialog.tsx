@@ -23,6 +23,7 @@ export default function OverhaulApplyDialog({
   rows,
   replaceCount,
   specCount,
+  placeCount,
   mirrorOn,
   stockWriteOn,
   results,
@@ -36,6 +37,8 @@ export default function OverhaulApplyDialog({
   rows: { index: number; assetId: string }[];
   replaceCount: number;
   specCount: number;
+  /** 📍 선반 위치를 적은 기기 수(저장할 때 IT재고 J 도 바뀜) */
+  placeCount: number;
   mirrorOn: boolean;
   stockWriteOn: boolean;
   results: SaveRow[] | null;
@@ -71,6 +74,9 @@ export default function OverhaulApplyDialog({
               </li>
               <li>
                 IT재고 사양 바꾸기: <b>{stockWriteOn ? `${specCount}대` : '안 바꿔요(꺼짐)'}</b>
+              </li>
+              <li>
+                IT재고 위치(선반) 적기: <b>{stockWriteOn ? (placeCount ? `${placeCount}대` : '안 적어요(빈 칸)') : '안 적어요(꺼짐)'}</b>
               </li>
             </ul>
             {offBoth ? <div className="oh-band is-warn">미리보기 단계 — 시트·IT재고엔 아직 안 써요. 앱에만 저장돼요.</div> : null}
@@ -119,8 +125,8 @@ export default function OverhaulApplyDialog({
                       <th data-m="inline" data-label="시트">
                         시트
                       </th>
-                      <th data-m="inline" data-label="IT재고 사양">
-                        IT재고 사양
+                      <th data-m="inline" data-label="IT재고">
+                        IT재고
                       </th>
                       <th data-m="sub">이유</th>
                     </tr>
@@ -130,12 +136,14 @@ export default function OverhaulApplyDialog({
                       const s = SAVED_TEXT[r.saved] ?? SAVED_TEXT.skipped;
                       const m = mirrorInfo(r.mirror, mirrorOn ? '안 함' : '꺼짐');
                       const st = stockInfo(r.stockSpec, stockWriteOn ? '안 함' : '꺼짐');
+                      const pl = r.stockPlace ? stockInfo(r.stockPlace, stockWriteOn ? '안 함' : '꺼짐') : null;
                       // 앱 저장 이유 + 안 된 시트·IT재고 쪽 이유(쉬운 말, 값 없음)
                       const notes = [
                         r.reason,
                         r.workTime ? r.workTime.text : '',
                         r.mirror && ['pending', 'conflict', 'error'].includes(r.mirror.state) ? `시트: ${r.mirror.text}` : '',
-                        r.stockSpec && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockSpec.state) ? `IT재고: ${r.stockSpec.text}` : '',
+                        r.stockSpec && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockSpec.state) ? `IT재고 사양: ${r.stockSpec.text}` : '',
+                        r.stockPlace && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockPlace.state) ? `IT재고 위치: ${r.stockPlace.text}` : '',
                       ].filter(Boolean);
                       return (
                         <tr key={r.index}>
@@ -147,7 +155,14 @@ export default function OverhaulApplyDialog({
                             <OhBadge tone={m.tone}>{m.text}</OhBadge>
                           </td>
                           <td>
-                            <OhBadge tone={st.tone}>{st.text}</OhBadge>
+                            <div className="oh-line">
+                              <span className="oh-dim">사양</span> <OhBadge tone={st.tone}>{st.text}</OhBadge>
+                            </div>
+                            {pl ? (
+                              <div className="oh-line">
+                                <span className="oh-dim">위치</span> <OhBadge tone={pl.tone}>{pl.text}</OhBadge>
+                              </div>
+                            ) : null}
                           </td>
                           <td>{notes.join(' / ')}</td>
                         </tr>

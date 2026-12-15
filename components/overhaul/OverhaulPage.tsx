@@ -190,6 +190,10 @@ export default function OverhaulPage() {
   const specCount = (blocks ?? []).filter(
     (b) => savableRows.some((r) => r.index === b.index) && (edits[b.index]?.specToStock ?? specToStockDefault(b, edits[b.index])),
   ).length;
+  // 📍 위치를 적은 기기(저장 대상 중 · 위치 적기 대상만) — 서버가 선반 꼴·판정을 다시 봄
+  const placeCount = (blocks ?? []).filter(
+    (b) => savableRows.some((r) => r.index === b.index) && b.place.place && (edits[b.index]?.location ?? '').trim() !== '',
+  ).length;
 
   const doSave = async () => {
     if (!blocks) return;
@@ -542,6 +546,7 @@ export default function OverhaulPage() {
         rows={dlgRows}
         replaceCount={replaceCount}
         specCount={specCount}
+        placeCount={placeCount}
         mirrorOn={mirrorOn}
         stockWriteOn={stockWriteOn}
         results={saveResults}

@@ -644,6 +644,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 시트 끊는 순서는 설계 §12(자산 상세가 앱 DB 최근 기록을 읽게 바꾼 뒤 거울 끔).
 - **옛 판(`--- PC 정보 보고서 ---`)도 부품을 읽음**(2026-12-10 사용자 신고 "CPU부터 세대 RAM SSD HDD 전부 못읽어", parse_version 2): 머리말 = 값 없는 `이름:` 줄(`paste.OLD_SECTION_HEAD_RE` 한 곳)·보드 Product·빈 줄 무시(`\r\r\n` 복사)·USB 저장장치 뺌, 호스트네임은 다음 줄 값(자산번호 꼴일 때만).
   새·호스트네임 판 결과는 글자까지 그대로(시트 1,047줄 전·후 비교 — 지문·asset_key 변화 0). HDD 2TB = `(1863GB)` 그대로(사용자 결정 — 새 판 관례).
+- **저장할 때 선반 위치 같이 적기**(2026-12-15 사용자 "오버홀사양 입력하는 부분에서 위치를 지정할수있게 해줘 필수는 아니고 넣을수있게 칸만들어줘"): 미리보기 줄마다 `📍 위치`(`OverhaulRowsTable.PlaceField`) — **필수 아님**, 적으면 [저장]이 IT재고 J 도 같이 씀.
+  `OverhaulSaveEdit.location` → `stockWanted` 가 `spec`·`location` 을 따로 들고 `applyOverhaulStock` task 의 `location` 으로(위치 적기 ④ `placeOverhaulDevices` 와 **같은 길** — 새 시트 쓰기 길 0). 결과는 `OverhaulSaveRow.stockPlace`.
+  위치 적기 대상 판정·선반 꼴 검사는 `judge.ts` 한 곳(`checkPlace`·`checkPlaceLocation`) — 화면은 `isStockShelfLocation`(= checkPlaceLocation 을 그대로 부름, **규칙 사본 만들지 말 것**). `PasteBlockView.place`·`shelfHints` 는 미리보기가 채움.
+- **기기 상세에 MAC**(2026-12-15 사용자 "기기 상세사양에서 맥주소도 표기"): `AssetDetailModal` 이 `getAssetOverhaulMac(assetId)`(app/overhaul/actions.ts — 앱 DB 최근 기록 한 줄, 시트 읽기 0)로 읽어 `MAC 주소 (오버홀 기록)` 칸에. 시트 O~Y 펼침엔 MAC 이 없음(IMPORTRANGE 가 A2:M·P2:P 만). 영업웹 기기 상세 창구(`EXPORT_COLS`)엔 **안 보냄 — 더하지 말 것**.
 - **소요시간**(2026-12-10 사용자 "얼마나 걸렸는지 쓰는 란이 없네"): `work_minutes`(분, SQL 블록 B — 1~4320) = 사람이 적음(미리보기 줄 ⏱ · 최근 기록 `setOverhaulWorkTime`). 글 읽기 = 순수 `workTime.ts` 한 곳(화면·서버 공용).
   **`LIST_COLS` 에 넣지 말 것** — store 의 `readOverhaulWorkMinutes`·`setOverhaulWorkMinutes` 만 읽고 씀(블록 B 전이면 그 둘만 no_column → 칸 숨김, 나머지 읽기는 그대로). 시트 O 거울·들여오기는 아직 안 함(거울 켤 때 integration-rules 와 같이 정할 것).
 
