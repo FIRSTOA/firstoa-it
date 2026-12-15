@@ -58,6 +58,7 @@ const SIDEBAR_SECTIONS = [
     items: [
       { label: '소프트웨어 계약', href: '/contracts?tab=sw' },
       { label: 'PC 유지보수', href: '/contracts?tab=pcm' },
+      { label: 'AI 구독 결제', href: '/ai-subscription' },
     ],
   },
 ] as const;
@@ -86,7 +87,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   if (p.startsWith('/itas') || p.startsWith('/external-as')) return 'ITAS';
   if (p.startsWith('/notice')) return '공지';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
-  if (p.startsWith('/contracts')) return '계약관리';
+  if (p.startsWith('/contracts') || p.startsWith('/ai-subscription')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';
   return '재고관리';
 }

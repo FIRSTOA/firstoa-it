@@ -2887,6 +2887,206 @@ textarea.nt-input{min-height:200px; line-height:1.6; resize:vertical;}
 .wl-off-links .btn{text-decoration:none;}
 
 /* =====================================================================================
+   AI 구독 결제(/ai-subscription) — components/aiSubscription/*  (설계 docs/tasks/2026-12-15-ai-subscription-mail.md §7)
+   PC 규칙은 여기(핸드폰 블록 앞), 핸드폰은 파일 끝 쪽 "AI 구독 결제(.ais-*) 핸드폰" 블록.
+   탭 줄은 .xa-tab, 띠 .ct-band, 숫자 카드 .stat-card.xg-kpi, 창 .modal.xa-form-modal, 입력칸 .nt-input 을 그대로 씀.
+   표는 1280(본문 약 900px)에서 옆 스크롤 없게 — 종류는 서비스 이름 옆, 카드는 마지막 결제일 아래에 작은 글로 합침.
+   ===================================================================================== */
+.ais-tabbar{display:flex; align-items:flex-end; gap:12px; margin-bottom:14px; border-bottom:1px solid var(--ink-200);}
+.ais-tabbar .xa-tabs{flex:1 1 auto; min-width:0; margin:0; border-bottom:0;}
+.ais-tabbar .xa-tab{margin-bottom:0;}
+.ais-reload{flex:0 0 auto; margin-bottom:6px; padding:7px 14px; font-size:13px;}
+.xa-tab .ais-tab-check{background:var(--amber-100); color:var(--amber-600);}
+.ct-band a.ais-login{color:#fff; text-decoration:none;}
+.ais-panel{padding:16px 20px 14px;}
+.ais-num{font-variant-numeric:tabular-nums; white-space:nowrap;}
+.ais-sub{display:block; margin-top:1px; font-size:11.5px; font-weight:500; line-height:1.45; color:var(--ink-500);}
+.ais-sub.ais-lost, .ais-lost{color:var(--amber-600); font-weight:600;}
+.ais-ok{color:var(--green-600); font-weight:700;}
+.ais-bad{color:var(--red-600); font-weight:700;}
+.ais-dim{color:var(--ink-500); font-size:12px;}
+.ais-help{margin:8px 0 0; font-size:12.5px; line-height:1.6; color:var(--ink-500);}
+.ais-help b{color:var(--ink-700);}
+.ais-only-m{display:none;}
+.ais-sr{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;}
+.ais-dot{display:inline-block; flex:0 0 auto; width:10px; height:10px; border-radius:3px;}
+.ais-more{display:flex; margin:10px auto 2px; padding:7px 14px; font-size:12.5px;}
+/* 메일함마다 모은 상태 */
+.ais-collect{display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; margin-bottom:12px; padding:9px 14px; background:#fff; border:1px solid var(--ink-200); border-radius:10px; font-size:13px; line-height:1.5; color:var(--ink-700);}
+.ais-collect.is-late{background:var(--amber-50); border-color:var(--amber-100);}
+.ais-collect ul{flex:1 1 260px; min-width:0; display:flex; flex-wrap:wrap; gap:4px 22px; margin:0; padding:0; list-style:none;}
+.ais-collect li{position:relative; overflow-wrap:anywhere;}
+.ais-collect li::before{content:''; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%; background:var(--ink-300); vertical-align:1px;}
+.ais-collect li.tone-good::before{background:var(--green-600);}
+.ais-collect li.tone-warn::before{background:var(--amber-600);}
+.ais-collect li.tone-warn{color:var(--amber-600); font-weight:600;}
+.ais-collect-short{display:none;}
+.ais-collect-none{flex:1 1 260px; color:var(--ink-500);}
+.ais-collect .btn{flex:0 0 auto; padding:7px 14px; font-size:12.5px;}
+/* 처음 시작 안내 */
+.ais-start h2{margin:0 0 10px; font-size:15.5px; font-weight:800; color:var(--ink-900);}
+.ais-start ol{margin:0; padding-left:22px; font-size:13.5px; line-height:1.7; color:var(--ink-700);}
+.ais-start li{margin-bottom:12px;}
+.ais-start li .btn{display:flex; margin-top:6px; padding:8px 14px; font-size:13px;}
+.ais-start .ais-ok{margin-left:6px;}
+/* 기간 + 고른 기간 합계 */
+.ais-periodbar{display:flex; align-items:center; justify-content:space-between; gap:10px 18px; flex-wrap:wrap; margin-bottom:12px;}
+.ais-periodsum{display:flex; align-items:baseline; gap:4px 8px; flex-wrap:wrap; font-size:13px; font-weight:600; color:var(--ink-500);}
+.ais-periodsum b{font-size:18px; font-weight:800; letter-spacing:-.02em; color:var(--ink-900);}
+.ais-periodsum small{font-size:12px; font-weight:600; color:var(--ink-500);}
+/* 넷째 카드는 단추라 글이 가운데로 내려옴 — 나머지와 같은 높이에서 시작 */
+.ais-kpis > .stat-card{display:flex; flex-direction:column; justify-content:flex-start;}
+.ais-kpi{cursor:default;}
+.ais-kpi:hover{transform:none; box-shadow:none;}
+.ais-kpi-sub{margin-top:3px; font-size:11.5px; line-height:1.5; color:var(--ink-500); overflow-wrap:anywhere;}
+/* 표 공통 */
+.ais-table{width:100%; table-layout:fixed; border-collapse:collapse; font-size:13px; line-height:1.45;}
+.ais-table thead th{z-index:1; padding:8px 8px; background:var(--slate-50); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.ais-table tbody td, .ais-table tfoot td{padding:8px 8px; vertical-align:top; overflow-wrap:anywhere; word-break:keep-all;}
+.ais-table tfoot td{border-top:2px solid var(--ink-200); font-weight:800;}
+.ais-table th.ais-n, .ais-table td.ais-n{text-align:right;}
+.ais-table tbody tr:hover{background:var(--slate-50);}
+.ais-table tr.is-off td, .ais-table tr.is-off .ais-sub{color:var(--ink-500);}
+.ais-table tr.is-off .ais-svcname, .ais-table tr.is-off .ais-total{font-weight:600; color:var(--ink-500);}
+.ais-table tr.is-off .ais-total{text-decoration:line-through;}
+.ais-table td > .ais-dot{margin-right:7px;}
+.ais-svcname{font-weight:700; color:var(--ink-900);}
+.ais-total{font-weight:700;}
+.ais-kind{display:inline-block; padding:0 6px; border-radius:6px; background:var(--ink-100); color:var(--ink-700); font-size:11px; font-weight:700; white-space:nowrap;}
+.ais-badge{padding:2px 8px; white-space:nowrap;}
+.ais-badge.tone-good{background:var(--green-100); color:var(--green-600);}
+.ais-badge.tone-warn{background:var(--amber-100); color:var(--amber-600);}
+.ais-badge.tone-bad{background:var(--red-100); color:var(--red-600);}
+.ais-badge.tone-info{background:var(--blue-100); color:var(--blue-600);}
+.ais-badge.tone-muted{background:var(--ink-100); color:var(--ink-500);}
+/* 서비스별 — 서비스 칸이 남는 폭 */
+.ais-svc .ais-w-won{width:13%;}
+.ais-svc .ais-w-delta{width:12%;}
+.ais-svc .ais-w-seat{width:6%;}
+.ais-svc .ais-w-day{width:12%;}
+/* 월별 막대 — 그림 높이 200px 는 MonthBars.tsx PLOT_H 와 같게. 조각 사이는 gap 으로 비운 흰 틈(테두리 아님) */
+.ais-legend{display:flex; flex-wrap:wrap; gap:4px 16px; margin:0 0 6px; padding:0; list-style:none; font-size:12px; font-weight:600; color:var(--ink-700);}
+.ais-legend li{display:inline-flex; align-items:center; gap:6px;}
+.ais-plot{display:grid; grid-template-columns:46px minmax(0,1fr); padding-top:20px;}
+.ais-axis{position:relative; height:200px; font-size:11px; color:var(--ink-500); font-variant-numeric:tabular-nums;}
+.ais-axis span{position:absolute; right:8px; transform:translateY(50%); white-space:nowrap;}
+.ais-cols{position:relative; display:grid; grid-template-columns:repeat(12,minmax(0,1fr));}
+.ais-lines{position:absolute; inset:0 0 auto 0; height:200px; pointer-events:none;}
+.ais-lines i{position:absolute; left:0; right:0; height:1px; background:var(--ink-200);}
+.ais-col{position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; min-width:0; padding:0; border:0; background:transparent; font:inherit; color:inherit; cursor:default;}
+.ais-col:hover, .ais-col:focus-visible{z-index:5;}
+.ais-col:hover .ais-area, .ais-col:focus-visible .ais-area{background:rgba(79,70,229,.06);}
+.ais-col:focus-visible{outline:2px solid var(--indigo-600); outline-offset:1px; border-radius:4px;}
+.ais-area{position:relative; width:100%; height:200px; display:flex; align-items:flex-end; justify-content:center;}
+.ais-bar{display:flex; flex-direction:column-reverse; width:56%; max-width:24px; border-radius:4px 4px 0 0; overflow:hidden;}
+.ais-bar i{flex:1 1 0; min-height:0;}
+.ais-barnum{position:absolute; left:50%; transform:translateX(-50%); font-size:12px; font-weight:800; line-height:1.2; color:var(--ink-900); white-space:nowrap; font-variant-numeric:tabular-nums;}
+.ais-colname{margin-top:6px; font-size:12px; font-weight:600; line-height:1.35; color:var(--ink-700); white-space:nowrap;}
+.ais-colname small{display:block; min-height:15px; font-size:10.5px; font-weight:500; color:var(--ink-500);}
+/* 그 달 금액 상자 — 막대 옆에, 왼쪽 반은 오른쪽으로·오른쪽 반은 왼쪽으로 열려 화면 밖으로 안 나감 */
+.ais-tip{display:none; position:absolute; top:0; left:calc(100% - 6px); width:236px; padding:10px 12px; border:1px solid var(--ink-200); border-radius:10px; background:#fff; box-shadow:0 14px 30px -14px rgba(15,23,42,.4); font-size:12px; line-height:1.5; text-align:left; color:var(--ink-700); pointer-events:none;}
+.ais-col.is-right .ais-tip{left:auto; right:calc(100% - 6px);}
+.ais-col:hover .ais-tip, .ais-col:focus-visible .ais-tip{display:block;}
+@media (hover:none){
+  .ais-col:focus .ais-tip{display:block;}
+}
+.ais-tip-head{display:flex; justify-content:space-between; gap:10px; margin-bottom:5px; padding-bottom:5px; border-bottom:1px solid var(--ink-100); color:var(--ink-900);}
+.ais-tip-line{display:flex; align-items:center; gap:7px; padding:1px 0;}
+.ais-tip-name{flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.ais-tip-none{display:block; color:var(--ink-500);}
+.ais-mbars{display:none;}
+.ais-months .ais-tablewrap{overflow-x:auto;}
+.ais-monthtable{table-layout:auto; margin-top:6px; font-size:12.5px;}
+.ais-monthtable thead th{white-space:normal; vertical-align:bottom;}
+.ais-monthtable td:first-child, .ais-monthtable th:first-child{white-space:nowrap;}
+/* 영수증 넣기 */
+.ais-step{display:flex; align-items:center; gap:7px; margin:0 0 12px; font-size:15px; font-weight:800; color:var(--ink-900);}
+.ais-step > span{color:var(--indigo-600);}
+.ais-modes{margin-bottom:10px;}
+.ais-optrow{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; padding:5px 0;}
+.ais-copyrow{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px;}
+.ais-copied{font-size:12.5px; font-weight:600; color:var(--green-600); overflow-wrap:anywhere;}
+.ais-fallback{margin-top:12px;}
+.ais-pre{margin:8px 0 4px; padding:12px 14px; max-height:340px; overflow:auto; border-radius:8px; background:var(--slate-50); font-family:inherit; font-size:12.5px; line-height:1.65; color:var(--ink-700); white-space:pre-wrap; overflow-wrap:anywhere; user-select:text;}
+textarea.ais-paste{max-height:50vh; font-size:12.5px;}
+.ais-panel .nt-note{margin:10px 0 0;}
+.ais-savedbtns{display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;}
+.ais-importinfo{margin:0 0 8px; font-size:13px; font-weight:700; color:var(--ink-700);}
+.ais-counts{display:flex; flex-wrap:wrap; gap:6px;}
+.ais-count{padding:4px 11px; border-radius:999px; background:var(--ink-100); font-size:12.5px; font-weight:700; color:var(--ink-700);}
+.ais-count.tone-good{background:var(--green-50); color:var(--green-600);}
+.ais-count.tone-warn{background:var(--amber-50); color:var(--amber-600);}
+.ais-count.tone-bad{background:var(--red-50); color:var(--red-600);}
+.ais-count.tone-info{background:var(--blue-50); color:var(--blue-600);}
+.ais-count.tone-zero{background:var(--slate-50); color:var(--ink-500); font-weight:600;}
+.ais-pickbar{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:14px 0 8px; font-size:13px; color:var(--ink-700);}
+.ais-pickbar .btn{padding:6px 12px; font-size:12.5px;}
+.ais-panel.is-stale .ais-tablewrap, .ais-panel.is-stale .ais-counts{opacity:.5;}
+.ais-preview .ais-w-pick{width:4%;}
+.ais-preview .ais-w-vendor{width:14%;}
+.ais-preview .ais-w-product{width:12%;}
+.ais-preview .ais-w-day{width:11%;}
+.ais-preview .ais-w-money{width:13%;}
+.ais-preview .ais-w-seat{width:6%;}
+.ais-preview .ais-w-mailbox{width:9%;}
+.ais-preview .ais-w-state{width:10%;}
+.ais-preview tr.is-unpicked{background:var(--slate-50);}
+.ais-pick{display:inline-flex; padding:3px; margin:-3px; cursor:pointer;}
+.ais-pick input{width:17px; height:17px; margin:0; accent-color:var(--indigo-600); cursor:pointer;}
+.ais-reasons{font-size:12px; line-height:1.5; color:var(--ink-700);}
+.ais-reasons > div + div{margin-top:3px;}
+.ais-similar{font-weight:700; color:var(--amber-600);}
+.ais-change.is-locked{color:var(--ink-500);}
+.ais-savebar{display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; margin-top:14px; padding-top:12px; border-top:1px solid var(--ink-100);}
+.ais-savebar .ais-help{margin:0;}
+/* 영수증 목록 */
+.ais-listtop{display:flex; gap:8px; margin-bottom:6px;}
+.ais-listtop > input{flex:1 1 auto;}
+.ais-listtop > .ais-monthpick{flex:0 0 150px; width:150px;}
+.ais-listtop > .btn{flex:0 0 auto;}
+.ais-listsum{display:flex; align-items:baseline; gap:4px 14px; flex-wrap:wrap; margin:0 0 10px; font-size:13px; color:var(--ink-700);}
+.ais-listsum > .ais-dim{margin-left:auto;}
+.ais-list .ais-w-day{width:11%;}
+.ais-list .ais-w-money{width:16%;}
+.ais-list .ais-w-seat{width:6%;}
+.ais-list .ais-w-mail{width:24%;}
+.ais-list .ais-w-state{width:10%;}
+.ais-list .ais-w-act{width:13%;}
+/* 메일 제목은 길 수 있음 — 두 줄까지만, 전체는 title·고치기 창 */
+.ais-subject{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:12px; line-height:1.45; color:var(--ink-700);}
+.ais-rowacts{display:flex; flex-direction:column; gap:4px;}
+.ais-rowacts .btn{justify-content:center; padding:5px 6px; border-radius:8px; box-shadow:none; font-size:12px; white-space:nowrap;}
+/* 고치기·빼기 창 */
+.ais-whylist{margin:4px 0 6px; padding-left:18px;}
+.ais-mailbox{display:grid; grid-template-columns:84px minmax(0,1fr); gap:3px 10px; margin:12px 0 14px; padding:10px 14px; border-radius:10px; background:var(--slate-50); font-size:12.5px; line-height:1.5;}
+.ais-mailbox dt{font-weight:700; color:var(--ink-500);}
+.ais-mailbox dd{margin:0; color:var(--ink-700); overflow-wrap:anywhere;}
+textarea.ais-note{min-height:60px;}
+.ais-reasonchips{margin-bottom:10px;}
+/* 설정 */
+.ais-h3{margin:14px 0 8px; font-size:13.5px; font-weight:800; color:var(--ink-700);}
+.ais-h3 small{margin-left:6px; font-size:12px; font-weight:500; color:var(--ink-500);}
+.ais-rates{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;}
+.ais-rates.one{grid-template-columns:minmax(0,440px);}
+.ais-rate{display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:4px 8px; padding:10px 12px; border:1px solid var(--ink-200); border-radius:10px;}
+.ais-rate label{font-size:12.5px; font-weight:700; color:var(--ink-700); white-space:nowrap; font-variant-numeric:tabular-nums;}
+.ais-rate .nt-input{padding:7px 9px; text-align:right; font-variant-numeric:tabular-nums;}
+.ais-rate .btn{padding:7px 12px; font-size:12.5px; box-shadow:none;}
+.ais-won{font-size:13px; color:var(--ink-700);}
+.ais-rate-info{grid-column:1/-1; min-height:17px; font-size:11.5px; line-height:1.45; color:var(--ink-500);}
+.ais-batches .ais-w-period{width:25%;}
+.ais-batches .ais-w-cnt{width:8%;}
+.ais-batches .ais-w-batchstate{width:15%;}
+/* 좁은 창(태블릿) — 표 안에서만 옆으로 */
+@media (max-width:1100px) and (min-width:641px){
+  .ais-tablewrap{overflow-x:auto;}
+  .ais-svc, .ais-preview, .ais-list{min-width:780px;}
+  .ais-rates{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .ais-rates.one{grid-template-columns:minmax(0,440px);}
+  .xg-kpis.four.ais-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -4832,6 +5032,70 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .pcl-crit-field select{flex:1 1 auto; min-height:44px;}
   .pcl-checks > summary, .pcl-diag > summary{min-height:44px; display:flex; align-items:center; flex-wrap:wrap; gap:2px;}
   .pcl-check-chips .chip{min-height:40px;}
+}
+
+/* AI 구독 결제(.ais-*) 핸드폰 — PC 규칙은 위 "AI 구독 결제(/ai-subscription)" 구역. 표는 전부 m-cards 카드, 월별은 세로 막대 대신 최근 6개월 가로 막대 */
+@media (max-width:640px){
+  .ais-tabbar{flex-direction:column; align-items:stretch; gap:8px; border-bottom:0; margin-bottom:10px;}
+  .ais-tabbar .xa-tabs{border-bottom:1px solid var(--ink-200);}
+  .ais-reload{align-self:flex-end; min-height:40px; margin-bottom:0;}
+  .ais-only-pc{display:none;}
+  .ais-only-m{display:inline;}
+  p.ais-only-m{display:block;}
+  .ais-phonehint{margin:0 0 10px; padding:9px 12px; border-radius:10px; background:var(--ink-100); font-size:12.5px; font-weight:600; line-height:1.5; color:var(--ink-700);}
+  .ais-panel{padding:12px 12px 10px;}
+  .ais .chip, .ais-reasonchips .chip{min-height:40px;}
+  .ais-more, .ais-pickbar .btn, .ais-copyrow .btn, .ais-savedbtns .btn, .ais-start li .btn{min-height:44px;}
+  /* 모은 상태 한 줄(지메일 ✓ · 다음메일 ⚠) — 긴 글은 화면 읽기 프로그램에만 */
+  .ais-collect{padding:8px 12px; gap:6px 10px; font-size:13px;}
+  .ais-collect ul{flex:1 1 0; gap:2px 14px;}
+  .ais-collect-long{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;}
+  .ais-collect-short{display:inline;}
+  .ais-collect-none{flex-basis:100%;}
+  .ais-collect .btn{min-height:40px;}
+  .ais-periodbar{gap:8px;}
+  .xg-kpis.four.ais-kpis{grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:12px;}
+  /* 카드 표 */
+  .ais-panel:has(> .ais-tablewrap > .ais-list){background:transparent; border:0; padding:0;}
+  table.m-cards.ais-table tfoot tr{background:var(--slate-50);}
+  table.m-cards.ais-table td[data-mr~="badge"]{font-size:14.5px; font-weight:700;}
+  table.m-cards.ais-table td[data-mr~="badge"] .ais-sub{font-size:11.5px; font-weight:500;}
+  table.m-cards.ais-table td[data-mr~="full"]{font-size:13px;}
+  table.m-cards.ais-table tr.is-off, table.m-cards.ais-table tr.is-unpicked{background:var(--slate-50);}
+  .ais-pick{padding:10px; margin:-10px;}
+  .ais-rowacts{flex-direction:row; gap:8px;}
+  .ais-rowacts .btn{min-height:42px; padding:8px 14px; font-size:13px;}
+  /* 월별 — 가로 막대(합계만), 누르면 그 달 서비스별 */
+  .ais-plot, .ais-legend{display:none;}
+  .ais-mbars{display:block; margin:0; padding:0; list-style:none;}
+  .ais-mbars li + li{border-top:1px solid var(--ink-100);}
+  .ais-mbars button{display:grid; grid-template-columns:42px minmax(0,1fr) auto 14px; align-items:center; gap:8px; width:100%; min-height:44px; padding:4px 0; border:0; background:transparent; font:inherit; font-size:13px; color:var(--ink-700); text-align:left; cursor:pointer;}
+  .ais-mbar-name{font-weight:700; white-space:nowrap;}
+  .ais-mbar-track{height:14px;}
+  .ais-mbar-track i{display:block; height:100%; border-radius:0 4px 4px 0; background:var(--indigo-600);}
+  .ais-mbar-num{min-width:52px; text-align:right; font-weight:800; color:var(--ink-900);}
+  .ais-mbar-caret{font-size:11px; color:var(--ink-500);}
+  .ais-mbar-detail{padding:2px 0 12px 50px; font-size:12.5px; line-height:1.6; color:var(--ink-700);}
+  .ais-months .ais-tablewrap{overflow-x:visible;}
+  .ais .ct-details > summary{padding:11px 0;}
+  /* 넣기 */
+  .ais-optrow{flex-direction:column; align-items:flex-start; gap:6px; padding:7px 0;}
+  .ais-copyrow .btn-primary{flex:1 1 auto; justify-content:center;}
+  textarea.nt-input.ais-paste{min-height:150px;}
+  .ais-savebar .btn{width:100%; min-height:48px; justify-content:center; font-size:15px;}
+  /* 목록 위 찾기 줄 */
+  .ais-listtop{flex-wrap:wrap;}
+  .ais-listtop > input{flex:1 1 100%;}
+  .ais-listtop > .ais-monthpick{flex:1 1 0; width:auto;}
+  .ais-listtop > .btn{min-height:44px;}
+  .ais-listsum > .ais-dim{margin-left:0; flex-basis:100%;}
+  /* 창·설정 */
+  .ais-mailbox{grid-template-columns:72px minmax(0,1fr); padding:10px 12px;}
+  textarea.nt-input.ais-note{min-height:72px;}
+  .ais-rates, .ais-rates.one{grid-template-columns:minmax(0,1fr); gap:8px;}
+  .ais-rate label{min-width:82px;}
+  .ais-rate .btn{min-height:44px; padding:8px 16px;}
+  .ais-h3 small{display:block; margin:2px 0 0;}
 }
 
 /* =====================================================================================

@@ -19,6 +19,7 @@ import {
 import { listFeedback } from './feedbackActions';
 import {
   kstToday,
+  loadAiSubscriptionCard,
   loadBillingCard,
   loadItasCard,
   loadItasImportState,
@@ -44,7 +45,7 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const today = kstToday();
   const head = todayHeading(today);
-  const [prep, receiving, stocktake, billing, salesConfirm, importState, itas, itasState, feedback, notice] = await Promise.all([
+  const [prep, receiving, stocktake, billing, salesConfirm, importState, itas, itasState, feedback, notice, aiSub] = await Promise.all([
     loadPrepOverview(today),
     loadReceivingCard(today),
     loadStocktakeCard(today),
@@ -55,6 +56,7 @@ export default async function HomePage() {
     loadItasImportState(),
     listFeedback(),
     loadNoticeCard(),
+    loadAiSubscriptionCard(today),
   ]);
 
   // 영업 확인서 가져오기: 마지막 성공이 10분 넘었으면 응답 뒤에 한 번(키·상태 표가 없으면 안 함). 실패는 이유만 서버 로그에.
@@ -81,7 +83,7 @@ export default async function HomePage() {
       }
     });
   }
-  const fast = [prep.card, salesConfirm, itas, receiving, stocktake, billing, notice];
+  const fast = [prep.card, salesConfirm, itas, receiving, stocktake, billing, aiSub, notice];
   const todo = fast.filter((c) => c.alert && (c.tone === 'bad' || c.tone === 'warn'));
   const failed = fast.filter((c) => c.error).length;
 
@@ -142,6 +144,7 @@ export default async function HomePage() {
           <Suspense fallback={<WorkCardLoading title="계약" icon="📑" />}>
             <ContractsCardAsync />
           </Suspense>
+          <WorkCardView card={aiSub} />
           <WorkCardView card={notice} />
         </div>
 

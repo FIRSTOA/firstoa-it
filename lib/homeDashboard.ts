@@ -6,8 +6,14 @@ import 'server-only';
  * 어느 하나가 실패해도 그 카드만 "못 읽음"으로 표시하고 화면은 뜨게 — 모든 함수가 예외를 안 던짐.
  */
 import { listPrepEvents, type PrepEventRow } from '@/app/shipment-prep/actions';
+import { collectStatus, monthEnd, sumRows } from '@/lib/aiSubscription/aggregate';
+import { fxFromRows } from '@/lib/aiSubscription/money';
+import { countCheckReceipts, isAiMissingTable, listBatchRows, readFxRows, readSumRows } from '@/lib/aiSubscription/store';
+import { AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
+import { getSessionUser } from '@/lib/auth/session';
 import { summarizeReview } from '@/lib/billingAllocation';
 import { buildContractsOverview } from '@/lib/contracts/clients';
+import { addDaysYmd } from '@/lib/contracts/renewal';
 import { readItasImportState } from '@/lib/itas/importer';
 import { loadItasCounts } from '@/lib/itas/listQuery';
 import type { ItasImportState } from '@/lib/itas/types';
@@ -647,6 +653,66 @@ export async function loadNoticeCard(): Promise<WorkCard> {
       return { key: 'notice', title, icon, href, metrics: [], alert: '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저', tone: 'muted' };
     }
     return errorCard('notice', title, icon, href, '공지 숫자를 읽지 못했어요');
+  }
+}
+
+/**
+ * AI 구독 결제 — 이번 달 합계(원화) · 확인 필요 · 지난달 영수증을 모았는지. **로그인한 사람에게만** — 시험 모드에선 홈을 로그인 없이도 볼 수 있어
+ * 사람이 없으면 DB 를 읽지도 않음. 확인 필요가 있거나 지난달을 아직 안 모았으면 warn, 표가 없으면(순서표 48번 전) muted.
+ * 환율이 없어 원화를 못 구한 영수증은 0원으로 섞지 않고 몇 건 빠졌는지 알림.
+ */
+export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
+  const href = '/ai-subscription';
+  const title = 'AI 구독 결제';
+  const icon = '💳';
+  const note = (alert: string): WorkCard => ({ key: 'ai-subscription', title, icon, href, metrics: [], alert, tone: 'muted' });
+  if (!(await getSessionUser())) return note('로그인하면 보여요');
+  if (!isSupabaseConfigured()) return errorCard('ai-subscription', title, icon, href, 'Supabase 설정이 필요해요.');
+  try {
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const [rows, fxRows, check, batches] = await Promise.all([
+      readSumRows(monthStart, monthEnd(today.slice(0, 7))),
+      readFxRows(),
+      countCheckReceipts(),
+      // 지난달을 말일까지 덮으려면 지난달 말일(한국) 뒤에 올린 묶음이어야 함 → 그 뒤 것만
+      listBatchRows({ limit: 1000, since: `${addDaysYmd(monthStart, -1)}T00:00:00+09:00` }),
+    ]);
+    const sum = sumRows(rows, fxFromRows(fxRows));
+    const status = collectStatus(batches, today);
+    const late = status.filter((s) => s.overdue).map((s) => AI_MAILBOX_LABEL[s.mailbox]);
+    const noWonOnly = sum.count > 0 && sum.noWonCount === sum.count;
+    return {
+      key: 'ai-subscription',
+      title,
+      icon,
+      href,
+      metrics: [
+        {
+          // 카드 칸이 좁아 청구 카드처럼 만 단위로(정확한 값은 화면에서). 환율로 어림잡은 것은 '약'
+          label: sum.estimated ? '이번 달 합계(약)' : '이번 달 합계',
+          value: noWonOnly ? '환율 없음' : `${shortWon(sum.won)}원`,
+          tone: sum.noWonCount ? 'warn' : undefined,
+        },
+        { label: '확인 필요', value: check, tone: check ? 'warn' : 'good' },
+        {
+          label: '지난달 모으기',
+          value: late.length ? '안 모음' : status.every((s) => s.lastMonthDone) ? '모음' : '아직',
+          tone: late.length ? 'warn' : undefined,
+        },
+      ],
+      alert:
+        [
+          late.length ? `지난달 AI 영수증 아직 안 모음(${late.join('·')})` : '',
+          check ? `AI 영수증 확인 필요 ${check}건` : '',
+          sum.noWonCount ? `원화를 몰라 합계에서 빠진 영수증 ${sum.noWonCount}건 — 설정에서 환율 넣기` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || null,
+      tone: check || late.length ? 'warn' : 'good',
+    };
+  } catch (err) {
+    if (isAiMissingTable(err)) return note('AI 구독 결제 표가 아직 없어요 — 순서표 48번 SQL 먼저');
+    return errorCard('ai-subscription', title, icon, href, 'AI 구독 결제 숫자를 읽지 못했어요');
   }
 }
 

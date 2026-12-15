@@ -87,7 +87,7 @@ it_asset_purchase_info (이미 있음)
 - `purchased_on`(구매일) 같은 칸은 **필요 없어짐** — '새기기' 판정이 비고 글자로 끝나므로.
 - ②의 '새기기'도 DB 칸이 아니라 시트 비고 글자 → **앱 DB 변경 0**.
 
-**SQL 이 필요해지는 경우는 하나뿐** — Q3 에서 "옛 구매입고 기기도 소급" 을 고를 때: `billing_schema.sql` 맨 끝 **블록 N**(순서표 **46번**) 으로 `it_receiving_log`(구매입고예정·입고완료·자산번호 있음)에서 `it_asset_purchase_info` **빈 칸만** 채우는 `insert … on conflict do update`. → **sql-review 필수**(운영 DB 에 줄이 수백~수천 생김, 사람이 적은 값을 덮지 않는지).
+**SQL 이 필요해지는 경우는 하나뿐** — Q3 에서 "옛 구매입고 기기도 소급" 을 고를 때: `billing_schema.sql` 맨 끝 **블록 N**(순서표 번호는 만들 때 — 46번은 내부 출고가 씀) 으로 `it_receiving_log`(구매입고예정·입고완료·자산번호 있음)에서 `it_asset_purchase_info` **빈 칸만** 채우는 `insert … on conflict do update`. → **sql-review 필수**(운영 DB 에 줄이 수백~수천 생김, 사람이 적은 값을 덮지 않는지).
 
 ### 3-3. ① 쓰기 규칙 — `lib/inventory/purchaseInfo.ts`(server-only, 새 파일)
 
@@ -171,7 +171,7 @@ showStocktakeCheck({ location, history, scannedAt }) → boolean   // ③-c 배�
 | **developer A** (①②·입고 쪽) | `lib/inventory/purchaseInfo.ts`(새 — 쓰기·페이지 읽기, server-only, 서버 액션 아님) · `completeReceivingCore` 에서 호출 + warnings · 새 줄 비고 글자 `새기기 / 구매입고` · `listAssetPurchaseInfoMap` 을 새 함수로 위임 · 금액 정리 순수 함수 공유 | `lib/inventory/purchaseInfo.ts`(새) · `app/receiving/actions.ts` · `app/billing/actions.ts` |
 | **developer B** (③·출고 쪽) | `stripNewTag` 추가 · `outboundClear.ts`(새 — `showStocktakeCheck` + 스위치 두 개) · `applyStockUnit` 에서 history 바꿔 넘기기 + 예약 풀기(`applyReservation`, 예약자가 있을 때만·기타주변기기 건너뜀) + 자산 이력 메모 · 배지 조건 한 줄 | `lib/inventory/history.ts` · `lib/inventory/outboundClear.ts`(새) · `app/shipment-prep/reportActions.ts` · `components/InventoryTable.tsx`(조건만) |
 | **integration-rules** | ②③ **구현 전 기준 + 구현 후 검사**: 시트에 쓰는 칸이 늘지 않았는지(위치·비고 그대로, 예약은 `applyReservation` 한 길) · `updateAssetInSheet` 호출 수가 기기당 그대로인지 · 예약 풀기가 예약이 있을 때만 불리는지(분당 60회) · 실패해도 반영이 멈추지 않는지 · 영업웹 쓰기 창구 코드 변경 0 | (검사만 — 실패면 그 코드는 푸시 안 함) |
-| **db-schema** | **Q3 이 "예"일 때만**: `billing_schema.sql` 맨 끝 블록 N(옛 구매입고 소급, 빈 칸만) + `supabase/README.md` 46번 + `check_applied.sql` 46번 | `supabase/billing_schema.sql` · `supabase/README.md` · `supabase/check_applied.sql` |
+| **db-schema** | **Q3 이 "예"일 때만**: `billing_schema.sql` 맨 끝 블록 N(옛 구매입고 소급, 빈 칸만) + `supabase/README.md` + `check_applied.sql` 같은 새 번호 | `supabase/billing_schema.sql` · `supabase/README.md` · `supabase/check_applied.sql` |
 | **sql-review** | 블록 N 검사(사람이 적은 값 안 덮는지·줄 수·RLS) — "실행 금지"면 건네지 않음 | (검사만) |
 | **ui-designer** | 1920·1280·390 에서 ⓐ `새기기` 알약 사라진 뒤 사양 칸 ⓑ `상태` 칸 배지 하나로 줄 때 ⓒ 자산 상세 `구입처`·`구매단가` 줄이 늘어난 모양. CSS 가 필요하면 핸드폰 블록 규칙대로 | `app/globals.css`(필요할 때만) |
 | **qa-checker** | tsc·build · **`lib/stockExport/build.ts` diff 0** · `writableCols`·`forbiddenCols`·`buildRowArray` diff 0 · `stripNewTag` Node 비교(아래 시험 글자) · 1000줄 잘림 고침 확인 · 스위치 false 일 때 지금과 글자까지 같은 동작 · 비밀값·실제 상호 안 들어갔는지 · 1920/1280/390 | (검사만) |

@@ -111,3 +111,7 @@ export const AUTH_SESSIONS_TABLE = 'it_auth_sessions';
 export const NOTICES_TABLE = 'it_notices';
 export const NOTICE_RULES_TABLE = 'it_notice_rules';
 export const NOTICE_SENDS_TABLE = 'it_notice_sends';
+/** AI 구독 결제 — 메일 영수증(SQL 48 — supabase/ai_subscription_schema.sql, 설계 docs/tasks/2026-12-15-ai-subscription-mail.md §5) — lib/aiSubscription/store.ts 만 읽고 씀 */
+export const AI_RECEIPTS_TABLE = 'it_ai_receipts';
+export const AI_IMPORT_BATCHES_TABLE = 'it_ai_import_batches';
+export const AI_FX_TABLE = 'it_ai_fx';
