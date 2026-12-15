@@ -135,7 +135,9 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
 
   const list = customers ?? [];
   const kpis = useMemo(() => gapKpis(list, null), [list]);
-  const regionRows = useMemo(() => buildRegionRows(list, null, { includeHome }), [list, includeHome]);
+  // 거래처가 없는 시·도(예 제주·전북)는 표·칩에서 숨김 — 사용자 2026-12-15 "없는곳은 표시하지마"
+  const regionRows = useMemo(() => buildRegionRows(list, null, { includeHome }).filter((r) => r.customers > 0), [list, includeHome]);
+  const regionList = useMemo(() => regionRows.map((r) => r.province), [regionRows]);
   const cityRows = useMemo(() => (province === null ? [] : buildCityRows(list, province)), [list, province]);
   const shown = useMemo(() => customersOf(list, province, { includeHome, query, city }), [list, province, includeHome, query, city]);
   const at = kstShort(readAt);
@@ -217,6 +219,7 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
             onQuery={setQuery}
             province={province}
             onProvince={pickProvince}
+            available={regionList}
             vendorsReady={false}
           />
           <GapRegionTable

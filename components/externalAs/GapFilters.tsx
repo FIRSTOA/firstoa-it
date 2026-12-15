@@ -23,6 +23,7 @@ export default function GapFilters({
   vendorsReady,
   view,
   onView,
+  available,
 }: {
   includeHome: boolean;
   onIncludeHome: (v: boolean) => void;
@@ -33,8 +34,10 @@ export default function GapFilters({
   vendorsReady: boolean;
   view?: GapView;
   onView?: (v: GapView) => void;
+  /** 칩으로 보일 시·도(거래처가 있는 것만 — 부르는 쪽이 표와 같은 목록을 넘김). 없으면 아래 기본 목록 */
+  available?: ProvinceOrUnknown[];
 }) {
-  const shown: ProvinceOrUnknown[] = [
+  const shown: ProvinceOrUnknown[] = available ?? [
     // 서울·경기·인천은 칩도 없음(사용자 2026-12-15)
     ...PROVINCES.filter((p) => !isSkipRegion(p) && (includeHome || !(HOME_REGIONS as readonly string[]).includes(p))),
     '지역 모름',

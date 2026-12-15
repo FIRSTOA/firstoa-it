@@ -378,6 +378,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   **업체 없는 지역** = 충청 밖 IT 거래처(데스크탑·노트북·모니터·임대 중). 읽기 길 `lib/externalAs/gapSource.ts` 한 곳(works `fetchWorksAssetsForGap` — 읽기만, 사본으로 대신 안 씀, 브라우저로 가는 칸은 `GapCustomer` 10칸만·**펼치기 금지**), **탭 처음 열 때 1번·🔄·[임대리스트 칸 점검]만 — 폴링 금지**. 계산 `gap.ts`·`region.ts` 순수.
   업체 목록(②, 복합기 업체 창구 뒤)·IT 업체 쓰기(③ — 사용자 답 Q2 "IT도 모든 업체 고치기", 스위치 끈 채 만들고 로그인 '켜' 뒤 켜기 추천)는 아직 없음 → 업체 칸 '-', 업체 탭은 이관 기록 업체 이름별 건수(`VendorPending`)만.
   **2026-12-15 사용자 "서울 경기 인천은 필요없고 · 강원에서도 세부 주소 구가 중요(도는 지역이 크니깐)"**: 서울·경기·인천 = `region.ts SKIP_REGIONS`(충청과 달리 [같이 보기] 칩도 없음 — 표·칩·숫자 카드·목록 전부에서 뺌, 판정은 `isSkipRegion` 한 곳) ·
+  거래처 0 인 시·도(제주·전북 등)는 표·칩에서 숨김(같은 날 사용자 "없는곳은 표시하지마" — `buildRegionRows` 는 그대로 0 줄도 내고 화면 `ExternalAsHome` 이 거름, 업체 셈 ② 때 다시 볼 것) ·
   시·도 줄을 누르면 그 아래 시·군별 줄(`gap.ts buildCityRows` — 거래처 수·기기 수, 못 읽은 기기는 `UNKNOWN_CITY` '시·군 모름' 맨 아래) → 시·군 줄을 누르면 목록이 그 시·군 기기가 있는 거래처만(`customersOf` 의 city). 브라우저로 가는 칸 `GapCustomer.cityCounts` = 시·군 이름·데·노·모 대수만(주소 원문 아님, 합 = 거래처 대수). 업체 셈은 여전히 시·도 단위(G6 — 시·군 업체 셈은 업체 목록 ② 뒤).
 - **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함. `app/external-as/gapActions.ts`(IT 거래처 이름·지역) 도.
 
