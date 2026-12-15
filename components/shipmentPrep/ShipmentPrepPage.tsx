@@ -86,6 +86,20 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   const [syncing, setSyncing] = useState(false);
   const [prepDate, setPrepDate] = useState<string>(() => ymd(new Date())); // 준비하는 날('' = 전체)
   const [showCompleted, setShowCompleted] = useState(false);
+  /**
+   * 방금 [완료]를 누른 줄 — 자산번호가 아니라 일정 id → 누른 사람 이름(2026-12-15 사용자 "실수로 완료 표시한거 되돌릴수 있게").
+   * 완료를 누르면 그 줄이 목록에서 바로 사라져 되돌릴 수가 없었음 → 여기 든 줄은 '완료 포함'이 꺼져 있어도 남기고 ↩ 단추를 붙임.
+   * 날짜를 바꾸거나 되돌리거나 [확인]을 누르면 빠짐(저장되는 값이 아니라 이 화면이 열려 있는 동안만).
+   */
+  const [justDone, setJustDone] = useState<Record<string, string>>({});
+  const forgetJustDone = useCallback((eventId: string) => {
+    setJustDone((prev) => {
+      if (!(eventId in prev)) return prev;
+      const next = { ...prev };
+      delete next[eventId];
+      return next;
+    });
+  }, []);
   const [banner, setBanner] = useState<Banner>(null);
   const [busyKey, setBusyKey] = useState('');
   const [showPeople, setShowPeople] = useState(false);
@@ -146,6 +160,11 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   }, [reload, syncAndReload]);
   const { paused: autoPaused } = useAttentivePolling(() => void syncAndReload(), SYNC_INTERVAL_MS);
 
+  // 준비하는 날을 바꾸면 '방금 완료' 기억을 비움(다른 날 목록에 남지 않게)
+  useEffect(() => {
+    setJustDone({});
+  }, [prepDate]);
+
   const activePeople = useMemo(() => people.filter((p) => p.isActive).map((p) => p.name), [people]);
   const target = prepDate ? nextBusinessDayOf(prepDate) : null;
   const isPrepared = (r: PrepEventRow) => Object.values(r.prepChecks).some(isPrepDone);
@@ -155,7 +174,11 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
   const whoOf = (e: PrepEventRow): WhoGoes | null => (e.delivery && e.consignPrep ? whoGoes(e.delivery, e.consignPrep.value) : null);
   const oursScoped = useMemo(() => scoped.filter((e) => !(e.delivery && e.consignPrep && whoGoes(e.delivery, e.consignPrep.value).notOurs)), [scoped]);
   const awayScoped = useMemo(() => scoped.filter((e) => e.delivery && e.consignPrep && whoGoes(e.delivery, e.consignPrep.value).notOurs), [scoped]);
-  const visibleMain = useMemo(() => (showCompleted ? oursScoped : oursScoped.filter((e) => !isPrepared(e))), [oursScoped, showCompleted]);
+  // 방금 완료로 표시한 줄은 '완료 포함'이 꺼져 있어도 남김 — 되돌릴 수 있게(2026-12-15)
+  const visibleMain = useMemo(
+    () => (showCompleted ? oursScoped : oursScoped.filter((e) => !isPrepared(e) || justDone[e.id])),
+    [oursScoped, showCompleted, justDone],
+  );
   const visibleAway = awayScoped; // 상대방이 가는 건은 완료 여부와 상관없이 늘 맨 아래에(바로잡을 수 있게)
   const visible = useMemo(() => [...visibleMain, ...visibleAway], [visibleMain, visibleAway]);
   const doneCnt = oursScoped.filter(isPrepared).length;
@@ -304,11 +327,22 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
     setEvents((prev) =>
       prev.map((e) => (e.id === ev.id ? { ...e, prepChecks: applyPrepStage(e.prepChecks, person, stage, on, new Date().toISOString()) } : e)),
     );
+    // 되돌리기 안내도 같이 낙관적으로 — 안 그러면 저장을 기다리는 동안 줄이 잠깐 사라짐
+    const hadJustDone = justDone[ev.id];
+    if (stage === 'complete') {
+      if (on) setJustDone((prev) => ({ ...prev, [ev.id]: person }));
+      else forgetJustDone(ev.id);
+    }
     setBusyKey(key);
     const res = await setPrepStage(ev.id, person, stage, on);
     setBusyKey('');
     if (!res.ok) {
       setEvents((prev) => prev.map((e) => (e.id === ev.id ? { ...e, prepChecks: before } : e)));
+      // 저장이 실패하면 되돌리기 안내도 원래대로 — 안 그러면 ↩ 를 눌렀다 실패했을 때 줄이 목록에서 사라짐
+      if (stage === 'complete') {
+        if (on) forgetJustDone(ev.id);
+        else if (hadJustDone) setJustDone((prev) => ({ ...prev, [ev.id]: hadJustDone }));
+      }
       setBanner({ state: 'error', eventId: ev.id, text: res.error });
       return;
     }
@@ -361,6 +395,50 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
           fg: '#166534',
         })}
       </>
+    );
+  }
+
+  /** 방금 완료로 표시한 줄에만 붙는 되돌리기 안내(2026-12-15). 저장은 평소 [완료] 끄기와 같은 길(setPrepStage) */
+  function undoDoneNote(ev: PrepEventRow) {
+    const person = justDone[ev.id];
+    if (!person) return null;
+    const busy = busyKey === `${ev.id}|${person}|complete`;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          flexWrap: 'wrap',
+          marginTop: 6,
+          padding: '5px 8px',
+          borderRadius: 6,
+          background: '#f0fdf4',
+          border: '1px solid #bbf7d0',
+          color: '#166534',
+          fontSize: 12,
+          fontWeight: 700,
+        }}
+      >
+        <span style={{ flex: 1, minWidth: 120 }}>✅ {person} 완료로 표시했어요</span>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          style={{ fontSize: 12, padding: '3px 8px', whiteSpace: 'nowrap' }}
+          disabled={busy}
+          onClick={() => void toggle(ev, person, 'complete', false)}
+        >
+          ↩ 완료 취소
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          style={{ fontSize: 12, padding: '3px 8px', whiteSpace: 'nowrap' }}
+          onClick={() => forgetJustDone(ev.id)}
+        >
+          ✓ 확인
+        </button>
+      </div>
     );
   }
 
@@ -446,6 +524,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
           </div>
         ))}
       </div>
+      {undoDoneNote(ev)}
       <div style={{ marginTop: 10 }}>{reportButton(ev, true)}</div>
     </div>
   );
@@ -487,6 +566,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
               {personButtons(ev, p, false)}
             </div>
           ))}
+          {undoDoneNote(ev)}
         </div>
       </td>
       <td>{reportButton(ev, false)}</td>
