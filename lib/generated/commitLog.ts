@@ -3,6 +3,24 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "18d047ed68",
+    "date": "2026-12-15",
+    "time": "19:45",
+    "subject": "확인서/출고및반출준비 — 예전 방식 화면(확인서리스트 시트 기재·간단 등록·정식 납품확인서) 없앰",
+    "crew": [
+      "developer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "b97d81937a",
+    "date": "2026-12-15",
+    "time": "18:43",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "caddc18dc8",
     "date": "2026-12-15",
     "time": "18:41",
