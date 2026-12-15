@@ -338,6 +338,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - `CRON_SECRET` 을 Vercel 에 넣으면 기존 하루 1번 네이버 동기화 cron 도 같이 잠김(Vercel 이 Bearer 를 자동으로 실음 — 안 끊김). 값을 바꾸면 Vault 값도 같이(아니면 401 → 예약 멈춤 → 목록 빨간 띠·홈 빨강). Vercel 에 '민감'으로 넣은 값은 다시 못 보므로 아는 사람이 없으면 새 값으로 둘 다.
 - 표 `supabase/notice_schema.sql` — 순서표 **43 = 본문(it_notices·it_notice_rules·it_notice_sends)**, **44 = 블록 W(깨우는 장치 — 예약 켤 때, Vault 값 먼저)**. 43 실행 때 블록 W 를 같이 복사하지 말 것. 예약을 끌 때(보관·bad_rule·끔)는 next_run_at·skip_at 을 같은 update 에서 null(DB 검사). 규칙 동시 수정은 `rev`(사람만 올림 — updated_at 은 깨움이 바꿔 가짜 충돌).
 - 사진 = 공개 버킷 `prep-photos` 의 `notice/<앨범 id>/`(앨범 id ≠ 공지 id, 서버가 정함), 10장·2MB. 공개 앨범 `/album?id=` 다섯째 갈래(출고 → 반출 → 입고 → ITAS → 공지) — 공지 **제목 한 칸**과 사진만. 보통은 보관(예약 꺼짐 — 기록·사진 남음).
+  **카톡에 사진을 그림으로 넣기는 안 함**(2026-12-14 사용자 "링크만으로 하자"): 폰 봇(메신저봇)은 글만 보냄. 그림은 CS팀 24시간 노트북 카톡 PC 가 메신저 DB `worker_jobs`(kind `kakao_photo`)로만 보내는데, CS 가 허용한 방만 받음(RLS) → 하려면 CS 담당자 허용·동의가 먼저. CS 표에 쓰는 코드를 먼저 만들지 말 것.
   **진짜 지우기(2026-12-14 사용자 "공지 테스트도 한것들은 삭제하게" → 답 "시험 공지와 안 보낸 공지만")** = 제목에 시험·테스트·test 가 들었거나 카톡에 넣은 적(sent_at 있는 보내는 줄) 없는 공지만 — 판정 `message.noticeDeletable` 한 곳(화면은 ⋯ 메뉴 단추만 가림), 지우기는 `store.deleteNoticeRows` 한 곳(방금 읽은 updated_at 같을 때 · 보내는 중 2분 안이면 거절 · 예약 끔 → 보낸 기록 → 예약 → 공지 순 — 표 연결 restrict) → 액션이 사진 폴더 정리(실패는 경고만). 지운 공지의 앨범 링크는 "없음". 이 판정을 넓히려면 사용자에게 다시 물을 것.
 - 화면 `components/notice/*`(열 때 1번 + 🔄, 목록 5분·기록 2분 `useAttentivePolling`), CSS `.nt-*`, 위 메뉴 '공지'(ITAS 다음)·왼쪽 묶음 '공지', 홈 공지 카드, 설명서 `notice`.
   **위 메뉴 8개**: 1366px 이하(641 이상)에서 탭 여백을 줄이고 인사관리 단추는 👥 만(globals.css `.nt-*` 구역의 주석 — 12-14 배포 화면에 탭·로그인 이름 칸을 덧붙여 잼: 1280 에서 63px 넘침 → 71px 남음). 위 메뉴에 탭을 더 넣으면 1280 + 로그인 이름 칸으로 다시 잴 것.
@@ -349,7 +350,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 원본 = 복합기 표 `external_as_transfers` 하나, **우리 DB 엔 사본 없음**(번호 X-n 도 복합기가 매김). IT 건 구분 = 복합기 표 새 칸 `team`('mfp'/'it'). 창구 모양 = 설계 §5(읽기 `GET /api/export/external-as` · 쓰기 `POST …/write`, `external-as/1`). **사용자가 두 앱을 다 만듦** → 복합기 쪽 창구·SQL·화면은 사용자가 **다른 PC 의 백오피스 저장소 Claude** 에게 §5 글을 주어 그쪽에서 만듦(사용자 2026-12-11 "서로 다른 PC에서만 작업")(이 저장소에서 FIRSTOA/first-as-search 에 쓰지 말 것 — 두 곳에서 같은 일을 하게 됨). 우리는 그쪽이 배포한 뒤 창구 모양이 §5 와 같은지 읽어서 확인. 창구 키 2개는 IT 쪽이 만들어 사용자 바탕화면 파일로 줌(그쪽에서 새로 만들지 않음).
 - 사용자 답: Q2 **우리 화면은 IT 건만 고치고 지움**(복합기 건 보기만) · Q3 **고객 담당자 이름·전화 다 보임**(복합기 건 포함 — 로그인 없는 동안 주소를 알면 누구나 봄을 알고 고름) · Q4 처음 보기 = 전체 · 진행중.
 - 새 환경값(이름만 — 2026-12-11 사용자가 Vercel 에 넣음): `MFP_EXTERNAL_AS_URL`·`MFP_EXTERNAL_AS_READ_KEY`(①) · `MFP_EXTERNAL_AS_WRITE_KEY`(②). 복합기 코드 주석·그쪽 CLAUDE.md 의 실제 업체 이름·시트 ID 는 우리 저장소에 옮기지 말 것.
-- 사용자 답 E1~E3(2026-12-11 "추천대로"): '유지보수업체' 탭 안 넣음 · 지우기는 **IT 가 만든 접수대기 건만**(그 뒤는 상태 '취소') · 쓰기 켤 때 `OO상사 시험` 1건 넣어 확인 후 지움.
+- 사용자 답 E1~E3(2026-12-11 "추천대로"): '유지보수업체' 탭 안 넣음(**→ 2026-12-14 사용자 요청으로 바뀜, 아래 ①-vendors 줄**) · 지우기는 **IT 가 만든 접수대기 건만**(그 뒤는 상태 '취소') · 쓰기 켤 때 `OO상사 시험` 1건 넣어 확인 후 지움.
 - **①단계(보기만, 우리 SQL 없음 — K1)**: 환경값 셋을 읽는 곳 = `lib/externalAs/window.ts` **한 곳**(server-only, 주소 검사 = https·`.vercel.app`·경로 `''`/`/`/`/api/export/external-as` 만 — 아니면 키를 싣기 전에 멈춤, redirect:'error', 자동 재시도 0, 로그 `[external-as]` code·건수·ms 만).
   응답 읽기 = 순수 `parse.ts`(schema `external-as/1` 아니면 목록 안 씀, 칸 이름을 적어 하나씩 — 펼치기 금지), 걸러 보기·숫자 카드 = 순수 `rules.ts`(`canDelete` 도 여기 한 곳). 액션 `app/external-as/actions.ts`(읽기·한 건·🔌 연결 확인 `diagExternalAs` — 쓰기 키는 빈 본문 `{}` → 400 이면 맞음, 아무것도 안 씀).
   화면 `components/externalAs/*`(열 때 1번 + 🔄 + `useAttentivePolling` 5분), CSS `.xa-*`, 왼쪽 메뉴 ITAS 묶음 '외부AS이관', 설명서 `external-as`.
@@ -360,7 +361,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   복합기 창구 최종 안내(2026-12-11 사용자 전달)와 설계 §5 차이: 고치기로 증상·거래처 비우기 400 · 지우기 성공 row = 지우기 직전 줄 · 400 field 가 `before.칸` 꼴 · 405 · 같은 clientKey = 200 duplicate(이번 내용은 무시 — "이미 등록된 건") · 백오피스에서도 IT 건 수정 가능(로그인, 바뀐 칸만 — 마지막 수정 = 백오피스 이름).
 - **②단계 화면 연결**(2026-12-11, 화면 쪽만): `ExternalAsPage` 가 `EXTERNAL_AS_WRITE_ENABLED` 일 때만 `+ IT 건 등록`·표 고치기·지우기를 보임(false 면 보기만 띠). 등록·고치기·지우기 창 = `ExternalAsForm`·`ExternalAsDeleteDialog`, 결과는 `applyResult` 한 함수(ok → `useExternalAs` 의 `replaceRow`·`removeRow`·`prependRow` 로 그 줄만, gone → 뺌, current(409) → 그 줄로 바꿔 끼우고 창 유지 + 다시 열기, uncertain → [다시 읽어 확인]·등록은 [같은 내용 다시 보내기]).
   clientKey = 창 열 때 `crypto.randomUUID()`(성공·duplicate 뒤 버림). 이름(by)은 localStorage `it_external_as_by`. **자동 재시도·자동 다시 읽기 없음**(폴링은 최신이라 그대로 덮어씀).
-- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함.
+- **탭 셋 ①-vendors**(2026-12-15, 사용자 요청 2026-12-14, 설계 `docs/tasks/2026-12-14-external-as-vendors.md` — 맨 위 사용자 답·G1~G18 우선): `ExternalAsHome`(`?tab=list|vendors|gap`, 모르는 값 = list, 탭은 history.replaceState 로 주소만 — 서버 안 부름)이 `useExternalAs` 를 **한 번만** 불러 목록·업체 탭이 같이 씀(5분 폴링은 그 하나뿐).
+  **업체 없는 지역** = 충청 밖 IT 거래처(데스크탑·노트북·모니터·임대 중). 읽기 길 `lib/externalAs/gapSource.ts` 한 곳(works `fetchWorksAssetsForGap` — 읽기만, 사본으로 대신 안 씀, 브라우저로 가는 칸은 `GapCustomer` 10칸만·**펼치기 금지**), **탭 처음 열 때 1번·🔄·[임대리스트 칸 점검]만 — 폴링 금지**. 계산 `gap.ts`·`region.ts` 순수.
+  업체 목록(②, 복합기 업체 창구 뒤)·IT 업체 쓰기(③ — 사용자 답 Q2 "IT도 모든 업체 고치기", 스위치 끈 채 만들고 로그인 '켜' 뒤 켜기 추천)는 아직 없음 → 업체 칸 '-', 업체 탭은 이관 기록 업체 이름별 건수(`VendorPending`)만.
+- **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함. `app/external-as/gapActions.ts`(IT 거래처 이름·지역) 도.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 

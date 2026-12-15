@@ -22,12 +22,18 @@ export default function ExternalAsFilters({
   vendors,
   onChange,
   disabled,
+  vendorNames,
+  onClearVendorNames,
 }: {
   filter: ExternalAsFilter;
   vendors: string[];
   onChange: (next: ExternalAsFilter) => void;
   disabled?: boolean;
+  /** 업체 탭의 "이관 n" 으로 여러 이름이 걸러진 때 — 2개 이상이면 아래 표시 칩이 뜸(거르는 일은 부르는 쪽) */
+  vendorNames?: string[];
+  onClearVendorNames?: () => void;
 }) {
+  const multi = vendorNames && vendorNames.length > 1 ? vendorNames : null;
   // 고른 업체가 목록에서 사라져도 고르기 칸이 거짓말하지 않게
   const vendorList = filter.vendor && !vendors.includes(filter.vendor) ? [filter.vendor, ...vendors] : vendors;
   return (
@@ -79,6 +85,16 @@ export default function ExternalAsFilters({
         </div>
         <div className="filter-row">
           <span className="filter-label">업체</span>
+          {multi ? (
+            <span className="chip active xa-vendor-multi" title={multi.join(', ')}>
+              업체: {multi[0]}외 {multi.length - 1}곳
+              {onClearVendorNames ? (
+                <button type="button" className="xa-vendor-multi-x" aria-label="업체 거름 풀기" onClick={onClearVendorNames}>
+                  ✕
+                </button>
+              ) : null}
+            </span>
+          ) : null}
           <select
             className="xa-select"
             value={filter.vendor}

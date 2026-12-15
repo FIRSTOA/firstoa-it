@@ -77,22 +77,34 @@ export type ExternalAsFilter = {
   /** 'open' = 진행중, 'all' = 전체, 그 밖 = 그 상태 하나 */
   status: 'open' | 'all' | ExternalAsStatus;
   vendor: string; // '' = 전체
+  /** 여러 업체 이름 중 하나(유지보수업체 탭 '이관 n' 에서 넘어옴 — 이름 글자 그대로 같음). 빈 배열 = 거르지 않음(예전 동작) */
+  vendorNames: string[];
   search: string;
   /** 숫자 카드를 눌러 고른 거름 */
   card: '' | 'late' | 'happy' | 'billing' | 'month';
 };
 
-export const DEFAULT_EXTERNAL_AS_FILTER: ExternalAsFilter = { team: 'all', status: 'open', vendor: '', search: '', card: '' };
+export const DEFAULT_EXTERNAL_AS_FILTER: ExternalAsFilter = { team: 'all', status: 'open', vendor: '', vendorNames: [], search: '', card: '' };
 
-function inTeamVendor(rows: ExternalAsRow[], team: ExternalAsFilter['team'], vendor: string): ExternalAsRow[] {
-  return rows.filter((r) => (team === 'all' || r.team === team) && (vendor === '' || (r.vendorName ?? '') === vendor));
+/** 팀·업체 거르기 — vendor('' = 전체)와 vendorNames(빈 배열 = 전체)를 둘 다 만족하는 줄 */
+function inTeamVendor(rows: ExternalAsRow[], team: ExternalAsFilter['team'], vendor: string, vendorNames: readonly string[] = []): ExternalAsRow[] {
+  const names = vendorNames.length ? new Set(vendorNames) : null;
+  return rows.filter(
+    (r) =>
+      (team === 'all' || r.team === team) &&
+      (vendor === '' || (r.vendorName ?? '') === vendor) &&
+      (names === null || names.has(r.vendorName ?? '')),
+  );
 }
 
-/** 숫자 카드 — 고른 팀·업체 기준. 모르는 상태 줄은 세지 않음 */
-export function computeKpis(rows: ExternalAsRow[], opts: { team: ExternalAsFilter['team']; vendor: string; today?: string }): ExternalAsKpis {
+/** 숫자 카드 — 고른 팀·업체 기준. 모르는 상태 줄은 세지 않음. vendorNames 를 안 주면 예전과 같음 */
+export function computeKpis(
+  rows: ExternalAsRow[],
+  opts: { team: ExternalAsFilter['team']; vendor: string; vendorNames?: readonly string[]; today?: string },
+): ExternalAsKpis {
   const today = opts.today ?? kstToday();
   const month = today.slice(0, 7);
-  const base = inTeamVendor(rows, opts.team, opts.vendor).filter((r) => isKnownStatus(r.status));
+  const base = inTeamVendor(rows, opts.team, opts.vendor, opts.vendorNames).filter((r) => isKnownStatus(r.status));
   const open = base.filter(isOpen);
   return {
     open: open.length,
@@ -135,7 +147,7 @@ function searchText(r: ExternalAsRow): string {
 export function filterRows(rows: ExternalAsRow[], f: ExternalAsFilter, today: string = kstToday()): ExternalAsRow[] {
   const q = f.search.trim().toLowerCase();
   const month = today.slice(0, 7);
-  return inTeamVendor(rows, f.team, f.vendor).filter((r) => {
+  return inTeamVendor(rows, f.team, f.vendor, f.vendorNames ?? []).filter((r) => {
     if (f.status === 'open') {
       if (!isOpen(r)) return false;
     } else if (f.status !== 'all' && r.status !== f.status) return false;

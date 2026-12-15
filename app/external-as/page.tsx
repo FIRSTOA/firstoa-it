@@ -1,4 +1,5 @@
-import ExternalAsPage from '@/components/externalAs/ExternalAsPage';
+import { Suspense } from 'react';
+import ExternalAsHome from '@/components/externalAs/ExternalAsHome';
 import Shell from '@/components/Shell';
 import { EXTERNAL_AS_WRITE_ENABLED } from '@/lib/externalAs/config';
 
@@ -15,7 +16,9 @@ const NOTE = EXTERNAL_AS_WRITE_ENABLED
 export default function Page() {
   return (
     <Shell activeMenu={MENU} title={TITLE} note={NOTE}>
-      <ExternalAsPage />
+      <Suspense fallback={null}>
+        <ExternalAsHome />
+      </Suspense>
     </Shell>
   );
 }

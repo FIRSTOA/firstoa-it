@@ -103,6 +103,95 @@ export async function fetchWorksAssetsByItems<T>(
   throw new Error('firstoa-works assets 조회가 100페이지를 넘었어요.');
 }
 
+/** fetchWorksAssetsForGap 실패 이유(code 만 — 값·주소·err.message 없음) */
+export type WorksGapReadCode = 'works_config' | 'works_column' | 'works_query' | 'works_http' | 'works_timeout' | 'works_too_many' | 'works_shape';
+
+export class WorksGapReadError extends Error {
+  readonly code: WorksGapReadCode;
+  readonly status: number | null;
+  constructor(code: WorksGapReadCode, status: number | null = null) {
+    super(`firstoa-works assets 읽기 실패: ${code}${status !== null ? ` (${status})` : ''}`);
+    this.name = 'WorksGapReadError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * assets 를 거르기 조건으로 끝까지 읽기 — 외부AS이관 '업체 없는 지역'(lib/externalAs/gapSource.ts) 전용. 읽기만(쓰기 없음).
+ * 설계 docs/tasks/2026-12-14-external-as-vendors.md G8.
+ *  - activeOnly(기본 true): rental_status 가 '임대종료' 아닌 줄(임대리스트 화면 '임대중' 탭 `.neq('status','임대종료')` 과 같음 — 빈 값은 안 들어옴)
+ *  - itemIlike: 품목(item_category) 글자 조각 목록(코드 안 고정 값 — 한글·영문·숫자만, 아니면 throw) → or(item_category.ilike.*조각*,…). null = 품목 안 거름(점검용)
+ *  - order=id.asc, Range 1000줄씩 차례로(받은 줄이 1000 미만이면 끝, 100장 넘으면 works_too_many), maxRows 를 주면 그만큼만(점검의 칸 확인 = 1)
+ *  - 한 장 pageTimeoutMs(기본 8초) · 전체 totalTimeoutMs(기본 25초) 넘으면 works_timeout — **일부만 돌려주지 않음**(실패면 throw)
+ *  - 400 이고 PostgREST code 42703·PGRST204(칸 없음)이면 works_column, 그 밖 400 = works_query, 416(읽던 자리가 줄 수를 넘음) = 끝, 그 밖 HTTP = works_http
+ *  - 항상 새로 읽음(cache: 'no-store'). 오류 본문은 code 만 봄(로그·응답에 안 실음).
+ */
+export async function fetchWorksAssetsForGap<T>(
+  selectCols: string,
+  opts: { itemIlike: readonly string[] | null; activeOnly?: boolean; maxRows?: number; pageTimeoutMs?: number; totalTimeoutMs?: number },
+): Promise<T[]> {
+  if (!WORKS_URL || !WORKS_KEY) throw new WorksGapReadError('works_config');
+  const url = WORKS_URL;
+  const pageTimeoutMs = opts.pageTimeoutMs ?? 8000;
+  const deadline = Date.now() + (opts.totalTimeoutMs ?? 25_000);
+  const maxRows = opts.maxRows !== undefined ? Math.max(1, Math.floor(opts.maxRows)) : null;
+  if (!/^[a-z_][a-z0-9_]*(,[a-z_][a-z0-9_]*)*$/.test(selectCols)) throw new WorksGapReadError('works_query');
+
+  const conds: string[] = [];
+  if (opts.activeOnly ?? true) conds.push(`rental_status=${encodeURIComponent('neq.임대종료')}`);
+  if (opts.itemIlike) {
+    const parts = [...new Set(opts.itemIlike)];
+    if (!parts.length || !parts.every((p) => /^[0-9A-Za-z가-힣]{1,20}$/.test(p))) throw new WorksGapReadError('works_query');
+    conds.push(`or=${encodeURIComponent(`(${parts.map((p) => `item_category.ilike.*${p}*`).join(',')})`)}`);
+  }
+  const query = [`select=${selectCols}`, ...conds, 'order=id.asc'].join('&');
+
+  const out: T[] = [];
+  for (let offset = 0, page = 0; page < 100; offset += PAGE_SIZE, page++) {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new WorksGapReadError('works_timeout');
+    const size = maxRows !== null ? Math.min(PAGE_SIZE, maxRows - out.length) : PAGE_SIZE;
+    let res: Response;
+    try {
+      res = await fetch(`${url}/rest/v1/assets?${query}`, {
+        headers: { ...headers(), Range: `${offset}-${offset + size - 1}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(Math.min(pageTimeoutMs, left)),
+      });
+    } catch (e) {
+      const name = e instanceof Error ? e.name : '';
+      if (name === 'TimeoutError' || name === 'AbortError') throw new WorksGapReadError('works_timeout');
+      throw new WorksGapReadError('works_http');
+    }
+    // 읽던 자리가 줄 수를 넘음(1000의 배수에서 끝남) — 끝으로 봄
+    if (res.status === 416) return out;
+    if (!res.ok) {
+      let pgCode = '';
+      try {
+        const body = (await res.json()) as { code?: unknown };
+        pgCode = typeof body?.code === 'string' ? body.code : '';
+      } catch {
+        // 본문이 JSON 이 아님 — code 없이
+      }
+      if (res.status === 400) throw new WorksGapReadError(pgCode === '42703' || pgCode === 'PGRST204' ? 'works_column' : 'works_query', 400);
+      throw new WorksGapReadError('works_http', res.status);
+    }
+    let rows: unknown;
+    try {
+      rows = await res.json();
+    } catch (e) {
+      const name = e instanceof Error ? e.name : '';
+      throw new WorksGapReadError(name === 'TimeoutError' || name === 'AbortError' ? 'works_timeout' : 'works_shape');
+    }
+    if (!Array.isArray(rows)) throw new WorksGapReadError('works_shape');
+    out.push(...(rows as T[]));
+    if (maxRows !== null && out.length >= maxRows) return out.slice(0, maxRows);
+    if (rows.length < size) return out;
+  }
+  throw new WorksGapReadError('works_too_many');
+}
+
 /**
  * assets 몇 줄만 조건으로 읽기 — 반출 보고(lib/withdrawal/rentalLookup.ts) 전용. 읽기만(쓰기 없음).
  * 조건(하나만):

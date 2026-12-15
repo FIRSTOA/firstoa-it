@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   createExternalAs,
   deleteExternalAs,
@@ -16,9 +16,9 @@ import ExternalAsKpiCards from '@/components/externalAs/ExternalAsKpis';
 import ExternalAsDeleteDialog from '@/components/externalAs/ExternalAsDeleteDialog';
 import ExternalAsForm, { type ExternalAsFormNotice, type ExternalAsFormValues } from '@/components/externalAs/ExternalAsForm';
 import ExternalAsTable from '@/components/externalAs/ExternalAsTable';
-import { useExternalAs } from '@/components/externalAs/useExternalAs';
+import type { useExternalAs } from '@/components/externalAs/useExternalAs';
 import { EXTERNAL_AS_WRITE_ENABLED } from '@/lib/externalAs/config';
-import { cleanBy, computeKpis, DEFAULT_EXTERNAL_AS_FILTER, filterRows, kstToday, seenValuesOf, vendorOptions, type ExternalAsFilter } from '@/lib/externalAs/rules';
+import { cleanBy, computeKpis, filterRows, kstToday, seenValuesOf, vendorOptions, type ExternalAsFilter } from '@/lib/externalAs/rules';
 import type {
   ExternalAsDiag,
   ExternalAsRow,
@@ -121,9 +121,20 @@ function DiagBox({ state }: { state: NonNullable<DiagState> }) {
   );
 }
 
-export default function ExternalAsPage() {
-  const { rows, readAt, badRows, loading, error, paused, reload, replaceRow, removeRow, prependRow } = useExternalAs();
-  const [filter, setFilter] = useState<ExternalAsFilter>(DEFAULT_EXTERNAL_AS_FILTER);
+export type ExternalAsListProps = {
+  /** ExternalAsHome 이 한 번만 부른 목록 hook 결과(목록 탭·업체 탭이 같이 씀) */
+  ext: ReturnType<typeof useExternalAs>;
+  filter: ExternalAsFilter;
+  onFilterChange: (next: ExternalAsFilter | ((cur: ExternalAsFilter) => ExternalAsFilter)) => void;
+  /** 탭 줄 — 바깥 .app 안 맨 위에 그림(.app 이 두 겹이 되지 않게) */
+  tabs?: ReactNode;
+  /** 업체 탭에서 여러 이름으로 거른 때(②) — 필터 칩에 표시 */
+  vendorNames?: string[];
+  onClearVendorNames?: () => void;
+};
+
+export default function ExternalAsPage({ ext, filter, onFilterChange: setFilter, tabs, vendorNames, onClearVendorNames }: ExternalAsListProps) {
+  const { rows, readAt, badRows, loading, error, paused, reload, replaceRow, removeRow, prependRow } = ext;
   const [menuOpen, setMenuOpen] = useState(false);
   const [diag, setDiag] = useState<DiagState>(null);
   const [diagBusy, setDiagBusy] = useState(false);
@@ -159,7 +170,7 @@ export default function ExternalAsPage() {
 
   const today = kstToday();
   const all = rows ?? [];
-  const kpis = useMemo(() => computeKpis(all, { team: filter.team, vendor: filter.vendor, today }), [all, filter.team, filter.vendor, today]);
+  const kpis = useMemo(() => computeKpis(all, { team: filter.team, vendor: filter.vendor, vendorNames: filter.vendorNames, today }), [all, filter.team, filter.vendor, filter.vendorNames, today]);
   const vendors = useMemo(() => vendorOptions(all), [all]);
   const shown = useMemo(() => filterRows(all, filter, today), [all, filter, today]);
 
@@ -384,6 +395,7 @@ export default function ExternalAsPage() {
 
   return (
     <div className="app">
+      {tabs}
       <AutoRefreshPausedNote paused={paused} />
       {toast && (
         <div className="ct-band good" role="status">
@@ -449,7 +461,14 @@ export default function ExternalAsPage() {
       {diag && !diagBusy && <DiagBox state={diag} />}
 
       <ExternalAsKpiCards kpis={kpis} active={filter.card} onPick={(card) => setFilter((f) => ({ ...f, card: f.card === card ? '' : card }))} />
-      <ExternalAsFilters filter={filter} vendors={vendors} onChange={setFilter} disabled={rows === null} />
+      <ExternalAsFilters
+        filter={filter}
+        vendors={vendors}
+        onChange={setFilter}
+        disabled={rows === null}
+        vendorNames={vendorNames}
+        onClearVendorNames={onClearVendorNames}
+      />
       <ExternalAsTable
         rows={shown}
         today={today}
