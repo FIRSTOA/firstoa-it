@@ -29,6 +29,7 @@ import {
   isNoticeMissingTable,
   kstTodayYmd,
   listNoticeRows,
+  readEverSentNoticeIds,
   readNotice,
   readRule,
   restoreNoticeRow,
@@ -104,6 +105,28 @@ function checkText(input: { title?: unknown; body?: unknown; roomKey?: unknown }
 
 // ───────── 목록·상세 ─────────
 
+/**
+ * 갤러리 카드의 첫 사진·장 수(2026-12-15) — 공지마다 사진 폴더 목록 1번(6개씩 동시). 한 공지 폴더를 못 읽어도 목록은 그대로
+ * (그 카드만 photoCount null). 사진 파일은 안 읽음 — 공개 주소 글자만.
+ */
+async function fillCovers(rows: NoticeListRow[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += 6) {
+    await Promise.all(
+      rows.slice(i, i + 6).map(async (r) => {
+        try {
+          const photos = await listNoticePhotos(r.albumId);
+          r.photoCount = photos.length;
+          r.cover = photos[0]?.url ?? null;
+        } catch (err) {
+          console.warn('[notice-action] 목록 사진 읽기 실패', String((err as { code?: unknown } | null)?.code ?? 'exception').slice(0, 12));
+          r.photoCount = null;
+          r.cover = null;
+        }
+      }),
+    );
+  }
+}
+
 export async function listNotices(input: {
   archived: boolean;
 }): Promise<{ ok: true; rows: NoticeListRow[]; counts: { rulesOn: number; sentToday: number; problems: number } } | Fail> {
@@ -111,8 +134,15 @@ export async function listNotices(input: {
   if (isFail(g)) return g;
   try {
     const rows = await listNoticeRows({ archived: input?.archived === true });
-    const last = rows.length ? await readLastSendByNotice(rows.map((r) => r.id)) : new Map();
-    for (const r of rows) r.lastSend = last.get(r.id) ?? null;
+    const ids = rows.map((r) => r.id);
+    const [last, everSent] = rows.length
+      ? await Promise.all([readLastSendByNotice(ids), readEverSentNoticeIds(ids)])
+      : [new Map(), new Set<string>()];
+    for (const r of rows) {
+      r.lastSend = last.get(r.id) ?? null;
+      r.everSent = everSent.has(r.id);
+    }
+    await fillCovers(rows);
     const [rulesOn, sentToday, problems] = await Promise.all([countActiveRules(), countSendsToday(), countProblemSends()]);
     return { ok: true, rows, counts: { rulesOn, sentToday, problems } };
   } catch (err) {

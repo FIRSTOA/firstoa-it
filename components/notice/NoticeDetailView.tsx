@@ -256,6 +256,12 @@ export default function NoticeDetailView({ id }: { id: string }) {
           <button type="button" className="btn btn-ghost" aria-label="다시 읽기" disabled={busy} onClick={() => void reloadAll()}>
             🔄
           </button>
+          {/* 2026-12-15 사용자 "삭제하는게 안보이고" — ⋯ 메뉴 안에만 있던 지우기를 위로 꺼냄(판정·확인 창은 그대로) */}
+          {canDelete && (
+            <button type="button" className="btn btn-ghost nt-del" disabled={busy} onClick={() => void doDelete(everSent)}>
+              🗑 지우기
+            </button>
+          )}
           <div className="ct-menu-wrap">
             <button type="button" className="btn btn-ghost" aria-label="더보기" onClick={() => setMenuOpen((v) => !v)}>
               ⋯
@@ -276,16 +282,10 @@ export default function NoticeDetailView({ id }: { id: string }) {
                       보관하기
                     </button>
                   )}
-                  {canDelete ? (
-                    <button type="button" className="nt-menu-danger" onClick={() => void doDelete(everSent)}>
-                      🗑 지우기
+                  {!canDelete && sends !== null && (
+                    <button type="button" disabled title="카톡에 보낸 공지는 시험 공지(제목에 시험·테스트)만 지울 수 있어요">
+                      🗑 지우기 — 보낸 공지는 보관만
                     </button>
-                  ) : (
-                    sends !== null && (
-                      <button type="button" disabled title="카톡에 보낸 공지는 시험 공지(제목에 시험·테스트)만 지울 수 있어요">
-                        🗑 지우기 — 보낸 공지는 보관만
-                      </button>
-                    )
                   )}
                 </div>
               </>

@@ -46,6 +46,15 @@ export type NoticeListRow = {
   updatedAt: string;
   rule: NoticeRuleView | null;
   lastSend: NoticeLastSend | null;
+  /**
+   * 사진 갤러리 카드(2026-12-15 사용자 "리스트 형식보다는 사진 갤러리형식으로") — 부르는 액션(listNotices)이 채움.
+   * albumId = it_notices.album_id(상세 NoticeDetail 에도 나가는 값). cover = 첫 사진 공개 주소(없으면 null),
+   * photoCount = 장 수(사진 폴더를 못 읽으면 null — 카드에 "사진 못 읽음"), everSent = 카톡에 넣은 적(sent_at 있는 보내는 줄) — 지우기 단추용.
+   */
+  albumId: string;
+  cover: string | null;
+  photoCount: number | null;
+  everSent: boolean;
 };
 
 /**

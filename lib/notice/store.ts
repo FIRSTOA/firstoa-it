@@ -44,7 +44,7 @@ const ID_CHUNK = 100;
 // ───────── 줄 → 화면 값 ─────────
 
 const NOTICE_COLS = 'id,title,body,room_key,album_id,created_by,updated_by,archived_at,archived_by,created_at,updated_at';
-const NOTICE_LIST_COLS = 'id,title,room_key,archived_at,updated_at'; // 본문 없음(N14)
+const NOTICE_LIST_COLS = 'id,title,room_key,album_id,archived_at,updated_at'; // 본문 없음(N14)
 const RULE_COLS = 'id,notice_id,enabled,days,at_time,starts_on,ends_on,next_run_at,skip_at,rev,updated_by';
 
 type NoticeDb = {
@@ -160,7 +160,7 @@ export async function listNoticeRows(opts: { archived: boolean }): Promise<Notic
   q = opts.archived ? q.not('archived_at', 'is', null) : q.is('archived_at', null);
   const { data, error } = await q.order('updated_at', { ascending: false }).limit(500);
   if (error) throw noticeStoreError('공지 목록을 못 읽었어요', error);
-  const rows = (data ?? []) as Pick<NoticeDb, 'id' | 'title' | 'room_key' | 'archived_at' | 'updated_at'>[];
+  const rows = (data ?? []) as Pick<NoticeDb, 'id' | 'title' | 'room_key' | 'album_id' | 'archived_at' | 'updated_at'>[];
   const rules = new Map<string, RuleDb>();
   for (let i = 0; i < rows.length; i += ID_CHUNK) {
     const ids = rows.slice(i, i + ID_CHUNK).map((r) => r.id);
@@ -178,7 +178,41 @@ export async function listNoticeRows(opts: { archived: boolean }): Promise<Notic
     updatedAt: n.updated_at,
     rule: rules.has(n.id) ? ruleView(rules.get(n.id)!, now) : null,
     lastSend: null,
+    albumId: n.album_id,
+    cover: null,
+    photoCount: null,
+    everSent: false,
   }));
+}
+
+/**
+ * 카톡에 넣은 적(sent_at 있는 보내는 줄)이 있는 공지 id — 목록 카드의 [🗑 지우기] 단추를 보일지에만(판정은 deleteNoticeRows 가 다시).
+ * 100개씩 notice_id 한 칸만 읽고, 한 묶음이 1000줄을 채우면(예약이 오래 돈 공지) 못 찾은 공지만 한 줄씩 다시 봄. 오류는 throw.
+ */
+export async function readEverSentNoticeIds(ids: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const want = [...new Set(ids.map((id) => parseUuid(id)).filter((v): v is string => !!v))];
+  if (!want.length) return out;
+  const sb = createAdminClient();
+  const rest: string[] = [];
+  for (let i = 0; i < want.length; i += ID_CHUNK) {
+    const chunk = want.slice(i, i + ID_CHUNK);
+    const { data, error } = await sb.from(NOTICE_SENDS_TABLE).select('notice_id').in('notice_id', chunk).not('sent_at', 'is', null).limit(1000);
+    if (error) throw noticeStoreError('보낸 기록을 못 읽었어요', error);
+    const rows = (data ?? []) as { notice_id: string }[];
+    for (const r of rows) out.add(r.notice_id);
+    if (rows.length >= 1000) rest.push(...chunk.filter((id) => !out.has(id)));
+  }
+  for (let i = 0; i < rest.length; i += 6) {
+    const results = await Promise.all(
+      rest.slice(i, i + 6).map((id) => sb.from(NOTICE_SENDS_TABLE).select('notice_id').eq('notice_id', id).not('sent_at', 'is', null).limit(1)),
+    );
+    for (const { data, error } of results) {
+      if (error) throw noticeStoreError('보낸 기록을 못 읽었어요', error);
+      for (const r of (data ?? []) as { notice_id: string }[]) out.add(r.notice_id);
+    }
+  }
+  return out;
 }
 
 // ───────── 공지 쓰기 ─────────
