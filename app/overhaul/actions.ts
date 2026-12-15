@@ -29,7 +29,7 @@ import {
   type OverhaulCategory,
 } from '@/lib/overhaulSpec/config';
 import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locationStatusOf, shelfHints } from '@/lib/overhaulSpec/judge';
-import { parseOverhaulRaw } from '@/lib/overhaulSpec/parse';
+import { macAddressText, parseOverhaulRaw } from '@/lib/overhaulSpec/parse';
 import { duplicateFlags, splitOverhaulPaste } from '@/lib/overhaulSpec/paste';
 import { recordFingerprint, sheetBottomDiffers } from '@/lib/overhaulSpec/mirrorPlan';
 import { overhaulRawHash, sha256Hex } from '@/lib/overhaulSpec/rawStore';
@@ -202,6 +202,8 @@ type Prepared = {
   parts: OverhaulParts;
   summary: OverhaulSummary;
   serialRaw: string;
+  /** MAC 주소 한 칸 글자(원문 `[MAC 주소]` 토막 — 2026-12-12). 없으면 '' */
+  macAddress: string;
   power: string;
   caseName: string;
   /** 소요시간(분) — null = 안 적음 */
@@ -258,6 +260,8 @@ function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: OverhaulS
     parts,
     summary,
     serialRaw: parsed ? serialText(parsed.serialRaw) : '',
+    // MAC 은 부품을 못 읽는 판에서도 읽음(parse.ts). macAddressText 가 이미 200자 안이지만 서버에서 한 번 더 자름
+    macAddress: parsed ? macAddressText(parsed.nics).slice(0, OVERHAUL_FIELD_MAX.mac_address) : '',
     power: cleanPartText('power', str(edit?.power, OVERHAUL_FIELD_MAX.power + 10)),
     caseName: cleanPartText('case_name', str(edit?.caseName, OVERHAUL_FIELD_MAX.case_name + 10)),
     workMinutes: wt.ok ? wt.minutes : null,
@@ -320,6 +324,7 @@ export async function previewOverhaulPaste(
         unknown: p.summary.unknown,
         gubun: p.summary.gubun,
         serialRaw: p.serialRaw,
+        macAddress: p.macAddress,
         device: p.find,
         stock: stockView(p.stock),
         serial: j.serial,
@@ -366,6 +371,7 @@ function newRecordOf(p: Prepared, date: string, worker: string, j: DeviceJudgeme
     spec_label: p.summary.specLabel,
     spec_unknown: p.summary.unknown,
     serial_raw: p.serialRaw,
+    mac_address: p.macAddress,
     serial_check: j.serial.state,
     raw_format: p.block.format === 'headless' ? 'other' : p.block.format,
     raw_hash: p.rawHash,
@@ -522,6 +528,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
             spec_label: rec.spec_label,
             spec_unknown: rec.spec_unknown,
             serial_raw: rec.serial_raw,
+            mac_address: rec.mac_address,
             serial_check: rec.serial_check,
             raw_format: rec.raw_format,
             raw_hash: rec.raw_hash,
@@ -636,6 +643,7 @@ function recordView(r: OverhaulSpecRow, workMinutes: Map<string, number> | null 
     gubun: r.gubun,
     specLabel: r.spec_label,
     specUnknown: r.spec_unknown ?? [],
+    macAddress: r.mac_address ?? '',
     worker: r.worker,
     source: r.source,
     rawFormat: r.raw_format,
@@ -686,7 +694,8 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
         const plan = planOverhaulImport(lines, index);
         status.importable = plan.unknown.length;
         if (shouldAutoImport(plan)) {
-          const run = await importOverhaulLines(plan, index, inv.pcByKey, OVERHAUL_IMPORT_AUTO_MAX);
+          // macReady = 같은 요청에서 읽은 시트 T1 머리줄(2026-12-12) — 아니면 T(MAC주소) 칸은 안 읽음
+          const run = await importOverhaulLines(plan, index, inv.pcByKey, OVERHAUL_IMPORT_AUTO_MAX, sheet.macReady);
           status.imported = run.imported;
           status.rawConflicts = run.rawConflicts;
           // 같은 날 다른 원문·값 문제 줄은 다음에도 남음(모르는 줄로 셈)
@@ -798,7 +807,7 @@ export async function importOverhaulSheet(): Promise<OverhaulImportResult | Miss
     const [sheet, inv, index] = await Promise.all([readOverhaulSheet(), readOverhaulInventory(), readOverhaulIndex()]);
     if (!sheet.ok) return fail(sheet.message);
     const plan = planOverhaulImport(overhaulSheetLines(sheet.rows), index);
-    const run = await importOverhaulLines(plan, index, inv.pcByKey, OVERHAUL_IMPORT_BATCH);
+    const run = await importOverhaulLines(plan, index, inv.pcByKey, OVERHAUL_IMPORT_BATCH, sheet.macReady);
     return { ok: true, imported: run.imported, linked: run.linked, rawConflicts: run.rawConflicts, failed: run.failed, remaining: run.remaining };
   } catch (err) {
     return failFrom(err, 'import');

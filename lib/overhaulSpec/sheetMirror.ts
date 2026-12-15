@@ -5,8 +5,10 @@ import 'server-only';
  *
  *  A1 시트 ID = config overhaulSheetId()(환경값)만. 스위치 OVERHAUL_SHEET_MIRROR=false 거나 환경값이 없으면 **시트 호출 0**(DB 차지도 안 함).
  *  A2 쓰기 직전 같은 실행에서 탭을 다시 읽음(1회 — source.readOverhaulSheet) + 머리줄 A1~S1 확인 → 다르면 아무것도 안 씀.
- *  A3 새 줄 = 마지막 값 있는 줄 바로 아래부터(같은 읽기에서 A~S 가 빈 줄 — values.get 이 끝 빈 줄을 안 주므로 그 아래는 빈 줄),
- *     범위 A{n}:Q{n}(O 는 '', R·S 는 범위 밖). 격자가 모자라면 appendDimension(끝에 줄 더하기)만.
+ *     T(MAC주소, 2026-12-12)는 머리줄 검사에 **안 넣음** — T1 이 'MAC주소' 일 때만(sheet.macReady) 쓰고, 아니면 A~S 만 평소대로.
+ *  A3 새 줄 = 마지막 값 있는 줄 바로 아래부터(같은 읽기에서 A~T 가 빈 줄 — values.get 이 끝 빈 줄을 안 주므로 그 아래는 빈 줄),
+ *     범위 A{n}:Q{n}(O 는 '', R·S 는 범위 밖). T 는 그 줄에 한 칸 따로(같은 batchUpdate) — 범위를 A:T 로 넓혀 R·S 를 덮지 않게.
+ *     격자가 모자라면 appendDimension(끝에 줄 더하기)만.
  *     values.append · insertDimension · deleteDimension · 정렬 · 서식 · 탭 조작 없음.
  *  A4 같은 기기·같은 날·같은 원문 줄이 이미 있으면 새 줄 대신 연결(mirrorPlan). 차지(M13) = store.claimOverhaulMirror 조건부 update 를 이긴 실행만 씀.
  *     두 실행이 서로 다른 기록으로 같은 "맨 아래 빈 줄"을 겹쳐 쓰지 않게, 차지 뒤 지금 쓰는 중인 다른 차지(5분 안)가 있으면
@@ -94,6 +96,7 @@ function toMirrorRecord(r: OverhaulSpecMirrorRow, rawText: string): MirrorRecord
     worker: r.worker,
     specLabel: r.spec_label,
     serialRaw: r.serial_raw,
+    macAddress: r.mac_address ?? '',
     rawText,
     rawHash: r.raw_hash,
     sheetFingerprint: r.sheet_fingerprint,
@@ -203,7 +206,8 @@ export async function runOverhaulMirror(opts: { ids?: readonly string[]; include
   // 4) 계획(순수)
   const records = claimed.map((c) => toMirrorRecord(c.row, raws.get(c.row.id) ?? ''));
   // 새 줄 자리 = max(값 있는 마지막 줄, values.get 줄 수) + 1 — 공백만 든 줄도 덮지 않게
-  const batch = planOverhaulMirror(records, sheet.rows, sheet.lastValueRow, sha256Hex);
+  // macReady = 사람이 시트 T1 에 'MAC주소' 를 적었을 때만 T 를 씀(2026-12-12 — 아니면 A~S 만 평소대로)
+  const batch = planOverhaulMirror(records, sheet.rows, sheet.lastValueRow, sha256Hex, sheet.macReady);
   const tokenOf = new Map(claimed.map((c) => [c.row.id, c.token]));
 
   // 5) 쓸 범위 만들기(칸 검사는 config 가 throw — 허용 밖 칸이면 아무것도 안 씀)
@@ -218,6 +222,8 @@ export async function runOverhaulMirror(opts: { ids?: readonly string[]; include
           if (col !== 'O') (obj as Record<string, string>)[col] = String(p.values[i] ?? '');
         });
         data.push({ range: overhaulNewRowA1(p.rowNumber), values: [newRowValues(obj)] });
+        // T(MAC주소)는 새 줄 범위(A~Q) 밖이라 같은 batchUpdate 안에서 한 칸 따로 — 사이 R·S 는 안 건드림
+        for (const c of p.extraCells) data.push({ range: overhaulFillCellA1(c.col as OverhaulFillCol, p.rowNumber), values: [[c.value]] });
         maxRow = Math.max(maxRow, p.rowNumber);
       } else if (p.kind === 'fill') {
         for (const c of p.cells) data.push({ range: overhaulFillCellA1(c.col as OverhaulFillCol, p.rowNumber), values: [[c.value]] });

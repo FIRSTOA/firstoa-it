@@ -294,6 +294,13 @@ export default function OverhaulRowsTable({
                       </div>
                     ) : null}
                     {unknownSlots.length ? <div className="oh-hint is-warn">? 를 다 채워야 사양이 저장돼요(비우면 사양 없이 저장).</div> : null}
+                    {/* MAC 주소 — 원문 [MAC 주소] 토막에서 읽은 값(고칠 수 없음). 없으면 칸을 아예 안 보여 줌 */}
+                    {b.macAddress ? (
+                      <div className="oh-mac" title={`MAC 주소 — ${b.macAddress}`}>
+                        <span className="oh-mac-label">MAC</span>
+                        {b.macAddress}
+                      </div>
+                    ) : null}
                   </>
                 )}
               </td>

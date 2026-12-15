@@ -3,6 +3,16 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "bf27b00bfe",
+    "date": "2026-12-14",
+    "time": "16:20",
+    "subject": "공지 🗑 지우기 — 시험 공지(제목에 시험·테스트·test)와 카톡에 안 보낸 공지만 진짜로 지움 · 보낸 공지는 보관 그대로 — 사용자 \"공지 테스트도 한것들은 삭제하게 해줘\" · 답 \"시험 공지와 안 보낸 공지만\"",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "f5b18f9497",
     "date": "2026-12-14",
     "time": "16:13",

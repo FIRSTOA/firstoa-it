@@ -625,7 +625,13 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 
 설계 `docs/tasks/2026-12-10-spec-paste-overhaul.md`(맨 위 사용자 답 Q1~Q6 → §A M1~M20 이 V 표보다 우선). 사용자 결정: **"구글시트는 임시방편 — 결국 웹앱만"** → **앱 DB 가 원본, 시트 '오버홀사양'은 거울**(전환기 들여오기·거울만).
 - **원본** = Supabase `it_overhaul_specs`(기기·하루 한 기록 — 부분 유일 (asset_key, overhaul_date) 취소 안 된 것, sheet_fingerprint 유일) + 원문 `it_overhaul_spec_raw`(**`rawStore.ts` 한 곳만** 읽고 씀 — 직원·호스트 이름이 섞일 수 있어 브라우저·로그·mirror_note 금지). SQL `supabase/overhaul_specs_schema.sql`(사용자 실행함). 넣기 = insert + 23505(부분 색인이라 upsert 불가), 어느 색인인지는 message 의 색인 이름.
-- **시트** = 환경값 `GOOGLE_OVERHAUL_SPEC_SHEET_ID`(시트 ID 를 저장소에 쓰지 말 것), 탭 `오버홀사양` A~S(머리줄 A1~S1 다르면 쓰기 전부 막음). IT재고 노트북·데스크탑 O~Y 상세 사양이 이 시트를 `오버홀상세사양` IMPORTRANGE + XLOOKUP(아래 줄부터)으로 끌어다 씀 → 시트 끊기 전까지 거울 필요.
+- **시트** = 환경값 `GOOGLE_OVERHAUL_SPEC_SHEET_ID`(시트 ID 를 저장소에 쓰지 말 것), 탭 `오버홀사양` A~T(머리줄 A1~S1 다르면 쓰기 전부 막음). IT재고 노트북·데스크탑 O~Y 상세 사양이 이 시트를 `오버홀상세사양` IMPORTRANGE + XLOOKUP(아래 줄부터)으로 끌어다 씀 → 시트 끊기 전까지 거울 필요.
+- **MAC 주소**(2026-12-12 사용자 "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘" — 앱 + 시트 둘 다, **MAC 만**(IP 안 읽음), 랜카드 여러 개면 전부): 원문 `[MAC 주소]` 표 → 순수 `parse.ts` `parseNics`·`macAddressText`(칸 위치 아닌 **MAC 정규식**으로 읽음 — 어댑터 이름이 한글이라 머리줄 자리와 어긋남), 앱 DB `it_overhaul_specs.mac_address`(SQL 순서표 43번 블록 C, 200자), 시트 **T 칸 `MAC주소`**.
+  - **`OVERHAUL_HEADER_CHECK_COLS` 에 T 를 넣지 말 것**(A~S 만) — 사람이 시트 T1 을 안 만들었으면 들여오기·거울이 통째로 멈춤. T 는 `macColumnReady(머리줄)` 로 따로 보고, false 면 **읽지도 쓰지도 않음**.
+  - **새 줄 범위 `A{n}:Q{n}` 를 `A:T` 로 넓히지 말 것** — 사이 R(작업내역)·S(난이도) 를 덮어씀. T 는 새 줄이든 있던 줄이든 `OVERHAUL_FILL_COLS` 길로 **한 칸 따로**(new_row plan 의 `extraCells`).
+  - 지문(`sheet_fingerprint` = asset_key|A날짜|raw_hash)에 MAC 은 안 들어감 → 기존 줄 지문·중복 판정 그대로. `sheetSource.VALUE_COLS` 는 `OVERHAUL_SHEET_DB_MAP` 에서 자동 생성되므로 **mac_address 를 거기서 빼 둠**(안 빼면 macReady 와 상관없이 T 를 읽음 — 12-12 실수). 사람이 시트 T 에 손으로 적은 MAC 을 앱으로 되받는 길은 **없음**.
+  - 블록 C 전 판정 = `isMissingMacColumn`(42703/PGRST204 + 낱말 경계 `mac_address`) → 그 칸만 빼고 한 번 다시. `ParsedRaw.mac` 은 **Apple 칩 여부**라 뜻이 다름(랜카드는 `nics`).
+  - T1 을 만들기 전에 거울이 끝난(`done`) 기록은 T 에 **저절로 안 붙음** → 올리는 순서는 ① 시트 T1 `MAC주소` → ② SQL 43번 → ③ 배포.
 - **스위치** `lib/overhaulSpec/config.ts`: `OVERHAUL_SHEET_IMPORT=true`(시트 → 앱 DB 들여오기만) · `OVERHAUL_SHEET_MIRROR` · `OVERHAUL_STOCK_WRITE`. **거울·IT재고 쓰기를 켜는 커밋은 사용자 승인 뒤, 그때 integration-rules — 첫날 새 줄 1건·기기 1~2대로 시험**(검사실 조건).
   **2026-12-10 거울·IT재고 쓰기 둘 다 켬**(사용자 "시트에도 적어야하고 재고에도 반영이 되어야해 그리고 위치도 적는칸도 있어야하고 물론 나중에 적어도 될수도 있지만", PC2 — integration-rules 후 검사 통과: 켠 직후 기존 1,047줄에 쓰는 코드 없음·`off`·`done` 은 읽지도 차지하지도 않음).
   **①단계(미리보기) 때 만든 기록은 `mirror_state='off'` 라 영영 시트에 안 붙음** — 같은 날 다시 저장해도 `off` 유지(actions.ts `cur.mirror_state === 'off' ? 'off' : 'pending'`), `🔁 시트에 다시 적기`도 pending·error·conflict·5분 넘은 writing 만 봄. 시트에도 넣으려면 그 기록을 [취소]하고 새로 붙여넣어 저장(새 기록은 pending). 되돌리기는 두 줄을 false 로 — **이미 시트·IT재고에 쓴 것은 안 되돌아감**(사람이 고침).

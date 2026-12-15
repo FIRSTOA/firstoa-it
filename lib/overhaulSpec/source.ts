@@ -1,7 +1,7 @@
 import 'server-only';
 /**
  * 오버홀 사양 — 읽기만 모은 곳(설계 docs/tasks/2026-12-10-spec-paste-overhaul.md V3★·§3-2·§8 C).
- *  ① 오버홀 시트 '오버홀사양' A1:S — values.get **요청당 1번**(+ 머리줄 확인 V4★). 캐시 없음.
+ *  ① 오버홀 시트 '오버홀사양' A1:T — values.get **요청당 1번**(+ 머리줄 확인 V4★ = A~S, T 는 macColumnReady 로 따로). 캐시 없음.
  *  ② IT재고 5탭 — listAllAssets **요청당 1번**(batchGet). 못 읽은 탭을 빈 목록으로 보지 않음(read_failed).
  *  ③ 반출 보고(it_withdrawal_reports — 보냄·시험 아님·취소 아님, 필요한 칸만) · ④ 자산 이력(asset_movements — 후보 번호 .in 만).
  * 쓰기 0. 로그 = `[overhaul-spec]` + 단계·code·건수만(자산번호·시리얼·원문·시트 ID 없음).
@@ -15,6 +15,7 @@ import { ASSET_MOVEMENTS_TABLE, createAdminClient, isSupabaseConfigured, WITHDRA
 import type { Asset } from '@/lib/types';
 import {
   checkOverhaulHeader,
+  macColumnReady,
   OVERHAUL_LOG_TAG,
   overhaulAssetKey,
   overhaulReadRange,
@@ -39,10 +40,12 @@ export type OverhaulSheetReadCode = 'not_configured' | 'header' | 'quota' | 'for
 export type OverhaulSheetRead =
   | {
       ok: true;
-      /** 데이터 줄(머리줄 뺌, 빈 줄도 그대로 — mirrorPlan.sheetRowsFromValues) — cells 는 19칸 글자 */
+      /** 데이터 줄(머리줄 뺌, 빈 줄도 그대로 — mirrorPlan.sheetRowsFromValues) — cells 는 20칸 글자(A~T) */
       rows: SheetRow[];
       /** 마지막 값 있는 줄 번호(머리줄 포함 — 새 줄은 이 다음 줄부터, M10) */
       lastValueRow: number;
+      /** 시트 T1 머리줄이 'MAC주소' 인지(2026-12-12) — false 면 앱이 T 를 읽지도 쓰지도 않음 */
+      macReady: boolean;
     }
   | { ok: false; code: OverhaulSheetReadCode; message: string };
 
@@ -100,7 +103,7 @@ export async function readOverhaulSheet(): Promise<OverhaulSheetRead> {
   }
   // 머리줄 뺀 모든 줄(중간 빈 줄 포함 — 새 줄 자리는 mirrorPlan.lastFilledRowNumber 가 "A~S 가 전부 빈 글자"로만 판단)
   const rows: SheetRow[] = sheetRowsFromValues(values);
-  return { ok: true, rows, lastValueRow: Math.max(1, values.length) };
+  return { ok: true, rows, lastValueRow: Math.max(1, values.length), macReady: macColumnReady(values[0] ?? []) };
 }
 
 // ───────── ② IT재고 ─────────

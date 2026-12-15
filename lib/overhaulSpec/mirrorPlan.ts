@@ -18,7 +18,9 @@
 import {
   OVERHAUL_COLUMNS,
   OVERHAUL_FILL_COLS,
+  OVERHAUL_MAC_COL,
   OVERHAUL_MIRROR_WRITTEN_FORBIDDEN,
+  OVERHAUL_NEW_ROW_COLS,
   assertOverhaulMirrorCol,
   newRowValues,
   overhaulAssetKey,
@@ -85,9 +87,13 @@ export function recordFingerprint(rec: { assetId: string; overhaulDate: string |
   return sha256(overhaulFingerprintInput(key, dateText, rec.rawHash));
 }
 
-/** 기록 → 시트 칸 값(A~Q, O 없음). N = 원문(정리한 글) */
-export function recordSheetValues(rec: MirrorRecord): Partial<Record<OverhaulNewRowCol, string>> {
+/**
+ * 기록 → 시트 칸 값(A~Q + T, O 없음). N = 원문(정리한 글).
+ * T(MAC주소)는 새 줄 범위(A~Q) 밖이라 newRowValues 에 그대로 넘기면 안 됨 — newRowCellValues 로 거를 것.
+ */
+export function recordSheetValues(rec: MirrorRecord): Partial<Record<OverhaulCol, string>> {
   return {
+    T: rec.macAddress,
     A: rec.overhaulDate ? overhaulDateText(rec.overhaulDate) : '',
     B: rec.assetId,
     C: rec.gubun,
@@ -105,6 +111,16 @@ export function recordSheetValues(rec: MirrorRecord): Partial<Record<OverhaulNew
     P: rec.specLabel,
     Q: rec.serialRaw,
   };
+}
+
+/** 위 값에서 **새 줄 범위(A~Q)** 칸만 — T 처럼 범위 밖 칸을 newRowValues 에 넘기지 않게 */
+function newRowCellValues(all: Partial<Record<OverhaulCol, string>>): Partial<Record<OverhaulNewRowCol, string>> {
+  const out: Partial<Record<OverhaulNewRowCol, string>> = {};
+  for (const col of OVERHAUL_NEW_ROW_COLS) {
+    const v = all[col];
+    if (typeof v === 'string') out[col] = v;
+  }
+  return out;
 }
 
 /** mirror_written 에서 넣으면 안 되는 칸(N·O·R·S)·값 아닌 것 뺌 */
@@ -127,6 +143,7 @@ function cleanWritten(w: Partial<Record<OverhaulCol, string>> | null | undefined
 export function planFillCells(
   rec: MirrorRecord,
   row: SheetRow,
+  macReady = false,
 ): { cells: MirrorCellWrite[]; conflicts: OverhaulCol[]; written: Partial<Record<OverhaulCol, string>> } {
   const want = recordSheetValues(rec);
   const prev = cleanWritten(rec.mirrorWritten);
@@ -134,6 +151,8 @@ export function planFillCells(
   const cells: MirrorCellWrite[] = [];
   const conflicts: OverhaulCol[] = [];
   for (const col of OVERHAUL_FILL_COLS) {
+    // T(MAC주소)는 사람이 시트 T1 머리줄을 만들었을 때만 — 아니면 읽지도 쓰지도 않음(2026-12-12)
+    if (col === OVERHAUL_MAC_COL && !macReady) continue;
     assertOverhaulMirrorCol(col, 'fill');
     const desired = String(want[col] ?? '');
     if (desired === '' || desired.length > SHEET_CELL_MAX) continue;
@@ -166,9 +185,10 @@ function bottomMost(list: readonly SheetRowFingerprint[]): SheetRowFingerprint |
 export function planMirror(
   records: readonly MirrorRecord[],
   rows: readonly SheetRow[],
-  opts: { sha256: Sha256; gridRowCount?: number; lastValueRow?: number },
+  opts: { sha256: Sha256; gridRowCount?: number; lastValueRow?: number; macReady?: boolean },
 ): MirrorBatchPlan {
   const { sha256 } = opts;
+  const macReady = opts.macReady === true;
   const fps: SheetRowFingerprint[] = [];
   for (const r of rows) {
     const f = sheetRowFingerprint(r, sha256);
@@ -182,7 +202,7 @@ export function planMirror(
   for (const rec of records) {
     const fillFrom = (f: SheetRowFingerprint, link: boolean, duplicateRows: boolean): MirrorPlan => {
       const row = byRow.get(f.rowNumber) as SheetRow;
-      const p = planFillCells(rec, row);
+      const p = planFillCells(rec, row, macReady);
       return { kind: 'fill', recordId: rec.id, rowNumber: f.rowNumber, link, fingerprint: f.fingerprint, ...p, duplicateRows };
     };
 
@@ -218,10 +238,15 @@ export function planMirror(
       plans.push({ kind: 'refuse', recordId: rec.id, code: 'too_long' });
       continue;
     }
-    const values = newRowValues(valuesByCol);
+    const values = newRowValues(newRowCellValues(valuesByCol));
+    // T(MAC주소)는 새 줄 범위(A~Q) 밖이라 줄을 만든 뒤 한 칸 따로 — 머리줄이 준비됐고 값이 있을 때만
+    const macValue = String(valuesByCol[OVERHAUL_MAC_COL] ?? '');
+    const extraCells: MirrorCellWrite[] =
+      macReady && macValue && macValue.length <= SHEET_CELL_MAX ? [{ col: OVERHAUL_MAC_COL, value: macValue }] : [];
     const written: Partial<Record<OverhaulCol, string>> = {};
-    for (const [col, v] of Object.entries(valuesByCol) as [OverhaulNewRowCol, string | undefined][]) {
+    for (const [col, v] of Object.entries(valuesByCol) as [OverhaulCol, string | undefined][]) {
       if (OVERHAUL_MIRROR_WRITTEN_FORBIDDEN.includes(col) || !v) continue;
+      if (col === OVERHAUL_MAC_COL && !extraCells.length) continue; // 안 쓴 칸은 written 에 넣지 않음
       written[col] = v;
     }
     plans.push({
@@ -229,6 +254,7 @@ export function planMirror(
       recordId: rec.id,
       rowNumber: next,
       values,
+      extraCells,
       fingerprint: sha256(overhaulFingerprintInput(key, overhaulDateText(rec.overhaulDate), rawHash)),
       written,
     });
@@ -246,8 +272,9 @@ export function planOverhaulMirror(
   rows: readonly SheetRow[],
   lastValueRow: number,
   sha256: Sha256,
+  macReady = false,
 ): MirrorBatchPlan {
-  return planMirror(records, rows, { sha256, lastValueRow });
+  return planMirror(records, rows, { sha256, lastValueRow, macReady });
 }
 
 // ───────── IT재고 상세 사양이 보는 줄(M12) ─────────

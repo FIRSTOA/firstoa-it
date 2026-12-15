@@ -75,7 +75,8 @@ steps (no, label) as (
     (41, 'itas_schema.sql 블록 B3'),
     (42, 'auth_schema.sql'),
     (43, 'notice_schema.sql 본문'),
-    (44, 'notice_schema.sql 블록 W (예약 켤 때만 — 전엔 △ 정상)')
+    (44, 'notice_schema.sql 블록 W (예약 켤 때만 — 전엔 △ 정상)'),
+    (45, 'overhaul_specs_schema.sql 블록 C')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -554,7 +555,10 @@ want (no, kind, tbl, item, needle) as (
     --    실행 전엔 △(pg_cron·pg_net 없음)가 정상. 예약 일 두 개(cron.job)는 표 안의 줄이라 여기서 안 봄 — 블록 끝 확인 표로.
     (44, 'ext',   null,                 'pg_cron',                                  null),
     (44, 'ext',   null,                 'pg_net',                                   null),
-    (44, 'ext',   null,                 'supabase_vault',                           null)
+    (44, 'ext',   null,                 'supabase_vault',                           null),
+    -- 45 overhaul_specs_schema.sql 블록 C (MAC 주소 — add column 으로 더해서 칸·제약 하나씩)
+    (45, 'col',   'it_overhaul_specs',  'mac_address',                              null),
+    (45, 'con',   'it_overhaul_specs',  'it_overhaul_specs_mac_address_check',      null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -18,6 +18,7 @@ import {
   OVERHAUL_IMPORT_AUTO_MAX,
   OVERHAUL_IMPORT_BATCH,
   OVERHAUL_LOG_TAG,
+  OVERHAUL_MAC_COL,
   OVERHAUL_SHEET_DB_MAP,
   overhaulColIndex,
   overhaulRawCanonical,
@@ -26,7 +27,7 @@ import {
   type OverhaulCol,
 } from './config';
 import { rawAssetIdOf, rawFormatOf } from './paste';
-import { parseOverhaulRaw } from './parse';
+import { macAddressText, parseOverhaulRaw } from './parse';
 import { sheetRowFingerprint } from './mirrorPlan';
 import { sha256Hex } from './rawStore';
 import {
@@ -54,10 +55,13 @@ const INSERT_CHUNK = 100;
  */
 export const OVERHAUL_PARSE_VERSION = 2;
 
-/** 시트 칸 ↔ 기록 값 칸(C~M·P·Q) — config OVERHAUL_SHEET_DB_MAP 에서 */
+/**
+ * 시트 칸 ↔ 기록 값 칸(C~M·P·Q) — config OVERHAUL_SHEET_DB_MAP 에서.
+ * **T(mac_address)는 뺌** — 머리줄 T1 이 준비됐을 때만 읽어야 해서(macColumnReady) 아래에서 따로 다룸.
+ */
 const VALUE_COLS = (Object.entries(OVERHAUL_SHEET_DB_MAP) as [OverhaulCol, string | null][]).filter(
   (e): e is [OverhaulCol, OverhaulValueField] =>
-    e[1] !== null && !['overhaul_date', 'asset_id', 'raw_text'].includes(e[1]),
+    e[1] !== null && !['overhaul_date', 'asset_id', 'raw_text', 'mac_address'].includes(e[1]),
 );
 
 // ───────── 시트 줄 → 열쇠·지문 ─────────
@@ -142,14 +146,16 @@ export function planOverhaulImport(lines: readonly OverhaulSheetLine[], index: r
 
 // ───────── 줄 값(M8) ─────────
 
-/** 원문을 읽은 값(시트 칸이 빈 곳만 씀). 품목을 알면 구분도 */
-function valuesFromRaw(rawText: string, category: OverhaulCategory): { values: Partial<OverhaulValues>; unknown: string[] } {
-  if (!rawText) return { values: {}, unknown: [] };
+/** 원문을 읽은 값(시트 칸이 빈 곳만 씀). 품목을 알면 구분도. mac 은 못 읽는 판에서도 읽음(parse.ts) */
+function valuesFromRaw(rawText: string, category: OverhaulCategory): { values: Partial<OverhaulValues>; unknown: string[]; mac: string } {
+  if (!rawText) return { values: {}, unknown: [], mac: '' };
   const parsed = parseOverhaulRaw(rawText);
+  const mac = macAddressText(parsed.nics);
   const out: Partial<OverhaulValues> = { serial_raw: serialText(parsed.serialRaw) };
-  if (!parsed.readable) return { values: out, unknown: [] };
+  if (!parsed.readable) return { values: out, unknown: [], mac };
   const s = summarizeOverhaul(parsed, category);
   return {
+    mac,
     values: {
       ...out,
       os: s.parts.os,
@@ -166,8 +172,15 @@ function valuesFromRaw(rawText: string, category: OverhaulCategory): { values: P
   };
 }
 
-/** 시트 줄 → 새 기록(M8). 넣을 수 없으면 problem(칸 이름만) */
-export function recordFromSheetLine(line: OverhaulSheetLine, stock: Asset | undefined): { record: NewOverhaulRecord; problem: string | null } {
+/**
+ * 시트 줄 → 새 기록(M8). 넣을 수 없으면 problem(칸 이름만).
+ * macReady = 사람이 시트 T1 에 'MAC주소' 를 적었을 때만 true — false 면 **T 칸은 읽지 않고** 원문에서 읽은 MAC 만 씀(2026-12-12).
+ */
+export function recordFromSheetLine(
+  line: OverhaulSheetLine,
+  stock: Asset | undefined,
+  macReady = false,
+): { record: NewOverhaulRecord; problem: string | null } {
   const category: OverhaulCategory = stock && (stock.category === '노트북' || stock.category === '데스크탑') ? stock.category : '';
   const fromRaw = valuesFromRaw(line.rawText, category);
   const values = {} as OverhaulValues;
@@ -179,9 +192,12 @@ export function recordFromSheetLine(line: OverhaulSheetLine, stock: Asset | unde
       if (field === 'spec_label') fromSheetSpec = true;
     } else values[field] = String(fromRaw.values[field] ?? '');
   }
+  // MAC(T) — 다른 칸과 같은 규칙(시트에 적힌 값이 있으면 그 값, 없으면 원문에서 읽은 값)
+  const sheetMac = macReady ? cell(line.cells, OVERHAUL_MAC_COL).trim() : '';
   const rawFormat = rawFormatOf(line.rawText);
   const record: NewOverhaulRecord = {
     ...values,
+    mac_address: (sheetMac || fromRaw.mac).slice(0, OVERHAUL_FIELD_MAX.mac_address),
     asset_id: line.assetId,
     asset_key: line.assetKey,
     raw_asset_id: line.rawText ? rawAssetIdOf(line.rawText, rawFormat) : '',
@@ -223,12 +239,14 @@ export type OverhaulImportRun = {
 /**
  * 모르는 줄 들여오기 — 시트 위에서부터 limit 줄. stock = 같은 요청에서 읽은 IT재고(품목만 봄 — 없으면 '').
  * 같은 기기·같은 날 판단은 DB 지금 값(index) + 이번에 만든 것까지.
+ * macReady = 같은 요청에서 읽은 시트의 T1 머리줄 상태(readOverhaulSheet 의 macReady) — false 면 T 칸을 안 읽음.
  */
 export async function importOverhaulLines(
   plan: OverhaulImportPlan,
   index: readonly OverhaulIndexRow[],
   stockByKey: ReadonlyMap<string, Asset>,
   limit: number,
+  macReady = false,
 ): Promise<OverhaulImportRun> {
   const take = plan.unknown.slice(0, Math.max(0, Math.min(limit, OVERHAUL_IMPORT_BATCH)));
   const run: OverhaulImportRun = { imported: 0, linked: 0, rawConflicts: 0, failed: 0, remaining: plan.unknown.length - take.length };
@@ -264,7 +282,7 @@ export async function importOverhaulLines(
         continue; // 같은 원문이면 겹친 줄
       }
     }
-    const { record, problem } = recordFromSheetLine(line, line.assetKey ? stockByKey.get(line.assetKey) : undefined);
+    const { record, problem } = recordFromSheetLine(line, line.assetKey ? stockByKey.get(line.assetKey) : undefined, macReady);
     if (problem) {
       run.failed += 1;
       continue;

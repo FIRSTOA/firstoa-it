@@ -505,3 +505,52 @@ end $$;
 comment on column public.it_overhaul_specs.work_minutes is '소요시간(분) — 사람이 적음(붙여넣기 미리보기·최근 기록). null = 안 적음. 1~4320(72시간). 시트 O 소요시간과 짝(거울은 아직 안 씀)';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 C (2026-12-12) — MAC 주소(랜카드 물리 주소)
+--   사용자: "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘" — PC 정보 수집 스크립트 출력에
+--   [MAC 주소] 토막이 새로 생겼습니다. **MAC 만** 넣습니다(IP 는 안 읽음 — 사용자 결정).
+--   랜카드가 여러 개면 전부(앱이 한 줄 글로 합쳐 넣음. 예: AA:BB:CC:DD:EE:FF, A1:B2:C3:D4:E5:F6).
+--   시트 '오버홀사양' T 칸 'MAC주소'와 짝(거울이 이 칸을 쓰기 전까지는 앱 DB 에만 쌓입니다).
+--   다른 글자 칸(os·cpu·board …)과 같은 모양 — text not null default ''(null 을 보내면 23502).
+--   빈 값('') = 원문에 MAC 토막이 없거나 못 읽음. 길이는 200자까지(앱 OVERHAUL_FIELD_MAX 와 같은 값).
+--   이 블록만 실행해도 되고, 파일 전체를 다시 실행해도 됩니다(칸이 있으면 건너뜀·검사는 이름으로 확인).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음) — 이미 있는 줄은 기본값 빈 글자로 보입니다.
+--   블록 C 전에는 앱이 MAC 주소만 빼고 그대로 저장합니다(42703/PGRST204 + 칸 이름으로 판정).
+-- ==================================================================
+alter table public.it_overhaul_specs add column if not exists mac_address text not null default '';
+
+do $$
+declare
+  typ text;
+  nn  boolean;
+  def boolean;
+begin
+  select format_type(a.atttypid, a.atttypmod), a.attnotnull, a.atthasdef
+    into typ, nn, def
+    from pg_attribute a
+   where a.attrelid = 'public.it_overhaul_specs'::regclass
+     and a.attname = 'mac_address'
+     and a.attnum > 0
+     and not a.attisdropped;
+  if typ is distinct from 'text' or nn is distinct from true or def is distinct from true then
+    raise exception 'it_overhaul_specs.mac_address 칸이 다른 모양(%)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.',
+      coalesce(typ || case when nn then ' not null' else ' (null 허용)' end
+                   || case when def then ' default' else ' (기본값 없음)' end, '칸 없음');
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'public.it_overhaul_specs'::regclass
+       and conname = 'it_overhaul_specs_mac_address_check'
+  ) then
+    alter table public.it_overhaul_specs
+      add constraint it_overhaul_specs_mac_address_check
+      check (char_length(mac_address) <= 200);
+  end if;
+end $$;
+
+comment on column public.it_overhaul_specs.mac_address is 'MAC 주소(랜카드 물리 주소) — 원문 [MAC 주소] 토막, 랜카드가 여러 개면 전부. IP 는 안 넣음. 빈 값 = 없음/못 읽음. 시트 ''오버홀사양'' T 칸 ''MAC주소''와 짝';
+
+notify pgrst, 'reload schema';

@@ -108,6 +108,19 @@ export type ParsedGpu = {
   slot: string;
 };
 
+/**
+ * 랜카드 하나(원문 `[MAC 주소]` 표 한 줄 — 2026-12-12 사용자 "맥아이피도 추가되었어").
+ * IP 는 읽지 않음(사용자 답 — 원문에 없고, 있어도 공유기가 그날 준 값이라 기기 고정값이 아님).
+ */
+export type ParsedNic = {
+  /** 어댑터 이름(`이더넷 2`·`Wi-Fi` …) — 없으면 '' */
+  name: string;
+  /** 'up' 쓰는 중 · 'down' 끊김 · '' 모름 */
+  status: 'up' | 'down' | '';
+  /** `AA:BB:CC:DD:EE:FF`(대문자, 구분자 `:` 로 통일) */
+  mac: string;
+};
+
 /** 원문 하나를 읽은 결과(서버 안 — hostname 같은 값은 안 담음) */
 export type ParsedRaw = {
   format: OverhaulRawFormat;
@@ -127,7 +140,12 @@ export type ParsedRaw = {
   memoryTotalGb: number | null;
   gpus: ParsedGpu[];
   disks: ParsedDisk[];
-  /** 맥(Apple 칩) — 6조각 뜻이 달라 전부 '?' */
+  /**
+   * 랜카드(`[MAC 주소]` 표) — 원문에 그 토막이 없거나 못 읽으면 []. 아래 `mac`(Apple 칩)과 **뜻이 다름**.
+   * 못 읽는 판(other)에서도 읽음 — MAC 표는 판과 상관없이 같은 모양이고, 부품을 못 읽어도 MAC 은 쓸모가 있어서.
+   */
+  nics: ParsedNic[];
+  /** 맥(Apple 칩) — 6조각 뜻이 달라 전부 '?'. 랜카드 MAC 주소(`nics`)와 헷갈리지 말 것 */
   mac: boolean;
 };
 
@@ -358,6 +376,8 @@ export type MirrorRecord = {
   worker: string;
   specLabel: string;
   serialRaw: string;
+  /** MAC 주소(T, 2026-12-12) — 시트 T1 머리줄이 준비됐을 때만 씀(config.macColumnReady) */
+  macAddress: string;
   /** 원문(N) — 새 줄에만 씀. 이미 있는 줄 N 은 안 씀(M11) */
   rawText: string;
   /** sha256(overhaulRawCanonical(rawText)) */
@@ -374,6 +394,7 @@ export type MirrorCellWrite = { col: OverhaulCol; value: string };
 /**
  * 기록 하나의 거울 계획.
  *  new_row  = 맨 아래 빈 줄에 새 줄(values = A~Q 17칸, config newRowValues) — fingerprint = 새 줄 지문(쓴 뒤 sheet_fingerprint)
+ *             extraCells = 그 줄에 **한 칸씩 따로** 쓸 칸(지금은 T MAC주소뿐 — 새 줄 범위 A:Q 밖이라. 비었으면 추가 쓰기 없음)
  *  fill     = 이미 있는 줄 칸 채우기(cells 가 빈 배열이면 쓸 것 없음 = 그대로 done) — link = 지문 없이 같은 기기·날짜·원문 줄을 찾아 이은 것
  *  refuse   = 안 씀(code — mirror_note 에 그대로, 값 없음)
  * written = 쓴 뒤 mirror_written 에 넣을 값(이전 값 + 이번에 쓴 칸, N 없음).
@@ -385,6 +406,7 @@ export type MirrorPlan =
       recordId: string;
       rowNumber: number;
       values: string[];
+      extraCells: MirrorCellWrite[];
       fingerprint: string;
       written: Partial<Record<OverhaulCol, string>>;
     }
@@ -451,6 +473,8 @@ export type PasteBlockView = {
   gubun: string;
   /** 원문 S/N 줄(시리얼은 화면에 보여도 됨 — 사람이 대조) */
   serialRaw: string;
+  /** MAC 주소 한 칸 글자(2026-12-12 — 앱 DB mac_address·시트 T 에 그대로 들어갈 값). 없으면 '' */
+  macAddress: string;
   device: OverhaulDeviceFind;
   stock?: OverhaulStockView;
   serial: SerialCheck;
@@ -576,6 +600,8 @@ export type OverhaulRecordView = {
   gubun: string;
   specLabel: string;
   specUnknown: string[];
+  /** MAC 주소 한 칸 글자(2026-12-12). SQL 블록 C 전이거나 안 읽혔으면 '' */
+  macAddress: string;
   worker: string;
   source: OverhaulSource;
   rawFormat: OverhaulRawFormat;

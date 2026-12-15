@@ -193,7 +193,16 @@ export default function OverhaulRecentList({
                   <td>
                     <b>{r.assetId}</b>
                   </td>
-                  <td>{summaryOf(r)}</td>
+                  <td>
+                    {summaryOf(r)}
+                    {/* MAC 주소 — 적힌 기록만(옛 기록·SQL 블록 C 전 기록은 빈 값이라 안 보임) */}
+                    {r.macAddress ? (
+                      <div className="oh-mac" title={`MAC 주소 — ${r.macAddress}`}>
+                        <span className="oh-mac-label">MAC</span>
+                        {r.macAddress}
+                      </div>
+                    ) : null}
+                  </td>
                   <td>{r.worker || '-'}</td>
                   <td className="oh-wt-cell">
                     {timeId === r.id ? (

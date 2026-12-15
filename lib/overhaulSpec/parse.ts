@@ -13,7 +13,7 @@
  */
 import { overhaulRawCanonical } from './config';
 import { OLD_SECTION_HEAD_RE, rawAssetIdOf, rawFormatOf } from './paste';
-import type { ParsedCpu, ParsedDisk, ParsedGpu, ParsedMemoryModule, ParsedRaw } from './types';
+import type { ParsedCpu, ParsedDisk, ParsedGpu, ParsedMemoryModule, ParsedNic, ParsedRaw } from './types';
 
 // ───────── 블록·키 값 ─────────
 
@@ -258,6 +258,75 @@ export function classifyGpu(name: string): ParsedGpu {
   return { name: n, kind: 'unknown', slot: '' };
 }
 
+// ───────── 랜카드 MAC 주소(2026-12-12) ─────────
+
+/**
+ * MAC 꼴 — `AA:BB:CC:DD:EE:FF` 또는 `AA-BB-CC-DD-EE-FF`.
+ * 표 머리줄(`Name Status MAC`)·구분줄(`---- ------ ---`)에는 이 꼴이 없어서 저절로 걸러집니다.
+ */
+const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/;
+
+/** 줄 앞머리 끝에 붙은 상태 낱말 */
+const NIC_STATUS_RE = /\s*\b(Up|Down)\b$/i;
+
+/**
+ * `[MAC 주소]` 블록 → 랜카드 목록(2026-12-12 사용자 "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘").
+ *
+ * 표가 이런 모양입니다(실측):
+ * ```
+ * Name  Status MAC
+ * ----  ------ ---
+ * 이더넷 2 Up     58:11:22:D3:EE:7B
+ * ```
+ * **칸 위치(span)로 자르지 않습니다** — 메모리 표와 달리 이름이 한글이라(폭 2칸) 머리줄 자리와 값 자리가 어긋납니다.
+ * 대신 줄에서 MAC 꼴을 먼저 찾고, 그 앞 글자의 마지막 낱말이 Up/Down 이면 상태로 떼고 나머지를 이름으로 봅니다.
+ * 같은 MAC 이 두 번 나오면 한 번만. 순서는 원문 그대로(보통 유선이 먼저).
+ */
+export function parseNics(lines: readonly string[]): ParsedNic[] {
+  const out: ParsedNic[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const m = MAC_RE.exec(line);
+    if (!m) continue;
+    const mac = m[0].replace(/-/g, ':').toUpperCase();
+    if (seen.has(mac)) continue;
+    seen.add(mac);
+    let head = oneSpace(line.slice(0, m.index));
+    let status: ParsedNic['status'] = '';
+    const sm = NIC_STATUS_RE.exec(head);
+    if (sm) {
+      status = /^up$/i.test(sm[1]) ? 'up' : 'down';
+      head = head.slice(0, sm.index).trim();
+    }
+    out.push({ name: head, status, mac });
+  }
+  return out;
+}
+
+/** MAC 칸 글자 최대 — config.OVERHAUL_FIELD_MAX.mac_address·DB check 와 같은 값(고치면 셋 다) */
+export const MAC_TEXT_MAX = 200;
+
+/**
+ * 랜카드 목록 → 한 칸에 넣을 글자(앱 DB mac_address · 시트 T). 예: `이더넷 2 58:11:22:D3:EE:7B · Wi-Fi 00:11:22:33:44:55`.
+ * 이름이 없으면 MAC 만. 상태(Up/Down)는 넣지 않습니다(오버홀한 그 순간의 값이라 나중에 뜻이 없음).
+ * 200자를 넘으면 **낱개째** 버립니다(MAC 을 중간에서 자르지 않게) — 버린 게 있으면 끝에 `…`.
+ */
+export function macAddressText(nics: readonly ParsedNic[]): string {
+  const parts = nics.map((n) => (n.name ? `${n.name} ${n.mac}` : n.mac));
+  const out: string[] = [];
+  let len = 0;
+  for (const p of parts) {
+    const add = out.length ? 3 + p.length : p.length; // ' · '
+    if (len + add > MAC_TEXT_MAX) {
+      const tail = out.length ? ' …' : '';
+      return out.join(' · ') + tail;
+    }
+    out.push(p);
+    len += add;
+  }
+  return out.join(' · ');
+}
+
 // ───────── 원문 하나 ─────────
 
 function firstValueLine(lines: readonly string[]): string {
@@ -278,6 +347,8 @@ export function parseOverhaulRaw(text: string): ParsedRaw {
   const rawAssetId = rawAssetIdOf(canonical, format);
   const blocks = splitRawBlocks(canonical);
   const serialRaw = firstValueLine(pickBlock(blocks, /^시리얼/));
+  // MAC 은 판과 상관없이 표 모양이 같아, 부품을 못 읽는 판에서도 읽습니다(2026-12-12).
+  const nics = parseNics(pickBlock(blocks, /^MAC/i));
   const empty: ParsedRaw = {
     format,
     rawAssetId,
@@ -292,6 +363,7 @@ export function parseOverhaulRaw(text: string): ParsedRaw {
     memoryTotalGb: null,
     gpus: [],
     disks: [],
+    nics,
     mac: false,
   };
   if (format !== 'new' && format !== 'hostname' && format !== 'old') return empty;
