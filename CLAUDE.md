@@ -757,13 +757,21 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 2차(수익): 매입일·신품/중고 칸(SQL — 그때 sql-review), 누적 렌탈액은 청구 배분 확인이 끝난 줄만(추정 금지, 못 이은 청구는 '배분 확인 필요').
 - **로그인 붙일 때 같이 막을 곳**: `/pc-lifecycle` 화면(거래처 이름)·`app/pc-lifecycle/actions.ts`.
 
-## IT 업무일지 (왼쪽 메뉴 '업무일지' · 홈 `📝 업무일지 쓰기 ↗`) — 2026-12-15, ①(works 새 창)
+## IT 업무일지 (왼쪽 메뉴 '업무일지' · 홈 `📝 업무일지 쓰기`) — 2026-12-15, ①(works 새 창) · ②(우리 화면 안 — 만들어 두고 스위치 꺼짐)
 
 설계 `docs/tasks/2026-12-15-it-worklog-embed.md`(맨 위 사용자 답 → WL1~WL13 — ②용). 사용자 요청: works 「업무일지 · IT」(아침 브리핑·퇴근일지·조회·내 통계)를 works 에 안 들어가고 IT 웹앱에서 — "브리핑 작성하려고 웹앱에 들어가는게 아니기 때문". 사용자 답(2026-12-15 "추천대로 해줘"): 오늘은 ① 새 창 링크 · ②(우리 화면 안)용 부탁 글(설계 §11)을 그룹웨어 담당에게 보냄 · 한 집(같은 출처) 신뢰는 works 와 같은 조건으로 받아들임 · 업무일지 안 다른 그룹웨어 링크는 works 처럼 그 사람 권한대로.
 - **①(지금)**: 왼쪽 메뉴 '업무일지' 묶음(ITAS 다음, 위 메뉴엔 안 넣음 — 1280 자리 없음) + 홈 맨 위 단추 → works `/groupware?p=<그룹웨어 안쪽 주소>` **새 창**(works `nav-tree.ts screenUrl` 과 같은 모양). 링크 목록 = `lib/worklog/links.ts` 한 곳(IT 주소 `/worklog/f/it/morning`·`/worklog/f/it/log`·`/worklog/history`·`/worklog/stats`, 홈 단추 = `/worklog` — 그룹웨어가 시각으로 고름).
   `Shell` 의 왼쪽 메뉴 항목에 `external: true` 면 진행 표시·Link 없이 새 창 `<a>`(끝에 ↗). **우리 앱은 업무일지 글을 읽지도 저장하지도 않음**(사본 금지 — 글은 그룹웨어 한 곳).
 - **works 화면 주소는 `lib/works/appUrl.ts WORKS_APP_ORIGIN` 한 곳**(예전부터 임대리스트 '열기 ↗'에 있던 값을 옮김 — `worksSync.ts WORKS_ASSETS_URL` 도 이것을 씀). 새 화면에서 works 주소를 따로 적지 말 것.
-- **②(그룹웨어 준비 뒤)**: works 용 /gw 배포는 돌려보내기·저장 허용 주소가 works 하나라 못 빌림 → 그룹웨어 쪽이 **IT용 /gw 배포**(환경값 셋만 다름, 코드 0)를 만들어 줘야 함. 우리 새 환경값(이름만) `GW_EMBED_URL`·`GW_EMBED_SECRET`(works 값과 **다른 새 값**) — 그룹웨어 주소를 받은 뒤 두 분 합의하고 한 사람이 넣음. 만들 것·문지기 예외·쿠키 지우기·스위치는 설계 §4·§7·§8, 끝나면 설계 §13 초안으로 이 절을 바꿀 것.
+- **②(우리 화면 안 — 2026-12-15 사용자 "탭으로 열리는거 말고 화면에서 보여주는 형식으로")**: works 업무일지는 `frame-ancestors 'self'`(works 주소 안에서만 끼움 — 12-15 실측)라 우리 화면에 바로 못 끼움, works 용 /gw 배포도 돌려보내기·저장 허용 주소가 works 하나라 못 빌림 → 그룹웨어 쪽이 **IT용 /gw 배포**(환경값 셋만 다름, 코드 0)를 만들어 줘야 함(부탁 글 = 설계 §11, 사용자가 보냄).
+  **우리 쪽은 다 만들어 둠 — 스위치 `lib/worklog/config.ts WORKLOG_EMBED_ENABLED = false`**. 켜는 순서 = 그룹웨어 IT용 배포 주소 받음 → 두 분 합의 뒤 한 사람이 Vercel 에 `GW_EMBED_URL`(그 주소 — 빌드 때 읽힘, 재배포)·`GW_EMBED_SECRET`(works 값과 **다른 새 값**, 그룹웨어 IT용 배포와 같은 값, **공백 없는 무작위 32자 이상** — 공백이 섞이면 우리가 거절) → `/gw/` 가 그룹웨어로 넘어가는지 확인 → **사용자 승인 뒤** 스위치 true 커밋 → 설계 §10 시험(운영 주소에서만 됨 — 그룹웨어가 돌려보내는 주소가 하나). 켠 뒤 설명서·업데이트 기록·이 절을 설계 §13 초안으로.
+  - 스위치 꺼짐 = 메뉴·홈 단추는 works 새 창(①), `/worklog` 는 "준비 중" + 새 창 단추, `/api/gw-handoff` 503. 켜짐 = `lib/worklog/links.ts` 가 `/worklog?p=<안쪽 주소>`(우리 화면)로 바꿈 — 메뉴·홈 단추는 Shell·홈이 `WORKLOG_EXTERNAL` 을 따름.
+  - 화면 `app/worklog/page.tsx` + `components/worklog/WorklogFrame.tsx`(iframe `/gw<안쪽 주소>`, sandbox 없음 — 같은 출처라야 그룹웨어 쿠키, 같은 화면을 다시 눌러도 안 새로 그림, `gw:nav` 로 `?p=` 만 맞춤, 🔄 는 사람만), CSS `.wl-*`(`.content-scroll:has(> .wl-page)` 이 화면만 iframe 이 남은 높이를 채움 · 핸드폰은 제목 줄 숨김). 주소 검사 = 순수 `lib/worklog/rules.ts`(`safeWorklogPath`·`safeGwNext`·`embedTokenBody`).
+  - 넘겨 붙임 = `next.config.mjs rewrites()` 가 `GW_EMBED_URL`(이 파일 한 곳만 읽음 — https 출처만, 틀리면 빈 목록)로 `/gw`·`/gw/:path*` 두 줄. **`/gw` 는 그룹웨어 자리 — 우리 화면 주소로 쓰지 말 것.**
+  - 확인증 = `GET /api/gw-handoff`(그룹웨어가 이 주소를 고정으로 부름 — 이름 못 바꿈, 문지기 공개 목록) → **`getSessionUser()` 로 진짜 사람만 — AUTH_MODE 와 상관없이**(requireApiUser 는 'test' 에서 null 을 통과시켜 쓰면 안 됨 — "새 API 라우트 첫 줄 requireApiUser" 규칙의 예외) → `sessionStore.readEmbedIdentity`(그 sid 줄의 사번) → `lib/worklog/handoff.ts`(`GW_EMBED_SECRET` 읽는 유일한 파일 — 서명 = 앞부분 base64url 글자에 비밀 **원문** HMAC-SHA256, 그룹웨어 `embed-token.ts` 와 글자까지 맞춤, `v` 절대 안 넣음, 2분) + `gw_nonce` 쿠키(Path=/gw/sso) → 303 `/gw/sso/consume`. 실패는 iframe 안 짧은 HTML(고정 글자 + code). 로그 `[worklog] handoff code= ms=` 만.
+  - 그룹웨어 쿠키(worklog_session·worklog_view_as·active_space Path=/ · gw_nonce Path=/gw/sso) 목록 = `lib/auth/rules.ts GW_COOKIES` 한 곳 — ⏻ 로그아웃·새 로그인(콜백)·'on' 문지기가 막을 때 지움, 값은 읽지 않음. 우리 새 쿠키 이름에 `worklog_`·`gw_`·`active_space` 금지. 'on' 에서 막힌 `/gw` 화면 = 401 짧은 HTML(맨 위 창 로그인 링크 — iframe 안 /login 은 빈 칸), `/gw/api/*` = 401 JSON, `safeNext` 의 `/gw…` = `/worklog`. matcher 가 `gw/_next/static/` 를 뺌.
+  - 비상 끄기 = 스위치 false 한 줄(이미 열린 그룹웨어 세션은 최대 1시간 — 완전히 끊으려면 `GW_EMBED_URL` 을 지우고 재배포). 열쇠 바꾸기 = 우리·그룹웨어 IT용 배포 **둘 다** 새 값 + 둘 다 재배포.
+  - **로그인 붙일 때**: `/worklog`·`/gw/*` 는 로그인 필요 그대로, `/api/gw-handoff` 만 공개(라우트가 스스로 막음).
 
 ## 홈 화면 앱 (PWA) — 2026-11-18
 

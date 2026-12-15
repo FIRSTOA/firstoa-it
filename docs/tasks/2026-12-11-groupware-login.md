@@ -93,6 +93,9 @@ state 쿠키 대조, userinfo 로 확인(토큰 5분), role ADMIN 은 막지 않
 | `/api/export/*` | 모두 | ○ | 영업웹 서버(읽기·예약·기기 상세) | `x-export-key` |
 | `/api/cron/*` | GET | ○ | Vercel cron | `CRON_SECRET`(있으면) — **새 cron 라우트는 스스로 확인할 것** |
 | `/api/health` | GET | ○ | G21 | 값만·60초 재사용 |
+| `/api/gw-handoff`(2026-12-15 업무일지 — `docs/tasks/2026-12-15-it-worklog-embed.md` §7) | GET | ○(문지기는 통과) | iframe 안에서 401 JSON 대신 안내 글 | **라우트가 스스로 진짜 사람 확인(시험 모드에서도)** · Sec-Fetch-Site · 스위치 `WORKLOG_EMBED_ENABLED` · 열쇠 `GW_EMBED_SECRET` |
+| `/gw/_next/static/*`(같은 설계) | — | ○(matcher 제외) | 그룹웨어 공개 파일 | 그룹웨어 자기 주소에서도 공개 |
+| `/gw/*` 그 밖(같은 설계) | 모두 | ✕('on') | 업무일지 | 막을 때 `/gw/api/*` = 401 JSON, 화면 = 401 짧은 HTML(맨 위 창 로그인 링크 — iframe 안 `/login` 은 DENY 라 빈 칸) + 그룹웨어 쿠키 지움. 그룹웨어 자기 문지기도 따로 막음 |
 | 그 밖 전부(화면·RSC·API·서버 액션) | 모두 | ✕ | | |
 
 - **`Next-Action` 헤더가 붙으면 위 표와 상관없이 ✕**(G7).
@@ -334,6 +337,11 @@ integration-rules: 해당 없음(시트·네이버·카톡 쓰기 변경 0). sql
 | GET `/auth/login?next=//evil.example`·`next=/\evil`·`next=https://evil.example` | state 쿠키 안의 next = `/home` |
 | 가짜 쿠키 `__Host-it_session=v1.x.y`·서명 한 글자 바꿈·exp 지난 것·`SESSION_NOT_BEFORE` 전 iat | would-block(만료면 `why=ended`) |
 | 아이폰 UA 로 GET `/login` | `rel="manifest"` 가 `</head>` 앞 |
+| GET `/api/gw-handoff?next=/gw/`(로그인 없이 — 업무일지, 2026-12-15) | public · 스위치 꺼짐이면 503 "준비 중", 켜짐이면 **'test' 에서도** 401 HTML "로그인해 주세요"(target=_top 링크) — 확인증·`gw_nonce` 쿠키 없음 |
+| GET `/api/gw-handoff` + `Sec-Fetch-Site: cross-site` · POST `/api/gw-handoff` | 403 "IT 웹앱 화면 안에서만"(스위치 켜짐) · POST 는 would-block / 401 JSON |
+| GET `/gw/_next/static/…`(아무 청크) | 머리 없음(문지기 안 돎) |
+| GET `/gw/worklog`·`/GW/worklog` · POST `/gw/api/x` · POST `/gw/worklog` + `Next-Action` | would-block / 화면 401 HTML "로그인이 끝났어요"(그룹웨어 쿠키 지움) · API 401 JSON · 액션 401 text/plain |
+| `/login?next=/gw/worklog` 로 로그인 | 돌아갈 곳 = `/worklog`(그룹웨어 맨 화면 아님) |
 | 사람이(시험 날) | PC·안드로이드 앱·아이폰 앱·아이폰 Safari 로그인 → 원래 화면 → 이름 → 로그아웃, 기록 표 줄·revoked_at, `/login` 1920·1280·390 |
 
 ---

@@ -7,7 +7,7 @@ import InstallAppButton from '@/components/InstallAppButton';
 import SidebarProfile from '@/components/auth/SidebarProfile';
 import WhoAmI from '@/components/auth/WhoAmI';
 import MobileTableCards from '@/components/MobileTableCards';
-import { WORKLOG_LINKS } from '@/lib/worklog/links';
+import { WORKLOG_EXTERNAL, WORKLOG_LINKS } from '@/lib/worklog/links';
 
 const SIDEBAR_SECTIONS = [
   {
@@ -37,10 +37,10 @@ const SIDEBAR_SECTIONS = [
     ],
   },
   {
-    // 2026-12-15 ①단계: works ERP 「업무일지 · IT」를 새 창으로(우리 화면 아님 — lib/worklog/links.ts).
-    // ②(우리 화면 안에 띄우기)는 그룹웨어 IT용 /gw 배포 뒤 — docs/tasks/2026-12-15-it-worklog-embed.md
+    // 2026-12-15: 스위치(lib/worklog/config.ts WORKLOG_EMBED_ENABLED) 꺼짐 = works 업무일지 새 창(①),
+    // 켜짐 = 우리 화면 /worklog?p=… 안에 그룹웨어 화면(②) — lib/worklog/links.ts, 설계 docs/tasks/2026-12-15-it-worklog-embed.md
     label: '업무일지',
-    items: WORKLOG_LINKS.map((l) => ({ ...l, external: true as const })),
+    items: WORKLOG_LINKS.map((l) => ({ label: l.label, href: l.href, external: WORKLOG_EXTERNAL })),
   },
   {
     label: '공지',
@@ -81,7 +81,7 @@ type TopTabLabel = (typeof TOP_TABS)[number]['label'];
 /** 주소로 위 메뉴 고르기 — 목록에 없는 화면은 전부 재고관리 */
 function tabForPath(pathname: string | null): TopTabLabel {
   const p = pathname ?? '/';
-  if (p.startsWith('/home')) return '홈';
+  if (p.startsWith('/home') || p.startsWith('/worklog')) return '홈'; // 업무일지(②)는 위 메뉴에 없음 — 홈 쪽으로
   if (p.startsWith('/calendar')) return '통합 캘린더';
   if (p.startsWith('/itas') || p.startsWith('/external-as')) return 'ITAS';
   if (p.startsWith('/notice')) return '공지';
@@ -153,7 +153,7 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
               {section.items.map((item) => {
                 const { label, href } = item;
                 // 다른 앱 화면(새 창) — 진행 표시·Link 없이 보통 링크로
-                if ('external' in item) {
+                if ('external' in item && item.external) {
                   return (
                     <li key={label}>
                       <a

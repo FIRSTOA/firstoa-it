@@ -5,6 +5,7 @@ import {
   AUTH_RESPONSE_HEADERS,
   STATE_COOKIE,
   canEnter,
+  gwCookieClears,
   safeNext,
   sessionCookie,
   stateCookie,
@@ -76,6 +77,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   res.cookies.set(stateCookie('', 0));
   res.cookies.set(sessionCookie(value, maxAge));
   res.cookies.set(whoCookie(whoCookieValue({ name: u.name || u.username || '직원', department: u.department, exp }), maxAge));
+  // 새 사람 — 앞사람의 업무일지(그룹웨어 /gw) 로그인이 남지 않게 지움(WL7, 다음에 업무일지를 열면 이 사람 확인증으로 새로). 값은 안 읽음
+  for (const c of gwCookieClears()) res.cookies.set(c);
 
   // 기록 표(①: 기록용) — 응답 뒤. 실패는 sessionStore 가 code 로 로그(로그인과 무관)
   const userAgent = req.headers.get('user-agent');

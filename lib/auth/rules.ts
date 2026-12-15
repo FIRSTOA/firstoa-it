@@ -49,6 +49,69 @@ export const AUTH_RESPONSE_HEADERS: Readonly<Record<string, string>> = {
   'X-Frame-Options': 'DENY',
 };
 
+// ───────── 업무일지(/gw — 그룹웨어 화면 끼워 넣기) 쿠키 · 안내 글(설계 docs/tasks/2026-12-15-it-worklog-embed.md WL6·WL7) ─────────
+
+/** 확인증 한 번짜리 표시 — 그룹웨어 /gw/sso/consume 이 **이 이름·경로를 고정으로** 읽고 지움(바꾸지 말 것). 우리 /api/gw-handoff 만 만듦 */
+export const GW_NONCE_COOKIE = 'gw_nonce';
+export const GW_NONCE_PATH = '/gw/sso';
+
+/**
+ * 그룹웨어가 우리 주소에 만드는 쿠키(이름·경로는 그룹웨어가 정함) — **목록은 여기 한 곳**.
+ * ⏻ 로그아웃 · 새 로그인(콜백 성공) · 'on' 문지기가 막을 때 지움(공용 PC 에서 앞사람 업무일지가 남지 않게 — works 도 같음).
+ * 우리 서버 코드는 이 쿠키 **값을 읽지도 로그에 남기지도 않음**(Path=/ 라 우리 요청에도 실려 옴).
+ * 우리 새 쿠키 이름에 `worklog_`·`gw_`·`active_space` 를 쓰지 말 것(겹치면 서로 지움).
+ */
+export const GW_COOKIES: readonly { name: string; path: string }[] = [
+  { name: 'worklog_session', path: '/' },
+  { name: 'worklog_view_as', path: '/' },
+  { name: 'active_space', path: '/' },
+  { name: GW_NONCE_COOKIE, path: GW_NONCE_PATH },
+];
+
+/** 그룹웨어 쿠키 지우기 모양(이름·경로가 그룹웨어가 만든 것과 같아야 지워짐) — res.cookies.set(…) 에 하나씩 */
+export function gwCookieClears(): AuthCookie[] {
+  return GW_COOKIES.map((c) => ({ name: c.name, value: '', maxAge: 0, path: c.path, secure: true, httpOnly: true, sameSite: 'lax' }));
+}
+
+/** gw_nonce 쿠키(httpOnly·Secure·Lax·Path=/gw/sso) — 값 = 확인증 안 n 과 같은 16바이트 hex */
+export function gwNonceCookie(value: string, maxAgeSec: number): AuthCookie {
+  return { name: GW_NONCE_COOKIE, value, maxAge: maxAgeSec, path: GW_NONCE_PATH, secure: true, httpOnly: true, sameSite: 'lax' };
+}
+
+/**
+ * /gw 아래(그룹웨어 업무일지 화면이 우리 주소로 넘어오는 자리)인지 — '/gw' 또는 '/gw/…'.
+ * 대소문자는 안 가림(Next rewrites 가 대소문자를 안 가려 '/GW/x' 도 그룹웨어로 넘어감 — 이 판단은 막는 응답 모양만 바꿈, 잠금 여부는 그대로).
+ */
+export function isEmbedPath(path: string): boolean {
+  const p = path.toLowerCase();
+  return p === '/gw' || p.startsWith('/gw/');
+}
+
+/** iframe 안 안내 글에서 맨 위 창으로 로그인하러 가는 주소(로그인 뒤 우리 업무일지 화면으로 — WL5·WL6) */
+export const EMBED_LOGIN_HREF = '/login?next=/worklog';
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/**
+ * iframe(업무일지) 안에 뜨는 짧은 안내 HTML — 문지기 401 · /api/gw-handoff 실패 공용.
+ * text 는 **고정 글자·code 만**(이름·사번 등 사람 값 금지). loginLabel 을 주면 맨 위 창(target=_top)으로 /login?next=/worklog 링크
+ * (iframe 안 /login 은 X-Frame-Options DENY 라 빈 칸 — 그래서 맨 위 창).
+ */
+export function frameNoticeHtml(text: string, loginLabel?: string): string {
+  const link = loginLabel
+    ? `<p style="margin:14px 0 0"><a href="${EMBED_LOGIN_HREF}" target="_top" style="display:inline-block;padding:8px 16px;border-radius:8px;background:#4f46e5;color:#fff;text-decoration:none;font-size:14px;font-weight:600">${escapeHtml(loginLabel)}</a></p>`
+    : '';
+  return (
+    '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' +
+    '<title>업무일지</title></head>' +
+    '<body style="margin:0;padding:24px 20px;background:#fff;color:#0f172a;font-family:system-ui,-apple-system,\'Segoe UI\',\'Malgun Gothic\',sans-serif">' +
+    `<p style="margin:0;font-size:15px;line-height:1.6">${escapeHtml(text)}</p>${link}</body></html>`
+  );
+}
+
 // ───────── 로그인 끊김 글(G8) ─────────
 
 export const LOGIN_REQUIRED_CODE = 'login_required';
@@ -64,6 +127,8 @@ export function isLoginRequiredMessage(message: unknown): boolean {
 // ───────── 돌아갈 주소(G18) ─────────
 
 export const DEFAULT_NEXT = '/home';
+/** 돌아갈 주소가 /gw…(그룹웨어 업무일지 자리)면 대신 갈 우리 업무일지 화면 */
+const WORKLOG_NEXT = '/worklog';
 const NEXT_MAX = 512;
 const NEXT_BASE = 'https://next.invalid';
 
@@ -91,6 +156,8 @@ export function safeNext(next: unknown): string {
   }
   if (u.origin !== NEXT_BASE) return DEFAULT_NEXT;
   if (isAuthPath(u.pathname)) return DEFAULT_NEXT;
+  // 그룹웨어 업무일지 자리(/gw…) — 로그인 뒤 우리 틀 없이 그룹웨어 맨 화면이 뜨지 않게 우리 업무일지 화면으로(WL6)
+  if (isEmbedPath(u.pathname)) return WORKLOG_NEXT;
   if (u.searchParams.has('_rsc')) u.searchParams.delete('_rsc');
   const out = u.pathname + u.search;
   if (out.length > NEXT_MAX || !out.startsWith('/') || out.startsWith('//')) return DEFAULT_NEXT;
@@ -204,6 +271,9 @@ export function isPublicRequest(method: string, path: string): boolean {
   if (under(path, '/api/export')) return true; // 영업웹 서버 — 자체 키(x-export-key), 모든 방법
   if (under(path, '/api/cron')) return m === 'GET'; // Vercel cron — 자체 CRON_SECRET 확인(새 cron 라우트는 스스로 확인할 것)
   if (path === '/api/health') return m === 'GET'; // 공개 상태 창구(G21)
+  // 업무일지 확인증 창구(그룹웨어가 이 주소를 고정으로 부름) — 문지기는 통과, **라우트가 스스로 진짜 사람 확인**(시험 모드에서도 — WL4·WL6).
+  // 로그인 안 된 사람에게 401 JSON 대신 iframe 안 안내 글을 보여 주려고 여기 둠. 정확히 이 주소·GET 만
+  if (path === '/api/gw-handoff') return m === 'GET';
   if (path === '/auth/login' || path === '/auth/callback') return m === 'GET';
   if (path === '/auth/logout') return m === 'POST'; // 만료된 사람도 누를 수 있게(쿠키 지우기만, 같은 사이트 요청만)
   if (!read) return false; // 공개 화면은 GET·HEAD 만(POST = 서버 액션 길 — G7, 폼 제출형 액션도)
@@ -212,10 +282,11 @@ export function isPublicRequest(method: string, path: string): boolean {
 
 export type GateKind = 'page' | 'api' | 'action';
 
-/** 요청 종류 — Next-Action 머리면 서버 액션(주소 상관없이), /api/ 면 API, 그 밖 화면·RSC */
+/** 요청 종류 — Next-Action 머리면 서버 액션(주소 상관없이), /api/ 면 API(그룹웨어 /gw/api/ 도 — 막을 때 401 JSON), 그 밖 화면·RSC */
 export function requestKind(path: string, hasNextAction: boolean): GateKind {
   if (hasNextAction) return 'action';
   if (under(path, '/api')) return 'api';
+  if (isEmbedPath(path) && under(path.toLowerCase(), '/gw/api')) return 'api';
   return 'page';
 }
 

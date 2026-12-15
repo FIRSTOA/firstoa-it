@@ -5,7 +5,7 @@ import Shell from '@/components/Shell';
 import AgentTeamCard from '@/components/home/AgentTeamCard';
 import FeedbackBoard from '@/components/home/FeedbackBoard';
 import { buildTeamWork } from '@/lib/agentWork';
-import { WORKLOG_WRITE_HREF } from '@/lib/worklog/links';
+import { WORKLOG_EXTERNAL, WORKLOG_WRITE_HREF } from '@/lib/worklog/links';
 import {
   ConfirmCardAsync,
   ContractsCardAsync,
@@ -99,16 +99,22 @@ export default async function HomePage() {
             <Link href="/withdrawal/new" prefetch={false} className="btn btn-primary wd-home-btn">
               📥 반출 보고 쓰기
             </Link>
-            {/* works ERP 업무일지를 새 창으로(lib/worklog/links.ts — 그룹웨어가 아침 브리핑/퇴근일지를 시각으로 고름) */}
-            <a
-              href={WORKLOG_WRITE_HREF}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-ghost wd-home-btn"
-              title="ERP(works) 업무일지 — 새 창"
-            >
-              📝 업무일지 쓰기 ↗
-            </a>
+            {/* 업무일지(lib/worklog/links.ts — 그룹웨어가 아침 브리핑/퇴근일지를 시각으로 고름): 스위치 꺼짐 = works 새 창, 켜짐 = 우리 화면 */}
+            {WORKLOG_EXTERNAL ? (
+              <a
+                href={WORKLOG_WRITE_HREF}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost wd-home-btn"
+                title="ERP(works) 업무일지 — 새 창"
+              >
+                📝 업무일지 쓰기 ↗
+              </a>
+            ) : (
+              <Link href={WORKLOG_WRITE_HREF} prefetch={false} className="btn btn-ghost wd-home-btn">
+                📝 업무일지 쓰기
+              </Link>
+            )}
             <div className="home-todo">
               {failed > 0 && <span className="home-chip state-waiting">일부 숫자를 못 읽었어요({failed}곳)</span>}
               {todo.length === 0 ? (
