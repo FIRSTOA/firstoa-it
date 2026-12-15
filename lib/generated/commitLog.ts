@@ -3,6 +3,45 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "43473d7440",
+    "date": "2026-12-15",
+    "time": "17:00",
+    "subject": "모니터 부가기능(커브드·높이조절·틸트·스위블·피벗)을 일반 모니터와 따로 분류",
+    "crew": [
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "c2f02a7959",
+    "date": "2026-12-15",
+    "time": "15:53",
+    "subject": "PC 세대·교체 검토 — 임대리스트 납품/교체일 칸을 정함(사용 기간 시작일 = 구매일 → 처음 나간 날)",
+    "crew": [
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "d7801820ec",
+    "date": "2026-12-15",
+    "time": "15:49",
+    "subject": "새 화면 PC 세대·교체 검토(/pc-lifecycle) 1차 — 세대별·상태별·사용 기간별 대수, 정보 확인 필요 분리 · 읽기만",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "93d979c2e7",
+    "date": "2026-12-15",
+    "time": "15:33",
+    "subject": "입력 예시의 실제 거래처·사람 이름을 예시 이름으로 바꿈(공개 저장소)",
+    "crew": [
+      "feature-planner"
+    ]
+  },
+  {
     "hash": "365ed7a1e6",
     "date": "2026-12-15",
     "time": "15:04",
