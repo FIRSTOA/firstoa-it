@@ -88,12 +88,12 @@ export function recordFingerprint(rec: { assetId: string; overhaulDate: string |
 }
 
 /**
- * 기록 → 시트 칸 값(A~Q + T, O 없음). N = 원문(정리한 글).
- * T(MAC주소)는 새 줄 범위(A~Q) 밖이라 newRowValues 에 그대로 넘기면 안 됨 — newRowCellValues 로 거를 것.
+ * 기록 → 시트 칸 값(A~Q + R, O 없음). N = 원문(정리한 글).
+ * R(MAC IP)는 새 줄 범위(A~Q) 밖이라 newRowValues 에 그대로 넘기면 안 됨 — newRowCellValues 로 거를 것.
  */
 export function recordSheetValues(rec: MirrorRecord): Partial<Record<OverhaulCol, string>> {
   return {
-    T: rec.macAddress,
+    R: rec.macAddress,
     A: rec.overhaulDate ? overhaulDateText(rec.overhaulDate) : '',
     B: rec.assetId,
     C: rec.gubun,
@@ -113,7 +113,7 @@ export function recordSheetValues(rec: MirrorRecord): Partial<Record<OverhaulCol
   };
 }
 
-/** 위 값에서 **새 줄 범위(A~Q)** 칸만 — T 처럼 범위 밖 칸을 newRowValues 에 넘기지 않게 */
+/** 위 값에서 **새 줄 범위(A~Q)** 칸만 — R(MAC IP)처럼 범위 밖 칸을 newRowValues 에 넘기지 않게 */
 function newRowCellValues(all: Partial<Record<OverhaulCol, string>>): Partial<Record<OverhaulNewRowCol, string>> {
   const out: Partial<Record<OverhaulNewRowCol, string>> = {};
   for (const col of OVERHAUL_NEW_ROW_COLS) {
@@ -151,7 +151,7 @@ export function planFillCells(
   const cells: MirrorCellWrite[] = [];
   const conflicts: OverhaulCol[] = [];
   for (const col of OVERHAUL_FILL_COLS) {
-    // T(MAC주소)는 사람이 시트 T1 머리줄을 만들었을 때만 — 아니면 읽지도 쓰지도 않음(2026-12-12)
+    // R(MAC IP)는 사람이 시트 R1 머리줄을 만들었을 때만 — 아니면 읽지도 쓰지도 않음(2026-12-12)
     if (col === OVERHAUL_MAC_COL && !macReady) continue;
     assertOverhaulMirrorCol(col, 'fill');
     const desired = String(want[col] ?? '');
@@ -160,7 +160,9 @@ export function planFillCells(
     if (current === desired) continue;
     if (current.trim() === '' || (prev[col] !== undefined && current === prev[col])) {
       cells.push({ col, value: desired });
-      written[col] = desired;
+      // R(MAC IP)은 DB 검사가 mirror_written 키로 못 받음(23514) → 안 넣음.
+      // 그래서 R 은 "빈 칸일 때만" 써집니다(사람이 적은 값을 덮지 않음 — 안전한 쪽).
+      if (!OVERHAUL_MIRROR_WRITTEN_FORBIDDEN.includes(col)) written[col] = desired;
     } else {
       conflicts.push(col);
     }
@@ -239,7 +241,7 @@ export function planMirror(
       continue;
     }
     const values = newRowValues(newRowCellValues(valuesByCol));
-    // T(MAC주소)는 새 줄 범위(A~Q) 밖이라 줄을 만든 뒤 한 칸 따로 — 머리줄이 준비됐고 값이 있을 때만
+    // R(MAC IP)는 새 줄 범위(A~Q) 밖이라 줄을 만든 뒤 한 칸 따로 — 머리줄이 준비됐고 값이 있을 때만
     const macValue = String(valuesByCol[OVERHAUL_MAC_COL] ?? '');
     const extraCells: MirrorCellWrite[] =
       macReady && macValue && macValue.length <= SHEET_CELL_MAX ? [{ col: OVERHAUL_MAC_COL, value: macValue }] : [];

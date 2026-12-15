@@ -12,18 +12,18 @@
  *   환경값 GOOGLE_OVERHAUL_SPEC_SHEET_ID 에서만 읽음(overhaulSheetId). **코드·주석·문서·로그·응답·화면 어디에도 ID 를 적지 말 것**(공개 저장소).
  *   대신 쓸 ID 없음 — 비면 들여오기·거울이 저절로 꺼짐(overhaulSheetSwitches). NEXT_PUBLIC_ 이 아니라 브라우저에서는 늘 null.
  *
- * ── 시트 칸(2026-12-10 실측, 서비스계정 읽기 전용 — 머리줄 1행, 19칸 A~S, 수식·데이터 확인 규칙·보호 범위 0) ──
+ * ── 시트 칸(2026-12-10 실측 A~S + 2026-12-15 실측 R·S·T — 서비스계정 읽기 전용, 머리줄 1행 20칸 A~T, 수식·데이터 확인 규칙·보호 범위 0) ──
  *   A 날자(글자 `yyyy. m. d` — 앞 0 없음·끝 점 없음, 1,046/1,047줄) · B 자산번호 · C 구분 · D OS · E CPU · F 메인보드 · G 메모리
  *   H 그래픽카드 · I SSD · J HDD · K POWER/배터리 · L 케이스 · M 작업자 · N 사양원본 붙여넣기 · O 소요시간 · P 사양(6조각)
- *   Q 시리얼번호 · R 작업내역 · S 난이도 · **T MAC주소**(2026-12-12 에 더함 — 사람이 시트 T1 에 'MAC주소' 를 적었을 때만 읽고 씀, macColumnReady)
+ *   Q 시리얼번호 · **R `MAC IP`**(사용자가 2026-12-12 에 끼워 넣음 — R1 이 'MAC IP' 일 때만 읽고 씀, macColumnReady) · S 작업내역 · T 난이도
  *   IT재고 파일 `오버홀상세사양` 탭이 IMPORTRANGE 로 A2:M·P2:P 를 가져가 IT재고 O~Y(오버홀 상세)를 펼침(XLOOKUP 아래 줄부터 — M12)
- *   → 탭 이름·칸 자리가 바뀌면 IT재고 상세 사양이 어긋남. 머리줄 A1~S1 이 아래와 같을 때만 들여오기·거울(V4★).
+ *   → 탭 이름·칸 자리가 바뀌면 IT재고 상세 사양이 어긋남. 머리줄이 아래와 같을 때만 들여오기·거울(V4★ — R1 은 뺌, OVERHAUL_HEADER_CHECK_COLS).
  *
  * ── 거울이 쓰는 칸(M10·M11) ──
  *   새 줄: OVERHAUL_NEW_ROW_COLS(A~N·P·Q, O 는 비움, R·S·T 는 범위 밖) — 마지막 값 있는 줄 바로 아래, 다 빈 줄에만.
  *   이미 있는 줄: OVERHAUL_FILL_COLS 만, 칸마다 "지금 빈 칸 또는 앱이 지난번에 쓴 값(mirror_written)과 글자까지 같을 때"만.
- *   T(MAC주소)는 새 줄이든 있던 줄이든 **fill 길로 한 칸 따로**(새 줄 범위 A:Q 밖이라 — 2026-12-12).
- *   O·R·S 는 어떤 경우에도 안 씀. 이미 있는 줄의 N(원문)도 안 씀. 줄 넣기(중간)·지우기·정렬·서식·탭 조작 금지(sheetMirror.ts 규칙 — §8 A).
+ *   R(MAC IP)는 새 줄이든 있던 줄이든 **fill 길로 한 칸 따로**(새 줄 범위 A:Q 밖이라 — 2026-12-12).
+ *   O·S·T 는 어떤 경우에도 안 씀. 이미 있는 줄의 N(원문)도 안 씀. 줄 넣기(중간)·지우기·정렬·서식·탭 조작 금지(sheetMirror.ts 규칙 — §8 A).
  *
  * ── 쓰는 곳 ──
  *   store.ts·rawStore.ts(DB 값·길이), sheetSource.ts(머리줄·들여오기·칸 짝), sheetMirror.ts·mirrorPlan.ts(거울 칸·지문), apply.ts(IT재고 스위치),
@@ -80,13 +80,13 @@ export function overhaulSheetSwitches(): { import: boolean; mirror: boolean } {
 /** 탭 이름(사용자에게 "바꾸지 말아 주세요" 안내함 — IT재고 IMPORTRANGE 가 이 이름을 봄) */
 export const OVERHAUL_TAB = '오버홀사양';
 
-/** 칸 글자 A~T(0-based 위치 = 배열 순서) — T 는 2026-12-12 에 더한 MAC 주소 칸(아래 OVERHAUL_MAC_COL) */
+/** 칸 글자 A~T(0-based 위치 = 배열 순서) — R 이 2026-12-12 에 끼어든 MAC 주소 칸(아래 OVERHAUL_MAC_COL) */
 export const OVERHAUL_COLUMNS = [
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
 ] as const;
 export type OverhaulCol = (typeof OVERHAUL_COLUMNS)[number];
 
-/** 머리줄 1행 예상 글자(A~S 는 2026-12-10 실측 그대로 — '날자'는 시트 표기 그대로. T 는 2026-12-12 에 새로) */
+/** 머리줄 1행 예상 글자(2026-12-15 실측 그대로 — '날자'는 시트 표기 그대로. R 이 2026-12-12 에 끼어들어 작업내역·난이도가 S·T 로 밀림) */
 export const OVERHAUL_HEADER: Readonly<Record<OverhaulCol, string>> = {
   A: '날자',
   B: '자산번호',
@@ -105,35 +105,39 @@ export const OVERHAUL_HEADER: Readonly<Record<OverhaulCol, string>> = {
   O: '소요시간',
   P: '사양',
   Q: '시리얼번호',
-  R: '작업내역',
-  S: '난이도',
-  T: 'MAC주소',
+  R: 'MAC IP',
+  S: '작업내역',
+  T: '난이도',
 };
 
 /**
- * 머리줄 확인 범위(V4★) — **A1~S1 만**. T 는 일부러 뺍니다.
- * T 는 2026-12-12 에 새로 생긴 칸이라, 사람이 시트 T1 에 'MAC주소' 를 아직 안 적었을 수 있습니다.
- * T 를 이 목록에 넣으면 그동안 들여오기·거울이 통째로 멈춥니다 → **넣지 말 것**. T 는 아래 macColumnReady 로 따로 봅니다.
+ * 머리줄 확인 범위(V4★) — **R(MAC IP)만 빼고 전부**.
+ * R 은 2026-12-12 에 사람이 시트에 끼워 넣은 칸이라, 글자가 달라지거나 없어져도 나머지 들여오기·거울은 돌아야 합니다.
+ * R 을 이 목록에 넣으면 그때 들여오기·거울이 통째로 멈춥니다 → **넣지 말 것**. R 은 아래 macColumnReady 로 따로 봅니다.
  */
 export const OVERHAUL_HEADER_CHECK_COLS: readonly OverhaulCol[] = [
-  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S',
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'S', 'T',
 ];
 
 /** 읽는 범위 마지막 칸(V3★ — 요청당 values.get 1번, A1:T — 머리줄 포함) */
 export const OVERHAUL_READ_LAST_COL: OverhaulCol = 'T';
 
-// ───────── MAC 주소 칸 T(2026-12-12) ─────────
+// ───────── MAC 주소 칸 R(2026-12-12) ─────────
 
 /**
- * MAC 주소 칸(사용자 2026-12-12 "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘" — 앱 + 시트 둘 다 적기로 함).
- * R·S(사람이 적는 작업내역·난이도) 뒤에 둡니다 — IT재고 `오버홀상세사양` IMPORTRANGE 가 A2:M·P2:P 만 가져가므로
- * T 를 더해도 IT재고 상세 사양(O~Y)은 바뀌지 않습니다. **칸 자리를 A~S 사이에 끼워 넣지 말 것.**
+ * MAC 주소 칸 = **R `MAC IP`**(사용자 2026-12-12 "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘").
+ * 사용자가 **시트에 직접 R 열을 끼워 넣어** 작업내역 → S, 난이도 → T 로 한 칸씩 밀렸습니다(2026-12-15 실측).
+ * 처음엔 코드가 T 를 MAC 칸으로 잡아 머리줄 검사(A~S)가 R1·S1 에서 막혀 들여오기·거울이 멈췄었음 — 시트 현실에 맞춰 R 로 고침.
+ * IT재고 `오버홀상세사양` IMPORTRANGE 는 A2:M·P2:P 만 가져가므로 R·S·T 는 IT재고 상세 사양(O~Y)에 영향 없음.
+ *
+ * ⚠ **R 은 `mirror_written` 에 넣지 못합니다** — DB 검사 `it_overhaul_specs_mirror_written_check` 가 N·O·R·S 키를 막습니다(23514).
+ *   그래서 R 은 "시트 칸이 **빈 칸일 때만** 쓰기"로 동작합니다(사람이 적어 둔 값을 덮지 않음 — 더 안전한 쪽).
  */
-export const OVERHAUL_MAC_COL: OverhaulCol = 'T';
+export const OVERHAUL_MAC_COL: OverhaulCol = 'R';
 
 /**
- * 시트 T 칸을 쓸 수 있는 상태인지 — 머리줄 1행을 받아 T1 이 정확히 'MAC주소'(앞뒤 공백 무시)일 때만 true.
- * false 면 앱은 **T 를 읽지도 쓰지도 않습니다**(A~S 는 평소대로). 사람이 시트 T1 을 만들면 저절로 켜집니다.
+ * 시트 R 칸을 쓸 수 있는 상태인지 — 머리줄 1행을 받아 R1 이 정확히 'MAC IP'(앞뒤 공백 무시)일 때만 true.
+ * false 면 앱은 **R 을 읽지도 쓰지도 않습니다**(나머지 칸은 평소대로).
  */
 export function macColumnReady(headerRow: readonly unknown[] | null | undefined): boolean {
   const got = String((headerRow ?? [])[overhaulColIndex(OVERHAUL_MAC_COL)] ?? '').trim();
@@ -164,36 +168,36 @@ export const OVERHAUL_SHEET_DB_MAP = {
   O: null,
   P: 'spec_label',
   Q: 'serial_raw',
-  R: null,
+  R: 'mac_address',
   S: null,
-  T: 'mac_address',
+  T: null,
 } as const satisfies Record<OverhaulCol, string | null>;
 
 /**
- * 들여올 때 "사람이 적은 시트 값이 있으면 그 값"(M8)·되받기(M9) 대상 칸 — D~M·P·Q·T(A·B 는 열쇠 재료라 따로, C 는 아래).
- * T 는 머리줄이 준비됐을 때만(macColumnReady) — 부르는 쪽이 거름.
+ * 들여올 때 "사람이 적은 시트 값이 있으면 그 값"(M8)·되받기(M9) 대상 칸 — D~M·P·Q·R(A·B 는 열쇠 재료라 따로, C 는 아래).
+ * R 은 머리줄이 준비됐을 때만(macColumnReady) — 부르는 쪽이 거름.
  */
-export const OVERHAUL_IMPORT_VALUE_COLS: readonly OverhaulCol[] = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q', 'T'];
+export const OVERHAUL_IMPORT_VALUE_COLS: readonly OverhaulCol[] = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q', 'R'];
 
 /**
  * 거울 새 줄(M10)에 쓰는 칸 — O 는 빈 글자, R·S·T 는 범위 밖(안 건드림). 범위 = A{줄}:Q{줄} 한 덩어리.
- * **T(MAC주소)는 여기 넣지 말 것** — 범위를 A:T 로 넓히면 그 사이 R·S(사람이 적는 작업내역·난이도)까지 덮어씁니다.
- * T 는 줄을 만든 뒤 OVERHAUL_FILL_COLS 길로 한 칸 따로 씁니다.
+ * **R(MAC IP)는 여기 넣지 말 것** — 범위를 넓히면 뒤 S·T(사람이 적는 작업내역·난이도)까지 덮어씁니다.
+ * R 은 줄을 만든 뒤 OVERHAUL_FILL_COLS 길로 한 칸 따로 씁니다.
  */
 export const OVERHAUL_NEW_ROW_COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P', 'Q'] as const;
 export type OverhaulNewRowCol = (typeof OVERHAUL_NEW_ROW_COLS)[number];
 
 /**
- * 거울 — 이미 있는 줄 칸 채우기(M11) 대상. N·O·R·S 는 없음(원문·사람 칸).
+ * 거울 — 이미 있는 줄 칸 채우기(M11) 대상. N·O·S·T 는 없음(원문·사람 칸).
  * A·B 도 뺌: 시트 줄 지문(sheet_fingerprint)의 재료라, 이미 연결된 줄에서 바꾸면 그 줄을 다시 못 찾음(빈 A·B 는 사람이 채움).
- * **T(MAC주소)는 새 줄에서도 이 길로 씁니다** — 새 줄 범위가 A~Q 라 T 가 범위 밖이어서, 줄을 만든 뒤 한 칸 따로(아래 OVERHAUL_NEW_ROW_COLS 주석).
- * T 는 머리줄이 준비됐을 때만(macColumnReady) — 부르는 쪽이 거름.
+ * **R(MAC IP)은 새 줄에서도 이 길로 씁니다** — 새 줄 범위가 A~Q 라 R 이 범위 밖이어서, 줄을 만든 뒤 한 칸 따로(위 OVERHAUL_NEW_ROW_COLS 주석).
+ * R 은 머리줄이 준비됐을 때만(macColumnReady) — 부르는 쪽이 거름. R 은 `mirror_written` 에 못 들어가므로(DB 검사) **시트 칸이 빈 칸일 때만** 씁니다.
  */
-export const OVERHAUL_FILL_COLS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q', 'T'] as const;
+export const OVERHAUL_FILL_COLS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'P', 'Q', 'R'] as const;
 export type OverhaulFillCol = (typeof OVERHAUL_FILL_COLS)[number];
 
 /** 어떤 경우에도 안 쓰는 칸 */
-export const OVERHAUL_NEVER_WRITE_COLS: readonly OverhaulCol[] = ['O', 'R', 'S'];
+export const OVERHAUL_NEVER_WRITE_COLS: readonly OverhaulCol[] = ['O', 'S', 'T'];
 
 /** 칸 글자 → 0-based 위치(values 배열 index) */
 export function overhaulColIndex(col: OverhaulCol): number {
@@ -250,7 +254,7 @@ export function newRowValues(values: Partial<Record<OverhaulCol, string>>): stri
 }
 
 /**
- * 머리줄 확인(V4★) — 1행 값 배열(A부터)을 받아 A1~S1 이 OVERHAUL_HEADER 와 글자까지(앞뒤 공백 무시) 같으면 null,
+ * 머리줄 확인(V4★) — 1행 값 배열(A부터)을 받아 OVERHAUL_HEADER_CHECK_COLS(R1 뺀 나머지)가 OVERHAUL_HEADER 와 글자까지(앞뒤 공백 무시) 같으면 null,
  * 다르면 쉬운 말 문구(화면 빨간 띠). 다르면 들여오기·거울 둘 다 멈춤(앱 붙여넣기·저장·IT재고 쓰기는 됨).
  */
 export function checkOverhaulHeader(headerRow: readonly unknown[] | null | undefined): string | null {
@@ -351,8 +355,8 @@ export type OverhaulSerialCheck = (typeof OVERHAUL_SERIAL_CHECKS)[number];
 /** spec_unknown 에 들어갈 수 있는 조각 이름(lib/inventory/specLabel.ts SPEC_SLOTS 와 같은 글자) */
 export const OVERHAUL_SPEC_SLOT_NAMES = ['CPU', '세대', 'RAM', 'SSD', 'HDD', '그래픽'] as const;
 
-/** 거울 mirror_written 에 넣으면 안 되는 칸(원문 N 은 앱 DB 기록 표에 두지 않음 — M15, O·R·S 는 안 씀). DB 검사도 같음 */
-export const OVERHAUL_MIRROR_WRITTEN_FORBIDDEN: readonly OverhaulCol[] = ['N', 'O', 'R', 'S'];
+/** 거울 mirror_written 에 넣으면 안 되는 칸(원문 N 은 앱 DB 기록 표에 두지 않음 — M15, O·S·T 는 안 씀. R 은 DB 검사가 막아 빈 칸에만 씀) */
+export const OVERHAUL_MIRROR_WRITTEN_FORBIDDEN: readonly OverhaulCol[] = ['N', 'O', 'R', 'S', 'T'];
 
 /**
  * 칸 글자 최대(DB 검사와 같음 — 넘으면 23514). 실측 최대(2026-12-10): B 40 · C 5 · D 16 · E 56 · F 62 · G 62 · H 44 · I 70 · J 50

@@ -376,7 +376,7 @@ export type MirrorRecord = {
   worker: string;
   specLabel: string;
   serialRaw: string;
-  /** MAC 주소(T, 2026-12-12) — 시트 T1 머리줄이 준비됐을 때만 씀(config.macColumnReady) */
+  /** MAC 주소(시트 R 'MAC IP', 2026-12-12) — 머리줄 R1 이 준비됐을 때만 씀(config.macColumnReady) */
   macAddress: string;
   /** 원문(N) — 새 줄에만 씀. 이미 있는 줄 N 은 안 씀(M11) */
   rawText: string;
@@ -394,7 +394,7 @@ export type MirrorCellWrite = { col: OverhaulCol; value: string };
 /**
  * 기록 하나의 거울 계획.
  *  new_row  = 맨 아래 빈 줄에 새 줄(values = A~Q 17칸, config newRowValues) — fingerprint = 새 줄 지문(쓴 뒤 sheet_fingerprint)
- *             extraCells = 그 줄에 **한 칸씩 따로** 쓸 칸(지금은 T MAC주소뿐 — 새 줄 범위 A:Q 밖이라. 비었으면 추가 쓰기 없음)
+ *             extraCells = 그 줄에 **한 칸씩 따로** 쓸 칸(지금은 R MAC IP 뿐 — 새 줄 범위 A:Q 밖이라. 비었으면 추가 쓰기 없음)
  *  fill     = 이미 있는 줄 칸 채우기(cells 가 빈 배열이면 쓸 것 없음 = 그대로 done) — link = 지문 없이 같은 기기·날짜·원문 줄을 찾아 이은 것
  *  refuse   = 안 씀(code — mirror_note 에 그대로, 값 없음)
  * written = 쓴 뒤 mirror_written 에 넣을 값(이전 값 + 이번에 쓴 칸, N 없음).

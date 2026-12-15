@@ -694,7 +694,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
         const plan = planOverhaulImport(lines, index);
         status.importable = plan.unknown.length;
         if (shouldAutoImport(plan)) {
-          // macReady = 같은 요청에서 읽은 시트 T1 머리줄(2026-12-12) — 아니면 T(MAC주소) 칸은 안 읽음
+          // macReady = 같은 요청에서 읽은 시트 R1 머리줄(2026-12-12) — 아니면 R(MAC IP) 칸은 안 읽음
           const run = await importOverhaulLines(plan, index, inv.pcByKey, OVERHAUL_IMPORT_AUTO_MAX, sheet.macReady);
           status.imported = run.imported;
           status.rawConflicts = run.rawConflicts;

@@ -512,7 +512,7 @@ notify pgrst, 'reload schema';
 --   사용자: "맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘" — PC 정보 수집 스크립트 출력에
 --   [MAC 주소] 토막이 새로 생겼습니다. **MAC 만** 넣습니다(IP 는 안 읽음 — 사용자 결정).
 --   랜카드가 여러 개면 전부(앱이 한 줄 글로 합쳐 넣음. 예: AA:BB:CC:DD:EE:FF, A1:B2:C3:D4:E5:F6).
---   시트 '오버홀사양' T 칸 'MAC주소'와 짝(거울이 이 칸을 쓰기 전까지는 앱 DB 에만 쌓입니다).
+--   시트 '오버홀사양' R 칸 'MAC IP'와 짝(거울이 이 칸을 쓰기 전까지는 앱 DB 에만 쌓입니다).
 --   다른 글자 칸(os·cpu·board …)과 같은 모양 — text not null default ''(null 을 보내면 23502).
 --   빈 값('') = 원문에 MAC 토막이 없거나 못 읽음. 길이는 200자까지(앱 OVERHAUL_FIELD_MAX 와 같은 값).
 --   이 블록만 실행해도 되고, 파일 전체를 다시 실행해도 됩니다(칸이 있으면 건너뜀·검사는 이름으로 확인).
@@ -551,6 +551,6 @@ begin
   end if;
 end $$;
 
-comment on column public.it_overhaul_specs.mac_address is 'MAC 주소(랜카드 물리 주소) — 원문 [MAC 주소] 토막, 랜카드가 여러 개면 전부. IP 는 안 넣음. 빈 값 = 없음/못 읽음. 시트 ''오버홀사양'' T 칸 ''MAC주소''와 짝';
+comment on column public.it_overhaul_specs.mac_address is 'MAC 주소(랜카드 물리 주소) — 원문 [MAC 주소] 토막, 랜카드가 여러 개면 전부. IP 는 안 넣음. 빈 값 = 없음/못 읽음. 시트 ''오버홀사양'' R 칸 ''MAC IP''와 짝';
 
 notify pgrst, 'reload schema';

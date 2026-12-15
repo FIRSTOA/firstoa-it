@@ -57,7 +57,7 @@ export const OVERHAUL_PARSE_VERSION = 2;
 
 /**
  * 시트 칸 ↔ 기록 값 칸(C~M·P·Q) — config OVERHAUL_SHEET_DB_MAP 에서.
- * **T(mac_address)는 뺌** — 머리줄 T1 이 준비됐을 때만 읽어야 해서(macColumnReady) 아래에서 따로 다룸.
+ * **R(mac_address)는 뺌** — 머리줄 R1 이 준비됐을 때만 읽어야 해서(macColumnReady) 아래에서 따로 다룸.
  */
 const VALUE_COLS = (Object.entries(OVERHAUL_SHEET_DB_MAP) as [OverhaulCol, string | null][]).filter(
   (e): e is [OverhaulCol, OverhaulValueField] =>
@@ -174,7 +174,7 @@ function valuesFromRaw(rawText: string, category: OverhaulCategory): { values: P
 
 /**
  * 시트 줄 → 새 기록(M8). 넣을 수 없으면 problem(칸 이름만).
- * macReady = 사람이 시트 T1 에 'MAC주소' 를 적었을 때만 true — false 면 **T 칸은 읽지 않고** 원문에서 읽은 MAC 만 씀(2026-12-12).
+ * macReady = 사람이 시트 R1 에 'MAC IP' 를 적었을 때만 true — false 면 **R 칸은 읽지 않고** 원문에서 읽은 MAC 만 씀(2026-12-12).
  */
 export function recordFromSheetLine(
   line: OverhaulSheetLine,
@@ -239,7 +239,7 @@ export type OverhaulImportRun = {
 /**
  * 모르는 줄 들여오기 — 시트 위에서부터 limit 줄. stock = 같은 요청에서 읽은 IT재고(품목만 봄 — 없으면 '').
  * 같은 기기·같은 날 판단은 DB 지금 값(index) + 이번에 만든 것까지.
- * macReady = 같은 요청에서 읽은 시트의 T1 머리줄 상태(readOverhaulSheet 의 macReady) — false 면 T 칸을 안 읽음.
+ * macReady = 같은 요청에서 읽은 시트의 R1 머리줄 상태(readOverhaulSheet 의 macReady) — false 면 R 칸을 안 읽음.
  */
 export async function importOverhaulLines(
   plan: OverhaulImportPlan,

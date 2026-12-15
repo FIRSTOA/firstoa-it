@@ -1,7 +1,7 @@
 import 'server-only';
 /**
  * 오버홀 사양 — 읽기만 모은 곳(설계 docs/tasks/2026-12-10-spec-paste-overhaul.md V3★·§3-2·§8 C).
- *  ① 오버홀 시트 '오버홀사양' A1:T — values.get **요청당 1번**(+ 머리줄 확인 V4★ = A~S, T 는 macColumnReady 로 따로). 캐시 없음.
+ *  ① 오버홀 시트 '오버홀사양' A1:T — values.get **요청당 1번**(+ 머리줄 확인 V4★ = R1 뺀 나머지, R 는 macColumnReady 로 따로). 캐시 없음.
  *  ② IT재고 5탭 — listAllAssets **요청당 1번**(batchGet). 못 읽은 탭을 빈 목록으로 보지 않음(read_failed).
  *  ③ 반출 보고(it_withdrawal_reports — 보냄·시험 아님·취소 아님, 필요한 칸만) · ④ 자산 이력(asset_movements — 후보 번호 .in 만).
  * 쓰기 0. 로그 = `[overhaul-spec]` + 단계·code·건수만(자산번호·시리얼·원문·시트 ID 없음).
@@ -44,7 +44,7 @@ export type OverhaulSheetRead =
       rows: SheetRow[];
       /** 마지막 값 있는 줄 번호(머리줄 포함 — 새 줄은 이 다음 줄부터, M10) */
       lastValueRow: number;
-      /** 시트 T1 머리줄이 'MAC주소' 인지(2026-12-12) — false 면 앱이 T 를 읽지도 쓰지도 않음 */
+      /** 시트 R1 머리줄이 'MAC IP' 인지(2026-12-12) — false 면 앱이 R 을 읽지도 쓰지도 않음 */
       macReady: boolean;
     }
   | { ok: false; code: OverhaulSheetReadCode; message: string };
