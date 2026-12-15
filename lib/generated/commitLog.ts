@@ -3,6 +3,20 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "a94c3fc75e",
+    "date": "2026-12-15",
+    "time": "14:37",
+    "subject": "계약 관리 · 소프트웨어 계약 비밀번호 잠금 없앰 — 사용자 \"소프트웨어계약에 비밀번호 입력하게 설정되어있는데 이건 없애줘\" → 선택 \"완전히 없애기\"",
+    "crew": []
+  },
+  {
+    "hash": "aa1a906495",
+    "date": "2026-12-15",
+    "time": "13:28",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "dff8b47b89",
     "date": "2026-12-15",
     "time": "13:26",
