@@ -52,7 +52,6 @@ import {
 import ChecklistPanel from './ChecklistPanel';
 import DiffConfirmDialog from './DiffConfirmDialog';
 import {
-  minutesText,
   slotDomId,
   unitFilled,
   type LookupAsset,
@@ -62,7 +61,6 @@ import {
 } from './detailShared';
 import { fmtDate, fmtDateTime, statusClass } from './format';
 import LedgerClientDialog from './LedgerClientDialog';
-import LicenseUnlockDialog from './LicenseUnlockDialog';
 import LineBulkDialog, { type LineBulkMode } from './LineBulkDialog';
 import OrphanPanel, { type OrphanTarget } from './OrphanPanel';
 import PrepLinkPanel from './PrepLinkPanel';
@@ -520,7 +518,7 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
   const loadLicense = useCallback(async () => {
     setLic((l) => ({ ...l, loading: true, error: '' }));
     try {
-      const res = await getConfirmLicenseState({ confirmId });
+      const res = await getConfirmLicenseState({ confirmId, actor: actorRef.current }); // 이름은 열람 기록용(로그인 이름이 우선)
       if (res.ok) {
         setLic({ state: res.data, loading: false, error: '' });
         if (res.data.needContractsSql) setSqlB(true);
@@ -536,28 +534,12 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
     if (hasSoftware) void loadLicense();
   }, [hasSoftware, loadLicense]);
 
-  const [unlockReq, setUnlockReq] = useState<{ resolve: (ok: boolean) => void } | null>(null);
-  const unlockPromise = useRef<Promise<boolean> | null>(null);
-  const askUnlock = useCallback((): Promise<boolean> => {
-    if (unlockPromise.current) return unlockPromise.current;
-    const p = new Promise<boolean>((resolve) =>
-      setUnlockReq({
-        resolve: (ok) => {
-          unlockPromise.current = null;
-          resolve(ok);
-        },
-      }),
-    );
-    unlockPromise.current = p;
-    return p;
-  }, []);
-
   const [clientReq, setClientReq] = useState<{ candidates: LedgerClientCandidate[]; resolve: (c: LedgerClientChoice | null) => void } | null>(null);
   const askClient = useCallback((candidates: LedgerClientCandidate[]) => {
     return new Promise<LedgerClientChoice | null>((resolve) => setClientReq({ candidates, resolve }));
   }, []);
 
-  /** 키·대장 쓰기 — 잠겨 있으면 비밀번호 창, 거래처가 아직 없으면 거래처 고르기 창을 거쳐 같은 일을 다시 */
+  /** 키·대장 쓰기 — 거래처가 아직 없으면 거래처 고르기 창을 거쳐 같은 일을 다시(2026-12-15 비밀번호 잠금 없앰) */
   const runLicense = useCallback(
     async (exec: (client: LedgerClientChoice | undefined) => Promise<LicenseActionResult<ConfirmLicenseState>>): Promise<ConfirmLicenseState | null> => {
       let client: LedgerClientChoice | undefined;
@@ -574,12 +556,9 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
           return res.data;
         }
         if ('needUnlock' in res) {
-          const ok = await askUnlock();
-          if (!ok) {
-            toast.warn('비밀번호를 풀지 않아서 저장하지 않았어요.');
-            return null;
-          }
-          continue;
+          // 잠금을 없앤 뒤로는 오지 않음(옛 화면이 남아 있을 때만)
+          toast.warn('화면을 새로 고쳐 다시 해 주세요.');
+          return null;
         }
         if ('needClient' in res) {
           const choice = await askClient(res.candidates);
@@ -600,7 +579,7 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
       }
       return null;
     },
-    [askClient, askUnlock, toast],
+    [askClient, toast],
   );
 
   const saveKey = useCallback(
@@ -650,12 +629,6 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
     [confirmId, ensureActor, reload, runLicense, serial, toast],
   );
 
-  function onUnlockDone(ok: boolean) {
-    unlockReq?.resolve(ok);
-    setUnlockReq(null);
-    if (ok) void loadLicense();
-  }
-
   /** 소프트웨어 표 줄의 라이선스 키·대장(예전 SoftwareSlotCard 에 넘기던 것 그대로) */
   const licenseProps = useMemo(
     (): LicenseProps => ({
@@ -665,12 +638,11 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
       loading: lic.loading,
       error: lic.error,
       needSql: sqlB,
-      onUnlock: () => void askUnlock(),
       onRetry: () => void loadLicense(),
       onSaveKey: saveKey,
       onPushLedger: pushLedger,
     }),
-    [lic, sqlB, askUnlock, loadLicense, saveKey, pushLedger],
+    [lic, sqlB, loadLicense, saveKey, pushLedger],
   );
 
   // ───── 화면용 계산 ─────
@@ -950,18 +922,8 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
         </span>
       );
     }
-    if (lic.state.unlocked) {
-      const left = minutesText(lic.state.unlockMinutesLeft);
-      return <span className="sc-pill sc-pill-new">🔓 라이선스 키 열림{left ? ` (${left} 남음)` : ''}</span>;
-    }
-    return (
-      <span className="sc-lock-head">
-        <span className="sc-pill sc-pill-gray">🔒 라이선스 키 잠김</span>
-        <button type="button" className="sc-link" onClick={() => void askUnlock()}>
-          열기
-        </button>
-      </span>
-    );
+    // 2026-12-15 비밀번호 잠금 없앰 — 키 상태를 읽었으면 머리에 따로 표시하지 않음
+    return null;
   })();
 
   return (
@@ -1414,7 +1376,6 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
           }}
         />
       )}
-      {unlockReq && <LicenseUnlockDialog onDone={onUnlockDone} />}
       {bulk && bulkLine && (
         <LineBulkDialog
           mode={bulk.mode}
@@ -1430,7 +1391,6 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
           initialMode={printMode}
           license={lic.state}
           hasSoftware={hasSoftware}
-          onUnlock={askUnlock}
           actor={actor}
           ensureActor={ensureActor}
           onClose={() => setPrintMode(null)}

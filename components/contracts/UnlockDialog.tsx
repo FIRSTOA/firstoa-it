@@ -1,11 +1,10 @@
 'use client';
 
 import { createContext, useContext } from 'react';
-import type { UnlockState } from '@/lib/contracts/types';
 
 /*
- * 계약 관리 화면이 같이 쓰는 것 — 쓰는 사람 이름 기억, 열림 상태, 알림, "잠겨 있었음" 처리.
- * (D13: 칸마다 인증 창은 없앰. 비밀번호는 PasswordGate.tsx 한 곳에서만 받음)
+ * 계약 관리 화면이 같이 쓰는 것 — 쓰는 사람 이름 기억, 알림, 실패 처리.
+ * (2026-12-15 사용자 결정으로 비밀번호 잠금을 없앰 — 비밀번호 창 PasswordGate.tsx 도 지움. 파일 이름은 import 가 많아 그대로)
  */
 
 /** 이름을 이 브라우저에 기억하는 칸 — 수정한 사람 기록에 씀 */
@@ -38,16 +37,14 @@ export function requireActor(): string | null {
 }
 
 export type ContractsCtxValue = {
-  unlock: UnlockState;
   toast: (message: string) => void;
-  /** 서버가 needUnlock 을 돌려줬을 때(시간이 지나 잠김) — 비밀번호 화면으로 돌아감 */
+  /** 서버가 needUnlock 을 돌려줬을 때(잠금을 없앤 뒤로는 오지 않음 — 옛 화면이 남아 있을 때만) — 화면 새로 고침 */
   onNeedUnlock: () => void;
-  /** 실패 결과 처리: 잠겨 있었으면 비밀번호 화면으로, 아니면 오류 문구를 알림 */
+  /** 실패 결과 처리: needUnlock 이면 새로 고침, 아니면 오류 문구를 알림 */
   fail: (r: { error: string; needUnlock?: boolean }) => void;
 };
 
 export const ContractsCtx = createContext<ContractsCtxValue>({
-  unlock: { passwordSet: false, unlocked: false, expiresAt: null, lockedUntil: null },
   toast: () => {},
   onNeedUnlock: () => {},
   fail: () => {},

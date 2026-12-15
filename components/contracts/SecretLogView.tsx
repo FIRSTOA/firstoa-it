@@ -42,7 +42,6 @@ type Props = { open: boolean; onClose: () => void };
 export default function SecretLogView({ open, onClose }: Props) {
   const { onNeedUnlock } = useContractsCtx();
   const [rows, setRows] = useState<SecretLogRow[] | null>(null);
-  const [failed24h, setFailed24h] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -53,7 +52,6 @@ export default function SecretLogView({ open, onClose }: Props) {
       const r = await listSecretLog(200);
       if (r.ok) {
         setRows(r.rows);
-        setFailed24h(r.failed24h);
       } else {
         setRows(null);
         setError(r.error);
@@ -85,7 +83,7 @@ export default function SecretLogView({ open, onClose }: Props) {
             ×
           </button>
         </div>
-        <div className="sub">누가 언제 소프트웨어 계약을 열고(틀린 비밀번호 포함) 비밀 칸을 고치거나 지웠는지 기록이에요. 값은 기록에 남지 않아요. 최근 200건만 보여요.</div>
+        <div className="sub">누가 언제 비밀 칸을 보거나 고치거나 지웠는지 기록이에요. 값은 기록에 남지 않아요. 최근 200건만 보여요. (2026-12-15 전 기록에는 예전 비밀번호 열기·틀림도 남아 있어요)</div>
 
         {loading && !rows && (
           <div className="empty-state">
@@ -105,9 +103,6 @@ export default function SecretLogView({ open, onClose }: Props) {
         )}
         {rows && (
           <>
-            <div className={`ct-band ${failed24h > 0 ? 'warn' : 'good'}`}>
-              최근 24시간 틀린 시도 {failed24h}회{failed24h > 0 ? ' — 모르는 시도라면 인증 비밀번호를 바꿔 주세요.' : ''}
-            </div>
             <table className="m-cards">
               <thead>
                 <tr>

@@ -332,11 +332,9 @@ interface Props {
   detail: SalesConfirmDetailData;
   /** 처음 모드 — 'fill' = 🖨 확인서 출력, 'original' = 영업 원본 보기 */
   initialMode: SalesPrintMode;
-  /** 라이선스 상태(없으면 못 읽음) — 키가 몇 개 있는지·잠금이 풀렸는지 */
+  /** 라이선스 상태(없으면 못 읽음) — 키가 몇 개 있는지(2026-12-15 비밀번호 잠금 없앰 — 읽었으면 늘 열림) */
   license: ConfirmLicenseState | null;
   hasSoftware: boolean;
-  /** 비밀번호 창을 띄워 풀렸는지 돌려줌(풀리면 부모가 license 도 다시 읽음) */
-  onUnlock: () => Promise<boolean>;
   actor: string;
   ensureActor: () => Promise<string | null>;
   onClose: () => void;
@@ -364,7 +362,6 @@ export default function SalesPrintDialog({
   initialMode,
   license,
   hasSoftware,
-  onUnlock,
   actor,
   ensureActor,
   onClose,
@@ -502,18 +499,18 @@ export default function SalesPrintDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ───── 라이선스 키(D30) — 잠금이 풀려 있어야 읽힘, 읽으면 계약관리 기록에 view_bulk(서버). 값은 이 창 메모리에만 ─────
+  // ───── 라이선스 키(D30) — 읽으면 계약관리 기록에 view_bulk(서버). 값은 이 창 메모리에만 ─────
   const loadKeys = useCallback(async (): Promise<boolean> => {
     setKeysBusy(true);
     setKeysError('');
     try {
-      const res = await getSalesPrintKeys({ confirmId });
+      const res = await getSalesPrintKeys({ confirmId, actor }); // 이름은 열람 기록용(로그인 이름이 우선)
       if (res.ok) {
         setLicenseKeys(res.data);
         setKeyChoice('shown');
         return true;
       }
-      if ('needUnlock' in res) setKeysError('잠금이 풀려 있지 않아요. 비밀번호를 넣어 주세요.');
+      if ('needUnlock' in res) setKeysError('키를 읽지 못했어요. 화면을 새로 고쳐 다시 해 주세요.');
       else setKeysError(res.error || '키를 읽지 못했어요.');
       return false;
     } catch {
@@ -522,20 +519,15 @@ export default function SalesPrintDialog({
     } finally {
       setKeysBusy(false);
     }
-  }, [confirmId]);
+  }, [confirmId, actor]);
 
-  // IT 기재 모드가 되면(열 때 또는 칩으로) 이미 풀려 있을 때 바로 키까지 — 한 번만
+  // IT 기재 모드가 되면(열 때 또는 칩으로) 바로 키까지 — 한 번만(2026-12-15 잠금을 없애 키 상태를 읽었으면 늘 풀림)
   const autoKeysRef = useRef(false);
   useEffect(() => {
     if (autoKeysRef.current || !needKeyChoice || keyChoice !== null || !license?.unlocked) return;
     autoKeysRef.current = true;
     void loadKeys();
   }, [needKeyChoice, keyChoice, license, loadKeys]);
-
-  async function unlockAndLoad() {
-    const ok = await onUnlock();
-    if (ok) await loadKeys();
-  }
 
   // ───── 그리기 ─────
   const built = useMemo((): BuildState => {
@@ -833,13 +825,13 @@ export default function SalesPrintDialog({
             {keyGate && (
               <div className="ct-band warn sc-key-box" role="alert">
                 <div>
-                  <b>{keyUnknown ? '라이선스 키가 있는지 읽지 못했어요' : `라이선스 키 ${keyCount}개가 잠겨 있어요`}</b>
+                  <b>{keyUnknown ? '라이선스 키가 있는지 읽지 못했어요' : `라이선스 키 ${keyCount}개가 있어요`}</b>
                   <div className="sc-key-box-sub">종이에 키까지 찍을지 골라야 [인쇄]가 켜져요.</div>
                   {keysError && <div className="sc-key-box-err">{keysError}</div>}
                 </div>
                 <div className="sc-key-box-btns">
-                  <button type="button" className="btn btn-primary sc-btn" disabled={keysBusy} onClick={() => void unlockAndLoad()}>
-                    {keysBusy ? '읽는 중…' : '🔓 비밀번호 넣고 키까지 찍기'}
+                  <button type="button" className="btn btn-primary sc-btn" disabled={keysBusy} onClick={() => void loadKeys()}>
+                    {keysBusy ? '읽는 중…' : '키까지 찍기'}
                   </button>
                   <button
                     type="button"
@@ -857,7 +849,7 @@ export default function SalesPrintDialog({
             )}
             {needKeyChoice && keyChoice === 'shown' && (
               <div className="ct-band good sc-key-box">
-                <span>🔓 라이선스 키까지 찍어요. 키는 이 창을 닫으면 사라지고 어디에도 저장되지 않아요.</span>
+                <span>🔑 라이선스 키까지 찍어요. 키는 이 창을 닫으면 사라지고 어디에도 저장되지 않아요.</span>
                 <button type="button" className="btn btn-ghost sc-btn" onClick={() => setKeyChoice('blank')}>
                   키 없이 찍기로 바꾸기
                 </button>
@@ -867,7 +859,7 @@ export default function SalesPrintDialog({
               <div className="ct-band muted sc-key-box">
                 <span>키 없이 찍어요 — 키 자리는 빈칸으로 나가요.</span>
                 {!keysBusy && (
-                  <button type="button" className="btn btn-ghost sc-btn" onClick={() => void unlockAndLoad()}>
+                  <button type="button" className="btn btn-ghost sc-btn" onClick={() => void loadKeys()}>
                     키까지 찍기로 바꾸기
                   </button>
                 )}

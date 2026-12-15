@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { addClientAlias, deleteClient, getClientDetail, saveClient } from '@/app/contracts/actions';
 import type { ClientDetail, ClientInput, ClientSummary } from '@/lib/contracts/types';
 import SwContractCard from './SwContractCard';
-import { requireActor, useContractsCtx } from './UnlockDialog';
+import { readStoredName, requireActor, useContractsCtx } from './UnlockDialog';
 
 type Props = {
   clientKey: string;
@@ -57,7 +57,7 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
       setError('');
     }
     try {
-      const r = await getClientDetail(k);
+      const r = await getClientDetail(k, readStoredName()); // 이름은 열람 기록용(묻지 않음 — 기억한 게 있을 때만)
       if (id !== reqRef.current) return;
       if (r.ok) {
         setDetail(r.detail);

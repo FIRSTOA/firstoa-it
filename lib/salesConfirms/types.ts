@@ -898,15 +898,15 @@ export type LicenseActionResult<T> =
 
 /*
  * 서버 액션 — app/confirm-form/salesLicenseActions.ts (developer E). 키·대장 쓰기는 전부 requireUnlock(있음 표시만 예외):
- *   getConfirmLicenseState(input: { confirmId: string }): Promise<LicenseActionResult<ConfirmLicenseState>>   // 잠겨 있어도 ok(키 값만 null)
+ *   getConfirmLicenseState(input: { confirmId: string; actor?: string }): Promise<LicenseActionResult<ConfirmLicenseState>>   // actor = 기록의 "누가"(로그인 이름 우선)
  *   listLedgerClientCandidates(input: { confirmId: string }): Promise<LicenseActionResult<LedgerClientCandidate[]>>
  *   saveUnitLicenseKey(input: { confirmId; slotKey; unitNo; unitId: string | null; key: string; client?: LedgerClientChoice; actor })
  *       : Promise<LicenseActionResult<ConfirmLicenseState>>
  *   saveLineLicenseKey(input: { confirmId; itemIndex; key: string; client?: LedgerClientChoice; actor })
  *       : Promise<LicenseActionResult<ConfirmLicenseState>>                                           // [같은 키를 모든 칸에]
  *   pushUnitsToLedger(input: { confirmId; unitIds?: string[]; client?: LedgerClientChoice; actor }): Promise<LicenseActionResult<ConfirmLicenseState>>
- *   getSalesPrintKeys(input: { confirmId: string }): Promise<LicenseActionResult<Record<string, string>>>   // ④ id → 키, view_bulk 기록
- * 잠금 해제는 계약관리 그대로 — app/contracts/secretActions.ts 의 해제 액션·components/contracts/PasswordGate.tsx(import 만, 안 고침).
+ *   getSalesPrintKeys(input: { confirmId: string; actor?: string }): Promise<LicenseActionResult<Record<string, string>>>   // ④ id → 키, view_bulk 기록
+ * 2026-12-15 계약관리 비밀번호 잠금을 없앰 — requireUnlock 은 늘 통과, needUnlock 은 이제 안 옴(비밀번호 창 PasswordGate·LicenseUnlockDialog 도 지움).
  */
 
 // ───────────────────────── 출력(developer D — §3-9, D15~D18·D21~D23·D25·D30) ─────────────────────────

@@ -6,7 +6,7 @@ import type { UnitLicenseState } from '@/lib/salesConfirms/types';
 interface Props {
   /** 이 칸의 대장·키 상태(칸이 아직 저장 전이면 undefined) */
   state: UnitLicenseState | undefined;
-  /** true = 잠금 풀림 · false = 잠김 · null = 아직 모름(읽는 중이거나 읽기 실패) */
+  /** true = 읽음(값이 보임) · false = 값 없이 읽힘(2026-12-15 비밀번호 잠금을 없앤 뒤로는 안 옴) · null = 아직 모름(읽는 중이거나 읽기 실패) */
   unlocked: boolean | null;
   loading: boolean;
   loadError: string;
@@ -14,17 +14,16 @@ interface Props {
   needSql: boolean;
   disabled?: boolean;
   id: string;
-  onUnlock: () => void;
   onRetryLoad: () => void;
-  /** 키 저장(빈 값 = 지우기) — 성공이면 true. 잠금·거래처 고르기는 부모가 처리 */
+  /** 키 저장(빈 값 = 지우기) — 성공이면 true. 거래처 고르기는 부모가 처리 */
   onSave: (key: string) => Promise<boolean>;
 }
 
 /**
- * 라이선스 키 칸(🔒). 잠겨 있으면 "키 있음/없음"만 + [열고 넣기·보기], 풀려 있으면 값이 그대로 보이고 바로 고침(나가면 저장).
+ * 라이선스 키 칸. 값이 그대로 보이고 바로 고침(나가면 저장). 2026-12-15 사용자 결정으로 비밀번호 잠금을 없앰.
  * 키 값은 이 컴포넌트 메모리(state)에만 — localStorage·주소에 안 남김.
  */
-export default function LicenseKeyField({ state, unlocked, loading, loadError, needSql, disabled, id, onUnlock, onRetryLoad, onSave }: Props) {
+export default function LicenseKeyField({ state, unlocked, loading, loadError, needSql, disabled, id, onRetryLoad, onSave }: Props) {
   const serverKey = state?.key ?? '';
   const [draft, setDraft] = useState(serverKey);
   const baseRef = useRef(serverKey);
@@ -41,7 +40,7 @@ export default function LicenseKeyField({ state, unlocked, loading, loadError, n
     baseRef.current = next;
   }, [state?.key]);
 
-  // 잠기면 메모리의 키를 바로 비움
+  // 값 없이 읽히면(옛 응답) 메모리의 키를 바로 비움
   useEffect(() => {
     if (unlocked !== true) {
       draftRef.current = '';
@@ -89,11 +88,12 @@ export default function LicenseKeyField({ state, unlocked, loading, loadError, n
     );
   }
   if (!unlocked) {
+    // 잠금을 없앤 뒤로는 오지 않음(옛 응답) — 있음/없음만 + 다시 읽기
     return (
       <div className="sc-key sc-key-off">
-        <span className={`sc-pill ${state?.hasKey ? 'sc-pill-indigo' : 'sc-pill-gray'}`}>🔒 키 {state?.hasKey ? '있음' : '없음'}</span>
-        <button type="button" className="btn btn-ghost sc-btn" disabled={disabled} onClick={onUnlock}>
-          🔓 열고 넣기·보기
+        <span className={`sc-pill ${state?.hasKey ? 'sc-pill-indigo' : 'sc-pill-gray'}`}>키 {state?.hasKey ? '있음' : '없음'}</span>
+        <button type="button" className="btn btn-ghost sc-btn" disabled={disabled} onClick={onRetryLoad}>
+          다시 읽기
         </button>
       </div>
     );

@@ -730,12 +730,11 @@ export interface LicenseProps {
   /** 칸 id → 대장·키 상태 */
   stateFor: (unitId: string | undefined) => UnitLicenseState | undefined;
   clientName: string | null;
-  /** true 풀림 · false 잠김 · null 모름(읽는 중·실패) */
+  /** true 읽음 · null 모름(읽는 중·실패). 2026-12-15 비밀번호 잠금을 없애 false(잠김)는 이제 안 옴 */
   unlocked: boolean | null;
   loading: boolean;
   error: string;
   needSql: boolean;
-  onUnlock: () => void;
   onRetry: () => void;
   onSaveKey: (ref: SlotRef, key: string) => Promise<boolean>;
   onPushLedger: (unitId: string) => void;
@@ -883,7 +882,6 @@ export function SoftwareRow({ line, slot, colCount, disabled, saveUnit, onRechec
             loadError={license.error}
             needSql={license.needSql}
             disabled={disabled}
-            onUnlock={license.onUnlock}
             onRetryLoad={license.onRetry}
             onSave={(k) => license.onSaveKey(ref, k)}
           />
@@ -955,10 +953,7 @@ function LedgerLine({
   if (ledger === 'pending') {
     return (
       <div className="sc-ledger warn">
-        <span>
-          대장에 반영 대기{note ? ` — ${note}` : ''}
-          {unlocked ? '' : ' (비밀번호를 풀면 올릴 수 있어요)'}
-        </span>
+        <span>대장에 반영 대기{note ? ` — ${note}` : ''}</span>
         {canPush && state && (
           <button type="button" className="btn btn-ghost sc-btn" onClick={() => onPush(state.unitId)}>
             대장에 올리기

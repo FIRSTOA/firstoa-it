@@ -6,22 +6,18 @@ import Shell from '@/components/Shell';
 import type { ContractTab } from '@/lib/contracts/types';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { getContractsOverview } from './actions';
-import { getUnlockState } from './secretActions';
 
 // 거래처 목록은 화면을 열 때마다 firstoa-works 에서 새로 읽음(보관 안 함)
 export const dynamic = 'force-dynamic';
 
-/** 틀(탭·제목)은 먼저, works 를 읽는 목록은 도착하면 채움 */
+/** 틀(탭·제목)은 먼저, works 를 읽는 목록은 도착하면 채움(2026-12-15 비밀번호 잠금 없앰 — 바로 읽음) */
 async function ContractsBody({ tab }: { tab: ContractTab }) {
-  // D13: 소프트웨어 탭은 비밀번호가 풀려 있어야 목록을 읽음 — 잠겨 있으면 works 도 안 읽고 overview null(비밀번호 화면)
-  const unlock = await getUnlockState();
-  const overview = tab === 'sw' && !unlock.unlocked ? null : await getContractsOverview(tab);
+  const overview = await getContractsOverview(tab);
   return (
     <ContractsPage
       initialTab={tab}
-      overview={overview?.ok ? overview.overview : null}
-      overviewError={overview && !overview.ok ? overview.error : null}
-      unlock={unlock}
+      overview={overview.ok ? overview.overview : null}
+      overviewError={!overview.ok ? overview.error : null}
     />
   );
 }

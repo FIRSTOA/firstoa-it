@@ -233,16 +233,18 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
         ? `"${contract.product}" 상품과 좌석 ${n}개·비밀 칸까지 모두 지워요. 되돌릴 수 없어요.`
         : `"${contract.product}" 계약 상품을 지울까요? 되돌릴 수 없어요.`;
     if (!window.confirm(msg)) return;
+    const actor = actorOrWarn();
+    if (!actor) return;
     await run(async () => {
       if (n > 0) {
-        const d = await deleteSwSeats(contract.seats.map((s) => s.id));
+        const d = await deleteSwSeats(contract.seats.map((s) => s.id), actor);
         if (!d.ok) {
           fail(d);
           onChanged(); // 중간에 멈췄으면 일부 좌석은 지워졌을 수 있어 다시 읽음
           return;
         }
       }
-      const r = await deleteSwContract(contract.id);
+      const r = await deleteSwContract(contract.id, actor);
       if (!r.ok) {
         fail(r);
         onChanged(); // 좌석은 이미 지워졌을 수 있어 다시 읽음
@@ -257,8 +259,10 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
     const ids = Array.from(picked).filter((id) => seats.some((s) => s.id === id));
     if (ids.length === 0) return;
     if (!window.confirm(`좌석 ${ids.length}개와 그 비밀 칸을 지워요. 되돌릴 수 없어요.`)) return;
+    const actor = actorOrWarn();
+    if (!actor) return;
     await run(async () => {
-      const r = await deleteSwSeats(ids);
+      const r = await deleteSwSeats(ids, actor);
       if (!r.ok) {
         fail(r);
         setPicked(new Set());
@@ -336,8 +340,10 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
       ? `${seat.userName || '이 좌석'}을(를) 지울까요? 저장된 비밀 칸 ${n}개도 같이 지워져요. 되돌릴 수 없어요.`
       : `${seat.userName || '이 좌석'}을(를) 지울까요? 되돌릴 수 없어요.`;
     if (!window.confirm(msg)) return;
+    const actor = actorOrWarn();
+    if (!actor) return;
     await run(async () => {
-      const r = await deleteSwSeat(seat.id);
+      const r = await deleteSwSeat(seat.id, actor);
       if (r.ok) {
         toast('좌석을 지웠어요.');
         onChanged();

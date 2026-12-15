@@ -67,7 +67,7 @@ export default function LineBulkDialog({ mode, line, onClose, onApplyValues, onA
         <h2>{title}</h2>
         <div className="sub">
           {line.item.cat} {line.item.model} · 칸 {qty}개 모두에 적용해요.
-          {mode === 'key' ? ' 비밀번호를 풀어야 저장돼요. 키는 저장하면 이 창에서 사라져요.' : ' 비워 둔 칸은 그대로 둬요.'}
+          {mode === 'key' ? ' 키는 저장하면 이 창에서 사라져요.' : ' 비워 둔 칸은 그대로 둬요.'}
         </div>
 
         {mode === 'spec' && (

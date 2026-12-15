@@ -7,6 +7,7 @@ import 'server-only';
  * - **계약관리 쪽 유일한 새 파일** — 기존 lib/contracts/* 는 import 만(고치지 않음).
  * - 라이선스 키 값은 secrets.ts(writeSecret·readSecretsForOwners)로만 읽고 씀. ④·③·서버 로그·오류 문구에 값을 싣지 않음.
  * - 값을 읽거나 쓰거나 대장에 쓰는 함수는 맨 앞에서 requireUnlock — 있음 표시(confirmLicenseFlags)만 예외.
+ *   2026-12-15 계약관리 비밀번호 잠금을 없애 requireUnlock 은 늘 통과(사람 이름만 줌). 아래 "잠금 해제 필요" 주석은 그 전 얘기.
  * - ④ 는 칸 목록을 읽기만. 쓰기는 work.ts(ensureUnitRow·updateUnitExtra — developer C).
  *   칸 계산(어느 칸이 소프트웨어인지·영업에서 빠진 칸)은 slots.ts 한 곳 것을 그대로 씀.
  * - 대장 열쇠(source 'sales_confirm'): 상품 source_key 'sales_confirm:<확인서 id>:<제품명 정규화>',
@@ -565,8 +566,8 @@ function buildState(
   };
 }
 
-/** 상태 한 번(잠금이 풀려 있으면 키 값까지). logView 면 키를 읽었을 때 view_bulk 기록 */
-async function stateFor(ctx: ConfirmCtx, opts: { logView: boolean }): Promise<ConfirmLicenseState> {
+/** 상태 한 번(키 값까지 — 2026-12-15 잠금을 없애 늘 풀림). logView 면 키를 읽었을 때 view_bulk 기록 */
+async function stateFor(ctx: ConfirmCtx, opts: { logView: boolean; actor?: unknown }): Promise<ConfirmLicenseState> {
   const supabase = db();
   const units = relevantUnits(ctx);
   const ledger = await loadLedger(supabase, ctx, units);
@@ -589,7 +590,7 @@ async function stateFor(ctx: ConfirmCtx, opts: { logView: boolean }): Promise<Co
   let viewer = '';
   if (unlocked) {
     try {
-      viewer = (await requireUnlock()).name;
+      viewer = (await requireUnlock(opts.actor)).name;
       keys = await keysFor(ledger, units);
     } catch (e) {
       if (!(e instanceof UnlockRequired)) throw e;
@@ -998,10 +999,10 @@ export async function confirmLicenseFlags(confirmId: unknown): Promise<ConfirmLi
   return buildState(ctx, ledger, units, { unlocked: false, minutesLeft: null, flags, keys: null });
 }
 
-/** 상세를 열 때 — 잠겨 있으면 있음 표시만, 풀려 있으면 키 값까지(+ view_bulk 기록, 값 없이 개수·순번) */
-export async function getLicenseState(confirmId: unknown, opts: { logView?: boolean } = {}): Promise<ConfirmLicenseState> {
+/** 상세를 열 때 — 키 값까지(+ view_bulk 기록, 값 없이 개수·순번). actor = 로그인 안 했을 때 기록에 쓸 이름 */
+export async function getLicenseState(confirmId: unknown, opts: { logView?: boolean; actor?: unknown } = {}): Promise<ConfirmLicenseState> {
   const ctx = await loadConfirmCtx(confirmId);
-  return stateFor(ctx, { logView: opts.logView ?? false });
+  return stateFor(ctx, { logView: opts.logView ?? false, actor: opts.actor });
 }
 
 /** 잠금 해제 상태에서 이 확인서 칸들의 키(④ id → 키) — 기록은 부르는 쪽이 */
@@ -1014,8 +1015,8 @@ export async function readConfirmLicenseKeys(confirmId: unknown): Promise<Map<st
 }
 
 /** 출력 창 — 지금 소프트웨어 품목 칸의 키만(④ id → 키) + view_bulk('영업 확인서 <순번> 출력') */
-export async function getPrintKeys(confirmId: unknown): Promise<Record<string, string>> {
-  const who = await requireUnlock();
+export async function getPrintKeys(confirmId: unknown, actor?: unknown): Promise<Record<string, string>> {
+  const who = await requireUnlock(actor);
   const ctx = await loadConfirmCtx(confirmId);
   const units = placedSoftware(ctx).map((p) => p.unit);
   const ledger = await loadLedger(db(), ctx, units);

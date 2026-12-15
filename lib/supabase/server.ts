@@ -58,7 +58,7 @@ export const SW_SEATS_TABLE = 'it_sw_seats';
 /** 비밀 칸 암호문 — lib/contracts/secrets.ts 한 파일만 읽고 씀 */
 export const CONTRACT_SECRETS_TABLE = 'it_contract_secrets';
 export const CONTRACT_SECRET_LOG_TABLE = 'it_contract_secret_log';
-/** 소프트웨어 탭 비밀번호 해시·쿠키 서명 값(D13) — lib/contracts/secrets.ts 만 읽고 씀 */
+/** 기록 IP 지문용 서명 값('cookie_secret') — lib/contracts/secrets.ts 만 읽고 씀(옛 비밀번호 해시 'sw_password_hash' 는 2026-12-15 부터 안 씀) */
 export const CONTRACT_SETTINGS_TABLE = 'it_contract_settings';
 /**
  * 영업 확인서 가져오기(supabase/sales_confirms_schema.sql, 설계 docs/tasks/2026-11-26-sales-confirm-import.md)

@@ -4,10 +4,9 @@
  * 영업 확인서 상세 — 라이선스 키·계약관리 소프트웨어 대장 연결 액션(설계 §3-11, D28~D30).
  * 이름·인자는 lib/salesConfirms/types.ts "라이선스 키" 절 주석 그대로. 일은 lib/contracts/salesConfirmLink.ts 가 하고
  * 여기서는 결과 모양(LicenseActionResult)으로만 바꿈. 'use server' 파일이라 async 함수만 export.
- * - 키·대장 쓰기와 키 읽기는 전부 잠금 해제(계약관리 비밀번호, 쿠키 it_ct_unlock) 필요 → 아니면 { ok:false, needUnlock:true }.
- *   예외: getConfirmLicenseState 는 잠겨 있어도 ok(키 있음/없음·대장 상태만, 키 값 null).
+ * - 2026-12-15 계약관리 비밀번호 잠금을 없앰 — 키·대장 쓰기와 키 읽기가 바로 됨. needUnlock 분기는 혹시 몰라 남김(이제 안 옴).
  * - 서버가 확인: 확인서 id·④ id 모양, ④ 가 그 확인서의 것이고 지금 소프트웨어 품목 칸인지(다른 종류·영업에서 빠진 칸은 거절).
- * - 라이선스 키 값은 응답(잠금이 풀린 읽기 말고)·오류 문구·서버 로그에 없음. Supabase 오류는 code 만 로그(details 에 행 값이 있음).
+ * - 라이선스 키 값은 응답(키 읽기 말고)·오류 문구·서버 로그에 없음. Supabase 오류는 code 만 로그(details 에 행 값이 있음).
  * - revalidatePath 안 부름: 계약관리 화면은 force-dynamic(열 때마다 새로 읽음)이고, 부르면 지금 보고 있는 상세 화면이 통째로 다시 그려짐.
  */
 import { UserError, isMissingContractTable } from '@/lib/contracts/clients';
@@ -70,14 +69,14 @@ function choiceOf(v: unknown): LedgerClientChoice | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as LedgerClientChoice) : null;
 }
 
-/** 상세를 열 때·새로 고칠 때 — 잠겨 있어도 ok(키 값만 null). 풀려 있으면 키 값까지 + view_bulk 기록 */
-export async function getConfirmLicenseState(input: { confirmId: string }): Promise<LicenseActionResult<ConfirmLicenseState>> {
+/** 상세를 열 때·새로 고칠 때 — 키 값까지 + view_bulk 기록. actor = 기록의 "누가"(그룹웨어 로그인 이름이 우선) */
+export async function getConfirmLicenseState(input: { confirmId: string; actor?: string }): Promise<LicenseActionResult<ConfirmLicenseState>> {
   await requireUser();
   const i = obj(input);
-  return run('상태 읽기', () => getLicenseState(i.confirmId, { logView: true }));
+  return run('상태 읽기', () => getLicenseState(i.confirmId, { logView: true, actor: i.actor }));
 }
 
-/** 거래처 고르기 창 후보(이름이 맞는 거래처·새 거래처·미분류·나머지) — 잠금 해제 필요 */
+/** 거래처 고르기 창 후보(이름이 맞는 거래처·새 거래처·미분류·나머지) */
 export async function listLedgerClientCandidates(input: { confirmId: string }): Promise<LicenseActionResult<LedgerClientCandidate[]>> {
   await requireUser();
   const i = obj(input);
@@ -149,9 +148,9 @@ export async function pushUnitsToLedger(input: {
   );
 }
 
-/** 출력 창 — ④ id → 키(잠금 해제 필요, view_bulk 기록). 값은 출력 창 메모리에만 */
-export async function getSalesPrintKeys(input: { confirmId: string }): Promise<LicenseActionResult<Record<string, string>>> {
+/** 출력 창 — ④ id → 키(view_bulk 기록). 값은 출력 창 메모리에만. actor = 기록의 "누가"(그룹웨어 로그인 이름이 우선) */
+export async function getSalesPrintKeys(input: { confirmId: string; actor?: string }): Promise<LicenseActionResult<Record<string, string>>> {
   await requireUser();
   const i = obj(input);
-  return run('출력용 키', () => getPrintKeys(i.confirmId));
+  return run('출력용 키', () => getPrintKeys(i.confirmId, i.actor));
 }

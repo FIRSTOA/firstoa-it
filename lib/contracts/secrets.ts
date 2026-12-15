@@ -1,5 +1,5 @@
 import 'server-only';
-import { cookies, headers } from 'next/headers';
+import { headers } from 'next/headers';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   CONTRACT_CLIENTS_TABLE,
@@ -10,59 +10,35 @@ import {
   SW_SEATS_TABLE,
   createAdminClient,
 } from '@/lib/supabase/server';
-import {
-  SECRET_FIELDS,
-  UNLOCK_HOURS,
-  type SecretField,
-  type SecretLogRow,
-  type UnlockState,
-} from '@/lib/contracts/types';
-import {
-  checkPassword,
-  deriveUnlockKeys,
-  ipHashWith,
-  lockoutUntil,
-  makePasswordHash,
-  newCookieSecret,
-  parseCookieSecret,
-  parsePasswordHash,
-  passwordHashFingerprint,
-  signUnlockToken,
-  verifyUnlockToken,
-  type ParsedPasswordHash,
-} from '@/lib/contracts/crypto';
+import { SECRET_FIELDS, type SecretField, type SecretLogRow, type UnlockState } from '@/lib/contracts/types';
+import { deriveUnlockKeys, ipHashWith, newCookieSecret, parseCookieSecret } from '@/lib/contracts/crypto';
+import { getSessionUser } from '@/lib/auth/session';
 
 /**
- * 계약 관리 소프트웨어 탭 잠금 + 비밀 칸 — 비밀 칸 표(it_contract_secrets)와 설정 표(it_contract_settings)를 읽고 쓰는 **유일한** 파일.
- * 설계 docs/tasks/2026-11-20-contract-management.md §3-4·§3-7, **D13**(비밀번호 하나로 소프트웨어 탭 전체 잠금, 열면 값도 그냥 보임,
- * 비밀 칸은 암호화 없이 value_text 그대로, 비밀번호는 화면에서 정하고 PBKDF2 해시만 settings 에).
- * - 비밀 값·비밀번호는 console·오류 문구·기록 표 어디에도 싣지 않는다.
- * - 값을 돌려주는 readSecretsForOwners 와 비밀 쓰기 writeSecret 은 안에서도 잠금 해제를 다시 확인한다.
- * - insertSecretsIfMissing·verifySecrets 는 시트 옮기기용 — 부르는 액션이 requireUnlock 을 먼저 한다(값은 돌려주지 않음).
+ * 계약 관리 소프트웨어 탭 비밀 칸 — 비밀 칸 표(it_contract_secrets)와 설정 표(it_contract_settings)를 읽고 쓰는 **유일한** 파일.
+ * 설계 docs/tasks/2026-11-20-contract-management.md §3-4·§3-7, D13(비밀 칸은 암호화 없이 value_text 그대로).
+ * - **비밀번호 잠금 없앰(2026-12-15 사용자 결정 "완전히 없애기")**: requireUnlock 은 늘 통과(이름 = 그룹웨어 로그인 이름, 없으면 ''),
+ *   readUnlockState 는 늘 열림. 그룹웨어 로그인 'on' 전까지는 주소를 아는 누구나 비밀 칸을 볼 수 있음(사용자에게 설명하고 고름).
+ *   설정 표의 'sw_password_hash'·잠금 쿠키 it_ct_unlock 은 이제 안 씀. 'cookie_secret' 은 기록의 IP 지문용으로 계속 씀.
+ * - 비밀 값은 console·오류 문구·기록 표 어디에도 싣지 않는다.
+ * - insertSecretsIfMissing·verifySecrets 는 시트 옮기기용(값은 돌려주지 않음).
  */
 
-export const UNLOCK_COOKIE = 'it_ct_unlock';
-/** 잠금 해제 유지 시간(D13: UNLOCK_HOURS) — 연장 없음 */
-export const UNLOCK_TTL_MS = UNLOCK_HOURS * 60 * 60 * 1000;
-export const PASSWORD_MIN_LENGTH = 4;
-export const PASSWORD_MAX_LENGTH = 200;
-const PASSWORD_SETTING = 'sw_password_hash';
 const COOKIE_SECRET_SETTING = 'cookie_secret';
-const FAIL_WINDOW_MS = 15 * 60 * 1000;
-const IP_FAIL_MAX = 5;
-const ALL_FAIL_MAX = 30;
 const ID_CHUNK = 200;
 const PAGE = 1000;
 const MAX_SECRET_LENGTH = 4000;
 const MISSING_TABLE_MSG = '계약 관리 표가 아직 없어요. supabase/contracts_schema.sql 을 Supabase SQL Editor 에서 먼저 실행해 주세요.';
-const DAMAGED_HASH_MSG =
-  '저장된 비밀번호 정보가 손상됐어요. Supabase 의 it_contract_settings 에서 sw_password_hash 줄을 지우고 화면에서 다시 정해 주세요.';
+/** 예전 기록 종류(unlock_ok·unlock_fail·lock)도 기록 화면이 읽으므로 그대로 둠 */
 const LOG_ACTIONS = ['unlock_ok', 'unlock_fail', 'lock', 'view', 'view_bulk', 'edit', 'delete', 'import'] as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** 잠금 해제 쿠키가 없거나 만료·무효 — 액션은 { ok:false, needUnlock:true } 로 바꿔 돌려줌 */
+/**
+ * 예전 "잠금 해제 필요" 오류 — 2026-12-15 비밀번호를 없앤 뒤로는 던지는 곳이 없음.
+ * 부르는 쪽(catch·needUnlock 처리)이 많아 이름은 남겨 둠.
+ */
 export class UnlockRequired extends Error {
-  constructor(message = `소프트웨어 계약 비밀번호를 먼저 넣어 주세요(한 번 넣으면 ${UNLOCK_HOURS}시간 동안 열려 있어요).`) {
+  constructor(message = '화면을 새로 고쳐 다시 해 주세요.') {
     super(message);
     this.name = 'UnlockRequired';
   }
@@ -100,37 +76,20 @@ function isSecretField(field: unknown): field is SecretField {
   return typeof field === 'string' && (SECRET_FIELDS as readonly string[]).includes(field);
 }
 
-/** 새 비밀번호 모양 검사 — 문제 있으면 문구, 괜찮으면 null */
-export function passwordProblem(password: unknown): string | null {
-  if (typeof password !== 'string' || password.length === 0) return '비밀번호를 넣어 주세요.';
-  if (password.length < PASSWORD_MIN_LENGTH) return `비밀번호는 ${PASSWORD_MIN_LENGTH}자 이상으로 정해 주세요.`;
-  if (password.length > PASSWORD_MAX_LENGTH) return `비밀번호는 ${PASSWORD_MAX_LENGTH}자까지 돼요.`;
-  return null;
-}
-
-// ── 설정(비밀번호 해시·쿠키 서명용 값) ─────────────────────────────────
+// ── 설정(기록의 IP 지문용 값) ─────────────────────────────────────────
 
 type Auth = {
   supabase: SupabaseClient;
-  cookieKey: Buffer;
   ipKey: Buffer;
-  /** settings 에 있는 그대로(아직 안 정했으면 null) — 바꿀 때 "읽은 값 그대로일 때만" 비교에 씀 */
-  hashStored: string | null;
-  /** 모양이 틀리면 null(hashStored 는 있음 → 손상) */
-  hash: ParsedPasswordHash | null;
-  pwFingerprint: string;
 };
 
 async function readSettings(supabase: SupabaseClient): Promise<Map<string, string>> {
-  const { data, error } = await supabase
-    .from(CONTRACT_SETTINGS_TABLE)
-    .select('key, value')
-    .in('key', [PASSWORD_SETTING, COOKIE_SECRET_SETTING]);
-  if (error) throw dbError('잠금 설정을 못 읽었어요', error);
+  const { data, error } = await supabase.from(CONTRACT_SETTINGS_TABLE).select('key, value').in('key', [COOKIE_SECRET_SETTING]);
+  if (error) throw dbError('계약관리 설정을 못 읽었어요', error);
   return new Map(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value]));
 }
 
-/** 설정 한 번 읽기(매번 새로 — 다른 기기에서 비밀번호를 바꾸면 바로 반영). 쿠키 서명용 값이 없으면 처음 한 번 만듦 */
+/** 설정 한 번 읽기 — 기록의 IP 지문용 값(cookie_secret). 없으면 처음 한 번 만듦 */
 async function loadAuth(): Promise<Auth> {
   const supabase = createAdminClient();
   let settings = await readSettings(supabase);
@@ -139,26 +98,15 @@ async function loadAuth(): Promise<Auth> {
     const { error } = await supabase
       .from(CONTRACT_SETTINGS_TABLE)
       .upsert({ key: COOKIE_SECRET_SETTING, value: newCookieSecret(), updated_by: 'app' }, { onConflict: 'key', ignoreDuplicates: true });
-    if (error) throw dbError('잠금 설정 값을 만들지 못했어요', error);
+    if (error) throw dbError('계약관리 설정 값을 만들지 못했어요', error);
     settings = await readSettings(supabase);
   }
   const secret = parseCookieSecret(settings.get(COOKIE_SECRET_SETTING));
   if (!secret) {
-    throw new Error(
-      '잠금 설정 값(cookie_secret)이 손상됐어요. Supabase 의 it_contract_settings 에서 cookie_secret 줄을 지우면 새로 만들어요(열려 있던 화면은 다시 잠겨요).',
-    );
+    throw new Error('기록용 설정 값(cookie_secret)이 손상됐어요. Supabase 의 it_contract_settings 에서 cookie_secret 줄을 지우면 새로 만들어요.');
   }
-  const stored = settings.get(PASSWORD_SETTING);
-  const hashStored = stored && stored.trim() !== '' ? stored : null;
-  const { cookieKey, ipKey } = deriveUnlockKeys(secret);
-  return {
-    supabase,
-    cookieKey,
-    ipKey,
-    hashStored,
-    hash: hashStored ? parsePasswordHash(hashStored) : null,
-    pwFingerprint: hashStored ? passwordHashFingerprint(hashStored) : '',
-  };
+  const { ipKey } = deriveUnlockKeys(secret);
+  return { supabase, ipKey };
 }
 
 // ── 소유자(계약 상품 / 좌석) ──────────────────────────────────────────
@@ -260,275 +208,22 @@ async function requestMeta(ipKey: Buffer | null): Promise<{ ipHash: string; ua: 
   return { ipHash: ipKey ? ipHashWith(ipKey, ip) : '', ua: shortDevice(ua) };
 }
 
-// ── 잠금 해제 쿠키 ────────────────────────────────────────────────────
-
-async function readCookieToken(): Promise<string | null> {
-  const store = await cookies();
-  return store.get(UNLOCK_COOKIE)?.value || null;
-}
-
-function sessionFrom(auth: Auth, token: string | null): { name: string; exp: number } | null {
-  if (!token || !auth.hashStored || !auth.hash) return null;
-  return verifyUnlockToken(auth.cookieKey, token, { now: Date.now(), pw: auth.pwFingerprint, maxTtlMs: UNLOCK_TTL_MS });
-}
-
-/** 열려 있으면 { name }(열 때 적은 이름 — 안 적었으면 ''), 아니면 UnlockRequired. 설정을 못 읽으면 일반 Error */
-export async function requireUnlock(): Promise<{ name: string }> {
-  const token = await readCookieToken();
-  if (!token) throw new UnlockRequired(); // 쿠키가 없으면 DB 안 읽음
-  const session = sessionFrom(await loadAuth(), token);
-  if (!session) throw new UnlockRequired();
-  return { name: session.name };
-}
-
-/** 열려 있는지만(던지지 않음 — 못 읽으면 false) */
-export async function isUnlocked(): Promise<boolean> {
-  try {
-    await requireUnlock();
-    return true;
-  } catch (err) {
-    if (!(err instanceof UnlockRequired)) console.error('[contracts/secrets] 잠금 상태 확인 실패:', (err as Error)?.message);
-    return false;
-  }
-}
-
-/** 서버 액션 안에서만 — httpOnly · Secure(운영) · SameSite=Strict · Path=/ · UNLOCK_HOURS, 연장 없음 */
-async function issueUnlockCookie(auth: Pick<Auth, 'cookieKey'>, hashStored: string, name: string): Promise<{ expiresAt: string }> {
-  const exp = Date.now() + UNLOCK_TTL_MS;
-  const token = signUnlockToken(auth.cookieKey, { name, exp, pw: passwordHashFingerprint(hashStored) });
-  const store = await cookies();
-  store.set({
-    name: UNLOCK_COOKIE,
-    value: token,
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    path: '/',
-    maxAge: Math.floor(UNLOCK_TTL_MS / 1000),
-  });
-  return { expiresAt: new Date(exp).toISOString() };
-}
-
-/** 서버 액션 안에서만 — 쿠키 지우기 */
-export async function clearUnlockCookie(): Promise<void> {
-  const store = await cookies();
-  store.set({
-    name: UNLOCK_COOKIE,
-    value: '',
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    path: '/',
-    maxAge: 0,
-  });
-}
-
-// ── 틀린 시도 제한 (기록 표 기반) ─────────────────────────────────────
-
-type Lockout = { ipFails: number; allFails: number; lockedUntil: string | null; scope: 'ip' | 'all' | null };
+// ── 잠금(2026-12-15 사용자 결정으로 없앰 — 늘 열림) ─────────────────────
 
 /**
- * 최근 30분의 틀린 시도 시각만 작게 읽어(상한 500줄) 계산 — 같은 기기 15분 안 5회 / 전체 15분 안 30회 → 그때부터 15분 잠금.
- * 읽기 실패는 던짐(부르는 쪽이 "잠시 열 수 없음"으로 — 셀 수 없으면 열지 않음).
+ * 예전엔 비밀번호 잠금 해제를 확인했음. 이제 늘 통과 — 이름 = 그룹웨어 로그인 이름.
+ * 로그인 안 했으면(로그인 'test' 기간) 화면이 넘긴 "쓰는 분 이름"(fallbackName, 브라우저에 기억한 값), 그것도 없으면 ''.
+ * 기록·수정한 사람 칸에 씀.
  */
-async function readLockout(supabase: SupabaseClient, ipHash: string, now: number): Promise<Lockout> {
-  const since = new Date(now - 2 * FAIL_WINDOW_MS).toISOString();
-  const { data, error } = await supabase
-    .from(CONTRACT_SECRET_LOG_TABLE)
-    .select('at, ip_hash')
-    .eq('action', 'unlock_fail')
-    .gte('at', since)
-    .order('at', { ascending: false })
-    .limit(500);
-  if (error) throw dbError('틀린 시도 기록을 못 읽었어요', error);
-  const rows = (data ?? []) as { at: string; ip_hash: string }[];
-  const all = rows.map((r) => Date.parse(r.at)).filter((t) => Number.isFinite(t));
-  const mine = rows.filter((r) => r.ip_hash === ipHash).map((r) => Date.parse(r.at)).filter((t) => Number.isFinite(t));
-  const recent = (ts: number[]) => ts.filter((t) => t > now - FAIL_WINDOW_MS).length;
-  const ipUntil = lockoutUntil(mine, now, IP_FAIL_MAX, FAIL_WINDOW_MS);
-  const allUntil = lockoutUntil(all, now, ALL_FAIL_MAX, FAIL_WINDOW_MS);
-  const until = Math.max(ipUntil ?? 0, allUntil ?? 0);
-  return {
-    ipFails: recent(mine),
-    allFails: recent(all),
-    lockedUntil: until > 0 ? new Date(until).toISOString() : null,
-    scope: until === 0 ? null : allUntil !== null && allUntil >= (ipUntil ?? 0) ? 'all' : 'ip',
-  };
+export async function requireUnlock(fallbackName?: unknown): Promise<{ name: string }> {
+  const user = await getSessionUser();
+  const typed = typeof fallbackName === 'string' ? fallbackName.trim().slice(0, 40) : '';
+  return { name: user?.name || typed };
 }
 
-function lockedMessage(scope: Lockout['scope']): string {
-  return scope === 'all'
-    ? '틀린 비밀번호가 너무 많이 들어와 잠시 모든 기기에서 잠겼어요. 15분 뒤에 다시 해 주세요.'
-    : '틀린 비밀번호가 여러 번 들어와 이 기기는 15분 동안 잠겼어요.';
-}
-
-function remainingOf(l: Lockout): number {
-  return Math.max(0, Math.min(IP_FAIL_MAX - l.ipFails, ALL_FAIL_MAX - l.allFails));
-}
-
-/** 지금 잠금 상태(화면 첫 표시용). 설정을 못 읽으면 던짐 — 액션이 기본값으로 바꿈 */
+/** 화면 첫 표시용 잠금 상태 — 이제 늘 열림(남은 시간 없음) */
 export async function readUnlockState(): Promise<UnlockState> {
-  const token = await readCookieToken();
-  const auth = await loadAuth();
-  const session = sessionFrom(auth, token);
-  if (session) {
-    return { passwordSet: true, unlocked: true, expiresAt: new Date(session.exp).toISOString(), lockedUntil: null };
-  }
-  let lockedUntil: string | null = null;
-  if (auth.hashStored) {
-    try {
-      const { ipHash } = await requestMeta(auth.ipKey);
-      lockedUntil = (await readLockout(auth.supabase, ipHash, Date.now())).lockedUntil;
-    } catch (err) {
-      console.error('[contracts/secrets] 잠금 상태 확인 실패:', (err as Error)?.message);
-    }
-  }
-  return { passwordSet: auth.hashStored !== null, unlocked: false, expiresAt: null, lockedUntil };
-}
-
-export type UnlockAttempt =
-  | { ok: true; name: string; expiresAt: string }
-  | { ok: false; error: string; remaining?: number; lockedUntil?: string | null };
-
-/**
- * 비밀번호 확인 → 맞으면 잠금 해제 쿠키(서버 액션 안에서만 부를 것).
- * 동시에 여러 번 보내 제한을 피하지 못하게, 계산 전에 "틀림"으로 먼저 적고 다시 센 뒤 계산 → 맞으면 그 줄을 unlock_ok 로 바꿈.
- */
-export async function attemptUnlock(password: string, name: string): Promise<UnlockAttempt> {
-  let auth: Auth;
-  try {
-    auth = await loadAuth();
-  } catch (err) {
-    return { ok: false, error: (err as Error).message };
-  }
-  if (!auth.hashStored) return { ok: false, error: '아직 비밀번호를 정하지 않았어요. 먼저 비밀번호를 정해 주세요.' };
-  if (!auth.hash) return { ok: false, error: DAMAGED_HASH_MSG };
-  const { supabase } = auth;
-  const { ipHash, ua } = await requestMeta(auth.ipKey);
-
-  let before: Lockout;
-  try {
-    before = await readLockout(supabase, ipHash, Date.now());
-  } catch (err) {
-    return { ok: false, error: `${(err as Error).message} — 잠시 뒤 다시 해 주세요.` };
-  }
-  if (before.lockedUntil) return { ok: false, error: lockedMessage(before.scope), remaining: 0, lockedUntil: before.lockedUntil };
-
-  const { data: attempt, error: insErr } = await supabase
-    .from(CONTRACT_SECRET_LOG_TABLE)
-    .insert({ action: 'unlock_fail', actor: name, ip_hash: ipHash, ua, note: '확인 중' })
-    .select('id')
-    .single();
-  if (insErr || !attempt) {
-    return { ok: false, error: `${dbError('시도 기록을 못 남겼어요', insErr).message} — 기록이 안 되면 열 수 없어요.` };
-  }
-  const attemptId = (attempt as { id: number }).id;
-
-  let after: Lockout;
-  try {
-    after = await readLockout(supabase, ipHash, Date.now());
-  } catch (err) {
-    return { ok: false, error: `${(err as Error).message} — 잠시 뒤 다시 해 주세요.` };
-  }
-  // 방금 적은 시도까지 세어 한도를 넘으면(동시에 여러 번 보낸 경우) 계산하지 않음
-  if (after.ipFails > IP_FAIL_MAX || after.allFails > ALL_FAIL_MAX) {
-    await supabase.from(CONTRACT_SECRET_LOG_TABLE).update({ note: '한도 넘음 — 확인 안 함' }).eq('id', attemptId);
-    const scope = after.allFails > ALL_FAIL_MAX ? 'all' : 'ip';
-    return { ok: false, error: lockedMessage(scope), remaining: 0, lockedUntil: after.lockedUntil };
-  }
-
-  const ok = await checkPassword(auth.hash, password);
-  if (!ok) {
-    const { error: upErr } = await supabase.from(CONTRACT_SECRET_LOG_TABLE).update({ note: '' }).eq('id', attemptId);
-    if (upErr) console.error('[contracts/secrets] 틀린 시도 기록 정리 실패:', upErr.code, upErr.message);
-    if (after.lockedUntil) {
-      return { ok: false, error: `비밀번호가 맞지 않아요. ${lockedMessage(after.scope)}`, remaining: 0, lockedUntil: after.lockedUntil };
-    }
-    const remaining = remainingOf(after);
-    return { ok: false, error: `비밀번호가 맞지 않아요. (남은 시도 ${remaining}회)`, remaining, lockedUntil: null };
-  }
-
-  const { error: okErr } = await supabase.from(CONTRACT_SECRET_LOG_TABLE).update({ action: 'unlock_ok', note: '' }).eq('id', attemptId);
-  if (okErr) console.error('[contracts/secrets] 잠금 해제 기록 실패:', okErr.code, okErr.message);
-  const { expiresAt } = await issueUnlockCookie(auth, auth.hashStored, name);
-  return { ok: true, name, expiresAt };
-}
-
-/**
- * 처음 비밀번호 정하기 — settings 에 해시가 없을 때만. 동시에 두 곳에서 정하면 먼저 들어간 것만(on conflict do nothing).
- * 성공하면 이 기기는 바로 열림 + 기록(unlock_ok, '처음 정함'). 서버 액션 안에서만.
- */
-export async function setInitialPassword(password: string, name: string): Promise<UnlockAttempt> {
-  const problem = passwordProblem(password);
-  if (problem) return { ok: false, error: problem };
-  let auth: Auth;
-  try {
-    auth = await loadAuth();
-  } catch (err) {
-    return { ok: false, error: (err as Error).message };
-  }
-  if (auth.hashStored) return { ok: false, error: '비밀번호가 이미 정해져 있어요. 그 비밀번호로 열어 주세요.' };
-  const hashStored = await makePasswordHash(password);
-  const { data, error } = await auth.supabase
-    .from(CONTRACT_SETTINGS_TABLE)
-    .upsert({ key: PASSWORD_SETTING, value: hashStored, updated_by: name.slice(0, 40) }, { onConflict: 'key', ignoreDuplicates: true })
-    .select('key');
-  if (error) return { ok: false, error: dbError('비밀번호를 저장하지 못했어요', error).message };
-  if ((data ?? []).length === 0) return { ok: false, error: '방금 다른 곳에서 비밀번호를 정했어요. 그 비밀번호로 열어 주세요.' };
-  const { expiresAt } = await issueUnlockCookie(auth, hashStored, name);
-  const { ipHash, ua } = await requestMeta(auth.ipKey);
-  await insertLog(auth.supabase, ipHash, ua, { action: 'unlock_ok', actor: name, note: '처음 정함' });
-  return { ok: true, name, expiresAt };
-}
-
-/**
- * 비밀번호 바꾸기 — 열려 있어야 하고 지금 비밀번호도 맞아야 함(틀리면 틀린 시도로 셈).
- * 해시가 바뀌면 지문이 달라져 다른 기기의 쿠키는 모두 무효, 이 기기는 새 쿠키로 계속 열림. 서버 액션 안에서만.
- */
-export async function replacePassword(current: string, next: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  const token = await readCookieToken();
-  const auth = await loadAuth();
-  const session = sessionFrom(auth, token);
-  if (!session) throw new UnlockRequired();
-  if (!auth.hashStored || !auth.hash) return { ok: false, error: DAMAGED_HASH_MSG };
-  const problem = passwordProblem(next);
-  if (problem) return { ok: false, error: problem };
-  if (typeof current !== 'string' || current.length === 0) return { ok: false, error: '지금 비밀번호를 넣어 주세요.' };
-  if (current.length > PASSWORD_MAX_LENGTH) return { ok: false, error: '지금 비밀번호가 맞지 않아요.' };
-  if (current === next) return { ok: false, error: '지금과 같은 비밀번호예요. 다른 비밀번호로 정해 주세요.' };
-
-  const { supabase } = auth;
-  const { ipHash, ua } = await requestMeta(auth.ipKey);
-  const before = await readLockout(supabase, ipHash, Date.now());
-  if (before.lockedUntil) return { ok: false, error: lockedMessage(before.scope) };
-
-  if (!(await checkPassword(auth.hash, current))) {
-    const { error: insErr } = await supabase
-      .from(CONTRACT_SECRET_LOG_TABLE)
-      .insert({ action: 'unlock_fail', actor: session.name, ip_hash: ipHash, ua, note: '비밀번호 바꾸기 — 지금 비밀번호 틀림' });
-    if (insErr) console.error('[contracts/secrets] 틀린 시도 기록 실패:', insErr.code, insErr.message);
-    const after = await readLockout(supabase, ipHash, Date.now());
-    return {
-      ok: false,
-      error: after.lockedUntil
-        ? `지금 비밀번호가 맞지 않아요. ${lockedMessage(after.scope)}`
-        : `지금 비밀번호가 맞지 않아요. (남은 시도 ${remainingOf(after)}회)`,
-    };
-  }
-
-  const newStored = await makePasswordHash(next);
-  // 읽은 해시 그대로일 때만 바꿈 — 그 사이 다른 곳에서 바꿨으면 덮지 않음
-  const { data, error } = await supabase
-    .from(CONTRACT_SETTINGS_TABLE)
-    .update({ value: newStored, updated_by: session.name.slice(0, 40) })
-    .eq('key', PASSWORD_SETTING)
-    .eq('value', auth.hashStored)
-    .select('key');
-  if (error) return { ok: false, error: dbError('비밀번호를 바꾸지 못했어요', error).message };
-  if ((data ?? []).length === 0) return { ok: false, error: '방금 다른 곳에서 비밀번호가 바뀌었어요. 새 비밀번호로 다시 열어 주세요.' };
-  await issueUnlockCookie(auth, newStored, session.name);
-  await insertLog(supabase, ipHash, ua, { action: 'edit', actor: session.name, note: '비밀번호 바꿈' });
-  return { ok: true };
+  return { passwordSet: true, unlocked: true, expiresAt: null, lockedUntil: null };
 }
 
 // ── 기록 ─────────────────────────────────────────────────────────────
@@ -568,7 +263,7 @@ async function insertLog(supabase: SupabaseClient, ipHash: string, ua: string, e
   if (error) console.error('[contracts/secrets] 기록 실패:', error.code, error.message);
 }
 
-/** 잠금 해제·비밀 칸 수정·인증 기록 — 값은 절대 안 적음. 실패해도 던지지 않음(서버 로그에만) */
+/** 비밀 칸 보기·수정·삭제 기록 — 값은 절대 안 적음. 실패해도 던지지 않음(서버 로그에만) */
 export async function logSecretEvent(e: LogEvent): Promise<void> {
   try {
     let ipKey: Buffer | null = null;
@@ -584,24 +279,15 @@ export async function logSecretEvent(e: LogEvent): Promise<void> {
   }
 }
 
-/** 기록 화면 — 최근 limit 건(최대 500) + 최근 24시간 틀린 시도 수(count head) */
-export async function readSecretLog(limit: number): Promise<{ rows: SecretLogRow[]; failed24h: number }> {
+/** 기록 화면 — 최근 limit 건(최대 500) */
+export async function readSecretLog(limit: number): Promise<{ rows: SecretLogRow[] }> {
   const n = Math.min(500, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 200)));
-  const supabase = createAdminClient();
-  const [list, failed] = await Promise.all([
-    supabase
-      .from(CONTRACT_SECRET_LOG_TABLE)
-      .select('at, action, actor, client_name, field, event_count, ua, note')
-      .order('at', { ascending: false })
-      .limit(n),
-    supabase
-      .from(CONTRACT_SECRET_LOG_TABLE)
-      .select('id', { count: 'exact', head: true })
-      .eq('action', 'unlock_fail')
-      .gte('at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()),
-  ]);
+  const list = await createAdminClient()
+    .from(CONTRACT_SECRET_LOG_TABLE)
+    .select('at, action, actor, client_name, field, event_count, ua, note')
+    .order('at', { ascending: false })
+    .limit(n);
   if (list.error) throw dbError('기록을 못 읽었어요', list.error);
-  if (failed.error) throw dbError('틀린 시도 수를 못 셌어요', failed.error);
   const rows = ((list.data ?? []) as {
     at: string;
     action: string;
@@ -621,7 +307,7 @@ export async function readSecretLog(limit: number): Promise<{ rows: SecretLogRow
     ua: r.ua ?? '',
     note: r.note ?? '',
   }));
-  return { rows, failed24h: failed.count ?? 0 };
+  return { rows };
 }
 
 // ── 비밀 칸 읽기 ─────────────────────────────────────────────────────
@@ -666,7 +352,7 @@ async function readSecretRows(
   return out;
 }
 
-/** 어느 칸에 비밀이 있는지만(값 없음) — 주인 id → 칸 목록. 잠금 해제 필요 없음 */
+/** 어느 칸에 비밀이 있는지만(값 없음) — 주인 id → 칸 목록 */
 export async function secretFlags(ids: { contractIds: string[]; seatIds: string[] }): Promise<Map<string, SecretField[]>> {
   const supabase = createAdminClient();
   const [contractRows, seatRows] = await Promise.all([
@@ -685,7 +371,7 @@ export async function secretFlags(ids: { contractIds: string[]; seatIds: string[
 }
 
 /**
- * 잠금 해제 상태에서 비밀 값까지 — 상세 화면(getClientDetail)용. 먼저 requireUnlock(아니면 UnlockRequired).
+ * 비밀 값까지 — 상세 화면(getClientDetail)용. 먼저 requireUnlock(2026-12-15 부터 늘 통과).
  * 빈 칸은 키 없음. 주인 id 는 소문자.
  */
 export async function readSecretsForOwners(ids: {
@@ -782,7 +468,7 @@ export async function verifySecrets(
   return { verified, mismatched };
 }
 
-// ── 쓰기 (잠금 해제 상태에서만 — 안에서도 다시 확인) ────────────────────
+// ── 쓰기 (안에서 requireUnlock 으로 사람 이름을 받음 — 2026-12-15 부터 늘 통과) ──────
 
 /**
  * 비밀 한 칸 저장(빈 값·공백뿐 = 삭제). 'saved' / 'deleted' / 'nothing'(지울 게 없었음).

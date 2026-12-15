@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { saveSecret } from '@/app/contracts/secretActions';
 import { SECRET_FIELDS, SECRET_FIELD_LABEL, type SecretField, type SecretOwner } from '@/lib/contracts/types';
-import { useContractsCtx } from './UnlockDialog';
+import { requireActor, useContractsCtx } from './UnlockDialog';
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -65,9 +65,15 @@ export default function SecretValue({ owner, field, value, onChanged, onCancel, 
       }
       if (!window.confirm(`${label} 값을 지울까요? 되돌릴 수 없어요.`)) return;
     }
+    // 2026-12-15 비밀번호 잠금을 없애 기록의 "누가"는 로그인 이름 → 없으면 이 이름
+    const actor = requireActor();
+    if (!actor) {
+      toast('이름을 적어야 저장할 수 있어요.');
+      return;
+    }
     setBusy(true);
     try {
-      const r = await saveSecret(owner, field, empty ? '' : draft);
+      const r = await saveSecret(owner, field, empty ? '' : draft, actor);
       if (r.ok) {
         setEditing(false);
         toast(empty ? '지웠어요.' : '저장했어요.');

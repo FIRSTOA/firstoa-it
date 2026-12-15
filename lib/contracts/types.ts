@@ -1,9 +1,9 @@
 /**
  * 계약 관리(/contracts) — 화면·서버가 주고받는 모양.
- * 설계: docs/tasks/2026-11-20-contract-management.md §3-7 (D9: 2차인증 평문 / **D13: 소프트웨어 탭 전체를 비밀번호 하나로 잠금,
- *   열면 비밀 칸 값도 그냥 보임, 비밀 칸은 암호화 없이 서버 전용 표에 저장, 비밀번호는 화면에서 정함(DB 해시)**).
+ * 설계: docs/tasks/2026-11-20-contract-management.md §3-7 (D9: 2차인증 평문 / 비밀 칸은 암호화 없이 서버 전용 표에 저장.
+ *   D13 의 비밀번호 잠금은 2026-12-15 사용자 결정으로 없앰 — 소프트웨어 탭을 열면 비밀 칸 값도 바로 보임).
  * server-only 아님 — 클라이언트 컴포넌트도 import. works 거래처 코드는 어느 모양에도 싣지 않는다.
- * 비밀 값(secrets)은 ClientDetail 안에만 — 서버가 잠금 해제를 확인한 뒤에만 채움.
+ * 비밀 값(secrets)은 ClientDetail 안에만 — 서버가 상세를 줄 때만 채움.
  * 바꿀 필요가 생기면 직원은 고치지 말고 팀장에게 보고.
  */
 
@@ -134,14 +134,13 @@ export type ClientDetail = {
   contracts: SwContract[];
 };
 
-/** 소프트웨어 탭 잠금 상태 (D13) */
+/** 소프트웨어 탭 잠금 상태 (D13) — 2026-12-15 비밀번호 잠금을 없애 늘 { passwordSet:true, unlocked:true } */
 export type UnlockState = {
-  passwordSet: boolean; // false = 아직 비밀번호를 안 정함 → 처음 정하기 화면
+  passwordSet: boolean;
   unlocked: boolean;
   expiresAt: string | null;
-  lockedUntil: string | null; // 틀린 시도가 많아 잠긴 경우 풀리는 시각
+  lockedUntil: string | null;
 };
-export const UNLOCK_HOURS = 2;
 export type SecretOwner = { contractId: string } | { seatId: string };
 export type SecretLogRow = {
   at: string;
@@ -303,37 +302,29 @@ export type SwSeatInput = {
   memo: string;
 };
 
-export type UnlockResult =
-  | { ok: true; state: UnlockState }
-  | { ok: false; error: string; remaining?: number; lockedUntil?: string | null };
-
 /*
  * 서버 액션 이름·인자 (고정 — 화면은 이것만 부름)
- * app/contracts/actions.ts (개발 B) — D13: 'sw' 개요·상세·모든 쓰기는 서버에서 잠금 해제 확인(아니면 needUnlock:true)
+ * app/contracts/actions.ts (개발 B) — D13 비밀번호 잠금은 2026-12-15 없앰(needUnlock 은 이제 오지 않음)
  *   getContractsOverview(tab: ContractTab): ActionResult<{ overview: ContractsOverview }>
- *   getClientDetail(key: string): ActionResult<{ detail: ClientDetail }>
+ *   (actor? = 화면이 기억한 "쓰는 분 이름" — 기록의 "누가". 그룹웨어 로그인 이름이 있으면 그게 우선)
+ *   getClientDetail(key: string, actor?: string): ActionResult<{ detail: ClientDetail }>
  *   saveClient(input: ClientInput, actor: string): ActionResult<{ id: string }>
  *   addClientAlias(clientId: string, otherKey: string, actor: string): ActionResult
  *   createManualClient(name: string, actor: string): ActionResult<{ id: string }>   // works에 없는 거래처
  *   deleteClient(id: string, actor: string): ActionResult                          // 계약 상품 0개일 때만
  *   saveSwContract(input: SwContractInput, actor: string): ActionResult<{ id: string; clientId: string }>
- *   deleteSwContract(id: string): ActionResult                                     // 좌석 0개일 때만("이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract)
+ *   deleteSwContract(id: string, actor?: string): ActionResult                     // 좌석 0개일 때만("이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract)
  *   moveSwContract(contractId: string, clientKey: string, actor: string): ActionResult<{ clientId: string }>
  *   saveSwSeat(input: SwSeatInput, actor: string): ActionResult<{ id: string }>
  *   addSwSeats(contractId: string, count: number, actor: string): ActionResult<{ ids: string[] }>  // 최대 200
  *   renewSwContract(id: string, actor: string): ActionResult<{ renewsOn: string | null }>
- * app/contracts/secretActions.ts (개발 A) — D13: 비밀번호 하나로 소프트웨어 탭 전체 잠금(2시간 쿠키)
- *   getUnlockState(): Promise<UnlockState>
- *   setFirstPassword(password: string, name?: string): Promise<UnlockResult>   // 아직 안 정했을 때만(4자 이상) → 바로 열림
- *   unlockSecrets(password: string, name?: string): Promise<UnlockResult>      // 틀린 시도 같은 기기 15분 5회 / 전체 30회 → 15분 잠금
- *   lockSecrets(): ActionResult
- *   changePassword(current: string, next: string): ActionResult               // 열람 중 + 지금 비밀번호 확인 → 다른 기기 쿠키 무효, 이 기기는 다시 열림
- *   saveSecret(owner: SecretOwner, field: SecretField, value: string): ActionResult   // 열람 중, 빈 값 = 삭제
- *   deleteSwSeat(id: string): ActionResult                                    // 열람 중
- *   deleteSwSeats(ids: string[]): ActionResult<{ deleted: number }>          // 열람 중, 여러 좌석 한꺼번에(최대 500, 비밀 칸 함께) — "선택한 좌석 지우기"·"이 상품 지우기"
- *   listSecretLog(limit?: number): ActionResult<{ rows: SecretLogRow[]; failed24h: number }>  // 열람 중
+ * app/contracts/secretActions.ts (개발 A) — 비밀 칸 쓰기·좌석 지우기·기록(2026-12-15 비밀번호 잠금·해제·바꾸기 액션은 없앰)
+ *   saveSecret(owner: SecretOwner, field: SecretField, value: string, actor?: string): ActionResult   // 빈 값 = 삭제
+ *   deleteSwSeat(id: string, actor?: string): ActionResult
+ *   deleteSwSeats(ids: string[], actor?: string): ActionResult<{ deleted: number }>   // 여러 좌석 한꺼번에(최대 500, 비밀 칸 함께) — "선택한 좌석 지우기"·"이 상품 지우기"
+ *   listSecretLog(limit?: number): ActionResult<{ rows: SecretLogRow[] }>
  *   (revealSecret / revealContractSecrets 는 없앰 — 열면 getClientDetail 이 값을 같이 줌)
- * app/contracts/importActions.ts (개발 C) — 둘 다 열람 중이어야
+ * app/contracts/importActions.ts (개발 C)
  *   previewSheetImport(): ActionResult<{ preview: ImportPreview }>
  *   applySheetImport(plan: ImportPlan): ActionResult<{ result: ImportResult }>   // 'skip' 묶음·excludeRows 줄은 안 옮김, rowEdits 반영
  * (모두 Promise 로 감싸서 반환)

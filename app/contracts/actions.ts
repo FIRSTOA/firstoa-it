@@ -3,7 +3,7 @@
 /**
  * 계약 관리(/contracts) 서버 액션 — 거래처·계약 상품·좌석. 설계 docs/tasks/2026-11-20-contract-management.md §3-7.
  * 이름·인자는 lib/contracts/types.ts 맨 아래 주석 목록과 같음. 'use server' 파일이라 async 함수만 export.
- * D13: 소프트웨어(sw) 개요·상세·모든 쓰기는 서버에서 잠금 해제(비밀번호 확인)를 먼저 확인 — 아니면 needUnlock.
+ * D13 비밀번호 잠금은 2026-12-15 사용자 결정으로 없앰 — runLocked 는 이름만 남아 로그인한 사람 이름을 넘김.
  * 비밀 칸 값은 상세(getClientDetail)에서만 읽고(readSecretsForOwners), 쓰는 건 secretActions.ts 몫.
  * 쓰기 뒤 revalidatePath('/contracts'), ('/home'). 저장할 때마다 맞은 works 줄 id·코드를 거래처에 더함(addMatchedKeys).
  */
@@ -76,13 +76,17 @@ async function run<T extends object>(write: boolean, fn: () => Promise<T>): Prom
   }
 }
 
-const LOCKED_MSG = '소프트웨어 계약은 비밀번호를 넣어야 볼 수 있어요.';
+const LOCKED_MSG = '화면을 새로 고쳐 다시 해 주세요.';
 
-/** 잠금이 풀려 있어야만 실행 — 아니면 needUnlock. 풀린 사람 이름을 fn 에 넘김 */
-async function runLocked<T extends object>(write: boolean, fn: (unlocked: { name: string }) => Promise<T>): Promise<ActionResult<T>> {
+/** 2026-12-15 잠금 없앰 — requireUnlock 은 늘 통과(로그인한 사람 이름, 없으면 빈칸)를 fn 에 넘김. needUnlock 분기는 혹시 몰라 남김 */
+async function runLocked<T extends object>(
+  write: boolean,
+  fn: (unlocked: { name: string }) => Promise<T>,
+  fallbackActor?: unknown,
+): Promise<ActionResult<T>> {
   let who: { name: string };
   try {
-    who = await requireUnlock();
+    who = await requireUnlock(fallbackActor);
   } catch (e) {
     if (e instanceof UnlockRequired) return { ok: false as const, error: LOCKED_MSG, needUnlock: true };
     return { ok: false as const, error: friendly(e) };
@@ -128,11 +132,12 @@ export async function getContractsOverview(tab: ContractTab): Promise<ActionResu
   return runLocked(false, async () => ({ overview: await buildContractsOverview('sw') }));
 }
 
-export async function getClientDetail(key: string): Promise<ActionResult<{ detail: ClientDetail }>> {
+/** actor = 화면이 기억한 "쓰는 분 이름"(그룹웨어 로그인 전 기록용 — 로그인했으면 로그인 이름이 우선) */
+export async function getClientDetail(key: string, actor?: string): Promise<ActionResult<{ detail: ClientDetail }>> {
   await requireUser();
   return runLocked(false, async ({ name }) => {
     const detail = await buildClientDetail(String(key ?? ''));
-    // 열림 상태에서만 비밀 값을 채움(값은 응답에만 — 기록·로그엔 개수만)
+    // 비밀 값을 채움(값은 응답에만 — 기록·로그엔 개수만)
     const secrets = await readSecretsForOwners({
       contractIds: detail.contracts.map((c) => c.id),
       seatIds: detail.contracts.flatMap((c) => c.seats.map((s) => s.id)),
@@ -155,7 +160,7 @@ export async function getClientDetail(key: string): Promise<ActionResult<{ detai
       note: '거래처 상세 열기',
     });
     return { detail };
-  });
+  }, actor);
 }
 
 // ---------- 거래처 ----------
@@ -322,8 +327,8 @@ export async function saveSwContract(input: SwContractInput, actor: string): Pro
   });
 }
 
-/** 좌석 0개일 때만(계약 단위 비밀 칸은 같이 지워짐 — 열림 상태에서만 이 액션이 실행되므로 D2 충족) */
-export async function deleteSwContract(id: string): Promise<ActionResult> {
+/** 좌석 0개일 때만(계약 단위 비밀 칸은 같이 지워짐). actor = 기록용 "쓰는 분 이름"(로그인 이름이 우선) */
+export async function deleteSwContract(id: string, actor?: string): Promise<ActionResult> {
   await requireUser();
   return runLocked(true, async ({ name }) => {
     const supabase = db();
@@ -337,7 +342,7 @@ export async function deleteSwContract(id: string): Promise<ActionResult> {
     if (error) throw error;
     await logSecretEvent({ action: 'delete', actor: name, contractId: id, note: '계약 상품 삭제' });
     return {};
-  });
+  }, actor);
 }
 
 export async function moveSwContract(contractId: string, clientKey: string, actor: string): Promise<ActionResult<{ clientId: string }>> {

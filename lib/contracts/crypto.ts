@@ -4,6 +4,8 @@ import { createHash, createHmac, hkdfSync, pbkdf2, randomBytes, timingSafeEqual 
 /**
  * 계약 관리 소프트웨어 탭 잠금 — 암호 계산만 모아 둔 곳(설계 docs/tasks/2026-11-20-contract-management.md §3-4, D13).
  * D13: 비밀 칸은 암호화하지 않음(서버 전용 표에 그대로). 여기는 비밀번호 해시·잠금 해제 쿠키 서명·IP 해시·틀린 시도 계산만.
+ * 2026-12-15 비밀번호 잠금을 없애 지금 쓰는 건 deriveUnlockKeys·ipHashWith·newCookieSecret·parseCookieSecret(기록의 IP 지문)뿐 —
+ * 비밀번호 해시·쿠키·틀린 시도 함수는 다시 켤 때를 위해 남겨 둠.
  * DB·쿠키·요청을 모름 — 값(쿠키 서명용 무작위 값)은 부르는 쪽(lib/contracts/secrets.ts)이 it_contract_settings 에서 읽어 넘김.
  *
  * 순수 계산이라 Node 로 바로 시험할 수 있다:
