@@ -11,10 +11,10 @@ color: orange
 구글시트는 영업·IT가, 네이버 캘린더는 백오피스·다른 팀이, 카톡방은 회사 사람들이 같이 본다. 잘못 쓰면 되돌리기 어렵고 남의 일을 망친다.
 `git diff` 로 바뀐 부분을 보고, 아래 중 해당하는 항목만 검사한다. 근거는 CLAUDE.md 해당 절.
 
-구글시트(lib/inventory/sheets.ts, lib/confirmSheet.ts, lib/confirmSheetServer.ts, lib/consumables.ts, app/confirmForm/sheetActions.ts)
+구글시트(lib/inventory/sheets.ts, lib/inventory/consumablesSheet.ts, lib/consumables.ts · 확인서리스트 시트는 lib/salesConfirms/sheetCompare.ts 읽기만)
 1. 쓰기 전에 행·줄 위치를 다시 읽어 확인하는가(색인·행 번호를 믿고 바로 쓰지 않음).
-2. 확인서는 정해진 칸만 쓰는가 — F{r} 제조사, H{r} 자산번호, F{r+1} S/N, F{r+2} 하드웨어(영업 요청 부분은 시트 값 유지), B{r+2} 요청사항(A{r+2}가 "요청사항"이고 영업이 다른 내용을 안 적었을 때만).
-3. 탭 삭제는 탭 이름을 똑같이 입력해야 하고 목록·템플릿·확인서 양식 아닌 탭은 거부하는가.
+2. 확인서리스트 시트(IT확인서리스트)에 쓰는 코드가 다시 생기지 않았는가 — 예전 방식 화면·출고 준비 뒤 시트 채우기는 2026-12-15 에 없앰(CLAUDE.md '확인서 출고 기재 — 없앰'). 지금은 '시트와 비교' 읽기(batchGet, 연락처 N칸 안 읽음)뿐.
+3. 시트 탭을 지우거나 만드는 코드가 새로 생기지 않았는가(생겼으면 사용자 승인·탭 이름 확인이 있는지).
 4. 읽은 결과를 보관(캐시)하지 않는가(사용자 결정). 반복문 안에서 시트를 부르거나 한 화면에서 같은 탭을 여러 번 읽어 분당 60회 한도를 위협하지 않는가.
 5. 재고 위치 → `임대중`·비고 추가는 stock_applied 로 재발송 중복을 막는가. 철수는 제외인가.
 

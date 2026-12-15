@@ -13,7 +13,7 @@
  *   lib/salesConfirms/listQuery.ts  (server-only)         developer B — loadSalesConfirmList() → SalesConfirmListResult
  *   app/confirm-form/salesActions.ts ('use server')       developer B — 아래 "서버 액션" 주석
  *   lib/salesConfirms/sheetMatch.ts (순수) · sheetCompare.ts (server-only, 시트 읽기만)  developer B
- *   components/salesConfirms/*                            ui-designer — ConfirmViewChips · SalesConfirmListPage · SalesConfirmTable · ImportStatusBar · SalesConfirmPreview
+ *   components/salesConfirms/*                            ui-designer — SalesConfirmListPage · SalesConfirmTable · ImportStatusBar · SalesConfirmPreview
  *   app/confirm-form/page.tsx                             팀장
  *
  * 개인정보(D7): 지금은 화면에 그냥 보임(로그인 붙일 때 막음). 그래도 원문(payload)·연락처를
@@ -286,11 +286,11 @@ export const SALES_CONFIRM_ACTOR_KEY = 'firstoa-it.sales-confirm-name';
 
 // ───────────────────────── 주소 ─────────────────────────
 
-/** 보기: 기본 = 영업 확인서 목록, legacy = 예전 화면(시트 기재·간단 등록·정식 납품확인서) 그대로 (D10) */
-export type ConfirmFormView = 'sales' | 'legacy';
+/** 보기는 영업 확인서 목록 하나뿐(예전 방식 ?view=legacy 는 2026-12-15 에 없앰 — 옛 주소로 와도 이 목록). */
+export type ConfirmFormView = 'sales';
 
-export function confirmFormViewHref(view: ConfirmFormView): string {
-  return view === 'legacy' ? '/confirm-form?view=legacy' : '/confirm-form';
+export function confirmFormViewHref(_view: ConfirmFormView): string {
+  return '/confirm-form';
 }
 
 /**
@@ -1254,8 +1254,8 @@ export type PrepLinkReadResult<T> =
 //   app/confirm-form/[id]/page.tsx              maxDuration 60 → 300(상세에서 보낸 보고의 IT재고 반영이 응답 뒤 1분 넘게 돎 — F22)
 //   화면(ui-designer): PrepReportModal(확인서 모드) · PrepLinkPanel(📷 완료 보고·보고 상태) · SalesConfirmDetail
 // 바뀌지 않는 것: 카톡 문구(buildPrepMessage — units 값만 다름)·방(KAKAO_ROOM)·outbox(enqueueOutbox), stockTargetIds·applyStockUnit·
-//   recordStockOutcome·retryPrepStock·getAlbum, 저장 → after() 재고 순서, savePrepReport 의 after(syncPrepToConfirm)·lib/confirmLink.ts.
-// 보고 기기를 바꿔 넣는 곳 = reportActions 의 저장(update 직전) 한 곳 — 발송은 저장 뒤 DB 를 다시 읽으므로 카톡·재고·앨범·예전 시트 채우기가 같은 사본을 씀.
+//   recordStockOutcome·retryPrepStock·getAlbum, 저장 → after() 재고 순서. (예전 확인서리스트 시트 채우기 after(syncPrepToConfirm)는 2026-12-15 없앰)
+// 보고 기기를 바꿔 넣는 곳 = reportActions 의 저장(update 직전) 한 곳 — 발송은 저장 뒤 DB 를 다시 읽으므로 카톡·재고·앨범이 같은 사본을 씀.
 // =====================================================================================
 
 /** 보고 기기 하나를 가리키는 두 값(자산번호는 대문자) — "보고에만 있는 기기"·"빠지는 기기" 목록 */

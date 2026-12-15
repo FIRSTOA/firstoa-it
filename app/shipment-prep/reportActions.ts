@@ -2,7 +2,6 @@
 
 import { headers } from 'next/headers';
 import { after } from 'next/server';
-import { syncPrepToConfirm } from '@/lib/confirmLink';
 import { findAssetBriefs } from '@/lib/inventory/assetIndex';
 import { getAssetFromSheets, updateAssetInSheet } from '@/lib/inventory/sheets';
 import { logAssetMovement } from '@/lib/inventory/movements';
@@ -249,12 +248,6 @@ async function saveReport(
       }
     }
 
-    // 같은 건 확인서(확인서리스트 시트 탭)의 출고시 기재 칸도 채움 — 응답 뒤에
-    after(() =>
-      syncPrepToConfirm(eventId)
-        .then((r) => r.startsWith('written') && console.log('[prep→확인서]', eventId, r))
-        .catch((e) => console.error('[prep→확인서] 실패:', eventId, e)),
-    );
     return {
       ok: true,
       unitsFrom,

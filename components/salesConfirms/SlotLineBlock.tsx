@@ -11,7 +11,7 @@ import type { LineBulkMode } from './LineBulkDialog';
 import { DeviceRow, SoftwareRow, type LicenseProps, type SpecMode } from './SlotTableRows';
 
 /**
- * 영업 확인서 상세의 품목 블록 하나 — 예전 방식 화면(components/confirmForm/ConfirmSheetEditor.tsx 의 품목 블록) 모양(2026-11-27 사용자).
+ * 영업 확인서 상세의 품목 블록 하나 — 예전 방식 화면(확인서 출고 기재 편집기의 품목 블록 — 2026-12-15 에 없앰) 모양(2026-11-27 사용자).
  *   왼쪽 "작성시 (요청사항)": 품목·× 수량·하드웨어(영업 사양)·요청 모델명·설치장소
  *   오른쪽 "출고시 (기재사항)": 제조사 한 칸(품목마다 — 그 품목 모든 줄의 출고 제조사) + 표(SlotTableRows) + `＋ 줄 추가`
  * 데이터·저장 규칙은 예전 카드와 같음(한 줄 = ④ 한 행). 제조사 한 칸은 applyLineValues({ actualMaker }) — 그 품목 모든 줄에.

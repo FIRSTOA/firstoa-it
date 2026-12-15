@@ -6,7 +6,6 @@ import 'server-only';
  * 어느 하나가 실패해도 그 카드만 "못 읽음"으로 표시하고 화면은 뜨게 — 모든 함수가 예외를 안 던짐.
  */
 import { listPrepEvents, type PrepEventRow } from '@/app/shipment-prep/actions';
-import { listConfirmDocs } from '@/app/confirmForm/sheetActions';
 import { summarizeReview } from '@/lib/billingAllocation';
 import { buildContractsOverview } from '@/lib/contracts/clients';
 import { readItasImportState } from '@/lib/itas/importer';
@@ -392,38 +391,6 @@ export async function loadInventoryCard(): Promise<WorkCard> {
     };
   } catch (err) {
     return errorCard('inventory', 'IT 재고', '🖥️', href, errMsg(err));
-  }
-}
-
-/** 확인서(구글시트 — 느림) — 다가오는 IT 확인서 중 출고 기재(자산번호·S/N) 안 끝난 것 */
-export async function loadConfirmCard(today: string): Promise<WorkCard> {
-  const href = '/confirm-form?view=legacy';
-  try {
-    const res = await listConfirmDocs();
-    if (!res.ok) return errorCard('confirm', '확인서 출고 기재', '📄', href, res.error);
-    const target = nextBusinessDay(today);
-    const upcoming = res.items.filter((i) => i.isIt && i.deliveryDate && i.deliveryDate >= today);
-    const unfilled = upcoming.filter((i) => i.total > 0 && i.filled < i.total);
-    const urgent = unfilled.filter((i) => i.deliveryDate <= target);
-    return {
-      key: 'confirm',
-      title: '확인서 출고 기재',
-      icon: '📄',
-      href,
-      metrics: [
-        { label: '다가오는 IT 확인서', value: upcoming.length },
-        { label: '미기재', value: unfilled.length, tone: unfilled.length ? 'warn' : 'good' },
-        { label: `${shortDateLabel(target)}까지`, value: urgent.length, tone: urgent.length ? 'bad' : undefined },
-      ],
-      alert: urgent.length
-        ? `${shortDateLabel(target)}까지 납품인데 출고 기재 안 된 확인서 ${urgent.length}건`
-        : unfilled.length
-          ? `출고 기재 남은 확인서 ${unfilled.length}건`
-          : null,
-      tone: urgent.length ? 'bad' : unfilled.length ? 'warn' : 'good',
-    };
-  } catch (err) {
-    return errorCard('confirm', '확인서 출고 기재', '📄', href, errMsg(err));
   }
 }
 

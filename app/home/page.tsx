@@ -7,7 +7,6 @@ import FeedbackBoard from '@/components/home/FeedbackBoard';
 import { buildTeamWork } from '@/lib/agentWork';
 import { WORKLOG_EXTERNAL, WORKLOG_WRITE_HREF } from '@/lib/worklog/links';
 import {
-  ConfirmCardAsync,
   ContractsCardAsync,
   InventoryCardAsync,
   ReleaseNotes,
@@ -134,9 +133,6 @@ export default async function HomePage() {
           <WorkCardView card={prep.card} />
           <WorkCardView card={salesConfirm} />
           <WorkCardView card={itas} />
-          <Suspense fallback={<WorkCardLoading title="확인서 출고 기재" icon="📄" />}>
-            <ConfirmCardAsync today={today} />
-          </Suspense>
           <WorkCardView card={receiving} />
           <Suspense fallback={<WorkCardLoading title="IT 재고" icon="🖥️" />}>
             <InventoryCardAsync />

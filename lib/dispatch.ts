@@ -79,7 +79,7 @@ export function rowToDispatch(row: DispatchEntryRow): DispatchEntry {
   };
 }
 
-// deliveryFormId는 정식 납품확인서 등록(app/confirmForm/actions.ts) 전용이라, 일반 출고/
+// deliveryFormId는 정식 납품확인서 등록(2026-12-15 에 없앤 예전 화면) 전용이라, 일반 출고/
 // 접수 등록(DispatchModal 등)은 안 넘겨도 되게 옵셔널로 둡니다(안 넘기면 null로 저장).
 export type DispatchInput = Omit<DispatchEntry, 'id' | 'seq' | 'deliveryFormId'> & {
   deliveryFormId?: string | null;

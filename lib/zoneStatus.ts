@@ -1,6 +1,6 @@
 /**
  * 재고 현황판 — 위치별/상태별 재고 집계 + 검증자 지정. app/inventoryStatus/actions.ts가
- * 'use server'라 상수/타입만 내보내는 파일을 못 써서(lib/confirmForm.ts와 동일한 이유)
+ * 'use server'라 상수/타입만 내보내는 파일을 못 써서(같은 이유로 상수·타입만 따로 둔 파일이 여럿 있음)
  * 분리합니다. 구글시트 원장과 무관한 Supabase 전용 오버레이 데이터입니다.
  */
 import type { StocktakeConfirmation } from './stocktake';

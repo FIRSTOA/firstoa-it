@@ -445,7 +445,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 'IT확인서리스트' 시트 방식이 끊김 → 이 메뉴 기본 보기가 영업 확인서 목록. 1 목록 → 2 상세(자산번호·시리얼·사양·체크) → 3 출력, 단계마다 사용자 확인. 4단계 = 출고 준비 리스트와 합치기(따로 설계).
 - **사용자 결정**: 영업은 IT 값을 안 봄 → 영업 쪽 되돌려 쓰기 없음(D4). 연락처·주소는 **지금은 안 잠금**(D7, 지침의 "로그인한 사람만"과 다름 —
   로그인 붙일 때 `/confirm-form`(목록·미리보기·인쇄)과 `/dispatch`(연락처)를 같이 막을 것). 새 메뉴 없음 — 주소 `/confirm-form` 그대로,
-  `?view=legacy` = 예전 화면 그대로(D10, page.tsx 가 `<Suspense key={view}>`). 출고 준비 쪽(it_prep_*·네이버·카톡)에는 1~3단계에서 안 씀(D8).
+  ~~`?view=legacy` = 예전 화면 그대로(D10)~~ → **2026-12-15 예전 화면 없앰**(아래 '확인서 출고 기재' 절 — `?view=legacy` 로 와도 이 목록). 출고 준비 쪽(it_prep_*·네이버·카톡)에는 1~3단계에서 안 씀(D8).
 - **가져오기**: `GET …/api/export/it-confirms?since=` + 헤더 `x-export-key` = Vercel 환경값 `SALES_EXPORT_KEY`(Production만, 영업 쪽 이름 `IT_EXPORT_KEY` —
   sensitive 라 Vercel 에서 다시 못 봄, 만든 사람에게 받음). 영업 export 코드는 GitHub 저장소에 없음(로컬 배포) — 키가 로컬에 없으니
   응답은 **배포된 라우트에 `{"force":true,"trigger":"manual","diag":true}` POST** 로만 봄(결과 `shape` = 칸 이름·종류·건수만, 값 없음).
@@ -488,7 +488,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     홈 "다음 영업일 출고 일정 없음 n". 복제본 정리(duplicateActions)는 ③ 연결도 "기록"으로 셈 — 연결된 앱 줄을 안 지움.
     **4-2 기기 한 번만 적기**(카톡·IT재고 경로 — integration-rules 전후 검사): 확인서와 연결된 일정의 완료 보고 기기(units)는 **서버가 savePrepReport update 직전 한 곳에서
     확인서 ④ 기기 칸으로 다시 만듦**(prepLink `linkedReportSource` — 장비·모니터·기타 중 자산번호/시리얼 있는 칸, 교체는 교체 후만, 유지보수·소프트웨어·빠진 칸·지움/취소/따로 보는 확인서 제외).
-    sendPrepReport 는 저장 뒤 DB 를 다시 읽으므로 카톡·재고 반영·앨범·재고 다시 반영·예전 시트 채우기가 모두 같은 사본. buildPrepMessage·enqueueOutbox·applyStockUnit·retryPrepStock·stockTargetIds·confirmLink 는 **안 바뀜**.
+    sendPrepReport 는 저장 뒤 DB 를 다시 읽으므로 카톡·재고 반영·앨범·재고 다시 반영이 모두 같은 사본(예전 시트 채우기는 2026-12-15 없앰). buildPrepMessage·enqueueOutbox·applyStockUnit·retryPrepStock·stockTargetIds·confirmLink 는 **안 바뀜**.
     처음 발송 = `.is('sent_at', null)` 조건부 update 로 선점(두 창 동시에도 카톡 1번), 카톡 넣기 실패면 내가 쓴 sent_at 일 때만 되돌림, 이미 보낸 보고의 send 는 저장 전에 거절.
     확인서 읽기 실패 = 창 기기로 저장 + linkWarning(0대면 send 거절). 0대·보고에만 있던 기기가 빠짐은 needAck(noUnits·dropUnits) 확인 창 → opts.ack 로 다시.
     상세에서 `📷 완료 보고`(getPrepEventRow → PrepReportModal), 보고에만 적힌 기기는 `importReportUnitsToConfirm`(④ 자산번호·시리얼만). 상세 page maxDuration 300(after() 재고 반영).
@@ -566,30 +566,13 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **SQL**: `sales_confirms_schema.sql` 맨 끝 블록 A(④ extra·diff_ack, ③ printed_ver·printed_by), `contracts_schema.sql` 맨 끝 블록 B(source 에 'sales_confirm').
   블록 A 전 판정 = 42703/PGRST204 + 칸 이름, 블록 B 전 = 23514 + `it_sw_*_source_check`(좁게). `select('*')` 는 없는 칸에 오류를 안 내니 판정엔 칸 이름을 적어서.
 
-## 확인서 출고 기재 (/confirm-form?view=legacy 첫 탭 — 예전 방식) — 2026-11-18
+## 확인서 출고 기재 (예전 방식 — 확인서리스트 시트) — 2026-11-18 만듦 · **2026-12-15 없앰**
 
-영업이 확인서리스트 시트(ID 는 Vercel 환경값 `GOOGLE_CONFIRM_SHEET_ID` — 코드·문서에 적지 말 것, 서비스계정 편집 권한 있음)에
-업체별 탭(예: `OO상사1118`)으로 만든 **납품 확인서**에 IT가 실제 내보낸 장비를 적는 기능.
-
-- 칸 위치(`lib/confirmSheet.ts`): 품목 묶음 6줄, r = "구 분|…|제조사" 줄 → F{r} 제조사, H{r} 자산번호(줄바꿈),
-  F{r+1} S/N, F{r+2} 하드웨어 = 영업 요청 + `\n[납품사양]\n ` + 우리 사양(앞 공백 한 칸 — 손으로 쓰던 방식).
-  이 4칸만 씀(`writeConfirmBlocks`, 쓰기 전 줄 위치 재확인). 하드웨어 칸의 요청 부분은 시트 값을 유지.
-  + B{r+2} 요청사항 = 모델명(제조사 머리말 뗌, 여러 모델이면 "모델 ×n") — A{r+2}가 "요청사항"일 때만, 영업이 다른 내용을 적어 둔 칸은 유지.
-- 확인서 칸 방식(`cellMode`): full(줄바꿈으로 다) / summary(자산번호 두 개씩 한 줄, S/N "별첨 참조 (N대)", 사양 ×대수).
-  S/N 칸의 "별첨 참조"로 다시 읽을 때 summary로 인식하고, 대수별 S/N·모델·사양은 앱 사본(`withAppDetails`)에서 보충.
-- 별첨(대수별 출고 명세, `ConfirmAttachment`)은 앱 인쇄 전용 — "시트 그대로" 양식에서 데스크탑이거나 3대 넘으면 기본으로 2장째에 붙음. 시트엔 안 씀.
-- 인쇄 양식(편집 창 아래, 브라우저에 기억): **표**(기본) — "작성시/출고시" 부분만 대수별 표로 다시 그림
-  (왼쪽 영업 요청: 품목·수량·요청사항+하드웨어 요청, 오른쪽: 제조사·모델명·자산번호·시리얼·사양, 안 채운 대수는 빈 줄,
-  색은 그 탭 양식 색). 요청사항이 우리 모델명 목록이면 왼쪽에서 뺌. 사양은 [납품사양]이 한 가지면 그것(지난 확인서 재인쇄용),
-  여러 가지면 기기별. 시트 쓰기·양식은 그대로(영업 템플릿 안 바꿈). / **시트 그대로** — 예전 방식.
-- 열 때 시트에서만 읽은 기기는 IT재고에서 모델명·사양을 채움(빈 칸만, S/N은 안 건드림).
-- 목록의 삭제: 시트 탭은 탭 이름을 똑같이 입력해야 `deleteSheet`(목록/템플릿 탭·확인서 양식 아닌 탭은 거부), 앱 사본도 같이.
-- 교체 확인서(교체전/교체후)·판매 납품확인서는 양식이 달라 아직 목록에 안 나옴.
-- 앱 사본: `it_confirm_docs`(`supabase/confirm_docs_schema.sql`, 탭당 1행). 없으면 시트 기재만 되고 경고.
-- 인쇄: 시트 탭의 값·배경색·병합·폭을 읽어(`readPrintGrid`) 같은 모양으로 그림.
-- 출고 준비 연결(`lib/confirmLink.ts`): 제목의 "IT/…" 이후가 같으면 같은 건(앞 시간 문구·담당자 태그 무시),
-  같은 제목 일정이 여럿이면 완료 보고 있는 쪽. 확인서 저장 → 완료 보고에 빈 칸만 채우고 없는 기기만 추가.
-  완료 보고 저장 → `after()`에서 시트 묶음의 자산번호가 비었거나 보고 것의 일부일 때만 채움(사람이 다른 번호 적은 묶음은 안 건드림).
+사용자 결정(2026-12-15) "확인서 출고준비에 예전 방식은 이제 없애줘" + 답(추천안 둘): 영업이 확인서를 영업 웹앱에서 만들게 되어(위 '영업 확인서 가져오기' 절) 예전 화면을 통째로 지움.
+- 지운 것: `/confirm-form?view=legacy`(🗂 예전 방식 칩 — 확인서 출고 기재(시트 기재)·간단 등록(사진/글 → 출고 대장)·정식 납품확인서), 홈 '확인서 출고 기재' 카드, `components/confirmForm/*`·`app/confirmForm/*`·`lib/confirmLink.ts`·`lib/confirmForm.ts`·`lib/deliveryConfirmForm.ts`.
+  **출고 준비 완료 보고 저장 뒤 'IT확인서리스트' 시트 탭 출고시 기재 칸 채우기(`syncPrepToConfirm` after())도 멈춤** — 완료 보고의 카톡·IT재고 반영은 그대로. `?view=legacy` 로 와도 영업 확인서 목록.
+- 남긴 것: 표(it_confirm_docs·it_delivery_confirm_forms — SQL·데이터 안 지움), 시트 탭·값, 왼쪽 메뉴 '출고'(/dispatch — 예전 간단 등록 기록도 거기 그대로 보임), 영업 확인서 목록의 `시트와 비교`(읽기만 — `lib/salesConfirms/sheetCompare.ts` 가 `lib/confirmSheetServer.ts`·`lib/confirmSheet.ts` 읽기 함수를 씀), `app/calendar/duplicateActions.ts` 가 it_confirm_docs 연결을 '기록'으로 세는 것(복제본 정리가 예전 확인서와 이어진 앱 줄을 안 지우게)·`titleBody`.
+- 다시 만들자고 하면 git 기록(2026-12-15 이전)에서 되살릴 수 있지만, 시트에 쓰는 길이라 integration-rules 와 같이.
 
 ### 동기화 주의 (지침서 4장)
 - 상태 테이블 `it_naver_sync_state`는 1000행 넘으면 잘리므로 페이지로 끝까지 읽음.
