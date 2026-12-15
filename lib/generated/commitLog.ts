@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "dff8b47b89",
+    "date": "2026-12-15",
+    "time": "13:26",
+    "subject": "외부AS이관 탭 셋(이관 목록·유지보수업체·업체 없는 지역) ① — 업체 없는 지역 = 충청 밖 IT 거래처(데스크탑·노트북·모니터, 임대 중) · 사용자 \"백오피스처럼 이관목록·유지보수업체 탭 + 충청 외 지역 IT 장비 있는데 유지보수 없는 거래처 리스트\"",
+    "crew": [
+      "feature-planner",
+      "ui-designer",
+      "developer",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "cb7cb45d2d",
     "date": "2026-12-15",
     "time": "11:31",
