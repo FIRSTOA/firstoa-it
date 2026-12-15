@@ -24,6 +24,7 @@ const SIDEBAR_SECTIONS = [
       { label: '자산 이력', href: '/asset-history' },
       { label: '실재고 조사', href: '/stocktake' },
       { label: '재고 현황판', href: '/inventory-status' },
+      { label: 'PC 세대·교체 검토', href: '/pc-lifecycle' },
       { label: '소모품 가격표', href: '/consumables' },
     ],
   },

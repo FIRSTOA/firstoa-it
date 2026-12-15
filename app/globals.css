@@ -2730,6 +2730,117 @@ textarea.nt-input{min-height:200px; line-height:1.6; resize:vertical;}
 }
 
 /* =====================================================================================
+   PC 세대·교체 검토(/pc-lifecycle) — components/pcLifecycle/*  (설계 docs/tasks/2026-12-15-pc-generation-lifecycle.md §6)
+   PC 규칙은 여기(핸드폰 블록 앞), 핸드폰은 파일 끝 쪽 "PC 세대·교체 검토(.pcl-*) 핸드폰" 블록.
+   표는 1920·1280 에서 옆 스크롤 없이(table-layout:fixed + 칸 폭 %), 좁은 창(태블릿)만 표 안에서 옆으로. 띠·칩·패널은 .ct-band / .chip / .panel 그대로.
+   ===================================================================================== */
+.pcl-top{display:flex; align-items:center; gap:8px 14px; flex-wrap:wrap; margin-bottom:12px; font-size:13px; color:var(--ink-700);}
+.pcl-top b{color:var(--ink-900);}
+.pcl-src{display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700;}
+.pcl-src.works{background:var(--green-50); color:var(--green-600);}
+.pcl-src.copy{background:var(--amber-50); color:var(--amber-600);}
+.pcl-src.none{background:var(--red-50); color:var(--red-600);}
+.pcl-reload{margin-left:auto; padding:7px 14px; font-size:13px;}
+.pcl-filters{padding:8px 20px;}
+.pcl-filters .chip:disabled{opacity:.5; cursor:default;}
+.pcl-kpis{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:10px;}
+.pcl-kpi{cursor:default; min-width:0;}
+.pcl-kpi:hover{transform:none; box-shadow:none;}
+.pcl-kpi .stat-label{overflow-wrap:anywhere;}
+.pcl-kpi.tone-warn{border-color:var(--amber-100);}
+.pcl-kpi.tone-warn .stat-num{color:var(--amber-600);}
+.pcl-kpi-sub{font-size:11.5px; color:var(--ink-400); margin-top:2px; line-height:1.45; overflow-wrap:anywhere;}
+.pcl-gone{margin:0 0 14px; font-size:12.5px; color:var(--ink-500);}
+.pcl-pill{display:inline-block; padding:0 7px; border:1px solid var(--ink-200); border-radius:6px; background:#fff; font-size:12px; font-weight:700; color:var(--ink-700); white-space:nowrap;}
+.pcl-panel{padding:16px 20px 14px;}
+.pcl-head{display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; margin-bottom:10px;}
+.pcl-head h2{margin:0; font-size:15px; font-weight:800; color:var(--ink-900); white-space:nowrap;}
+.pcl-hint{flex:1 1 320px; min-width:0; font-size:12px; color:var(--ink-500); line-height:1.5;}
+.pcl-count{font-size:13px; font-weight:800; color:var(--indigo-600);}
+.pcl-note{margin:0 0 10px; font-size:12.5px; color:var(--ink-700); line-height:1.6;}
+.pcl-note.pcl-dim{color:var(--ink-500);}
+.pcl-warnnote{background:var(--amber-50); border:1px solid var(--amber-100); color:var(--amber-600); border-radius:8px; padding:8px 12px; font-weight:600;}
+.pcl-sub{font-size:11.5px; color:var(--ink-500); font-weight:500;}
+.pcl-block{display:block;}
+.pcl-empty{padding:18px 4px; text-align:center; color:var(--ink-500); font-size:13px;}
+.pcl-undecided{margin:0 0 4px; padding:14px 16px; border-radius:10px; background:var(--slate-50); text-align:left; font-weight:600; color:var(--ink-700); line-height:1.6;}
+/* 표 ①② — 세대 줄 × 숫자 칸 */
+.pcl-tablewrap{overflow-x:auto;}
+.pcl-table{width:100%; min-width:620px; table-layout:fixed; border-collapse:collapse; font-size:13px; line-height:1.45;}
+.pcl-table thead th{padding:8px 8px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.pcl-table td{padding:6px 8px; border-bottom:1px solid var(--ink-100); vertical-align:middle; overflow-wrap:anywhere; word-break:keep-all;}
+.pcl-table .pcl-n{text-align:right;}
+.pcl-st .pcl-c-name{width:27%;}
+.pcl-st .pcl-c-sum{width:10%;}
+.pcl-age .pcl-c-name{width:23%;}
+.pcl-age .pcl-c-sum{width:8%;}
+.pcl-genname{font-weight:700; color:var(--ink-900);}
+.pcl-table tr.pcl-fam td{padding:6px 8px 4px; background:var(--slate-50); font-size:11.5px; font-weight:800; color:var(--ink-500); letter-spacing:.01em;}
+.pcl-table tr.pcl-unknown td{background:var(--amber-50);}
+.pcl-table tr.pcl-unknown .pcl-genname{color:var(--amber-600);}
+.pcl-table tr.pcl-sumrow td{border-top:2px solid var(--ink-200); border-bottom:0; font-weight:800;}
+.pcl-table .pcl-total{font-weight:800;}
+.pcl-table td.pcl-none{color:var(--ink-500);}
+.pcl-num{border:0; background:transparent; color:var(--indigo-600); font:inherit; font-weight:700; padding:2px 7px; border-radius:6px; cursor:pointer;}
+.pcl-num:hover{background:var(--indigo-50);}
+.pcl-zero{display:inline-block; padding:2px 7px; color:var(--ink-400);}
+.pcl-num.on{background:var(--indigo-600); color:#fff;}
+.pcl-num:focus-visible, .pcl-recov:focus-visible{outline:2px solid var(--indigo-600); outline-offset:1px;}
+.pcl-recov{display:inline-block; margin-left:4px; border:1px solid var(--green-100); background:var(--green-50); color:var(--green-600); font:inherit; font-size:11px; font-weight:700; padding:0 6px; border-radius:6px; cursor:pointer; white-space:nowrap;}
+.pcl-recov.on{background:var(--green-600); color:#fff; border-color:var(--green-600);}
+/* 고른 칸의 기기 목록 */
+.pcl-picked{margin-top:12px; padding-top:12px; border-top:1px dashed var(--ink-200);}
+.pcl-picked-head{display:flex; align-items:center; gap:10px; margin-bottom:8px; font-size:13.5px; color:var(--ink-900);}
+.pcl-picked-head .btn{margin-left:auto; padding:6px 12px; font-size:12.5px;}
+/* 기기 표 — 1280(표 약 925px)에서 옆 스크롤 없게 % 폭 */
+.pcl-devwrap{overflow-x:auto;}
+.pcl-dev{width:100%; min-width:760px; table-layout:fixed; border-collapse:collapse; font-size:12.5px; line-height:1.45;}
+.pcl-dev thead th{padding:8px 8px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.pcl-dev tbody td{padding:7px 8px; border-bottom:1px solid var(--ink-100); vertical-align:top; overflow-wrap:anywhere; word-break:keep-all;}
+.pcl-dev .pcl-c-id{width:11%;}
+.pcl-dev .pcl-c-cat{width:7%;}
+.pcl-dev .pcl-c-gen{width:15%;}
+.pcl-dev .pcl-c-st{width:12%;}
+.pcl-dev .pcl-c-age{width:9%;}
+.pcl-dev .pcl-c-start{width:11%;}
+.pcl-dev .pcl-c-client{width:14%;}
+.pcl-dev .pcl-c-extra{width:23%;}
+.pcl-dev.with-client .pcl-c-extra{width:12%;}
+.pcl-dev.with-client .pcl-c-gen{width:13%;}
+.pcl-dev.with-client .pcl-c-cat{width:6%;}
+.pcl-id{font-weight:800; color:var(--indigo-600); text-decoration:none;}
+.pcl-id:hover{text-decoration:underline;}
+.pcl-gen{display:inline-block; padding:1px 7px; border-radius:6px; background:var(--indigo-50); color:var(--indigo-600); font-size:11.5px; font-weight:700;}
+.pcl-gen.unknown{background:var(--amber-50); color:var(--amber-600);}
+.pcl-tag{display:inline-block; margin-left:4px; padding:0 6px; border-radius:6px; background:var(--green-50); color:var(--green-600); font-size:11px; font-weight:700; white-space:nowrap;}
+.pcl-model{color:var(--ink-700);}
+.pcl-extra{color:var(--ink-700);}
+.pcl-more{text-align:center; padding:10px 0 4px;}
+.pcl-more .btn{padding:7px 14px; font-size:12.5px;}
+/* 교체 검토 기준 */
+.pcl-crit{display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-bottom:12px;}
+.pcl-crit-field{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:var(--ink-700);}
+.pcl-crit-field select{border:1px solid var(--ink-200); border-radius:8px; padding:6px 10px; font-family:inherit; font-size:13px; background:#fff; color:var(--ink-700); min-width:130px;}
+.pcl-crit-field select:focus{outline:2px solid var(--indigo-600); outline-offset:1px;}
+.pcl-crit .pcl-hint{flex:1 1 360px;}
+/* 접는 상자(정보 확인 필요·칸 점검) */
+.pcl-checks > summary, .pcl-diag > summary{cursor:pointer; list-style:none; font-size:14px; padding:2px 0;}
+.pcl-checks > summary::-webkit-details-marker, .pcl-diag > summary::-webkit-details-marker{display:none;}
+.pcl-checks > summary::before, .pcl-diag > summary::before{content:'▸'; display:inline-block; width:16px; color:var(--ink-400);}
+.pcl-checks[open] > summary::before, .pcl-diag[open] > summary::before{content:'▾';}
+.pcl-checks[open] > summary, .pcl-diag[open] > summary{margin-bottom:12px;}
+.pcl-sum-title{font-weight:800; color:var(--ink-900);}
+.pcl-check-chips{margin-bottom:10px;}
+.pcl-diag-actions{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;}
+.pcl-diag-actions .btn{padding:7px 14px; font-size:13px;}
+.pcl-colname{display:inline-block; margin:2px 6px 2px 0; padding:1px 8px; border-radius:6px; background:var(--indigo-50); color:var(--indigo-600); font-size:12px; font-weight:700;}
+.pcl-colname.forbidden{background:var(--ink-100); color:var(--ink-500); text-decoration:line-through;}
+.pcl-diag-pre{margin:0; padding:10px 12px; border-radius:8px; background:var(--slate-50); white-space:pre-wrap; word-break:break-all; font-family:inherit; font-size:12px; line-height:1.6; color:var(--ink-700); user-select:text;}
+@media (max-width:1100px) and (min-width:641px){
+  .pcl-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+
+/* =====================================================================================
    핸드폰 화면(≤640px) — PC 화면은 그대로 두고 핸드폰에서만 덮어씀.
    · 목록 표 → 카드: components/MobileTableCards.tsx 가 <th data-m> 를 칸마다 data-ml(이름)·data-mr(역할)로 옮김
    · 필터 칩 → "필터" 버튼으로 접기: components/MobileFilterRows.tsx
@@ -4623,6 +4734,42 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   }
   .modal-footer.nt-foot .btn{flex:1 1 0; min-height:48px; font-size:15px; justify-content:center;}
   .modal-footer.nt-foot .btn-primary{flex:2 1 0;}
+}
+
+/* PC 세대·교체 검토(.pcl-*) 핸드폰 — PC 규칙은 위 "PC 세대·교체 검토(/pc-lifecycle)" 구역. 표 ①②·기기 목록은 m-cards 카드(세대 한 줄 = 카드 하나) */
+@media (max-width:640px){
+  .pcl-top{gap:6px 10px; font-size:12.5px;}
+  .pcl-reload{min-height:44px;}
+  .pcl-filters{padding:8px 12px;}
+  .pcl-kpis{grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;}
+  .pcl-kpi{padding:10px 12px 9px;}
+  .pcl-kpi .stat-label{white-space:normal;}
+  .pcl-kpi-sub{font-size:11px;}
+  .pcl-panel{padding:12px 12px 10px;}
+  .pcl-head h2{font-size:15px;}
+  .pcl-hint{flex-basis:100%;}
+  .pcl-tablewrap, .pcl-devwrap{overflow-x:visible;}
+  .pcl-table, .pcl-dev{min-width:0;}
+  /* 묶음 머리줄은 카드 말고 작은 제목처럼 */
+  table.m-cards.pcl-table tr.pcl-fam{background:transparent; border:0; padding:6px 2px 0; margin:4px 0 4px;}
+  table.m-cards.pcl-table tr.pcl-fam td{background:transparent; padding:0; font-size:12px; font-weight:800; color:var(--ink-500);}
+  table.m-cards.pcl-table tr.pcl-unknown{background:var(--amber-50); border-color:var(--amber-100);}
+  table.m-cards.pcl-table tr.pcl-unknown td{background:transparent;}
+  table.m-cards.pcl-table tr.pcl-sumrow{background:var(--slate-50);}
+  table.m-cards.pcl-table tr.pcl-sumrow td{border:0;}
+  table.m-cards.pcl-table td{padding:0;}
+  table.m-cards.pcl-table td.pcl-n:not([data-mr~="badge"]){flex:1 1 calc(33.3% - 8px); display:flex; align-items:center; flex-wrap:wrap; gap:2px;}
+  table.m-cards.pcl-table td[data-mr~="badge"]{font-size:14px;}
+  .pcl-num{min-height:34px; min-width:38px; font-size:14px;}
+  .pcl-recov{padding:3px 8px; font-size:11.5px;}
+  table.m-cards.pcl-dev td{padding:0;}
+  .pcl-picked-head{flex-wrap:wrap;}
+  .pcl-picked-head .btn, .pcl-more .btn, .pcl-diag-actions .btn{min-height:44px;}
+  .pcl-crit{flex-direction:column; align-items:stretch;}
+  .pcl-crit .pcl-hint{flex:0 0 auto;}
+  .pcl-crit-field select{flex:1 1 auto; min-height:44px;}
+  .pcl-checks > summary, .pcl-diag > summary{min-height:44px; display:flex; align-items:center; flex-wrap:wrap; gap:2px;}
+  .pcl-check-chips .chip{min-height:40px;}
 }
 
 /* =====================================================================================

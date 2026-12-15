@@ -334,13 +334,15 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 순수 `lib/itas/stall.ts`(이유 6개 `STALL_REASONS` — 바꾸면 SQL 검사도 같이, `STALE_DAYS` 7, D+n = 접수일 기준 한국 날짜 `ageDays`), 읽고 쓰기 `lib/itas/stallStore.ts` 한 곳(server-only), 액션 `app/itas/stallActions.ts`(push·after()·revalidatePath 없음), 화면 `components/itas/StallBox.tsx`(상세 — 열 때 1번, 폴링 없음).
     - 저장 = 처리 줄 열린 접수만(has_work), 이유 지우기도 delete 없이 update(줄 남김 — since·날짜·메모 비움), 동시 수정은 DB `updated_at` 문자열 그대로. **이유를 지운 줄은 화면에 '줄 없음'(expected '')으로 보이므로 그때는 방금 읽은 updated_at 으로 조건을 거는 것**(안 하면 지운 뒤 다시 저장이 영영 충돌 — 12-11 고침).
     - 목록 = 처리 줄 있는 접수만 이유 칩(메모는 상세만), `7일 이상 멈춤` 보기는 90일 창, 홈 ITAS 카드 `7일 이상 멈춤`·방문 약속 지남(빨강). 표가 없거나(SQL 41번 전) 읽기 실패면 목록은 그대로 + 칩만 빠짐.
+- **필드앱 서비스접수 바로가기 — 2026-12-15 보류**(사용자 "우선 이 작업은 하지말자"): 필드앱은 한 주소 안에서 화면만 바꿔(메뉴별 주소 없음 — 읽은 것은 `?album=` 하나) 밖에서 서비스접수 IT 칸으로 바로 못 감.
+  다시 하면: 필드앱 주소는 저장소에 안 적고 환경값(이름 예 `CS_FIELD_APP_URL`, 비면 단추 숨김) → 새 탭 링크, IT 칸 바로 열기는 CS 쪽이 `?screen=…&type=IT` 를 읽게 해 줘야 함. 우리 화면 안에 끼워 넣기(iframe)·우리가 접수 쓰기는 안 함(로그인 따로 놂·CS 쓰기 창구 없음).
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`·`app/itas/stallActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름).
 
 ## 공지 (/notice — 글·사진을 카톡방에 바로 또는 매일·평일·요일·한 번 예약) — 2026-12-14 카톡 켬 · 2026-12-15 예약 켬
 
 설계 `docs/tasks/2026-12-11-notice-kakao.md`(맨 위 사용자 답 → §16 연동 검사 N1~N14 → §17 B·C·D 약속 → §4~§10 본문). 사용자 요청(12-11): "공지메뉴 하나 만들어줘 / 사진 올리고 카톡방에 올리거나 / 예약을 매일이나 매주 주기를 설정해서 가게할꺼야". 12-14 "추천대로 해줘" = Q1~Q4 추천안.
 - 사용자 답: Q1 방은 공지마다 **코드 목록에서만** 고름(처음 목록 = 봇이 이미 있는 IT 방 넷 — 다른 방은 사용자가 글자 그대로 이름을 주고 봇을 초대한 뒤 한 줄씩) · Q2 사진은 "📷 사진 n장 보기" **링크**(봇은 글만 — 링크 공개·사진 바꾸면 예전 링크도 바뀜) · Q3 [매일] [평일] [요일 고르기] [한 번] + 시각 하나, 공휴일 자동 없음 → [다음 한 번 건너뛰기] · Q4 깨우는 장치 = **Supabase pg_cron + pg_net + Vault**.
-- **스위치** `lib/notice/config.ts`: `NOTICE_KAKAO_ENABLED`(지금 보내기·다시 보내기·예약 보내기 바깥 스위치) · `NOTICE_SCHEDULE_ENABLED`(깨움이 실제로 보낼지 — 끄면 switch_off 기록만, 다시 켜도 지난 회차는 놓침). **처음엔 둘 다 false 로 배포했음(지금은 둘 다 켬 — 아래 순서) — 켜는 커밋은 그때마다 사용자 승인 + integration-rules, 첫 1건은 사용자와 같이.** 켜는 순서 = 로그인 값·그룹웨어 허용목록(공지는 로그인한 사람만 — **12-14 됨, SQL 43 실행함**) → KAKAO 켬 + [시험] 1건(**12-14 켬** — 사용자 "공지 카톡 켜", 방은 처음 목록 IT 방 넷 + 같은 날 공지 전용 방 하나, integration-rules 뒤 · 비상 끄기 = `NOTICE_KAKAO_ENABLED=false` 한 줄 + 설명서 `docs/notice.ts` 팁 되돌리기) → SQL 44 + Vault + CRON_SECRET → SCHEDULE 켬 + 5분 뒤 '한 번' 예약 1건(**12-15 켬** — 사용자 "예약 켜", SQL 44 실행·Vault 두 값 넣음, CRON_SECRET 은 Vercel 에 있던 이름 그대로 · 비상 끄기 = `NOTICE_SCHEDULE_ENABLED=false` 한 줄 + 설명서 팁 되돌리기, 깨우는 장치까지 멈추려면 블록 W 끝 끄기 예시 cron.unschedule).
+- **스위치** `lib/notice/config.ts`: `NOTICE_KAKAO_ENABLED`(지금 보내기·다시 보내기·예약 보내기 바깥 스위치) · `NOTICE_SCHEDULE_ENABLED`(깨움이 실제로 보낼지 — 끄면 switch_off 기록만, 다시 켜도 지난 회차는 놓침). **처음엔 둘 다 false 로 배포했음(지금은 둘 다 켬 — 아래 순서) — 켜는 커밋은 그때마다 사용자 승인 + integration-rules, 첫 1건은 사용자와 같이.** 켜는 순서 = 로그인 값·그룹웨어 허용목록(공지는 로그인한 사람만 — **12-14 됨, SQL 43 실행함**) → KAKAO 켬 + [시험] 1건(**12-14 켬** — 사용자 "공지 카톡 켜", 방은 처음 목록 IT 방 넷 + 같은 날 공지 전용 방 하나, integration-rules 뒤 · 비상 끄기 = `NOTICE_KAKAO_ENABLED=false` 한 줄 + 설명서 `docs/notice.ts` 팁 되돌리기) → SQL 44 + Vault + CRON_SECRET → SCHEDULE 켬 + 5분 뒤 '한 번' 예약 1건(**12-15 켬** — 사용자 "예약 켜", SQL 44 실행·Vault 두 값 넣음 · 첫 예약이 401(Vault 비밀값 ≠ Vercel CRON_SECRET — Vercel 값은 종류 Secret 이라 다시 못 봄) → 같은 새 값을 Vercel `CRON_SECRET`·Vault `it_notice_cron_secret` 둘 다 넣고 재배포해 15:17 첫 예약 감. 진단 = pg_cron 기록 + `net._http_response` status_code(읽기만) · 비상 끄기 = `NOTICE_SCHEDULE_ENABLED=false` 한 줄 + 설명서 팁 되돌리기, 깨우는 장치까지 멈추려면 블록 W 끝 끄기 예시 cron.unschedule).
 - **방 글자는 각 기능 상수가 원본**(`NOTICE_ROOMS` 는 KAKAO_ROOM·WITHDRAWAL_KAKAO_ROOM·RECEIVING_KAKAO_ROOM·ITAS_REPORT_KAKAO_ROOM 을 import — 사본 글자 금지, 그 네 파일은 값 import 없는 순수 상수 파일로 유지할 것). **공지 전용 방 `it_notice`(IT 공지방) = `config.ts NOTICE_IT_ROOM` 한 줄이 원본**(12-14 사용자가 카톡 글자 그대로 확인·봇 초대 — 목록 맨 앞이라 새 공지 기본 방, 글자를 바꾸려면 사용자에게 다시 받을 것). 표엔 방 열쇠(room_key)와 보낸 순간 글자(sends.room)만, 차지 때 다르면 안 보냄.
 - **로그인한 사람만**: 공지 액션·사진 API 는 `requireUser()`/`requireApiUser()` 가 사람 null 이면 거절(시험 모드여도) — 그래서 로그인 값을 넣기 전엔 아무도 공지를 못 씀. 이름 = 로그인 이름. 깨움 경로(`store.ts`·`sendStore.ts`·`dispatch.ts`·`compose.ts`)는 `lib/auth/session` import 금지(사람이 없음). 비상으로 `AUTH_MODE='off'` 면 공지 쓰기·지금 보내기도 멈춤(켜 둔 예약은 계속 감).
 - **카톡 한 길** `lib/notice/sendStore.ts deliverNoticeKakao`(반출·입고·ITAS 와 같은 규칙 — `sent_at` 조건부 차지·확실한 거절만 되돌림·모름은 [확인함]·자동 재시도 0, 깨움도 실패 줄을 다시 안 보냄). 글은 서버가 DB 값으로 `lib/notice/compose.ts` 한 곳(지금 보내기·깨움·미리 보기), 머리 `📢 {제목}` 고정, 1,500자, 연락처 가리기 없음(사람이 일부러 쓰는 글). 회차 하나 = 줄 하나(`occ_key` 유일 — 예약 `<rule id>@<한국 분>`, 바로 `now:<uuid>`, DB 검사가 꼴까지 봄).
@@ -395,6 +397,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **숫자**: 홈 청구 카드·청구리스트 위 숫자는 `summarizeReview`(`lib/billingAllocation.ts` — needs_review 줄을 페이지로 끝까지 읽어 임대 건 수). 청구 명세 목록 자체는 여전히 최근 500줄.
 - 자산 상세·자산 이력은 지정된 임대 건도 포함(`assignedRentalRowsForAsset`).
 - 배포 순서: SQL 실행 → 배포 → 임대리스트 "firstoa-works 대조" → 반영 → 다시 대조(청구 "변경"이 0에 가까운지).
+- **임대리스트 사본 `it_rental_list` 은 그대로 둠**(2026-12-15 사용자 "그대로 두자"): works 와 같은 내용이 두 곳에 있지만 글자뿐이라 용량은 작고, 청구(임대 건 번호·자산번호 지정)가 사본에 묶여 있음.
+  사본의 진짜 약점은 대조를 안 누르면 옛 정보라는 것 — 문제가 생기면 자산 상세(`lookupRentalByAssetId`)처럼 사본이 꼭 필요 없는 곳부터 works 실시간 읽기로 바꿀 것. **새 화면은 사본을 새로 만들지 말고 works 를 바로 읽을 것**(계약관리·반출·외부AS 업체 없는 지역·PC 세대 화면처럼).
 
 ## 출고 준비 리스트 (/shipment-prep) — 2026-11 구축
 
@@ -722,6 +726,19 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   `/` page 에서 확인서를 읽지 말 것(app/actions.ts 가 revalidatePath('/') 를 많이 부름). 상자가 펼쳐 있을 때만 읽고 3분 sessionStorage, importedAt 10분 넘으면 import 1번 — 자동 새로 고침 없음.
   **`lib/inventory/gubunRule.ts` = IT재고 시트 A칸 `구분` 수식 사본**(9세대부터 고사 등 — 사용자 결정 "시트 수식대로"). 시트 수식이 바뀌면 같이 고칠 것 — 맞는지 = 서비스계정 읽기 전용으로 두 탭 A칸 값과 gubunFromLabel 전부 비교(2026-12-03 1169/1169, 스크래치 verify-gubun.cjs 방식).
   모니터 줄 좁히기는 `screenGroup` 필터(gubunCode 아님), 재고에 없는 구분은 누를 수 없음. `/forecastActions` 는 로그인 붙일 때 같이 막을 곳(업체명이 나감).
+
+## PC 세대·교체 검토 (/pc-lifecycle) — 2026-12-15, 1차(읽기만)
+
+설계 `docs/tasks/2026-12-15-pc-generation-lifecycle.md`(맨 위 사용자 답·팀장 결정 → §4 규칙). 사용자 요청: 처음엔 "PC 수익 분석"이었다가 1차 목표를 **세대별 대수·교체 시기 예측**으로 바꿈(매입가·누적 렌탈액은 2차). 사용자 "추천대로 해줘" = Q1~Q5 추천안.
+- **읽기만**: 시트·works·Supabase 쓰기 0, 서버 캐시 없음, revalidatePath·자동 새로 고침 없음(열 때 1번 + 다시 읽기). 읽기 `lib/pcLifecycle/load.ts` 한 곳(server-only) — IT재고 `listAllAssets` 1회 + works `fetchWorksAssetsForGap`(실패면 `it_rental_list` 사본 + 주황 띠) + 입고 대장 구매입고 완료일. 로그 `[pc-lifecycle]` code·건수·ms 만.
+- **세대 판정은 `lib/pcLifecycle/cpuGen.ts` 한 곳**(순수) — 사양 B 6조각(`splitSpecLabel`)과 오버홀 CPU(R)를 보고, 다르거나 B 가 비면 '정보 확인 필요'(어느 쪽도 고르지 않음, 짐작 금지). `parseGubunAndSpec_`·`genFromLabel` 은 `225` 같은 세 자리 꼴을 잘못 읽으므로 이 화면에 쓰지 말 것. 실측(12-15) 노트북 439 중 확실 430 · 데스크탑 748 중 707.
+- 상태 묶음 = `Asset.status`·`INTERNAL_STOCK_STATUSES` import(사본 금지), 판매·폐기는 전체에서 빼고 따로 한 줄. 날짜는 `judge.ts` 한국 날짜 함수 import.
+- **사용 기간 시작일 = 구매일(입고 대장) → 처음 나간 날(works '납품/교체일' 칸)**. 그 칸 이름을 아직 몰라 `config.ts WORKS_DELIVERY_COLUMN = null`(그동안 대부분 '날짜 없음') — 화면 맨 아래 `🔍 임대리스트 칸 점검`(칸 이름·날짜꼴 숫자만, 값 안 돌려줌)으로 확인한 뒤 그 한 줄만 채움. **계약일·첫계약일·입력일로 대신하지 말 것**(교체 기기에 고객의 옛 계약일이 붙어 훨씬 오래돼 보임 — `FORBIDDEN_START_COLUMNS`). works 는 순번마다 지금 기기만 적어 처음 나간 날이 실제보다 늦을 수 있음(화면 안내).
+- 교체 기준 `REPLACE_YEARS`·`REPLACE_GEN_AT_OR_BELOW` = null(**기준 미확정** — 사용자 결정 전 숫자를 넣지 말 것), 화면 골라 보기는 주소 `?years=&gen=` 만(저장 안 함).
+- 브라우저로 가는 칸(PcRow)은 칸 이름을 적어 옮겨 담음 — **비고 원문·시리얼·오버홀 원문·구입처·매입가·연락처 금지, 펼치기 금지**. 자산번호는 `/asset-history?q=` 링크.
+- IT재고 파일의 '임대리스트' 탭은 12-03 쯤부터 멈춰 있어(IMPORTRANGE 깨짐, 값 붙여넣기) **이 화면은 그 탭을 안 씀** — IT재고 K·L(업체명·종료일)도 그 탭을 따라가 낡았을 수 있음(따로 볼 일).
+- 2차(수익): 매입일·신품/중고 칸(SQL — 그때 sql-review), 누적 렌탈액은 청구 배분 확인이 끝난 줄만(추정 금지, 못 이은 청구는 '배분 확인 필요').
+- **로그인 붙일 때 같이 막을 곳**: `/pc-lifecycle` 화면(거래처 이름)·`app/pc-lifecycle/actions.ts`.
 
 ## 홈 화면 앱 (PWA) — 2026-11-18
 

@@ -118,7 +118,8 @@ export class WorksGapReadError extends Error {
 }
 
 /**
- * assets 를 거르기 조건으로 끝까지 읽기 — 외부AS이관 '업체 없는 지역'(lib/externalAs/gapSource.ts) 전용. 읽기만(쓰기 없음).
+ * assets 를 거르기 조건으로 끝까지 읽기 — 읽기만(쓰기 없음). 쓰는 곳: 외부AS이관 '업체 없는 지역'(lib/externalAs/gapSource.ts) ·
+ * PC 세대·교체 검토(lib/pcLifecycle/load.ts — 노트북·데스크탑 품목 줄의 자산번호·임대여부·거래처(+ 납품/교체일 칸이 정해지면 그 칸)).
  * 설계 docs/tasks/2026-12-14-external-as-vendors.md G8.
  *  - activeOnly(기본 true): rental_status 가 '임대종료' 아닌 줄(임대리스트 화면 '임대중' 탭 `.neq('status','임대종료')` 과 같음 — 빈 값은 안 들어옴)
  *  - itemIlike: 품목(item_category) 글자 조각 목록(코드 안 고정 값 — 한글·영문·숫자만, 아니면 throw) → or(item_category.ilike.*조각*,…). null = 품목 안 거름(점검용)
@@ -190,6 +191,43 @@ export async function fetchWorksAssetsForGap<T>(
     if (rows.length < size) return out;
   }
   throw new WorksGapReadError('works_too_many');
+}
+
+/**
+ * assets 몇 줄을 **모든 칸**(select=*)으로 읽기 — PC 세대·교체 검토 `🔍 임대리스트 칸 점검`(lib/pcLifecycle/load.ts diagWorksColumns) 전용. 읽기만(GET, 쓰기 없음).
+ * 부르는 쪽은 **칸 이름과 날짜꼴 여부만** 셈 — 값을 화면·로그·응답에 싣지 않음(이 함수도 값을 로그에 안 남김).
+ *  - 품목 조각(itemIlike — 한글·영문·숫자만, 아니면 throw) or(…ilike…) · order=id.desc(최근 줄부터) · rows 줄(1~50)
+ *  - 시간 제한 timeoutMs(기본 8초) · 자동 재시도 0 · cache: 'no-store'. 실패면 WorksGapReadError(code 만)
+ */
+export async function fetchWorksAssetSample(opts: { itemIlike: readonly string[]; rows: number; timeoutMs?: number }): Promise<Record<string, unknown>[]> {
+  if (!WORKS_URL || !WORKS_KEY) throw new WorksGapReadError('works_config');
+  const rows = Math.max(1, Math.min(50, Math.floor(opts.rows)));
+  const parts = [...new Set(opts.itemIlike)];
+  if (!parts.length || !parts.every((p) => /^[0-9A-Za-z가-힣]{1,20}$/.test(p))) throw new WorksGapReadError('works_query');
+  const cond = `or=${encodeURIComponent(`(${parts.map((p) => `item_category.ilike.*${p}*`).join(',')})`)}`;
+  let res: Response;
+  try {
+    res = await fetch(`${WORKS_URL}/rest/v1/assets?select=*&${cond}&order=id.desc&limit=${rows}`, {
+      headers: headers(),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+    });
+  } catch (e) {
+    const name = e instanceof Error ? e.name : '';
+    throw new WorksGapReadError(name === 'TimeoutError' || name === 'AbortError' ? 'works_timeout' : 'works_http');
+  }
+  if (!res.ok) {
+    if (res.status === 400) throw new WorksGapReadError('works_query', 400);
+    throw new WorksGapReadError('works_http', res.status);
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new WorksGapReadError('works_shape');
+  }
+  if (!Array.isArray(body) || !body.every((r) => r && typeof r === 'object' && !Array.isArray(r))) throw new WorksGapReadError('works_shape');
+  return body as Record<string, unknown>[];
 }
 
 /**

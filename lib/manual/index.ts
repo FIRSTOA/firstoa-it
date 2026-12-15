@@ -13,6 +13,7 @@ import { STOCK_DOCS } from './docs/stock';
 import { WITHDRAWAL_DOCS } from './docs/withdrawal';
 import { OVERHAUL_DOCS } from './docs/overhaul';
 import { NOTICE_DOCS } from './docs/notice';
+import { PC_LIFECYCLE_DOCS } from './docs/pcLifecycle';
 import type { ManualDoc, ManualGroupKey } from './types';
 
 export const MANUAL_GROUPS: { key: ManualGroupKey; label: string }[] = [
@@ -42,6 +43,7 @@ const ORDER = [
   'asset-history',
   'stocktake',
   'inventory-status',
+  'pc-lifecycle',
   'consumables',
   'rentals',
   'billing',
@@ -49,7 +51,7 @@ const ORDER = [
   'contracts-pcm',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...EXTERNAL_AS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...RENTAL_CONTRACT_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...EXTERNAL_AS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();
