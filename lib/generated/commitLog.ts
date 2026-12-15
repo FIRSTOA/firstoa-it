@@ -3,6 +3,33 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "3a1e0de322",
+    "date": "2026-12-15",
+    "time": "18:22",
+    "subject": "외부AS이관 업체 없는 지역 — 거래처가 없는 시·도(제주·전북 등)는 표·칩에서 숨김",
+    "crew": []
+  },
+  {
+    "hash": "37e00e451e",
+    "date": "2026-12-15",
+    "time": "18:05",
+    "subject": "외부AS이관 업체 없는 지역 — 핸드폰에서 누른 시·군 카드에 칸마다 회색 덩어리가 남던 것 고침",
+    "crew": [
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "28bdca5220",
+    "date": "2026-12-15",
+    "time": "17:59",
+    "subject": "왼쪽 메뉴 업무일지(works 업무일지 새 창) · 외부AS이관 업체 없는 지역 — 서울·경기·인천 빼고 도는 시·군까지",
+    "crew": [
+      "feature-planner",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "228d347611",
     "date": "2026-12-15",
     "time": "17:03",
