@@ -3,6 +3,19 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "e41d394a06",
+    "date": "2026-12-15",
+    "time": "10:43",
+    "subject": "오버홀 사양 · MAC 주소 읽기·저장·시트 T 칸 거울 — 사용자 요청(\"맥아이피도 추가되었어 MAC IP 추가로 들어가게 해줘\")",
+    "crew": [
+      "db-schema",
+      "sql-review",
+      "developer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "bf27b00bfe",
     "date": "2026-12-14",
     "time": "16:20",
