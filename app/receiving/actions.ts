@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createAsset, updateAsset } from '@/app/actions';
+import { writeReceivedPurchaseInfo } from '@/lib/inventory/purchaseInfo';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isFormulaCategory } from '@/lib/inventory/formulaFill';
 import { fillAutoFormulas, getAssetFromSheets } from '@/lib/inventory/sheets';
@@ -512,7 +513,7 @@ async function completeReceivingCore(
           screen: entry.screen || '-',
           location: entry.location,
           status: '상품화준비중',
-          history: entry.kind === '렌탈입고예정' ? '렌탈입고' : '구매입고',
+          history: entry.kind === '렌탈입고예정' ? '렌탈입고' : '새기기 / 구매입고',
           isNew: true,
           malicious: false,
           serialNo: entry.serialNumber,
@@ -525,6 +526,14 @@ async function completeReceivingCore(
     return result;
   }
   for (const w of result.warnings ?? []) warnings.push(w);
+  // 구매입고로 새 자산을 만든 때만 구입처·구매금액을 앱 DB 에 남김(빈 칸만 — 실패해도 입고완료는 계속)
+  if (!existing && entry.kind === '구매입고예정') {
+    const info = await writeReceivedPurchaseInfo({ assetId: trimmedAssetId, vendor: entry.vendor, priceRaw: entry.purchasePrice });
+    if (!info.ok) {
+      console.error('[receiving] 구입처·구매금액 저장 실패 code=', info.code);
+      warnings.push('구입처·구매금액을 자산에 못 적었어요 — 자산 상세 ✎ 수정에서 적어 주세요.');
+    }
+  }
   const created =
     !existing && result.created ? { category: result.created.category, rowNumber: result.created.rowNumber, assetId: trimmedAssetId } : undefined;
 

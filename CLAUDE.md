@@ -264,6 +264,15 @@
   `테스트` 자산번호 데스크탑 줄(입고 시험)은 사용자가 앱에서 지우기로 함. 11-30 때 사용자가 뺀 56줄은 그대로.
 - **구분 없는 기기 사양 적기**(2026-12-07, 설계 `docs/tasks/2026-12-03-gubun-missing-fix.md`): 출고 예정 상자 PC 구분 줄이 `isGubunCode`(gubunRule.ts — 우리 구분코드 꼴) 가 아니면 `구분 없음`·`✎ 사양 적기 n`(내부재고 수) → `components/inventory/GubunFixList.tsx`(열 때 한 번 뽑음) → 기존 `SpecChangeDialog`·`updateAssetSpec` 만(새 시트 쓰기 0). bucketOf 글자는 그대로.
   구분 없는 내부재고 대부분 = 사양(B) 빈 오버홀대기 조립PC(12-07 실측 노트북 8·데스크탑 35) — 사람이 기기를 보고 적어야 함.
+- **구매입고 기기에 구입처·구매금액 · `새기기` 표시 · 출고될 때 지우기**(2026-12-15, 설계 `docs/tasks/2026-12-15-purchase-info-new-device.md` — 맨 위 §0 사용자 답 표 + §7 답(2026-12-15, 전부 추천안)이 본문보다 우선. 사용자 "구입한 업체와 구매금액도 기기에 기록 · 출고 한번 나가기 전에는 새기기로 표시 · 한번이라도 나간기기는 새기기 지우고 예약·실재고체크 표시도 지워"):
+  - **① 구입처·구매금액** = 앱 DB `it_asset_purchase_info` 한 곳(**구글시트엔 안 씀** — 시트 매입가·구입처 칸은 `assertWritable` 금지 칸 그대로). 읽고 쓰기 `lib/inventory/purchaseInfo.ts`(server-only, 서버 액션 아님): `writeReceivedPurchaseInfo` 는 **구매입고예정 + 새 자산(귀환자산 아님)** 일 때만, **빈 칸만** 채우고(`updated_by='입고완료'`) 사람이 적은 값은 안 덮음. insert 23505 면 다시 읽어 빈 칸 채우기로. 실패해도 **입고완료는 성공**(주황 경고만, 값은 로그에 안 찍음).
+    `listAssetPurchaseInfoMap` 의 `select('*')` 1000줄 잘림도 같이 고침(`readPurchaseInfoMap` — 필요한 칸만 + range 페이지). 소급(옛 기기에 구입처·금액 채우기)은 **SQL 순서표 46번으로 따로** — 사용자 답 Q3 "구입처·금액만 예, '새기기'는 아니요".
+  - **② `새기기` 표시** = 새 줄 비고가 `구매입고` → **`새기기 / 구매입고`**(렌탈입고는 그대로). `deriveIsNew` 는 비고 **첫 토막이 정확히 `새기기`** 일 때만 참이라 **이 순서를 뒤집지 말 것**. 자산 이력 메모 `buildPurchaseMemo`(`구매입고 / 발주처 … / 매입가 …`)와 그걸 읽는 `fillReceivedFormulas` 의 `/^(구매입고|렌탈입고)/` 는 **안 바뀜**(둘은 다른 글자 — 섞지 말 것).
+  - **③ 출고될 때 지우기 — 스위치 `lib/inventory/outboundClear.ts`**: `OUTBOUND_CLEAR_NEW_TAG`(비고 `새기기` 떼기) · `OUTBOUND_CLEAR_RESERVATION`(시트 예약 풀기). **2026-12-15 둘 다 `false` 로 배포 — 켜는 커밋은 사용자 승인 뒤 + 그때 다시 integration-rules, 1대로 시험**(시트 비고는 되돌릴 수 없음). 비상 끄기 = 그 두 줄 false.
+    비고 떼기 = 순수 `lib/inventory/history.ts stripNewTag`(**slice 두 번만 — 재조립·정규식 치환 금지**, `replaceTailInHistory` 와 같은 방식). 뒤 토막이 `*` 로 시작하면 안 뗌(`deriveMalicious` 의 `/*` 가 사라지지 않게). 쓰기는 `applyStockUnit` 의 **기존 `updateAssetInSheet` 호출 하나에 묻어감 — 새 시트 호출 0**, 뗐을 때만 자산 이력 흔적 1줄(`OUTBOUND_NEW_TAG_MEMO`, 위치 칸 null 이라 나감 집계에 안 셈).
+    예약 풀기 = `lib/stockReserve/apply.ts applyReservation`(action 'release', `expectBy` = 방금 읽은 예약자) **한 길만** — `writeReservation` 직접 호출 금지. 실패해도 **재고 반영 결과는 'applied' 그대로**(완료 보고 창 "반영 안 됨"에 안 넣음), 로그·자산 이력에 code 만. `after()` 안이라 `requireUser` 안 넣음. 켤 때 영업웹에 "출고되면 IT 가 그 기기 예약을 자동으로 풉니다" 알릴 것.
+  - **③-c `✅ 실재고체크완료` 배지 숨김은 스위치 없음**(화면만 — 시트·Supabase 조사 기록 안 건드림): 순수 `outboundClear.showStocktakeCheck` — 조사 기록 없음 / 위치 `임대중` / 비고의 **회수 아닌 마지막 날짜 ≥ 조사 날짜(한국)** 면 숨김. 날짜 토막은 `lib/overhaulSpec/judge.ts historySegments`·`kstDateOf` 를 **import**(사본 금지). 재고 현황판 `buildLocationCheckTables` 는 안 바꿈.
+  - `outboundClear` 가 `judge.ts` 를 끌어와 `/`(IT 재고 리스트) 묶음이 **+2kB**(실측 300→302kB First Load) — 사본을 만드는 대신 import 를 택함.
 
 ## ITAS (/itas — IT AS 접수 받기·처리 기록) — 2026-12-07, ①''(읽기만)
 
@@ -418,6 +427,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - 📦 택배·🛵 퀵 = 영업 앞머리글·제목(확인서는 특이사항·주소·요청사항까지)에서 글자 찾기(`parcelIn` — 뒤 4글자 안 '불가' 등이면 아님), **표시만**. 📌 앞머리글(80자) 을 상호 아래 한 줄로. 카톡·출력 종이 안 바뀜.
   - **상호 읽기 `parseEventTitle`**: 구분 칸 k 뒤 `퍼스트/운영팀` → 상호 k+4(예전과 글자까지 같게 — 실데이터 61건 SAME) · `퍼스트` 한 칸 → k+3 · 구분 칸 `위탁…` 또는 맨 앞 ★ → k+3 · 그 밖 k+4. 순서 고정. 예전엔 위탁·철수 제목의 품목이 상호로 읽혀 완료 보고 업체 기본값 → 카톡 `업체명 :` → IT재고 비고 꼬리까지 품목 글이 들어갔음. 저장된 보고 업체명은 안 바뀜.
   - 로그인 붙일 때 같이 막을 곳: `setConsignPrep`.
+- **실수로 누른 [완료] 되돌리기**(2026-12-15 사용자 "출고 준비 리스트에서 실수로 완료 표시한거 되돌릴수 있게 해줘"): 서버는 예전부터 `setPrepStage(…, 'complete', false)` 로 풀 수 있었음 — 문제는 `visibleMain` 이 완료되는 즉시 그 줄을 걸러 내 되돌릴 화면이 없던 것(`완료 포함` 을 켜야 보임).
+  화면 기억 `justDone`(일정 id → 누른 사람, **저장 안 함** — 화면이 열려 있는 동안만, 준비하는 날을 바꾸면 비움)에 든 줄은 `완료 포함` 이 꺼져 있어도 남기고 `undoDoneNote` 초록 띠(`↩ 완료 취소`·`✓ 확인`)를 붙임.
+  되돌리기는 **평소 [완료] 끄기와 같은 길**(`toggle(ev, person, 'complete', false)`) — 새 서버 액션·새 네이버 호출 없음(제목 태그는 그 뒤 `requestTitleTag` → `prepTitleTags` 가 다시 계산 — `completed_at: null` 이라 `○○완료` 가 빠지고 `started_at` 이 남아 있으면 `○○준비중`). `justDone` 은 `toggle` 의 낙관적 반영과 **같은 자리**에서 넣고 실패하면 같이 되돌림(안 그러면 저장을 기다리는 동안 줄이 깜빡 사라짐).
 
 ## 영업 확인서 가져오기 (/confirm-form 기본 보기) — 2026-11-26, 1단계(목록)
 

@@ -2,6 +2,7 @@
 
 import { startTransition, useEffect, useState } from 'react';
 import { parseHistoryEntries } from '@/lib/inventory/history';
+import { showStocktakeCheck } from '@/lib/inventory/outboundClear';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
 import type { Asset } from '@/lib/types';
 
@@ -157,7 +158,8 @@ export default function InventoryTable({
               <td>
                 <span className={`badge badge-${item.status}`}>{item.status}</span>
                 {item.malicious && <span className="badge badge-악성">악성</span>}
-                {stocktakeConfirmations[item.assetId] && (
+                {/* 나간 기기(임대중·출고 뒤)는 ✅ 를 안 보여 줌 — 화면에서만, 조사 기록은 그대로(outboundClear §3-5·§6-3) */}
+                {showStocktakeCheck({ location: item.location, history: item.history, scannedAt: stocktakeConfirmations[item.assetId]?.scannedAt }) && (
                   <button
                     type="button"
                     className="badge badge-상품화완료"

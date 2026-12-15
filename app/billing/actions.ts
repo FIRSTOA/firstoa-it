@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { parsePurchasePrice, readPurchaseInfoMap } from '@/lib/inventory/purchaseInfo';
 import {
   billingLineInputToRow,
   rowToAssetPurchaseInfo,
@@ -53,15 +54,8 @@ export async function getAssetPurchaseInfo(assetId: string): Promise<AssetPurcha
 
 /** asset_id 배열로 한 번에 조회 — app/page.tsx가 전체 재고 목록에 덮어쓸 때 씁니다. */
 export async function listAssetPurchaseInfoMap(): Promise<Map<string, AssetPurchaseInfo>> {
-  if (!isSupabaseConfigured()) return new Map();
-  const supabase = createAdminClient();
-  const { data, error } = await supabase.from(ASSET_PURCHASE_INFO_TABLE).select('*');
-  if (error || !data) return new Map();
-  const map = new Map<string, AssetPurchaseInfo>();
-  for (const row of data as AssetPurchaseInfoRow[]) {
-    map.set(row.asset_id, rowToAssetPurchaseInfo(row));
-  }
-  return map;
+  // 필요한 칸만 + 페이지로 끝까지(1000줄 잘림 방지) — lib/inventory/purchaseInfo.ts
+  return readPurchaseInfoMap();
 }
 
 export async function upsertAssetPurchaseInfo(
@@ -73,9 +67,8 @@ export async function upsertAssetPurchaseInfo(
   const trimmed = assetId.trim();
   if (!trimmed) return { ok: false, error: '자산번호가 없어요.' };
 
-  const priceDigits = purchasePriceRaw.replace(/[^0-9.]/g, '');
-  const purchasePrice = priceDigits === '' ? null : Number(priceDigits);
-  if (purchasePrice !== null && Number.isNaN(purchasePrice)) {
+  const purchasePrice = parsePurchasePrice(purchasePriceRaw);
+  if (purchasePrice === 'invalid') {
     return { ok: false, error: '구매단가는 숫자로 입력해주세요.' };
   }
 

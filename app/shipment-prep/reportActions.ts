@@ -7,6 +7,14 @@ import { findAssetBriefs } from '@/lib/inventory/assetIndex';
 import { getAssetFromSheets, updateAssetInSheet } from '@/lib/inventory/sheets';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { whatOf } from '@/lib/inventory/assetWhat';
+import { stripNewTag } from '@/lib/inventory/history';
+import {
+  OUTBOUND_CLEAR_NEW_TAG,
+  OUTBOUND_NEW_TAG_MEMO,
+  OUTBOUND_RESERVE_NOTE,
+  shouldReleaseReservation,
+} from '@/lib/inventory/outboundClear';
+import { applyReservation } from '@/lib/stockReserve/apply';
 import { prepStockMemo } from '@/lib/assetOutbound';
 import { extractSaleInfoFromImage, isOcrConfigured } from '@/lib/ocr';
 import { isMissingSalesTable } from '@/lib/salesConfirms/listQuery';
@@ -596,6 +604,48 @@ function kstStamp(): string {
   return `${String(d.getUTCFullYear()).slice(2)}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+/**
+ * ③ 출고 반영 뒤 시트 예약 비우기 — 설계 2026-12-15 §6-1ⓑ·§7.
+ * 예약이 걸려 있을 때만(shouldReleaseReservation — 스위치가 꺼져 있거나 예약이 없으면 **시트 호출 0**),
+ * 시트 예약 칸은 lib/stockReserve/apply.ts applyReservation **한 길**로만(직접 안 씀, expectBy = 방금 읽은 예약자).
+ *
+ * 재고 반영(위치·비고)은 이미 끝났으므로 **여기서 실패해도 결과는 'applied' 그대로** — 완료 보고 창의 "반영 안 됨"에는
+ * 넣지 않고(설계 §7 표), 서버 로그(code 만)와 자산 이력에만 남깁니다. 예약자는 화면에 그대로 남아 사람이 [취소] 할 수 있어요.
+ * after() 안에서 도는 길이라 requireUser 를 넣지 않습니다(cookies() 오류).
+ */
+async function releaseReservationAfterOutbound(
+  id: string,
+  asset: { category: string; reservedBy?: string; reservedAt?: string },
+): Promise<void> {
+  if (!shouldReleaseReservation(asset)) return;
+  try {
+    const r = await applyReservation({
+      source: 'it',
+      request: {
+        assetId: id,
+        category: asset.category,
+        action: 'release',
+        expectBy: String(asset.reservedBy ?? '').trim(),
+        note: OUTBOUND_RESERVE_NOTE,
+      },
+    });
+    if (r.ok) return;
+    // 값(예약자 이름·업체명)은 로그에 안 찍음 — 자산번호와 code 만
+    console.warn('[prep] 출고 예약 풀기 실패:', id, r.code, r.reason ?? '');
+    await logAssetMovement({
+      assetNumber: id,
+      category: asset.category,
+      fromLocation: null,
+      toLocation: null,
+      fromStatus: null,
+      toStatus: null,
+      memo: `예약 못 풂 · ${OUTBOUND_RESERVE_NOTE} · ${r.code}`,
+    });
+  } catch (err) {
+    console.error('[prep] 출고 예약 풀기 중 오류:', id, err instanceof Error ? err.name : 'unknown');
+  }
+}
+
 /** 한 대 반영 — 예전 after() 안의 동작 그대로(무엇을·어디에 쓰는지 같음) + 읽은 줄 재확인. */
 async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutcome> {
   try {
@@ -616,8 +666,11 @@ async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutco
     const tag = `${kstStamp()} ${ctx.company || '출고'}`;
     // 이미 반영된 자산(예전 발송이 중간에 끊긴 경우)은 이력을 두 번 쓰지 않음
     const already = asset.location.trim() === '임대중' && asset.history.includes(tag);
-    const history = already ? asset.history : [asset.history.trim(), tag].filter(Boolean).join(' / ');
-    if (!already) await updateAssetInSheet(id, { ...asset, location: '임대중', history }, asset);
+    // ③ 출고될 때 비고의 `새기기` 토막만 뗌(스위치 — 설계 2026-12-15 §3-5·§6).
+    //   지금 쓰는 비고 칸에 묻어가므로 **시트 호출 추가 0**. 스위치가 꺼져 있으면 removed=false → 예전과 같은 글자·같은 호출.
+    const stripped = OUTBOUND_CLEAR_NEW_TAG ? stripNewTag(asset.history) : { history: asset.history, removed: false };
+    const history = already ? stripped.history : [stripped.history.trim(), tag].filter(Boolean).join(' / ');
+    if (!already || stripped.removed) await updateAssetInSheet(id, { ...asset, location: '임대중', history }, asset);
     if (!already)
       await logAssetMovement({
         assetNumber: id,
@@ -629,6 +682,19 @@ async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutco
         memo: prepStockMemo({ company: ctx.company, date: ctx.date, kind: ctx.kind }),
         what: whatOf(asset),
       });
+    if (stripped.removed)
+      // 지운 비고는 못 되돌리므로 흔적만 남김(나간 기기 집계는 안 셈 — 메모 모양이 다르고 위치 칸이 비어 있음)
+      await logAssetMovement({
+        assetNumber: id,
+        category: asset.category,
+        fromLocation: null,
+        toLocation: null,
+        fromStatus: null,
+        toStatus: null,
+        memo: OUTBOUND_NEW_TAG_MEMO,
+      });
+    // ③ 예약 풀기는 시트 쓰기가 끝난 뒤 — 실패해도 재고 반영은 성공 그대로
+    await releaseReservationAfterOutbound(id, asset);
     return { id, result: 'applied', message: '' };
   } catch (err) {
     console.error('[prep] 재고 위치 변경 실패:', id, err);
