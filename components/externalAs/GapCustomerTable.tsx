@@ -12,10 +12,13 @@ export default function GapCustomerTable({
   customers,
   vendorsReady,
   onShowVendors,
+  scope = '',
 }: {
   customers: GapCustomer[];
   vendorsReady: boolean;
   onShowVendors?: (p: ProvinceOrUnknown) => void;
+  /** 지금 거른 지역 글(예 '강원' · '강원 강릉') — 비면 안 보임 */
+  scope?: string;
 }) {
   const [limit, setLimit] = useState(FIRST);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -49,6 +52,7 @@ export default function GapCustomerTable({
     <>
       <div className="count-row xa-count">
         <span>
+          {scope ? <strong className="xg-scope">{scope}</strong> : null}
           거래처 {customers.length}곳{customers.length > shown.length ? ` · ${shown.length}곳 먼저 보여 줘요` : ''}
         </span>
       </div>

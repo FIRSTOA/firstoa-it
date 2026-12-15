@@ -1,7 +1,7 @@
 'use client';
 
 import MobileFilterRows from '@/components/MobileFilterRows';
-import { HOME_REGIONS, PROVINCES, type ProvinceOrUnknown } from '@/lib/externalAs/region';
+import { HOME_REGIONS, PROVINCES, isSkipRegion, type ProvinceOrUnknown } from '@/lib/externalAs/region';
 
 /** 업체 목록이 있을 때만 쓰는 보기: 업체 없는 시·도(기본) / 시·군까지 업체 없음 / 전체 */
 export type GapView = 'province' | 'city' | 'all';
@@ -35,7 +35,8 @@ export default function GapFilters({
   onView?: (v: GapView) => void;
 }) {
   const shown: ProvinceOrUnknown[] = [
-    ...PROVINCES.filter((p) => includeHome || !(HOME_REGIONS as readonly string[]).includes(p)),
+    // 서울·경기·인천은 칩도 없음(사용자 2026-12-15)
+    ...PROVINCES.filter((p) => !isSkipRegion(p) && (includeHome || !(HOME_REGIONS as readonly string[]).includes(p))),
     '지역 모름',
   ];
   return (

@@ -7,6 +7,7 @@ import InstallAppButton from '@/components/InstallAppButton';
 import SidebarProfile from '@/components/auth/SidebarProfile';
 import WhoAmI from '@/components/auth/WhoAmI';
 import MobileTableCards from '@/components/MobileTableCards';
+import { WORKLOG_LINKS } from '@/lib/worklog/links';
 
 const SIDEBAR_SECTIONS = [
   {
@@ -34,6 +35,12 @@ const SIDEBAR_SECTIONS = [
       { label: 'ITAS 접수·처리', href: '/itas' },
       { label: '외부AS이관', href: '/external-as' },
     ],
+  },
+  {
+    // 2026-12-15 ①단계: works ERP 「업무일지 · IT」를 새 창으로(우리 화면 아님 — lib/worklog/links.ts).
+    // ②(우리 화면 안에 띄우기)는 그룹웨어 IT용 /gw 배포 뒤 — docs/tasks/2026-12-15-it-worklog-embed.md
+    label: '업무일지',
+    items: WORKLOG_LINKS.map((l) => ({ ...l, external: true as const })),
   },
   {
     label: '공지',
@@ -143,7 +150,29 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
           <div key={section.label} className={section.label === activeTab ? 'sidebar-section current' : 'sidebar-section'}>
             <div className="sidebar-section-label">{section.label}</div>
             <ul className="sidebar-menu">
-              {section.items.map(({ label, href }) => {
+              {section.items.map((item) => {
+                const { label, href } = item;
+                // 다른 앱 화면(새 창) — 진행 표시·Link 없이 보통 링크로
+                if ('external' in item) {
+                  return (
+                    <li key={label}>
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`${label} — ERP(works) 새 창`}
+                        onClick={() => setSidebarOpen(false)}
+                        style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', width: '100%' }}
+                      >
+                        <span className="dot" />
+                        {label}
+                        <span className="sidebar-ext-mark" aria-label="새 창">
+                          ↗
+                        </span>
+                      </a>
+                    </li>
+                  );
+                }
                 const pending = pendingHref === href;
                 return (
                   <li

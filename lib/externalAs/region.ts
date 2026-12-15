@@ -5,6 +5,8 @@
  *  - coverProvinces: 업체 '커버지역(시)' 글(실제로는 도·광역시) → 17개 이름 집합. 묶음 말(전라·호남/경상·영남/충청/수도권/전국)도 풂.
  *    못 읽은 낱말은 버림(어느 시·도에도 안 셈 — 업체가 있다고 잘못 보는 것보다 "없음"이 안전).
  *  - cityOf: works city_district 첫 낱말에서 시·군·구 꼬리를 뗀 이름(시·군 참고용 — 기본 판정엔 안 씀, G6).
+ *    2026-12-15 사용자 "도는 지역이 크니깐 세부 주소(시·군·구)가 중요" → 업체 없는 지역 표가 시·도 아래 시·군별 줄을 이 이름으로 묶음.
+ *  - SKIP_REGIONS: 서울·경기·인천은 업체 없는 지역에서 아예 안 봄(사용자 2026-12-15).
  */
 
 export const PROVINCES = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'] as const;
@@ -14,6 +16,19 @@ export type ProvinceOrUnknown = Province | typeof UNKNOWN_PROVINCE;
 
 /** 충청(우리 지역) — 사용자 답 Q4. 바꾸려면 이 한 줄 */
 export const HOME_REGIONS: readonly Province[] = ['대전', '세종', '충북', '충남'];
+
+/**
+ * 업체 없는 지역에서 아예 안 보는 시·도 — 사용자 2026-12-15 "외부AS이관 서울 경기 인천은 필요없고".
+ * 충청과 달리 [같이 보기] 칩도 없음(표·칩·숫자 카드·거래처 목록 전부에서 뺌). 바꾸려면 이 한 줄.
+ */
+export const SKIP_REGIONS: readonly Province[] = ['서울', '경기', '인천'];
+
+export function isSkipRegion(p: ProvinceOrUnknown): boolean {
+  return p !== UNKNOWN_PROVINCE && SKIP_REGIONS.includes(p);
+}
+
+/** 시·군·구를 못 읽은 기기 묶음 이름(시·군별 줄에서 맨 아래) */
+export const UNKNOWN_CITY = '시·군 모름' as const;
 
 /**
  * 낱말 앞머리 → 시·도. 위에서부터 봄(앞머리만 — "충청남도"·"충남"·"충청남"·"강원특별자치도"·"전북특별자치도"·"대전광역시"·"제주특별자치도" 등).

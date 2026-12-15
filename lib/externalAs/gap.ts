@@ -1,14 +1,17 @@
 /**
- * 외부AS이관 — 업체 없는 지역(충청 밖 IT 거래처) 계산 · 순수(import 는 같은 폴더 region 만).
+ * 외부AS이관 — 업체 없는 지역(충청·서울·경기·인천 밖 IT 거래처 — 시·도 아래 시·군별 줄까지) 계산 · 순수(import 는 같은 폴더 region 만).
  * 'use client' 화면이 import 함 → server 파일·server-only·next/* 를 import 하지 말 것.
  * 설계 docs/tasks/2026-12-14-external-as-vendors.md G4·G7·G9·G11 (사용자 답 Q3 = 그 시·도를 맡는 PC 업체가 0곳인 곳, Q4 = 충청 = 대전·세종·충북·충남).
  *  - 거래처 줄(GapCustomer)은 서버(gapSource.ts)가 works 에서 만들어 보냄 — 연락처·키맨·주소·자산번호·S/N·금액·거래처 코드 없음.
  *  - 업체 셈(PC 업체 n · 모름 · 검증 중)은 브라우저가 업체 목록(②부터)과 이 줄로 계산. ①은 vendors = null → pc·없는 곳 숫자는 null(화면 '-').
  *  - 판단 기준: PC 업체 = 협력상태 active + PC유지보수 yes(G4). 모름·검증 중만 있는 시·도도 0곳(빨강)으로 봄.
  */
-import { HOME_REGIONS, PROVINCES, UNKNOWN_PROVINCE, isHomeRegion, type Province, type ProvinceOrUnknown } from './region';
+import { HOME_REGIONS, PROVINCES, UNKNOWN_CITY, UNKNOWN_PROVINCE, isHomeRegion, isSkipRegion, type Province, type ProvinceOrUnknown } from './region';
 
 export type GapSite = { name: string; count: number };
+
+/** 거래처 한 곳의 시·군별 대수(그 시·도 안 — 대수 많은 순, 못 읽은 기기는 UNKNOWN_CITY 로 맨 아래). 합 = 거래처 대수 */
+export type GapCityCount = { city: string; desktop: number; laptop: number; monitor: number };
 
 export type GapCustomer = {
   /** 응답 안 차례 번호 'g1','g2'… (거래처 코드·열쇠 아님 — 다시 읽으면 바뀔 수 있음) */
@@ -16,8 +19,10 @@ export type GapCustomer = {
   /** 거래처명 */
   name: string;
   province: ProvinceOrUnknown;
-  /** 시·군 최대 5(대수 많은 순) */
+  /** 시·군 최대 5(대수 많은 순) — 목록 칸·찾기용. 시·군 모름은 안 넣음 */
   cities: string[];
+  /** 시·군별 대수 전부(사용자 2026-12-15 "도는 지역이 크니깐 세부 주소가 중요") — 시·도 아래 시·군별 줄을 만듦 */
+  cityCounts: GapCityCount[];
   /** 현장 최대 10(현장마다 IT 대수, 많은 순) */
   sites: GapSite[];
   desktop: number;
@@ -47,8 +52,18 @@ export type GapRegionRow = {
   pc: VendorCount | null;
 };
 
+/** 시·도 아래 시·군별 줄(buildCityRows) — 거래처 수 = 그 시·군에 기기가 있는 거래처(한 거래처가 두 시·군이면 둘 다 셈) */
+export type GapCityRow = {
+  city: string;
+  customers: number;
+  devices: number;
+  desktop: number;
+  laptop: number;
+  monitor: number;
+};
+
 export type GapKpis = {
-  /** 충청 밖(시·도를 아는) IT 거래처 수 — '지역 모름'은 따로 */
+  /** 충청·수도권(SKIP_REGIONS) 밖(시·도를 아는) IT 거래처 수 — '지역 모름'은 따로 */
   customersOutside: number;
   devicesOutside: number;
   /** 시·도를 모르는 IT 거래처 수 */
@@ -158,7 +173,7 @@ export function vendorCountsByProvince(vendors: readonly GapVendorLike[] | null)
 }
 
 /**
- * 시·도 표 — 17개 시·도 + 지역 모름, 순서 고정. 충청(HOME_REGIONS)은 includeHome 일 때만.
+ * 시·도 표 — 17개 시·도 + 지역 모름, 순서 고정. 충청(HOME_REGIONS)은 includeHome 일 때만, 서울·경기·인천(SKIP_REGIONS)은 늘 뺌.
  * 거래처가 0인 시·도도 줄을 냄(업체 셈을 같이 보려고 — 숨길지는 화면이 정함).
  */
 export function buildRegionRows(customers: GapCustomer[], vendors: GapVendorLike[] | null, opts: { includeHome: boolean }): GapRegionRow[] {
@@ -174,6 +189,7 @@ export function buildRegionRows(customers: GapCustomer[], vendors: GapVendorLike
   }
   const rows: GapRegionRow[] = [];
   for (const p of ROW_ORDER) {
+    if (isSkipRegion(p)) continue;
     const home = isHomeRegion(p);
     if (home && !opts.includeHome) continue;
     const s = sum.get(p) ?? { customers: 0, desktop: 0, laptop: 0, monitor: 0 };
@@ -200,20 +216,59 @@ function byDevices(a: GapCustomer, b: GapCustomer): number {
   return devicesOf(b) - devicesOf(a) || a.name.localeCompare(b.name, 'ko');
 }
 
+const cityDevices = (c: GapCustomer, city: string): number => {
+  const hit = c.cityCounts.find((x) => x.city === city);
+  return hit ? devicesOf(hit) : 0;
+};
+
 /**
  * 거래처 목록 — province 를 주면 그 시·도만(충청이어도 — 사람이 고른 것), null 이면 전체(충청은 includeHome 일 때만).
+ * 서울·경기·인천(SKIP_REGIONS)은 어느 경우에도 안 나옴.
+ * city 를 주면(province 를 고른 때만 뜻 있음) 그 시·군에 기기가 있는 거래처만 — 그 시·군 대수 많은 순.
  * query = 거래처명·시·도·시·군·현장·담당지역 글 찾기(대소문자 무시). IT 대수 많은 순.
  */
-export function customersOf(customers: GapCustomer[], province: ProvinceOrUnknown | null, opts: { includeHome: boolean; query: string }): GapCustomer[] {
+export function customersOf(
+  customers: GapCustomer[],
+  province: ProvinceOrUnknown | null,
+  opts: { includeHome: boolean; query: string; city?: string | null },
+): GapCustomer[] {
   const q = opts.query.trim().toLowerCase();
-  return customers
-    .filter((c) => {
-      if (province !== null) {
-        if (c.province !== province) return false;
-      } else if (!opts.includeHome && isHomeRegion(c.province)) return false;
-      return q === '' || searchText(c).includes(q);
-    })
-    .sort(byDevices);
+  const city = province !== null && opts.city ? opts.city : null;
+  const list = customers.filter((c) => {
+    if (isSkipRegion(c.province)) return false;
+    if (province !== null) {
+      if (c.province !== province) return false;
+    } else if (!opts.includeHome && isHomeRegion(c.province)) return false;
+    if (city !== null && cityDevices(c, city) === 0) return false;
+    return q === '' || searchText(c).includes(q);
+  });
+  return city === null ? list.sort(byDevices) : list.sort((a, b) => cityDevices(b, city) - cityDevices(a, city) || byDevices(a, b));
+}
+
+/**
+ * 고른 시·도 아래 시·군별 줄 — 그 시·도 거래처의 cityCounts 를 모음. 기기 많은 순, 시·군 모름은 맨 아래.
+ * 서울·경기·인천이면 빈 배열(표에 안 나오는 시·도).
+ */
+export function buildCityRows(customers: GapCustomer[], province: ProvinceOrUnknown): GapCityRow[] {
+  if (isSkipRegion(province)) return [];
+  const sum = new Map<string, GapCityRow>();
+  for (const c of customers) {
+    if (c.province !== province) continue;
+    for (const x of c.cityCounts) {
+      const n = devicesOf(x);
+      if (n === 0) continue;
+      const r = sum.get(x.city) ?? { city: x.city, customers: 0, devices: 0, desktop: 0, laptop: 0, monitor: 0 };
+      r.customers++;
+      r.devices += n;
+      r.desktop += x.desktop;
+      r.laptop += x.laptop;
+      r.monitor += x.monitor;
+      sum.set(x.city, r);
+    }
+  }
+  return [...sum.values()].sort(
+    (a, b) => Number(a.city === UNKNOWN_CITY) - Number(b.city === UNKNOWN_CITY) || b.devices - a.devices || b.customers - a.customers || a.city.localeCompare(b.city, 'ko'),
+  );
 }
 
 /**
@@ -230,7 +285,7 @@ export function customersWithoutPc(
   return customersOf(customers, null, opts).filter((c) => c.province !== UNKNOWN_PROVINCE && isWithoutPc(counts.get(c.province) ?? null));
 }
 
-/** 숫자 카드 — 늘 충청 밖 기준(칩과 상관없음). 업체 목록 전이면 PC 업체 관련 셋은 null */
+/** 숫자 카드 — 늘 충청·수도권 밖 기준(칩과 상관없음). 업체 목록 전이면 PC 업체 관련 셋은 null */
 export function gapKpis(customers: GapCustomer[], vendors: GapVendorLike[] | null): GapKpis {
   const counts = vendorCountsByProvince(vendors);
   let customersOutside = 0;
@@ -244,7 +299,7 @@ export function gapKpis(customers: GapCustomer[], vendors: GapVendorLike[] | nul
       unknownRegion++;
       continue;
     }
-    if (HOME_REGIONS.includes(c.province)) continue;
+    if (HOME_REGIONS.includes(c.province) || isSkipRegion(c.province)) continue;
     customersOutside++;
     devicesOutside += devicesOf(c);
     if (counts && isWithoutPc(counts.get(c.province) ?? null)) {

@@ -68,6 +68,8 @@ body{
 .sidebar-menu li.active{background:var(--indigo-50); color:var(--indigo-600);}
 .sidebar-menu li .dot{width:5px; height:5px; border-radius:50%; background:var(--ink-300); flex-shrink:0;}
 .sidebar-menu li.active .dot{background:var(--indigo-600);}
+/* 다른 앱 화면을 새 창으로 여는 메뉴(업무일지 → works) 끝의 ↗ */
+.sidebar-ext-mark{margin-left:auto; font-size:11px; font-weight:700; color:var(--ink-400);}
 /* 메뉴를 누른 뒤 다음 화면이 뜰 때까지 — 맨 위 진행 막대 + 누른 메뉴 빙글 표시 (components/Shell.tsx) */
 .shell.navigating{cursor:progress;}
 .sidebar-menu li.pending{background:var(--ink-100); color:var(--indigo-600);}
@@ -2496,6 +2498,15 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .xg-row.is-selected{background:var(--indigo-50, var(--slate-50)); box-shadow:inset 3px 0 0 var(--indigo-600);}
 .xg-row.is-empty td{color:var(--ink-400);}
 .xg-prov{font-weight:800; color:var(--ink-900);}
+/* 시·도 아래 시·군별 줄(2026-12-15 — 도는 넓어서 시·군까지) */
+.xg-caret{display:inline-block; width:14px; color:var(--ink-400); font-size:11px;}
+.xg-city-hint{margin-left:6px; font-size:11px; font-weight:600; color:var(--ink-400);}
+.xg-region .xg-cityrow td{background:var(--slate-50); font-size:12.5px;}
+.xg-region .xg-cityrow td:first-child{padding-left:30px;}
+.xg-region .xg-cityrow:hover td{background:var(--ink-100);}
+.xg-region .xg-cityrow.is-selected td{background:var(--indigo-50, var(--slate-50));}
+.xg-city{font-weight:700; color:var(--ink-700);}
+.xg-scope{margin-right:6px; color:var(--indigo-600);}
 .xg-home{display:inline-block; margin-left:6px; padding:1px 7px; border-radius:6px; background:var(--green-100); color:var(--green-600); font-size:11px; font-weight:700;}
 .xg-sub{font-size:12.5px; color:var(--ink-500);}
 .xg-name{font-weight:700; color:var(--ink-900);}
@@ -3359,6 +3370,10 @@ textarea.nt-input{min-height:200px; line-height:1.6; resize:vertical;}
   table.xg-table tr.is-selected{border-color:var(--indigo-600); background:var(--indigo-50, var(--slate-50)); box-shadow:none;}
   table.xg-table tr.no-pc{background:var(--red-50); border-color:var(--red-100);}
   table.xg-table tr.is-empty{opacity:.65;}
+  table.xg-table tr.xg-cityrow{margin-left:16px; padding:9px 12px; background:var(--slate-50);}
+  table.xg-table tr.xg-cityrow td, table.xg-table.xg-region tr.xg-cityrow td:first-child{background:transparent; padding:0;}
+  table.xg-table tr.xg-cityrow.is-selected{background:var(--indigo-50, var(--slate-50)); border-color:var(--indigo-600);}
+  .xg-city-hint{display:none;}
   table.xg-table td.xg-sub{font-size:12.5px;}
   table.xg-table td.xg-act-cell{width:100%;}
   table.xg-table td.xg-act-cell[data-mr~="actions"]{flex:1 1 100%; margin-left:0; justify-content:flex-end;}

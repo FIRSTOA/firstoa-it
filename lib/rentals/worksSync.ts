@@ -1,5 +1,6 @@
 import 'server-only';
 import { fetchAllWorksRows, isWorksConfigured } from '@/lib/works/client';
+import { WORKS_APP_ORIGIN } from '@/lib/works/appUrl';
 
 /**
  * 임대리스트(/rentals)의 로컬 사본(it_rental_list)을 firstoa-works(별도 ERP, Supabase
@@ -16,7 +17,7 @@ export function isWorksSyncConfigured(): boolean {
   return isWorksConfigured();
 }
 
-export const WORKS_ASSETS_URL = 'https://firstoa-works.vercel.app/assets';
+export const WORKS_ASSETS_URL = `${WORKS_APP_ORIGIN}/assets`;
 
 export type WorksAssetRow = {
   sheetRow: number; // firstoa-works assets.id

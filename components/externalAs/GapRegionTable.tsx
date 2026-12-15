@@ -1,7 +1,18 @@
 'use client';
 
-import type { GapRegionRow } from '@/lib/externalAs/gap';
-import type { ProvinceOrUnknown } from '@/lib/externalAs/region';
+import { Fragment, type KeyboardEvent } from 'react';
+import type { GapCityRow, GapRegionRow } from '@/lib/externalAs/gap';
+import { UNKNOWN_PROVINCE, type ProvinceOrUnknown } from '@/lib/externalAs/region';
+
+/** 줄을 키보드(Enter·Space)로도 누르게 */
+function pressKeys(fn: () => void) {
+  return (e: KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fn();
+    }
+  };
+}
 
 function PcCell({ pc }: { pc: GapRegionRow['pc'] }) {
   if (pc === null) return <>-</>;
@@ -16,15 +27,25 @@ function PcCell({ pc }: { pc: GapRegionRow['pc'] }) {
   );
 }
 
-/** 시·도 표(17개 + 지역 모름). 줄을 누르면 그 시·도 거래처를 아래에 보임(부르는 쪽이 처리) */
+/**
+ * 시·도 표(17개 − 서울·경기·인천 + 지역 모름). 줄을 누르면 그 시·도 거래처를 아래에 보이고, 그 줄 바로 아래에 시·군별 줄을 펼침
+ * (사용자 2026-12-15 "도는 지역이 크니깐 세부 주소가 중요"). 시·군 줄을 누르면 거래처 목록이 그 시·군만. 값은 부르는 쪽이 들고 있음.
+ */
 export default function GapRegionTable({
   rows,
   selected,
   onSelect,
+  cityRows,
+  selectedCity,
+  onSelectCity,
 }: {
   rows: GapRegionRow[];
   selected: ProvinceOrUnknown | null;
   onSelect: (p: ProvinceOrUnknown) => void;
+  /** 고른 시·도의 시·군별 줄(buildCityRows) — 고른 시·도가 없으면 빈 배열 */
+  cityRows: GapCityRow[];
+  selectedCity: string | null;
+  onSelectCity: (city: string) => void;
 }) {
   if (rows.length === 0) {
     return (
@@ -59,23 +80,27 @@ export default function GapRegionTable({
           {rows.map((r) => {
             const on = selected === r.province;
             const noPc = r.pc !== null && r.pc.ok === 0;
+            // 지역 모름은 시·군을 나눌 수 없음
+            const canOpen = r.customers > 0 && r.province !== UNKNOWN_PROVINCE;
             return (
+              <Fragment key={r.province}>
               <tr
-                key={r.province}
                 className={`xg-row${on ? ' is-selected' : ''}${r.customers === 0 ? ' is-empty' : ''}${noPc ? ' no-pc' : ''}`}
                 tabIndex={0}
                 aria-selected={on}
+                aria-expanded={canOpen ? on : undefined}
                 onClick={() => onSelect(r.province)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelect(r.province);
-                  }
-                }}
+                onKeyDown={pressKeys(() => onSelect(r.province))}
               >
                 <td>
+                  {canOpen ? (
+                    <span className="xg-caret" aria-hidden>
+                      {on ? '▾' : '▸'}
+                    </span>
+                  ) : null}
                   <span className="xg-prov">{r.province}</span>
                   {r.home ? <span className="xg-home">충청</span> : null}
+                  {canOpen && !on ? <span className="xg-city-hint">시·군 보기</span> : null}
                 </td>
                 <td>
                   <span className="xg-m-only">거래처 </span>
@@ -94,6 +119,43 @@ export default function GapRegionTable({
                   <PcCell pc={r.pc} />
                 </td>
               </tr>
+              {on && canOpen
+                ? cityRows.map((c) => {
+                    const cityOn = selectedCity === c.city;
+                    return (
+                      <tr
+                        key={`${r.province}|${c.city}`}
+                        className={`xg-row xg-cityrow${cityOn ? ' is-selected' : ''}`}
+                        tabIndex={0}
+                        aria-selected={cityOn}
+                        onClick={() => onSelectCity(c.city)}
+                        onKeyDown={pressKeys(() => onSelectCity(c.city))}
+                      >
+                        <td>
+                          <span className="xg-city">
+                            <span className="xg-m-only">{r.province} </span>
+                            {c.city}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="xg-m-only">거래처 </span>
+                          <b>{c.customers}</b>
+                          <span className="xg-m-only">곳</span>
+                        </td>
+                        <td>
+                          <span className="xg-m-only">기기 </span>
+                          <b>{c.devices}</b>
+                          <span className="xg-m-only">대</span>
+                        </td>
+                        <td className="xg-sub">
+                          데 {c.desktop} · 노 {c.laptop} · 모 {c.monitor}
+                        </td>
+                        <td>-</td>
+                      </tr>
+                    );
+                  })
+                : null}
+              </Fragment>
             );
           })}
         </tbody>

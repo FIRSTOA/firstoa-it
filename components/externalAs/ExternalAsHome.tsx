@@ -13,7 +13,7 @@ import GapRegionTable from '@/components/externalAs/GapRegionTable';
 import VendorPending from '@/components/externalAs/VendorPending';
 import { useExternalAs } from '@/components/externalAs/useExternalAs';
 import { useExternalAsGap } from '@/components/externalAs/useExternalAsGap';
-import { buildRegionRows, customersOf, gapKpis } from '@/lib/externalAs/gap';
+import { buildCityRows, buildRegionRows, customersOf, gapKpis } from '@/lib/externalAs/gap';
 import type { ProvinceOrUnknown } from '@/lib/externalAs/region';
 import { DEFAULT_EXTERNAL_AS_FILTER, isOpen, type ExternalAsFilter } from '@/lib/externalAs/rules';
 
@@ -123,6 +123,12 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
   const [includeHome, setIncludeHome] = useState(false);
   const [query, setQuery] = useState('');
   const [province, setProvince] = useState<ProvinceOrUnknown | null>(null);
+  // 고른 시·도 안 시·군(사용자 2026-12-15 "도는 지역이 크니깐 세부 주소가 중요") — 시·도를 바꾸면 비움
+  const [city, setCity] = useState<string | null>(null);
+  const pickProvince = (p: ProvinceOrUnknown | null) => {
+    setProvince(p);
+    setCity(null);
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const { customers, readAt, loading, error, diag, diagBusy, reload, runDiag } = gap;
   const [diagOpen, setDiagOpen] = useState(true);
@@ -130,7 +136,8 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
   const list = customers ?? [];
   const kpis = useMemo(() => gapKpis(list, null), [list]);
   const regionRows = useMemo(() => buildRegionRows(list, null, { includeHome }), [list, includeHome]);
-  const shown = useMemo(() => customersOf(list, province, { includeHome, query }), [list, province, includeHome, query]);
+  const cityRows = useMemo(() => (province === null ? [] : buildCityRows(list, province)), [list, province]);
+  const shown = useMemo(() => customersOf(list, province, { includeHome, query, city }), [list, province, includeHome, query, city]);
   const at = kstShort(readAt);
 
   return (
@@ -138,7 +145,7 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
       {tab}
       <div className="ct-band muted" role="status">
         <span>
-          충청(대전·세종·충북·충남) 밖에 있는 <strong>IT 거래처</strong>(데스크탑·노트북·모니터, 임대 중만)예요. 업체 칸은 복합기 쪽 업체 창구가 열리면 나와요.
+          충청(대전·세종·충북·충남)과 서울·경기·인천을 뺀 지역의 <strong>IT 거래처</strong>(데스크탑·노트북·모니터, 임대 중만)예요. 시·도를 누르면 시·군별로 나눠 보여요. 업체 칸은 복합기 쪽 업체 창구가 열리면 나와요.
           {at ? ` 임대리스트를 읽은 때 ${at}` : ''}
         </span>
         <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}>
@@ -209,11 +216,22 @@ function GapTab({ tab, gap }: { tab: ReactNode; gap: ReturnType<typeof useExtern
             query={query}
             onQuery={setQuery}
             province={province}
-            onProvince={setProvince}
+            onProvince={pickProvince}
             vendorsReady={false}
           />
-          <GapRegionTable rows={regionRows} selected={province} onSelect={(p) => setProvince((cur) => (cur === p ? null : p))} />
-          <GapCustomerTable customers={shown} vendorsReady={false} />
+          <GapRegionTable
+            rows={regionRows}
+            selected={province}
+            onSelect={(p) => pickProvince(province === p ? null : p)}
+            cityRows={cityRows}
+            selectedCity={city}
+            onSelectCity={(c) => setCity((cur) => (cur === c ? null : c))}
+          />
+          <GapCustomerTable
+            customers={shown}
+            vendorsReady={false}
+            scope={province === null ? '' : city === null ? province : `${province} ${city}`}
+          />
         </>
       )}
     </div>

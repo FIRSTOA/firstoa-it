@@ -16,7 +16,7 @@ function Card({ num, label, sub, tone }: { num: number; label: string; sub?: str
 export default function GapKpis({ kpis, vendorsReady }: { kpis: GapKpisData; vendorsReady: boolean }) {
   return (
     <div className={`xg-kpis ${vendorsReady ? 'four' : 'two'}`} role="group" aria-label="숫자 카드">
-      <Card num={kpis.customersOutside} label="충청 밖 IT 거래처" sub={`기기 ${kpis.devicesOutside}대`} />
+      <Card num={kpis.customersOutside} label="충청·수도권 밖 IT 거래처" sub={`기기 ${kpis.devicesOutside}대`} />
       {vendorsReady ? (
         <>
           <Card

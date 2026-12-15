@@ -13,8 +13,8 @@ import { nameKey, vendorCodeKey } from '@/lib/contracts/nameKey';
 import { maskPhones } from '@/lib/itas/rules';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
 import { WorksGapReadError, fetchWorksAssetsForGap, isWorksConfigured } from '@/lib/works/client';
-import type { GapCustomer, GapDiagCount, GapDiagFill, GapDiagReport, GapLoadResult, GapSite } from './gap';
-import { PROVINCES, UNKNOWN_PROVINCE, cityOf, provinceOf, type ProvinceOrUnknown } from './region';
+import type { GapCityCount, GapCustomer, GapDiagCount, GapDiagFill, GapDiagReport, GapLoadResult, GapSite } from './gap';
+import { PROVINCES, UNKNOWN_CITY, UNKNOWN_PROVINCE, cityOf, provinceOf, type ProvinceOrUnknown } from './region';
 
 /** 품목(item_category) 글자 조각 — 고정 값(사람이 넣는 값 없음). ③-0 점검 결과로 확정(설계 G8) */
 export const GAP_ITEM_PATTERNS: readonly string[] = ['노트북', '맥북', '데스크', '본체', '조립PC', '미니PC', '모니터'];
@@ -106,10 +106,13 @@ function topKeys(m: Map<string, number>, limit: number): [string, number][] {
   return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit);
 }
 
+type CityAcc = { desktop: number; laptop: number; monitor: number };
+
 type Acc = {
   province: ProvinceOrUnknown;
   names: Map<string, number>;
-  cities: Map<string, number>;
+  /** 시·군별 데스크탑·노트북·모니터(못 읽은 기기는 UNKNOWN_CITY) */
+  cities: Map<string, CityAcc>;
   sites: Map<string, number>;
   managers: Map<string, number>;
   notes: Map<string, number>;
@@ -158,8 +161,10 @@ function groupCustomers(rows: readonly GapWorksRow[]): { customers: GapCustomer[
     g[cat]++;
     const name = clean(row.name, 60);
     if (name) bump(g.names, name);
-    const city = (cityOf(clean(row.city_district, 60)) || cityFromAddress(address)).slice(0, 20);
-    if (city) bump(g.cities, city);
+    const city = (cityOf(clean(row.city_district, 60)) || cityFromAddress(address)).slice(0, 20) || UNKNOWN_CITY;
+    const ca = g.cities.get(city) ?? { desktop: 0, laptop: 0, monitor: 0 };
+    ca[cat]++;
+    g.cities.set(city, ca);
     bump(g.sites, maskPhones(clean(row.sales_location, 40)) || '(현장 이름 없음)');
     const manager = clean(row.manager, 20);
     if (manager) bump(g.managers, manager);
@@ -169,10 +174,19 @@ function groupCustomers(rows: readonly GapWorksRow[]): { customers: GapCustomer[
 
   const list = [...groups.values()].map((g) => {
     const sites: GapSite[] = topKeys(g.sites, MAX_SITES).map(([name, count]) => ({ name, count }));
+    // 시·군별 대수 — 많은 순(같으면 먼저 본 것), 시·군 모름은 맨 아래. 한 시·도 안이라 많아야 수십 개
+    const cityCounts: GapCityCount[] = [...g.cities.entries()]
+      .map(([city, n]) => ({ city, desktop: n.desktop, laptop: n.laptop, monitor: n.monitor }))
+      .sort(
+        (a, b) =>
+          Number(a.city === UNKNOWN_CITY) - Number(b.city === UNKNOWN_CITY) ||
+          b.desktop + b.laptop + b.monitor - (a.desktop + a.laptop + a.monitor),
+      );
     return {
       name: topKeys(g.names, 1)[0]?.[0] ?? '(거래처 이름 없음)',
       province: g.province,
-      cities: topKeys(g.cities, MAX_CITIES).map(([c]) => c),
+      cities: cityCounts.filter((x) => x.city !== UNKNOWN_CITY).slice(0, MAX_CITIES).map((x) => x.city),
+      cityCounts,
       sites,
       desktop: g.desktop,
       laptop: g.laptop,
@@ -189,6 +203,7 @@ function groupCustomers(rows: readonly GapWorksRow[]): { customers: GapCustomer[
     name: c.name,
     province: c.province,
     cities: c.cities,
+    cityCounts: c.cityCounts.map((x) => ({ city: x.city, desktop: x.desktop, laptop: x.laptop, monitor: x.monitor })),
     sites: c.sites,
     desktop: c.desktop,
     laptop: c.laptop,

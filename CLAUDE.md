@@ -377,6 +377,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **탭 셋 ①-vendors**(2026-12-15, 사용자 요청 2026-12-14, 설계 `docs/tasks/2026-12-14-external-as-vendors.md` — 맨 위 사용자 답·G1~G18 우선): `ExternalAsHome`(`?tab=list|vendors|gap`, 모르는 값 = list, 탭은 history.replaceState 로 주소만 — 서버 안 부름)이 `useExternalAs` 를 **한 번만** 불러 목록·업체 탭이 같이 씀(5분 폴링은 그 하나뿐).
   **업체 없는 지역** = 충청 밖 IT 거래처(데스크탑·노트북·모니터·임대 중). 읽기 길 `lib/externalAs/gapSource.ts` 한 곳(works `fetchWorksAssetsForGap` — 읽기만, 사본으로 대신 안 씀, 브라우저로 가는 칸은 `GapCustomer` 10칸만·**펼치기 금지**), **탭 처음 열 때 1번·🔄·[임대리스트 칸 점검]만 — 폴링 금지**. 계산 `gap.ts`·`region.ts` 순수.
   업체 목록(②, 복합기 업체 창구 뒤)·IT 업체 쓰기(③ — 사용자 답 Q2 "IT도 모든 업체 고치기", 스위치 끈 채 만들고 로그인 '켜' 뒤 켜기 추천)는 아직 없음 → 업체 칸 '-', 업체 탭은 이관 기록 업체 이름별 건수(`VendorPending`)만.
+  **2026-12-15 사용자 "서울 경기 인천은 필요없고 · 강원에서도 세부 주소 구가 중요(도는 지역이 크니깐)"**: 서울·경기·인천 = `region.ts SKIP_REGIONS`(충청과 달리 [같이 보기] 칩도 없음 — 표·칩·숫자 카드·목록 전부에서 뺌, 판정은 `isSkipRegion` 한 곳) ·
+  시·도 줄을 누르면 그 아래 시·군별 줄(`gap.ts buildCityRows` — 거래처 수·기기 수, 못 읽은 기기는 `UNKNOWN_CITY` '시·군 모름' 맨 아래) → 시·군 줄을 누르면 목록이 그 시·군 기기가 있는 거래처만(`customersOf` 의 city). 브라우저로 가는 칸 `GapCustomer.cityCounts` = 시·군 이름·데·노·모 대수만(주소 원문 아님, 합 = 거래처 대수). 업체 셈은 여전히 시·도 단위(G6 — 시·군 업체 셈은 업체 목록 ② 뒤).
 - **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함. `app/external-as/gapActions.ts`(IT 거래처 이름·지역) 도.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
@@ -753,6 +755,14 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - IT재고 파일의 '임대리스트' 탭은 12-03 쯤부터 멈춰 있어(IMPORTRANGE 깨짐, 값 붙여넣기) **이 화면은 그 탭을 안 씀** — IT재고 K·L(업체명·종료일)도 그 탭을 따라가 낡았을 수 있음(따로 볼 일).
 - 2차(수익): 매입일·신품/중고 칸(SQL — 그때 sql-review), 누적 렌탈액은 청구 배분 확인이 끝난 줄만(추정 금지, 못 이은 청구는 '배분 확인 필요').
 - **로그인 붙일 때 같이 막을 곳**: `/pc-lifecycle` 화면(거래처 이름)·`app/pc-lifecycle/actions.ts`.
+
+## IT 업무일지 (왼쪽 메뉴 '업무일지' · 홈 `📝 업무일지 쓰기 ↗`) — 2026-12-15, ①(works 새 창)
+
+설계 `docs/tasks/2026-12-15-it-worklog-embed.md`(맨 위 사용자 답 → WL1~WL13 — ②용). 사용자 요청: works 「업무일지 · IT」(아침 브리핑·퇴근일지·조회·내 통계)를 works 에 안 들어가고 IT 웹앱에서 — "브리핑 작성하려고 웹앱에 들어가는게 아니기 때문". 사용자 답(2026-12-15 "추천대로 해줘"): 오늘은 ① 새 창 링크 · ②(우리 화면 안)용 부탁 글(설계 §11)을 그룹웨어 담당에게 보냄 · 한 집(같은 출처) 신뢰는 works 와 같은 조건으로 받아들임 · 업무일지 안 다른 그룹웨어 링크는 works 처럼 그 사람 권한대로.
+- **①(지금)**: 왼쪽 메뉴 '업무일지' 묶음(ITAS 다음, 위 메뉴엔 안 넣음 — 1280 자리 없음) + 홈 맨 위 단추 → works `/groupware?p=<그룹웨어 안쪽 주소>` **새 창**(works `nav-tree.ts screenUrl` 과 같은 모양). 링크 목록 = `lib/worklog/links.ts` 한 곳(IT 주소 `/worklog/f/it/morning`·`/worklog/f/it/log`·`/worklog/history`·`/worklog/stats`, 홈 단추 = `/worklog` — 그룹웨어가 시각으로 고름).
+  `Shell` 의 왼쪽 메뉴 항목에 `external: true` 면 진행 표시·Link 없이 새 창 `<a>`(끝에 ↗). **우리 앱은 업무일지 글을 읽지도 저장하지도 않음**(사본 금지 — 글은 그룹웨어 한 곳).
+- **works 화면 주소는 `lib/works/appUrl.ts WORKS_APP_ORIGIN` 한 곳**(예전부터 임대리스트 '열기 ↗'에 있던 값을 옮김 — `worksSync.ts WORKS_ASSETS_URL` 도 이것을 씀). 새 화면에서 works 주소를 따로 적지 말 것.
+- **②(그룹웨어 준비 뒤)**: works 용 /gw 배포는 돌려보내기·저장 허용 주소가 works 하나라 못 빌림 → 그룹웨어 쪽이 **IT용 /gw 배포**(환경값 셋만 다름, 코드 0)를 만들어 줘야 함. 우리 새 환경값(이름만) `GW_EMBED_URL`·`GW_EMBED_SECRET`(works 값과 **다른 새 값**) — 그룹웨어 주소를 받은 뒤 두 분 합의하고 한 사람이 넣음. 만들 것·문지기 예외·쿠키 지우기·스위치는 설계 §4·§7·§8, 끝나면 설계 §13 초안으로 이 절을 바꿀 것.
 
 ## 홈 화면 앱 (PWA) — 2026-11-18
 
