@@ -152,7 +152,7 @@ export default function DeliveryConfirmFormEditor({ onRegistered, editing }: Pro
           <label>
             상호 <span className="required">*</span>
           </label>
-          <input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="예: 대호건축-여의도 CGV 공사" />
+          <input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="예: OO건축-OO점 공사" />
         </div>
         <div className="form-field">
           <label>발주일</label>

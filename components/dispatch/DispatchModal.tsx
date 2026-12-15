@@ -75,14 +75,14 @@ export default function DispatchModal({ open, editing, pending, onClose, onSave 
             <label>
               상호 <span className="required">*</span>
             </label>
-            <input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="예: 세안이엔씨" />
+            <input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="예: OO상사" />
           </div>
           <div className="form-field">
             <label>연락처</label>
             <input
               value={form.contact}
               onChange={(e) => set('contact', e.target.value)}
-              placeholder="예: 박성철 차장 010-0000-0000"
+              placeholder="예: 홍길동 차장 010-0000-0000"
             />
           </div>
           <div className="form-field">

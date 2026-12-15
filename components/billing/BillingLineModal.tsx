@@ -109,7 +109,7 @@ export default function BillingLineModal({ open, editing, pending, onClose, onSa
           </div>
           <div className="form-field">
             <label>거래처</label>
-            <input value={form.vendorName} onChange={(e) => set('vendorName', e.target.value)} placeholder="예: 주식회사 유디임팩트" />
+            <input value={form.vendorName} onChange={(e) => set('vendorName', e.target.value)} placeholder="예: 주식회사 OO상사" />
           </div>
           <div className="form-field">
             <label>
