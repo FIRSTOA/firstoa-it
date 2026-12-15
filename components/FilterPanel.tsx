@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import {
   cascadingBrandOptions,
+  cascadingFeatureOptions,
   cascadingOptions,
   cascadingScreenOptions,
   categoryVisibility,
@@ -101,7 +102,7 @@ export default function FilterPanel({
 
   // items/filters/filterSearchTerm이 실제로 안 바뀌었으면(예: 다른 상태로 인한 재렌더) 다시
   // 안 훑도록 메모이즈 — 4번의 전체 배열 스캔이라 글자 입력마다 그냥 돌리면 버벅거립니다.
-  const { specOptions, cpuTypeOptions, subItemOptions, brandOptions, screenOptions } = useMemo(() => {
+  const { specOptions, cpuTypeOptions, subItemOptions, brandOptions, screenOptions, featureOptions } = useMemo(() => {
     const specPresent = new Set(cascadingOptions(items, filters, filterSearchTerm, 'spec'));
     return {
       specOptions: SPECS.filter((s) => specPresent.has(s)),
@@ -109,6 +110,7 @@ export default function FilterPanel({
       subItemOptions: cascadingOptions(items, filters, filterSearchTerm, 'subItem'),
       brandOptions: cascadingBrandOptions(items, filters, filterSearchTerm),
       screenOptions: cascadingScreenOptions(items, filters, filterSearchTerm),
+      featureOptions: cascadingFeatureOptions(items, filters, filterSearchTerm),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, filters, filterSearchTerm]);
@@ -146,6 +148,16 @@ export default function FilterPanel({
         onToggle={(v) => onCategoryChange(toggleMultiValue(filters.category, v))}
         onClearAll={() => onCategoryChange([])}
       />
+      {/* 부가기능(모니터만) — 품목 바로 아래. '일반' = 부가기능 없는 보통 모니터 */}
+      {visibility.showFeature && (
+        <ChipGroup
+          label="부가기능"
+          options={featureOptions}
+          selected={filters.feature}
+          onToggle={(v) => onSetFilter('feature', toggleMultiValue(filters.feature, v))}
+          onClearAll={() => onSetFilter('feature', [])}
+        />
+      )}
       {visibility.showSpec && (
         <ChipGroup
           label="사양"

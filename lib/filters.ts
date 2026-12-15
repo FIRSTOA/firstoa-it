@@ -1,8 +1,14 @@
+import { MONITOR_FEATURES, monitorFeaturesOf, bucketOf, whatOf } from './inventory/assetWhat';
 import type { Asset } from './types';
 
-/** 다중 선택(OR 안에서, 필터끼리는 AND)이 적용되는 필드 6개 */
-export const MULTI_FILTER_KEYS = ['status', 'category', 'spec', 'cpuType', 'gubunCode', 'subItem'] as const;
+/** 다중 선택(OR 안에서, 필터끼리는 AND)이 적용되는 필드 7개 */
+export const MULTI_FILTER_KEYS = ['status', 'category', 'spec', 'cpuType', 'gubunCode', 'subItem', 'feature'] as const;
 export type MultiFilterKey = (typeof MULTI_FILTER_KEYS)[number];
+/**
+ * 그중 **Asset 에 같은 이름 칸이 있는** 열쇠 — countExcluding·cascadingOptions 처럼 `asset[열쇠]` 를 바로 읽는 곳에 씁니다.
+ * 'feature'(부가기능)는 시트 칸이 아니라 사양 글에서 계산하는 값이라 여기서 빠집니다(assetFeatures·cascadingFeatureOptions 로).
+ */
+export type AssetFilterKey = Exclude<MultiFilterKey, 'feature'>;
 
 export type Filters = {
   status: string[]; // [] = 전체
@@ -11,6 +17,7 @@ export type Filters = {
   cpuType: string[]; // [] = 전체 (데스크탑/노트북만 값이 있음)
   gubunCode: string[]; // [] = 전체 (데스크탑/노트북만 값이 있음, "I5고설데" 같은 세부 구분코드)
   subItem: string[]; // [] = 전체 (기타주변기기만 값이 있음, "나스"/"마우스" 등 세부 품목명)
+  feature: string[]; // [] = 전체 (모니터만 값이 있음, 부가기능 "커브드"/"높이조절"/"틸트"/"스위블"/"피벗")
   malicious: boolean; // 기존 '__malicious__' 특수값을 진짜 boolean 필드로 분리
   brand: string | null;
   newDevice: 'new' | null;
@@ -24,6 +31,7 @@ export const EMPTY_FILTERS: Filters = {
   cpuType: [],
   gubunCode: [],
   subItem: [],
+  feature: [],
   malicious: false,
   brand: null,
   newDevice: null,
@@ -38,6 +46,7 @@ export function hasActiveFilters(filters: Filters, searchTerm: string): boolean 
     filters.cpuType.length > 0 ||
     filters.gubunCode.length > 0 ||
     filters.subItem.length > 0 ||
+    filters.feature.length > 0 ||
     filters.malicious ||
     filters.brand !== null ||
     filters.newDevice !== null ||
@@ -65,6 +74,8 @@ export type CategoryVisibility = {
   showCpuType: boolean;
   showScreen: boolean;
   showSubItem: boolean;
+  /** 부가기능(커브드·높이조절…) — 모니터만 */
+  showFeature: boolean;
 };
 
 /**
@@ -80,6 +91,7 @@ export function categoryVisibility(categorySelection: string[]): CategoryVisibil
     showCpuType: single === '노트북' || single === '데스크탑',
     showScreen: single !== null && ['노트북', '모니터', '빔프로젝트'].includes(single),
     showSubItem: single === '기타주변기기',
+    showFeature: single === '모니터',
   };
 }
 
@@ -98,6 +110,7 @@ export function applyCategoryChange(filters: Filters, newCategory: string[]): Fi
     gubunCode: v.showCpuType ? filters.gubunCode : [],
     screenGroup: v.showScreen ? filters.screenGroup : null,
     subItem: v.showSubItem ? filters.subItem : [],
+    feature: v.showFeature ? filters.feature : [],
   };
 }
 
@@ -137,6 +150,29 @@ export function toggleMultiValue(list: string[], value: string): string[] {
     : [...list, value];
 }
 
+/**
+ * 화면크기 필터(screenGroup)가 비교하는 값 — **모니터만** "화면크기 + 부가기능"(예 `27인치 높이조절`) 구분(bucketOf)으로 보고,
+ * 노트북·빔프로젝트는 예전처럼 화면크기 글자 그대로(2026-12-15 — 같은 인치여도 커브드·높이조절을 따로 보기).
+ * 필터·칩 목록·출고 예정 상자 [좁혀 보기]가 모두 이 값 하나를 기준으로 씀(필터 이름 screenGroup 은 그대로 — 저장된 주소 호환).
+ */
+/**
+ * 자산 한 대의 부가기능(모니터만) — 사양(B)칸 글에서 읽음(assetWhat.monitorFeaturesOf 한 곳).
+ * 모니터가 아니면 늘 빈 배열이라 부가기능 필터가 걸리면 다른 품목은 전부 빠짐(필터 줄도 모니터일 때만 보임).
+ */
+export function assetFeatures(it: Pick<Asset, 'category' | 'specLabel' | 'model'>): string[] {
+  if (String(it.category ?? '').trim() !== '모니터') return [];
+  return monitorFeaturesOf(String(it.specLabel ?? '') || String(it.model ?? ''));
+}
+
+/** 부가기능이 하나도 없는 모니터 = 일반 모니터(칩 '일반') */
+export const PLAIN_MONITOR_FEATURE = '일반';
+
+export function screenFilterValue(it: Pick<Asset, 'category' | 'screen' | 'specLabel' | 'model'>): string {
+  if (String(it.category ?? '').trim() !== '모니터') return String(it.screen ?? '');
+  const code = bucketOf('모니터', whatOf(it));
+  return code === '(미상)' ? '' : code;
+}
+
 export function filterAssets(items: Asset[], filters: Filters, searchTerm: string): Asset[] {
   const term = normalizeForCompare(searchTerm);
   return items.filter((it) => {
@@ -147,9 +183,16 @@ export function filterAssets(items: Asset[], filters: Filters, searchTerm: strin
     if (!normalizedIncludes(filters.cpuType, it.cpuType)) return false;
     if (!normalizedIncludes(filters.gubunCode, it.gubunCode)) return false;
     if (!normalizedIncludes(filters.subItem, it.subItem)) return false;
+    if (filters.feature.length > 0) {
+      // 부가기능은 모니터만 있는 값 — 걸려 있으면 다른 품목은 전부 빠짐('일반' = 부가기능 없는 **모니터**)
+      if (String(it.category ?? '').trim() !== '모니터') return false;
+      const own = assetFeatures(it);
+      const want = own.length ? own : [PLAIN_MONITOR_FEATURE];
+      if (!want.some((f) => normalizedMembership(filters.feature, f))) return false;
+    }
     if (filters.brand && !normalizedEquals(it.brand, filters.brand)) return false;
     if (filters.newDevice === 'new' && !it.isNew) return false;
-    if (filters.screenGroup && !normalizedEquals(it.screen, filters.screenGroup)) return false;
+    if (filters.screenGroup && !normalizedEquals(screenFilterValue(it), filters.screenGroup)) return false;
     if (term) {
       const hay = normalizeForCompare(`${it.assetId} ${it.model} ${it.brand} ${it.screen}`);
       if (!hay.includes(term)) return false;
@@ -167,7 +210,7 @@ export function countExcluding(
   items: Asset[],
   filters: Filters,
   searchTerm: string,
-  dimension: MultiFilterKey,
+  dimension: AssetFilterKey,
   value: string,
 ): number {
   const relaxed: Filters = { ...filters, [dimension]: [] };
@@ -185,7 +228,7 @@ export function cascadingOptions(
   items: Asset[],
   filters: Filters,
   searchTerm: string,
-  dimension: MultiFilterKey,
+  dimension: AssetFilterKey,
 ): string[] {
   const relaxed: Filters = { ...filters, [dimension]: [] };
   const scoped = filterAssets(items, relaxed, searchTerm);
@@ -203,10 +246,29 @@ export function cascadingBrandOptions(items: Asset[], filters: Filters, searchTe
  * 화면크기 옵션 — "15인치 이상/미만" 2분류 대신 실제 존재하는 인치값 그대로(예: 13.3인치/
  * 14인치/15.6인치) 보여줍니다. 문자열 정렬은 "13.3인치" > "9인치"로 잘못 정렬되므로 숫자로
  * 뽑아 오름차순 정렬합니다.
+ * 모니터는 부가기능까지 붙은 구분(`27인치`·`27인치 높이조절`)이 각각 칩으로 뜹니다(screenFilterValue 와 같은 기준) —
+ * 인치가 같으면 보통(접미사 없는 것)이 먼저 오게 글자로 한 번 더 정렬합니다.
  */
+/**
+ * 부가기능 칩 — 지금 보이는 모니터에 실제로 있는 낱말만(MONITOR_FEATURES 차례), 부가기능 없는 모니터가 있으면 '일반' 칩도.
+ */
+export function cascadingFeatureOptions(items: Asset[], filters: Filters, searchTerm: string): string[] {
+  const relaxed: Filters = { ...filters, feature: [] };
+  const scoped = filterAssets(items, relaxed, searchTerm);
+  const found = new Set<string>();
+  let plain = false;
+  for (const it of scoped) {
+    const own = assetFeatures(it);
+    if (own.length) own.forEach((f) => found.add(f));
+    else if (String(it.category ?? '').trim() === '모니터') plain = true;
+  }
+  const list = MONITOR_FEATURES.filter((f) => found.has(f)) as string[];
+  return plain ? [...list, PLAIN_MONITOR_FEATURE] : list;
+}
+
 export function cascadingScreenOptions(items: Asset[], filters: Filters, searchTerm: string): string[] {
   const relaxed: Filters = { ...filters, screenGroup: null };
   const scoped = filterAssets(items, relaxed, searchTerm);
-  const values = [...new Set(scoped.map((it) => it.screen).filter((s) => s && s !== '-'))];
-  return values.sort((a, b) => (parseFloat(a) || 0) - (parseFloat(b) || 0));
+  const values = [...new Set(scoped.map((it) => screenFilterValue(it).trim()).filter((s) => s && s !== '-'))];
+  return values.sort((a, b) => (parseFloat(a) || 0) - (parseFloat(b) || 0) || a.localeCompare(b, 'ko'));
 }

@@ -727,6 +727,20 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   **`lib/inventory/gubunRule.ts` = IT재고 시트 A칸 `구분` 수식 사본**(9세대부터 고사 등 — 사용자 결정 "시트 수식대로"). 시트 수식이 바뀌면 같이 고칠 것 — 맞는지 = 서비스계정 읽기 전용으로 두 탭 A칸 값과 gubunFromLabel 전부 비교(2026-12-03 1169/1169, 스크래치 verify-gubun.cjs 방식).
   모니터 줄 좁히기는 `screenGroup` 필터(gubunCode 아님), 재고에 없는 구분은 누를 수 없음. `/forecastActions` 는 로그인 붙일 때 같이 막을 곳(업체명이 나감).
 
+### 모니터 부가기능(커브드·높이조절·틸트·스위블·피벗) — 2026-12-15
+
+사용자 요청 둘(같은 날): "모니터의 경우 같은 화면 사이즈도 높이조절이랑 커브드는 따로 보이게 분류해줘" → "품목밑에 부가기능 으로 커브드 높이조절 틸트 스위블 피벗 같은거 추가해서 넣어줘 일반모니터랑 따로 보이게".
+- **낱말 목록·판정은 `lib/inventory/assetWhat.ts` 한 곳**(`MONITOR_FEATURES` 다섯 개 + `FEATURE_RE` + `monitorFeaturesOf`/`monitorKindOf`). 낱말을 더하거나 뺄 때 여기만 고칠 것 — 구분 글자·필터 값·칩 목록이 전부 이것을 씀. 다른 파일에 정규식 사본을 만들지 말 것.
+- **근거는 사양(B)칸 글 하나**: 시트에 부가기능 칸이 없음. 모니터 탭 B `사양` = `=I2 & " " & A2`(제조사 + 화면크기) 수식이라 사람이 **제조사(I)칸**에 적어 둔 `LG 커브드`·`삼성 높이조절`이 그대로 들어옴 → 새 낱말도 제조사 칸에 적으면 바로 잡힘(**앱은 시트에 아무것도 안 씀** — 이번 작업 시트 쓰기 diff 0).
+  **C칸 `높이변경`은 쓰지 말 것** — 2026-12-15 읽기 전용 실측 1,622줄 중 1,585줄 빈칸, 값이 `X` 21·`가능` 10·`O` 6 로 제각각이고 **사양 글자와 40줄이 어긋남**. 사람이 정리하기 전엔 근거가 못 됨(사용자에게 알림).
+- **구분(`bucketOf`)이 `27인치` → `27인치 높이조절`** 로 바뀜(크기 먼저, 여러 개면 MONITOR_FEATURES 차례로 `·`). 따라 바뀌는 곳: 재고 현황판 세부구분(`zoneStatus`)·출고 예정 상자·자산 이력 나간 기기(옛 `asset_movements.spec_label` 에도 글자가 있어 과거 기록도 같이 나뉨 — 의도한 것)·**영업웹 창구 `it-stock/1` 의 `bucket`·forecast 구분 글자**(칸 이름·schema 는 그대로 — 영업웹이 글자로 묶고 있으면 알릴 것).
+- **부가기능을 모르는 쪽과 묶을 때만 `bucketWithoutFeatures`**(같은 파일) — 지금 쓰는 곳은 입고 📊 통계(`lib/receivingStats.ts` 나감·내부재고 두 줄) 한 곳. 입고 대장엔 부가기능 칸이 없어 안 떼면 같은 인치가 `27인치`(입고)와 `27인치 높이조절`(내부재고) 두 줄로 갈라짐. `lib/receivingDetail.ts` 모니터 가지는 **인치만 — 고치지 말 것**.
+- 확인서는 부가기능을 안 적음 → `forecast.ts`·`incoming.ts` 의 `plainFirst` 가 같은 인치면 **일반**(접미사 없는) 구분으로 배정, 일반이 하나도 없을 때만 부가기능 붙은 구분으로. 둘은 같은 규칙 — 한쪽만 고치지 말 것.
+- **필터 `feature`**(`lib/filters.ts`): MULTI_FILTER_KEYS 7번째라 URL `?feature=` · ActiveFilters 칩 · `applyCategoryChange` 정리가 저절로 이어짐. 줄은 **품목이 모니터 하나일 때만**(`categoryVisibility.showFeature`), 품목 칩 바로 아래. 칩 `일반` = 부가기능 없는 **모니터**(`PLAIN_MONITOR_FEATURE`) — 모니터가 아닌 품목은 이 필터가 걸리면 전부 빠짐.
+  `feature` 는 Asset 에 같은 이름 칸이 **없음** → `asset[열쇠]` 를 바로 읽는 `countExcluding`·`cascadingOptions`·`SpecBreakdownPanels` 는 `AssetFilterKey`(feature 뺀 것)를 씀. MULTI_FILTER_KEYS 에 Asset 칸이 아닌 열쇠를 더 넣으면 이 두 갈래를 같이 볼 것.
+  화면크기 필터가 비교하는 값도 `screenFilterValue`(= 모니터면 bucketOf) 한 곳 — 필터 이름 `screenGroup` 은 **바꾸지 말 것**(저장된 주소 `?screen=`).
+- 화면 확인(2026-12-15 배포 화면에 칩 줄을 덧붙여 실측): 1920 폭 1578px·1280 폭 938px 에서 한 줄, 390 에서 두 줄로 접힘 — 넘침·잘림 0.
+
 ## PC 세대·교체 검토 (/pc-lifecycle) — 2026-12-15, 1차(읽기만)
 
 설계 `docs/tasks/2026-12-15-pc-generation-lifecycle.md`(맨 위 사용자 답·팀장 결정 → §4 규칙). 사용자 요청: 처음엔 "PC 수익 분석"이었다가 1차 목표를 **세대별 대수·교체 시기 예측**으로 바꿈(매입가·누적 렌탈액은 2차). 사용자 "추천대로 해줘" = Q1~Q5 추천안.

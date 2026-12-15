@@ -21,7 +21,7 @@
  * 비고(history) 원문은 판정에만 씀 — 결과 타입에 비고 칸 없음(IN21).
  * 예문·시험엔 실제 업체·자산번호를 쓰지 말 것(OO상사·A0001).
  */
-import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
+import { bucketOf, monitorKindOf, whatOf } from '@/lib/inventory/assetWhat';
 import { inchLabel as inchLabelOfText, modelKey } from '@/lib/receivingDetail';
 import type { Asset } from '@/lib/types';
 import { findLineByKey } from '@/lib/withdrawal/confirmLines';
@@ -484,9 +484,14 @@ function monitorCodeFor(inch: number, idx: ReturnIndex): string | null {
     const n = inchOfBucket(code);
     return n !== null && Math.abs(n - inch) <= 0.05;
   };
-  const internal = idx.monitorInternal.filter(near);
+  // 확인서에 부가기능(커브드·높이조절…)이 안 적혀 있으므로 일반(접미사 없는) 구분 먼저 — buildStockForecast 의 plainFirst 와 같은 규칙
+  const plainFirst = (codes: string[]): string[] => {
+    const plain = codes.filter((c) => !monitorKindOf(c));
+    return plain.length ? plain : codes;
+  };
+  const internal = plainFirst(idx.monitorInternal.filter(near));
   if (internal.length) return internal.length === 1 ? internal[0] : null;
-  const any = idx.monitorAll.filter(near);
+  const any = plainFirst(idx.monitorAll.filter(near));
   if (any.length) return any.length === 1 ? any[0] : null;
   return `${inchLabel(inch)}(재고 0)`;
 }

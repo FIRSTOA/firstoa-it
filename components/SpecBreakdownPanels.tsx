@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { countExcluding, type Filters, type MultiFilterKey } from '@/lib/filters';
+import { countExcluding, type AssetFilterKey, type Filters } from '@/lib/filters';
 import type { Asset } from '@/lib/types';
 
 const SPEC_GROUP_ORDER = ['설계용', '사무용', '저사양', '확인필요'];
@@ -37,7 +37,7 @@ type Props = {
   items: Asset[];
   filters: Filters;
   searchTerm: string;
-  onToggle: (dimension: MultiFilterKey, value: string) => void;
+  onToggle: (dimension: AssetFilterKey, value: string) => void;
 };
 
 /**
@@ -56,7 +56,7 @@ export default function SpecBreakdownPanels({ items, filters, searchTerm, onTogg
     if (!relevant) return null;
     const categoryItems = items.filter((i) => i.category === singleCategory);
 
-    const buildChips = (dimension: MultiFilterKey, values: string[]): Chip[] =>
+    const buildChips = (dimension: AssetFilterKey, values: string[]): Chip[] =>
       values
         .map((value) => ({
           label: value,

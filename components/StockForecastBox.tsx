@@ -8,7 +8,8 @@ import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import GubunFixList, { pickGubunFixRows } from '@/components/inventory/GubunFixList';
 import { isGubunCode } from '@/lib/inventory/gubunRule';
 import { salesConfirmHref } from '@/lib/salesConfirms/types';
-import { buildStockForecast, countConfirmBands } from '@/lib/stockForecast/forecast';
+import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
+import { buildStockForecast, codeKey, countConfirmBands } from '@/lib/stockForecast/forecast';
 import {
   buildIncoming,
   mergeIncoming,
@@ -141,7 +142,7 @@ type Props = {
   failedCategories: string[];
   filters: Filters;
   onSetFilter: (key: 'status' | 'gubunCode', value: string[]) => void;
-  /** 모니터 구분(화면크기)으로 좁히기 — 모니터는 gubunCode 가 비어 있어 화면크기 필터를 씀. null = 풀기 */
+  /** 모니터 구분(화면크기 + 부가기능, 예 `27인치 높이조절`)으로 좁히기 — 모니터는 gubunCode 가 비어 있어 화면크기 필터(screenGroup)를 씀. null = 풀기 */
   onSetScreen: (value: string | null) => void;
   onSetCategory: (value: string[]) => void;
 };
@@ -285,7 +286,8 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
     ? view.rows.filter((r) => r.free < 0).sort((x, y) => x.free - y.free)
     : [];
 
-  // 좁힐 수 있는 구분인가 — 좁히면 내부재고만 보이므로, **내부재고에** 그 구분(PC = 구분코드, 모니터 = 화면크기) 기기가 있어야 함.
+  // 좁힐 수 있는 구분인가 — 좁히면 내부재고만 보이므로, **내부재고에** 그 구분 기기가 있어야 함.
+  // 열쇠는 상자 줄 글자와 같은 기준(bucketOf) — 모니터 구분이 '27인치 높이조절'처럼 부가기능까지 붙어도 필터가 그대로 걸림.
   // '24인치(재고 0)'·구분이 빈 PC(모델명 묶음)·내부재고 0대(전부 임대중 등) 줄은 누르면 빈 목록이라 누를 수 없게 함
   const narrowable = useMemo(() => {
     const keys = new Set<string>();
@@ -293,12 +295,13 @@ export default function StockForecastBox({ items, failedCategories, filters, onS
     for (const a of items) {
       if (!internal.has(a.status)) continue;
       if (a.category === '모니터') {
-        if (a.screen.trim()) keys.add(`모니터/${a.screen.trim()}`);
-      } else if (a.gubunCode.trim()) keys.add(`${a.category}/${a.gubunCode.trim()}`);
+        const code = bucketOf('모니터', whatOf(a));
+        if (code && code !== '(미상)') keys.add(`모니터/${codeKey(code)}`);
+      } else if (a.gubunCode.trim()) keys.add(`${a.category}/${codeKey(a.gubunCode)}`);
     }
     return keys;
   }, [items]);
-  const canNarrow = (cat: Cat, code: string) => narrowable.has(`${cat}/${code.trim()}`);
+  const canNarrow = (cat: Cat, code: string) => narrowable.has(`${cat}/${codeKey(code)}`);
 
   function narrowTo(cat: Cat, code: string) {
     if (!canNarrow(cat, code)) return;

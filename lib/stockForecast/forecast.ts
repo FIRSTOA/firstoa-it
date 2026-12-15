@@ -11,7 +11,7 @@
  * 못 읽은 탭의 품목은 예측 안 함(Y8 — 빈 재고를 모자람으로 안 보이게).
  */
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
-import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
+import { bucketOf, monitorKindOf, whatOf } from '@/lib/inventory/assetWhat';
 import type { Asset } from '@/lib/types';
 import { forecastCategoryOf, guessRequest, inchLabel } from './requestCode';
 import type {
@@ -216,10 +216,17 @@ export function buildStockForecast(input: StockForecastInput): StockForecast {
       const n = inchOfBucket(code);
       return n !== null && Math.abs(n - inch) <= 0.05;
     };
+    // 확인서에 부가기능(커브드·높이조절…)이 안 적혀 있으므로 인치가 같으면 **일반**(접미사 없는) 구분으로 봄 —
+    // 일반 구분이 하나도 없을 때만(예 39인치가 커브드뿐) 부가기능 붙은 구분으로 감.
+    const plainFirst = (codes: string[]): string[] => {
+      const all = [...new Set(codes)];
+      const plain = all.filter((c) => !monitorKindOf(c));
+      return plain.length ? plain : all;
+    };
     const internal = [...stockBuckets.get('모니터')!.values()].map((v) => v.code).filter(near);
-    if (internal.length) return [...new Set(internal)];
+    if (internal.length) return plainFirst(internal);
     const any = [...monitorAllBuckets.values()].filter(near);
-    if (any.length) return [...new Set(any)];
+    if (any.length) return plainFirst(any);
     return [`${inchLabel(inch)}(재고 0)`];
   };
 

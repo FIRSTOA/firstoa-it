@@ -5,7 +5,7 @@
  *  나감 = 자산 이력 '나간 기기 집계'가 만든 이벤트 그대로(buildOutboundEvents)
  *  지금 내부재고 = IT재고 지금 값 중 상품화준비중·상품화완료(기간과 무관), 못 읽은 탭이면 null
  */
-import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
+import { bucketOf, bucketWithoutFeatures, whatOf } from '@/lib/inventory/assetWhat';
 import { kstYmd, type OutboundEvent } from '@/lib/assetOutbound';
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import { buildReceivingLive, receivingDetailOf, unitsOf, type ReceivingDetail } from '@/lib/receivingDetail';
@@ -90,7 +90,9 @@ export function buildInOutStats(input: {
   }
 
   for (const ev of outboundEvents) {
-    const row = rowOf(ev.category, bucketOf(ev.category, ev.what));
+    // 모니터는 부가기능(커브드·높이조절…)을 뗀 인치로 묶음 — 입고 대장엔 부가기능 칸이 없어
+    // 안 그러면 같은 인치가 "27인치"(입고)와 "27인치 높이조절"(나감·내부재고) 두 줄로 갈라짐.
+    const row = rowOf(ev.category, bucketWithoutFeatures(ev.category, bucketOf(ev.category, ev.what)));
     row.out += 1;
     row.outEvents.push(ev);
     totals.out += 1;
@@ -101,7 +103,7 @@ export function buildInOutStats(input: {
     const counts = new Map<string, number>();
     for (const a of inventory.assets) {
       if (!internal.has(a.status)) continue;
-      const key = `${a.category}\u0000${bucketOf(a.category, whatOf(a))}`;
+      const key = `${a.category}\u0000${bucketWithoutFeatures(a.category, bucketOf(a.category, whatOf(a)))}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     for (const [key, n] of counts) {
