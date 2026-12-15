@@ -40,8 +40,11 @@ export function noticeRoomByKey(key: string): { key: string; label: string; room
 
 /** '지금 보내기'·다시 보내기·예약 보내기 모두의 바깥 스위치. 켜는 커밋은 사용자 승인 + integration-rules 뒤에만 — 2026-12-14 켬(사용자 "공지 카톡 켜"). 비상 끄기 = false 한 줄 */
 export const NOTICE_KAKAO_ENABLED: boolean = true;
-/** 깨움 라우트가 실제로 보낼지(끄면 '꺼짐' 기록만). 켜는 커밋은 사용자 승인 뒤 */
-export const NOTICE_SCHEDULE_ENABLED: boolean = false;
+/**
+ * 깨움 라우트가 실제로 보낼지(끄면 '꺼짐' 기록만). 켜는 커밋은 사용자 승인 뒤 — 2026-12-15 켬(사용자 "예약 켜" — SQL 순서표 44번·Vault 두 값 넣은 뒤).
+ * 비상 끄기 = false 한 줄(그 뒤 깨움은 '꺼짐' 기록만 남기고 회차를 옮김 — 다시 켜도 지난 회차는 안 보냄) + 설명서 docs/notice.ts 팁 되돌리기.
+ */
+export const NOTICE_SCHEDULE_ENABLED: boolean = true;
 
 export const NOTICE_PHOTO_MAX = 10;
 export const NOTICE_PHOTO_MAX_BYTES = 2 * 1024 * 1024;

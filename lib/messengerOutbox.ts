@@ -6,7 +6,7 @@ import 'server-only';
  * ('use server' 파일에서 꺼내 export 하면 누구나 부르는 서버 액션이 되므로 새 server-only 파일, 설계 W10).
  * 지금 부르는 곳: 반출 보고 lib/withdrawal/store.ts deliverWithdrawalKakao, 입고 보고 lib/receivingReport/store.ts deliverReceivingKakao(2026-12-02),
  * ITAS 처리 보고 lib/itas/reportStore.ts deliverItasReportKakao(2026-12-11 — 스위치 ITAS_REPORT_KAKAO_ENABLED, 같은 날 켬),
- * 공지 lib/notice/sendStore.ts deliverNoticeKakao(2026-12-14 — 지금 보내기·다시 보내기·예약 깨움, 스위치 NOTICE_KAKAO_ENABLED 12-14 켬·NOTICE_SCHEDULE_ENABLED 아직 꺼짐) — 네 곳.
+ * 공지 lib/notice/sendStore.ts deliverNoticeKakao(2026-12-14 — 지금 보내기·다시 보내기·예약 깨움, 스위치 NOTICE_KAKAO_ENABLED 12-14 켬·NOTICE_SCHEDULE_ENABLED 12-15 켬) — 네 곳.
  *
  * 규칙(설계 §8 A 보강): 호출 1번 = INSERT 1줄 · 재시도 없음 · 8초 시간 제한 · 응답 본문은 읽지 않음(로그·오류 문구에도 안 실음).
  * 실패하면 throw — 오류 객체에 판정용 값을 붙임(형식은 export 하지 않음 — 부르는 쪽이 이 두 칸만 읽음):
