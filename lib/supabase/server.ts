@@ -115,3 +115,6 @@ export const NOTICE_SENDS_TABLE = 'it_notice_sends';
 export const AI_RECEIPTS_TABLE = 'it_ai_receipts';
 export const AI_IMPORT_BATCHES_TABLE = 'it_ai_import_batches';
 export const AI_FX_TABLE = 'it_ai_fx';
+/** IT 운영 보고서 — 업체 × 기간 보고서·초안 만들기 기록(SQL 49 — supabase/ops_report_schema.sql 블록 A) — lib/opsReport/store.ts 만 읽고 씀 */
+export const OPS_REPORTS_TABLE = 'it_ops_reports';
+export const OPS_REPORT_RUNS_TABLE = 'it_ops_report_runs';

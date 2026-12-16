@@ -98,6 +98,7 @@
   위 메뉴 고르기 `tabForPath`(주소 앞부분), 지금 묶음 이름은 남색. 왼쪽 메뉴는 묶음과 상관없이 늘 전부 보임(핸드폰 서랍에서 찾기 쉽게).
   새 화면을 만들면 `SIDEBAR_SECTIONS`·`tabForPath` 둘 다 볼 것(목록에 없는 주소는 전부 '재고관리'로 칠해짐).
 - 계약관리 묶음에는 세 번째로 'AI 구독 결제'(/ai-subscription — 따로 된 화면)도 있음(2026-12-15).
+- ITAS 묶음 = 'ITAS 접수·처리' → **'IT 운영 보고서'**(/ops-report — 사용자 2026-12-16 "ITAS 접수·처리 바로 아래") → '외부AS이관'. `tabForPath` 도 `/ops-report` → 'ITAS'.
 - **계약관리 두 메뉴** = 같은 화면 `/contracts?tab=sw|pcm`. page.tsx 가 탭별로 Shell 의 activeMenu·제목을 바꾸고, 화면 위 칩도 `Link`(예전 replaceState 아님).
   `<Suspense key={tab}>` 라 탭이 바뀌면 ContractsPage 가 새로 만들어짐 → `tab` 은 state 아님.
   주의: Next 는 주소 ?뒤만 바뀌면 page 를 새로 만들지 않고 pathname 도 그대로 → Shell 의 진행 표시(pendingHref)는 실제 주소(경로+?뒤)가 바뀌었을 때 끔.
@@ -362,6 +363,20 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 화면 `components/notice/*`(열 때 1번 + 🔄, 목록 5분·기록 2분 `useAttentivePolling`), CSS `.nt-*`, 위 메뉴 '공지'(ITAS 다음)·왼쪽 묶음 '공지', 홈 공지 카드, 설명서 `notice`.
   **목록 = 사진 갤러리 카드**(2026-12-15 사용자 "리스트 형식보다는 사진 갤러리형식으로" · "삭제하는게 안보이고"): `listNotices` 가 공지마다 사진 폴더 목록 1번(6개씩 동시 — 파일은 안 읽음, 첫 장 공개 주소·장 수만, 한 폴더 실패는 그 카드만 "사진을 못 읽었어요") + `store.readEverSentNoticeIds`(지우기 단추용). 카드 단추 = 열기 · 🗑 지우기(`noticeDeletable` — 판정 그대로) / 📦 보관(보낸 공지) / 되살리기(보관함), 상세는 맨 위 `🔄` 옆에 🗑 지우기. 5분 폴링마다 폴더 목록도 다시 읽으므로 공지가 수십 개를 넘으면 다시 볼 것.
   **위 메뉴 8개**: 1366px 이하(641 이상)에서 탭 여백을 줄이고 인사관리 단추는 👥 만(globals.css `.nt-*` 구역의 주석 — 12-14 배포 화면에 탭·로그인 이름 칸을 덧붙여 잼: 1280 에서 63px 넘침 → 71px 남음). 위 메뉴에 탭을 더 넣으면 1280 + 로그인 이름 칸으로 다시 잴 것.
+
+## IT 운영 보고서 (/ops-report — ITAS 데이터로 업체별 월간·연간 보고서) — 2026-12-16, 1차(초안·수정·확정·PDF · 매월 자동은 꺼짐)
+
+사용자 요청(2026-12-16 "firstoa-it ITAS 운영 보고서 개발 요청"): 왼쪽 메뉴 **ITAS 접수·처리 바로 아래** 'IT 운영 보고서', AS 이력이 있는 업체를 자동으로 묶어 월간·연간 보고서 초안, 담당자 수정·저장(초안/검토 완료/확정), A4 PDF, 매월 1일 09:00 전월 초안(**코드만 — 운영 스케줄은 켜지 말 것**). "FIRST TECH 월간 IT 운영 상태 보고서" 이미지와 비슷하게 — **이미지는 대화에 안 붙어 와서 글 설명대로 만듦**(받으면 맞출 것).
+- **사용자 결정**: 업무시간·비용 절감을 **임의로 계산하지 않음**(근거 없음 — 숫자는 접수·완료·진행·취소·영역별 건수·같은 기기 반복·관리 자산 수만). 확인할 수 없는 칸 = `미확인`(영역 상태 기본값·자산 수 못 찾음) / `수동 입력`(화면 표시 — 인쇄는 '—'). 기존 ITAS 기능·데이터·고객사 데이터 **안 바꿈**(읽기만).
+- **업체 = 상호 정리 열쇠**(`lib/opsReport/company.ts companyKeyOf` — NFKC → CS 순번 머리 `3.`(숫자+구분 글자가 있을 때만) → 회사 꼬리 → 괄호 → 글자·숫자 → 소문자). 이 열쇠가 `it_ops_reports.company_key` 로 **저장**되므로 **바꾸면 저장된 보고서와 끊김**(lib/itas/link.ts vendorKey 를 가져다 쓰지 않는 이유). 이름이 서로를 품는 업체는 **합치지 않고** '비슷한 이름'으로만. 업체명 없음(`~none`)·불확실(2자 미만·숫자만·'개인' 같은 말 — `companyFlagOf`) = '업체 확인 필요'로 따로, 자동 초안에서 빠짐(불확실은 상세에서 사람이 직접 만들 수 있음, 업체명 없음은 못 만듦).
+- **고객사 데이터 연결 판단**(사용자 "별도 업체 등록 테이블을 만들기 전에 기존 고객사 데이터와 연결 가능한지 먼저 확인"): ITAS 접수엔 고객사 번호 칸이 없고, works 임대리스트(`fetchWorksAssetsForGap`)에 거래처명·거래처 코드가 있어 접수의 자산번호 → 임대 순번 → 거래처명 하나 순으로 이어 **관리 자산 수만** 셈(`assets.ts` — 거래처 코드는 서버 밖으로 안 냄, 같은 이름이 여럿이면 'multi' = 미확인). → **별도 업체 등록 표는 만들지 않음**.
+- 코드: 순수 `lib/opsReport/{types,period,company,areas,aggregate}.ts`(Node 로 바로 시험 가능) · 서버 `source.ts`(ITAS 읽기만 — `isHiddenByDefault` 줄 뺌, 결과는 `isOpenForIt`·`sheetStatusKind`) · `assets.ts`(works 읽기만) · `store.ts`(우리 표 읽고 쓰기 한 곳) · `generate.ts`(초안 만들기 한 길 — 사람 단추·매월 자동 공용) · `query.ts`(목록·상세·사람 쓰기) · 액션 `app/ops-report/actions.ts` · 화면 `app/ops-report/{page,view/page,print/page}.tsx` + `components/opsReport/*` · 설명서 `ops-report`.
+- **표 = SQL 순서표 49**(`supabase/ops_report_schema.sql` 블록 A): `it_ops_reports`(업체+기간 유일 `it_ops_reports_company_period_key` — 두 번 눌러도·자동과 사람이 겹쳐도 한 줄) · `it_ops_report_runs`(초안 만들기 기록, running 은 하나만 — 유일 부분 색인, 15분 넘은 running 은 stale). 실행 전엔 화면이 "SQL 49번 먼저" 띠 + 미리보기만(저장·초안 만들기 막힘).
+- **자동/수동 분리**: auto(자동 집계 사본 jsonb) ↔ manual(담당자 칸 jsonb) — 칸이 달라 서로 안 지움. 자동 집계는 **status='draft' 조건으로만** auto 를 씀(상세 [자동 집계 다시 하기]만 reviewed 도), **final 은 절대 안 씀**. 사람 수정(manual·상태)은 `rev` 조건 + rev+1(공지 규칙 rev 방식 — 자동 집계가 updated_at 을 바꿔도 가짜 충돌 없음). 충돌이면 화면은 쓴 글을 입력칸에 둔 채 새 rev 만 받음. 진짜 삭제 없음.
+- **매월 자동 = 두 겹으로 꺼 둠**(사용자 2026-12-16 "실제 운영 스케줄을 바로 활성화하지 마세요"): ① 순서표 50(블록 B — pg_cron `it-ops-report-draft` `0 0 1 * *` UTC = 한국 1일 09:00, 공지 Vault 값 `it_notice_cron_base`·`it_notice_cron_secret` 같이 씀) **실행 안 함** ② `lib/opsReport/config.ts OPS_REPORT_AUTO_ENABLED = false` → `/api/cron/ops-report-draft` 가 불려도 runs 에 switch_off 한 줄만. 켜는 순서 = 사용자 승인 → ② true 배포 → ① 실행. 라우트는 공지 깨움과 같은 CRON_SECRET 확인(없거나 32자 미만 503, 틀리면 401 — DB 읽기 전). vercel.json crons 는 안 건드림(네이버 동기화 하나 그대로).
+- **CSS 는 따로 파일** `components/opsReport/opsReport.css`(접두 `.opr-*`, 컴포넌트·인쇄 페이지가 import — globals.css 를 다른 PC 와 같이 고치다 겹치지 않게). 인쇄 = Shell 없는 `/ops-report/print`(`@page opr` A4 세로·여백 12mm, 표 머리 페이지마다 반복, 줄·꼭지 안 자름). globals.css 의 옛 인쇄 규칙 `body *{visibility:hidden}`(라벨·확인서용)을 `body:has(.opr-print-page) *{visibility:visible!important}` 로 덮음. 파일 이름 = 탭 제목(`reportFileName` — 업체명_월간IT운영보고서_YYYY-MM, 연간은 _연간…_YYYY)을 `OpsPrintOnOpen` 이 넣음.
+- 영역 7개 분류(`areas.ts`)는 접수 글자 낱말로 **어림** — 한 접수 = 한 영역, 못 정하면 '영역 못 정함'(전체 건수엔 들어감). 영역 **상태**는 자동으로 안 정함(담당자). 전체 상태 = 담당자가 고른 영역 상태로만(조치 필요 > 주의 > 전부 정상 > 미확인).
+- **로그인 붙일 때 같이 막을 곳**: `app/ops-report/actions.ts` 전부 · `/ops-report` · `/ops-report/view` · `/ops-report/print`(업체명·접수 요약·자산번호가 나감). 지금 이름 = 로그인 이름 → 없으면 화면 "쓰는 분"(localStorage `it_ops_report_by`).
 
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 

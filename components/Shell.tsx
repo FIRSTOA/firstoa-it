@@ -33,6 +33,8 @@ const SIDEBAR_SECTIONS = [
     label: 'ITAS',
     items: [
       { label: 'ITAS 접수·처리', href: '/itas' },
+      // 2026-12-16 사용자 요청 — ITAS 접수·처리 바로 아래(업체별 월간·연간 보고서, CLAUDE.md "IT 운영 보고서")
+      { label: 'IT 운영 보고서', href: '/ops-report' },
       { label: '외부AS이관', href: '/external-as' },
     ],
   },
@@ -84,7 +86,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   const p = pathname ?? '/';
   if (p.startsWith('/home') || p.startsWith('/worklog')) return '홈'; // 업무일지(②)는 위 메뉴에 없음 — 홈 쪽으로
   if (p.startsWith('/calendar')) return '통합 캘린더';
-  if (p.startsWith('/itas') || p.startsWith('/external-as')) return 'ITAS';
+  if (p.startsWith('/itas') || p.startsWith('/ops-report') || p.startsWith('/external-as')) return 'ITAS';
   if (p.startsWith('/notice')) return '공지';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts') || p.startsWith('/ai-subscription')) return '계약관리';

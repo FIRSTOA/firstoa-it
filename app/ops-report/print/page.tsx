@@ -1,0 +1,68 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import OpsPrintOnOpen from '@/components/opsReport/OpsPrintOnOpen';
+import OpsReportPaper from '@/components/opsReport/OpsReportPaper';
+import { kstYmd } from '@/lib/itas/normalize';
+import { periodLabel, reportFileName } from '@/lib/opsReport/period';
+import { loadOpsDetail } from '@/lib/opsReport/query';
+import { OPS_STATUS_LABEL } from '@/lib/opsReport/types';
+import '@/components/opsReport/opsReport.css';
+
+/**
+ * IT 운영 보고서 인쇄·PDF `/ops-report/print?c=&p=(&print=1)` — Shell 없음(메뉴·단추 없이 종이만 인쇄). A4 세로(opsReport.css @page opr).
+ * 저장된 보고서가 있으면 그 내용(담당자 글 포함), 없으면 지금 데이터로 계산한 미리보기.
+ * 탭 제목 = 파일 이름(업체명_월간IT운영보고서_YYYY-MM) — 브라우저 "PDF로 저장"이 그 이름을 씀(OpsPrintOnOpen).
+ * 업체명·AS 내용이 나가는 화면 — 로그인 붙일 때 막을 곳(CLAUDE.md "IT 운영 보고서").
+ */
+export const metadata: Metadata = { title: { absolute: 'IT 운영 보고서' }, robots: { index: false, follow: false } };
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+type SP = { c?: string | string[]; p?: string | string[]; print?: string | string[] };
+const first = (v: string | string[] | undefined): string => (Array.isArray(v) ? (v[0] ?? '') : (v ?? ''));
+
+export default async function OpsReportPrintPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const sp = await searchParams;
+  const companyKey = first(sp.c).slice(0, 80);
+  const period = first(sp.p);
+  const d = await loadOpsDetail(companyKey, period);
+  if (!d.ok) {
+    return (
+      <div className="opr-print-page">
+        <div className="opr-print-empty">
+          <b>보고서를 열 수 없어요</b>
+          {d.error}
+          <div style={{ marginTop: 12 }}>
+            <Link href="/ops-report">IT 운영 보고서 목록으로</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const companyName = d.report?.companyName || d.auto.company.name;
+  const fileName = reportFileName(companyName, d.period);
+  const updated = d.report?.updatedAt ? kstYmd(Date.parse(d.report.updatedAt)) : '';
+  const status = d.report?.status ?? null;
+  return (
+    <div className="opr-print-page">
+      <div className="opr-print-bar">
+        <span className="opr-print-name">
+          {companyName} · {periodLabel(d.period)} · {status ? OPS_STATUS_LABEL[status] : '저장 전 미리보기'}
+        </span>
+        <OpsPrintOnOpen autoPrint={first(sp.print) === '1'} fileName={fileName} />
+      </div>
+      {status !== 'final' ? (
+        <p className="opr-print-hint" style={{ margin: '0 auto 10px' }}>
+          아직 확정 전 보고서예요({status ? OPS_STATUS_LABEL[status] : '저장 전'}). 고객에게 보내기 전에 상세 화면에서 검토·확정해 주세요.
+        </p>
+      ) : null}
+      <div className="opr-paper-wrap">
+        <OpsReportPaper auto={d.auto} manual={d.report?.manual ?? {}} companyName={companyName} period={d.period} status={status} writtenOn={updated || kstYmd(Date.now())} />
+      </div>
+      <p className="opr-print-hint">
+        인쇄 창에서 대상을 &apos;PDF로 저장&apos;으로 고르면 파일로 저장돼요(파일 이름: {fileName}.pdf). &apos;머리글과 바닥글&apos;을 끄고 &apos;배경 그래픽&apos;을 켜면 화면과 같은 색으로
+        나와요.
+      </p>
+    </div>
+  );
+}

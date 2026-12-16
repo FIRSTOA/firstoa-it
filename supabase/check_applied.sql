@@ -79,7 +79,9 @@ steps (no, label) as (
     (45, 'overhaul_specs_schema.sql 블록 C'),
     (46, 'dispatch_schema.sql 블록 A'),
     (47, 'overhaul_specs_schema.sql 블록 D'),
-    (48, 'ai_subscription_schema.sql')
+    (48, 'ai_subscription_schema.sql'),
+    (49, 'ops_report_schema.sql 블록 A'),
+    (50, 'ops_report_schema.sql 블록 B (예약 켤 때만 — 확장만 봄, 일 등록은 블록 B 끝 확인 표로)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -635,7 +637,35 @@ want (no, kind, tbl, item, needle) as (
     (48, 'con',   'it_ai_fx',              'it_ai_fx_key_form',                       null),
     (48, 'con',   'it_ai_fx',              'it_ai_fx_rate_range',                     null),
     (48, 'con',   'it_ai_fx',              'it_ai_fx_set_by_len',                     null),
-    (48, 'trg',   'it_ai_fx',              'it_ai_fx_set_updated_at',                 null)
+    (48, 'trg',   'it_ai_fx',              'it_ai_fx_set_updated_at',                 null),
+    -- 49 ops_report_schema.sql 블록 A (IT 운영 보고서 표 둘 — 검사는 DO 블록으로 더해서 하나씩, 업체+기간 유일은 표와 같이 생기지만 핵심이라 이름까지)
+    (49, 'table', 'it_ops_reports',        null,                                      null),
+    (49, 'idx',   'it_ops_reports',        'it_ops_reports_period_idx',               null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_company_period_key',       null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_company_key_len',          null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_company_name_len',         null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_period_form',              null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_status_values',            null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_auto_shape',               null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_manual_shape',             null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_rev_range',                null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_created_via_values',       null),
+    (49, 'con',   'it_ops_reports',        'it_ops_reports_by_len',                   null),
+    (49, 'trg',   'it_ops_reports',        'it_ops_reports_set_updated_at',           null),
+    (49, 'table', 'it_ops_report_runs',    null,                                      null),
+    (49, 'idx',   'it_ops_report_runs',    'it_ops_report_runs_one_running',          null),
+    (49, 'idx',   'it_ops_report_runs',    'it_ops_report_runs_started_idx',          null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_period_form',          null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_trigger_values',       null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_state_values',         null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_counts_shape',         null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_error_code_form',      null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_error_codes_form',     null),
+    (49, 'con',   'it_ops_report_runs',    'it_ops_report_runs_by_len',               null),
+    -- 50 ops_report_schema.sql 블록 B (예약 일은 cron.job 표 안의 줄이라 안 봄 — 확장만. 44번을 했으면 ✅ 로 보여도 일이 없을 수 있음 → 블록 B 끝 확인 표)
+    (50, 'ext',   null,                    'pg_cron',                                 null),
+    (50, 'ext',   null,                    'pg_net',                                  null),
+    (50, 'ext',   null,                    'supabase_vault',                          null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

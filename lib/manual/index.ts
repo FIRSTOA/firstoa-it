@@ -7,6 +7,7 @@ import { BASIC_DOCS } from './docs/basic';
 import { INVENTORY_DOCS } from './docs/inventory';
 import { ITAS_DOCS } from './docs/itas';
 import { EXTERNAL_AS_DOCS } from './docs/externalAs';
+import { OPS_REPORT_DOCS } from './docs/opsReport';
 import { RENTAL_CONTRACT_DOCS } from './docs/rentalContract';
 import { SHIPPING_DOCS } from './docs/shipping';
 import { STOCK_DOCS } from './docs/stock';
@@ -32,6 +33,7 @@ const ORDER = [
   'calendar',
   'notice',
   'itas',
+  'ops-report',
   'external-as',
   'inventory',
   'receiving',
@@ -53,7 +55,7 @@ const ORDER = [
   'ai-subscription',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...EXTERNAL_AS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...OPS_REPORT_DOCS, ...EXTERNAL_AS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();
