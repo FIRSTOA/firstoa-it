@@ -37,9 +37,14 @@ export const OPS_AREAS = [
 export type OpsAreaKey = (typeof OPS_AREAS)[number]['key'];
 export const OPS_AREA_KEYS: readonly OpsAreaKey[] = OPS_AREAS.map((a) => a.key);
 
-/** 영역 상태(담당자가 고름 — 기본 '미확인') */
+/**
+ * 영역 상태(담당자가 고름 — 기본 '미확인'). **저장 값은 그대로** 두고 종이·고르기 글자만 OPS_AREA_STATUS_LABEL
+ * (참고 이미지 2026-12-16: 양호·주의·조치필요·미점검). 고르기 순서 = OPS_AREA_STATUS_ORDER(이미지 범례 순).
+ */
 export const OPS_AREA_STATUSES = ['미확인', '정상', '주의', '조치 필요'] as const;
 export type OpsAreaStatus = (typeof OPS_AREA_STATUSES)[number];
+export const OPS_AREA_STATUS_LABEL: Record<OpsAreaStatus, string> = { 미확인: '미점검', 정상: '양호', 주의: '주의', '조치 필요': '조치필요' };
+export const OPS_AREA_STATUS_ORDER: readonly OpsAreaStatus[] = ['정상', '주의', '조치 필요', '미확인'];
 
 /** 목록 한 줄(업체 × 기간) */
 export type OpsCompanyRow = {
@@ -133,22 +138,42 @@ export type OpsAuto = {
 
 // ───────── 담당자가 쓰는 칸(manual jsonb) ─────────
 
+/**
+ * 종이 모양 = 참고 이미지(2026-12-16 사용자 — "자동 수집되는 것은 넣고 안 되는 것은 비워줘"). 비어 있으면 종이에서도 빈칸.
+ * 숫자 칸은 정수만(null·없음 = 안 적음). 업무시간·비용 절감은 앱이 계산하지 않음 — 담당자가 내부 기준으로 환산해 적는 값.
+ */
 export type OpsManual = {
+  /** 이번 달 결론(한두 문장) */
   conclusion?: string;
-  areas?: Partial<Record<OpsAreaKey, { status?: OpsAreaStatus; note?: string }>>;
-  achievements?: string;
+  /** note = 이번 달 확인 내용(자동 글자 뒤에 붙음) · next = 다음 조치 */
+  areas?: Partial<Record<OpsAreaKey, { status?: OpsAreaStatus; note?: string; next?: string }>>;
+  /** 관리 필요 사항 — 한 줄 = 한 항목, '-'로 시작하는 줄 = 바로 위 항목의 설명(paperText.parseItems) */
   issues?: string;
+  /** 다음 달 조치 — 관리 필요 사항과 같은 꼴 */
   plan?: string;
+  /** 관리 자산 변동 메모 */
   assetNote?: string;
-  /** 관리 자산 수를 임대리스트에서 못 찾았을 때 담당자가 적는 수(null·없음 = 안 적음) */
+  /** 관리 자산 수를 임대리스트에서 못 찾았을 때 담당자가 적는 수 */
   assetTotal?: number | null;
-  /** 담당 엔지니어(종이 머리에) */
+  /** 보고일('YYYY-MM-DD' — 없으면 마지막 저장일) */
+  reportDate?: string;
+  /** 업무시간 절감(시간) · 예상 비용 절감(만원) — 담당자 입력 */
+  savedHours?: number | null;
+  savedCost?: number | null;
+  /** 원격처리·방문대체 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
+  remoteCount?: number | null;
+  visitCount?: number | null;
+  /** 옛 칸(첫 종이 모양) — 저장은 받아 두지만 지금 종이엔 안 나옴 */
+  achievements?: string;
   engineer?: string;
 };
 
 export const OPS_TEXT_MAX = 2000;
 export const OPS_NOTE_MAX = 300;
 export const OPS_NAME_MAX = 20;
+/** 숫자 칸 상한(건수·대수·시간) · 비용 절감 상한(만원) */
+export const OPS_COUNT_MAX = 100_000;
+export const OPS_COST_MAX = 1_000_000;
 
 export type OpsReportRecord = {
   id: string;

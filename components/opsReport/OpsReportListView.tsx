@@ -178,8 +178,8 @@ export default function OpsReportListView({ initial, initialPeriod, initialCompa
                 <Link className="btn btn-ghost" href={`/ops-report/view?${q}`}>
                   열기
                 </Link>
-                {tableReady && r.report?.status !== 'final' ? (
-                  <Link className="btn btn-ghost" href={`/ops-report/view?${q}&edit=1`}>
+                {r.report?.status !== 'final' ? (
+                  <Link className="btn btn-ghost" href={`/ops-report/view?${q}&edit=1`} title={tableReady ? '' : '보고서 표(SQL 순서표 49)가 생기면 저장돼요 — 지금은 칸만 써 볼 수 있어요'}>
                     수정
                   </Link>
                 ) : null}

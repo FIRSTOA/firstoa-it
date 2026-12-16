@@ -231,7 +231,10 @@ export function buildAuto(input: {
   };
 }
 
-/** 자동 결론 문장(사실만 — 숫자로 쓴 한두 문장). 담당자가 결론을 쓰면 그 글이 우선 */
+/**
+ * 아래 auto* 는 **수정 화면의 `자동 문장 넣기` 단추용**(사실만). 종이에는 저절로 안 나옴 — 결론·관리 필요·다음 달 조치는
+ * 담당자 판단 칸이라 비면 빈칸(2026-12-16 사용자 "자동 수집되는 것은 넣고 안 되는 것은 비워줘").
+ */
 export function autoConclusion(a: OpsAuto): string {
   const c = a.counts;
   if (c.received === 0) return '이 기간에 접수된 IT 기술지원 요청이 없습니다.';
@@ -243,31 +246,11 @@ export function autoConclusion(a: OpsAuto): string {
   return parts.join(' ');
 }
 
-/** 자동 운영 성과 줄(사실만) */
-export function autoAchievements(a: OpsAuto): string[] {
-  const c = a.counts;
-  const out: string[] = [];
-  if (c.received === 0) return ['이 기간 접수된 기술지원 요청 없음'];
-  out.push(`기술지원 ${c.received}건 접수 · ${c.done}건 처리 완료`);
-  const direct = c.done - c.transfer - c.swap;
-  if (c.transfer > 0 || c.swap > 0) {
-    const bits = [`직접 처리 ${direct}건`];
-    if (c.transfer > 0) bits.push(`방문·A/S 이관 ${c.transfer}건`);
-    if (c.swap > 0) bits.push(`교체 ${c.swap}건`);
-    out.push(bits.join(' · '));
-  }
-  const top = a.areas.filter((x) => x.received > 0).sort((x, y) => y.received - x.received)[0];
-  if (top) out.push(`가장 많은 영역: ${areaLabelOf(top.key)} ${top.received}건`);
-  if (a.devices > 0) out.push(`지원한 기기 ${a.devices}대(자산번호 기준)`);
-  return out;
-}
-
-/** 자동 관리 필요 사항 줄(사실만) */
+/** 관리 필요 사항 후보(사실만 — 고객에게 나가는 글이라 내부 안내 문구는 안 넣음) */
 export function autoIssues(a: OpsAuto): string[] {
   const out: string[] = [];
   if (a.counts.open > 0) out.push(`진행 중인 요청 ${a.counts.open}건 — 마무리 필요`);
   for (const r of a.repeats.slice(0, 5)) out.push(`같은 기기 반복 접수 ${r.count}회 — ${r.label || '기기'} (${r.asset})`);
-  if (a.assets.state !== 'ok') out.push('관리 자산 수를 임대리스트에서 확인하지 못했어요 — 수동 입력 필요');
   return out;
 }
 

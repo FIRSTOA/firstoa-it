@@ -11,6 +11,8 @@ import { createAdminClient, isSupabaseConfigured, OPS_REPORT_RUNS_TABLE, OPS_REP
 import {
   OPS_AREA_KEYS,
   OPS_AREA_STATUSES,
+  OPS_COST_MAX,
+  OPS_COUNT_MAX,
   OPS_NAME_MAX,
   OPS_NOTE_MAX,
   OPS_TEXT_MAX,
@@ -77,8 +79,18 @@ export function cleanManual(v: unknown): OpsManual {
   }
   const eng = cleanName(src.engineer);
   if (eng) out.engineer = eng;
-  const n = src.assetTotal;
-  if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 100_000) out.assetTotal = n;
+  for (const [k, max] of [
+    ['assetTotal', OPS_COUNT_MAX],
+    ['savedHours', OPS_COUNT_MAX],
+    ['savedCost', OPS_COST_MAX],
+    ['remoteCount', OPS_COUNT_MAX],
+    ['visitCount', OPS_COUNT_MAX],
+  ] as const) {
+    const n = src[k];
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max) out[k] = n;
+  }
+  const rd = typeof src.reportDate === 'string' ? src.reportDate : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rd) && new Date(`${rd}T00:00:00Z`).toISOString().slice(0, 10) === rd) out.reportDate = rd;
   const areasIn = src.areas && typeof src.areas === 'object' && !Array.isArray(src.areas) ? (src.areas as Record<string, unknown>) : {};
   const areas: NonNullable<OpsManual['areas']> = {};
   for (const key of OPS_AREA_KEYS) {
@@ -87,7 +99,9 @@ export function cleanManual(v: unknown): OpsManual {
     const aa = a as Record<string, unknown>;
     const status = OPS_AREA_STATUSES.includes(aa.status as OpsAreaStatus) ? (aa.status as OpsAreaStatus) : undefined;
     const note = clip(aa.note, OPS_NOTE_MAX);
-    if ((status && status !== '미확인') || note) areas[key as OpsAreaKey] = { ...(status ? { status } : {}), ...(note ? { note } : {}) };
+    const next = clip(aa.next, OPS_NOTE_MAX);
+    if ((status && status !== '미확인') || note || next)
+      areas[key as OpsAreaKey] = { ...(status && status !== '미확인' ? { status } : {}), ...(note ? { note } : {}), ...(next ? { next } : {}) };
   }
   if (Object.keys(areas).length) out.areas = areas;
   return out;
