@@ -3,8 +3,9 @@
 import { useMemo, useState } from 'react';
 import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { OVERHAUL_FIELD_MAX, OVERHAUL_SHELF_HINT_COUNT } from '@/lib/overhaulSpec/config';
+import { OVERHAUL_HIDE_BATCH_MAX, OVERHAUL_HIDE_BUTTON } from '@/lib/overhaulSpec/hide';
 import { OhBadge } from './OverhaulRowsTable';
-import { shortDate, verdictShort, type DeviceView, type ListMode, type Tone } from './ohTypes';
+import { canHideMode, hidable, shortDate, verdictShort, type DeviceView, type ListMode, type Tone } from './ohTypes';
 
 export type PlaceItem = { assetId: string; location: string; spec: boolean };
 /** 위치 적기 결과 한 대 — specNote = IT재고 사양 쪽 결과(요청했을 때만) */
@@ -27,17 +28,28 @@ const EMPTY_TEXT: Record<ListMode, string> = {
 /**
  * 기기 목록 — mode 'place' = 위치 지정 필요(선반 입력 + 추천 칩 + 저장), 나머지는 보기만.
  * 저장은 위(OverhaulPage)가 부름 → 서버가 선반 꼴·시리얼·임대중을 다시 검사. 저장된 기기는 이 화면 안에서만 "넣음 ✓"로 바뀜.
+ *
+ * 줄 치우기(2026-12-16): 세 목록(위치 적기·사양 다름·확인 필요) 줄마다 치우기 단추 + 줄 앞 체크칸 + `선택한 것 치우기`.
+ * **목록에서만 숨김** — 치우기는 위(OverhaulPage)가 부르고, 이 화면은 단추만 보여 줍니다(기록·시트·IT재고는 그대로).
  */
 export default function OverhaulPlaceList({
   mode,
   devices,
   stockWriteOn,
   onPlace,
+  onHide,
+  hideBusy = false,
+  hideBlocked = '',
 }: {
   mode: ListMode;
   devices: DeviceView[];
   stockWriteOn: boolean;
   onPlace?: (items: PlaceItem[]) => Promise<PlaceOutcome[] | { error: string }>;
+  /** 고른 줄을 이 목록에서 치움 — 오류 글(없으면 null)을 돌려줌 */
+  onHide?: (rows: DeviceView[]) => Promise<string | null>;
+  hideBusy?: boolean;
+  /** 치우기를 아직 못 할 때 보여 줄 한 줄(SQL 56번 전) — 있으면 단추 대신 이 글 */
+  hideBlocked?: string;
 }) {
   const [shelf, setShelf] = useState<Record<string, string>>({});
   const [spec, setSpec] = useState<Record<string, boolean>>({});
@@ -49,6 +61,9 @@ export default function OverhaulPlaceList({
   const [topError, setTopError] = useState('');
 
   const isPlace = mode === 'place';
+  const hideKind = canHideMode(mode) ? mode : null;
+  // 치우기를 쓸 수 있는 목록인가(= 줄 앞 체크칸·치우기 단추를 보일 것인가)
+  const canHide = !!onHide && !!hideKind;
   const specOf = (d: DeviceView) => spec[d.assetId] ?? d.specToStockDefault;
   const canSave = (d: DeviceView) => !done[d.assetId] && isStockShelf(shelf[d.assetId] ?? '', d.category) && !d.serial.blocksStock;
   const rest = useMemo(() => devices.filter((d) => !done[d.assetId]), [devices, done]);
@@ -101,6 +116,33 @@ export default function OverhaulPlaceList({
     );
   const checkedReady = rest.filter((d) => picked.has(d.assetId) && canSave(d)).length;
 
+  // ── 줄 치우기(목록에서만 숨김) ──
+  const hidePicked = useMemo(() => rest.filter((d) => picked.has(d.assetId) && hidable(d)), [rest, picked]);
+  const runHide = async (rows: DeviceView[]) => {
+    if (!onHide || hideBusy || !rows.length) return;
+    setTopError('');
+    const err = await onHide(rows.slice(0, OVERHAUL_HIDE_BATCH_MAX));
+    if (err) setTopError(err);
+    else
+      setPicked((p) => {
+        const n = new Set(p);
+        for (const d of rows) n.delete(d.assetId);
+        return n;
+      });
+  };
+  const hideButton = (d: DeviceView) =>
+    canHide && hideKind ? (
+      <button
+        type="button"
+        className="btn btn-ghost oh-btn oh-hide-btn"
+        disabled={hideBusy || !hidable(d) || !!hideBlocked}
+        title={hideBlocked || '이 줄을 목록에서만 치워요(기록은 그대로예요)'}
+        onClick={() => void runHide([d])}
+      >
+        {OVERHAUL_HIDE_BUTTON[hideKind]}
+      </button>
+    ) : null;
+
   if (!devices.length) {
     return (
       <div className="empty-state">
@@ -118,19 +160,39 @@ export default function OverhaulPlaceList({
         </div>
       ) : null}
       {topError ? <div className="oh-band is-bad">{topError}</div> : null}
-      {isPlace ? (
+      {canHide && hideBlocked ? <div className="oh-band is-warn">{hideBlocked}</div> : null}
+      {isPlace || canHide ? (
         <div className="oh-place-bar">
-          <span className="oh-sub">선반은 재고(상품화완료) 선반만 저장돼요. 서버가 한 번 더 확인해요.</span>
-          <button type="button" className="btn btn-primary oh-btn" disabled={busy || !stockWriteOn || checkedReady === 0} onClick={saveChecked}>
-            {busy ? '저장 중…' : `선택한 것 저장 (${checkedReady})`}
-          </button>
+          <span className="oh-sub">
+            {isPlace ? '선반은 재고(상품화완료) 선반만 저장돼요. 서버가 한 번 더 확인해요.' : '치우기는 이 목록에서만 숨겨요 — 기록·IT재고·시트는 그대로예요.'}
+          </span>
+          <span className="oh-bar-btns">
+            {canHide ? (
+              <button
+                type="button"
+                className="btn btn-ghost oh-btn oh-hide-btn"
+                disabled={hideBusy || hidePicked.length === 0 || !!hideBlocked}
+                onClick={() => void runHide(hidePicked)}
+              >
+                {hideBusy ? '치우는 중…' : `선택한 것 치우기 (${hidePicked.length})`}
+              </button>
+            ) : null}
+            {isPlace ? (
+              <button type="button" className="btn btn-primary oh-btn" disabled={busy || !stockWriteOn || checkedReady === 0} onClick={saveChecked}>
+                {busy ? '저장 중…' : `선택한 것 저장 (${checkedReady})`}
+              </button>
+            ) : null}
+          </span>
         </div>
+      ) : null}
+      {canHide && hidePicked.length > OVERHAUL_HIDE_BATCH_MAX ? (
+        <div className="oh-band is-warn">한 번에 {OVERHAUL_HIDE_BATCH_MAX}대까지 치워요 — 남은 {hidePicked.length - OVERHAUL_HIDE_BATCH_MAX}대는 한 번 더 눌러 주세요.</div>
       ) : null}
 
       <table className="m-cards oh-table oh-devices">
         <thead>
           <tr>
-            {isPlace ? (
+            {isPlace || canHide ? (
               <th data-m="check" data-label="선택">
                 선택
               </th>
@@ -162,9 +224,9 @@ export default function OverhaulPlaceList({
                 선반 정하기
               </th>
             ) : null}
-            {isPlace ? (
-              <th data-m="actions" data-label="저장">
-                저장
+            {isPlace || canHide ? (
+              <th data-m="actions" data-label={isPlace ? '저장' : '치우기'}>
+                {isPlace ? '저장' : '치우기'}
               </th>
             ) : null}
           </tr>
@@ -181,7 +243,7 @@ export default function OverhaulPlaceList({
             const serialBad = d.serial.blocksStock;
             return (
               <tr key={d.assetId} className={`oh-row${placed ? ' is-done' : ''}`}>
-                {isPlace ? (
+                {isPlace || canHide ? (
                   <td className="oh-td-check">
                     {placed ? null : (
                       <input
@@ -294,17 +356,22 @@ export default function OverhaulPlaceList({
                     )}
                   </td>
                 ) : null}
-                {isPlace ? (
-                  <td>
+                {isPlace || canHide ? (
+                  <td className="oh-td-act">
                     {placed ? null : (
-                      <button
-                        type="button"
-                        className="btn btn-primary oh-btn"
-                        disabled={busy || !stockWriteOn || !valid || serialBad}
-                        onClick={() => saveOne(d)}
-                      >
-                        저장
-                      </button>
+                      <>
+                        {isPlace ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary oh-btn"
+                            disabled={busy || !stockWriteOn || !valid || serialBad}
+                            onClick={() => saveOne(d)}
+                          >
+                            저장
+                          </button>
+                        ) : null}
+                        {hideButton(d)}
+                      </>
                     )}
                   </td>
                 ) : null}

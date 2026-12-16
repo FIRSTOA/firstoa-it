@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  hideOverhaulDevices,
   importOverhaulSheet,
   loadOverhaulBoard,
   placeOverhaulDevices,
@@ -9,6 +10,7 @@ import {
   retryOverhaulMirror,
   saveOverhaulPaste,
   setOverhaulWorkTime,
+  unhideOverhaulDevices,
   voidOverhaulRecord,
 } from '@/app/overhaul/actions';
 import {
@@ -23,8 +25,10 @@ import {
   OVERHAUL_SHEET_MIRROR,
   OVERHAUL_STOCK_WRITE,
 } from '@/lib/overhaulSpec/config';
-import type { OverhaulInboxListResult } from '@/lib/overhaulSpec/types';
+import type { OverhaulHideKind } from '@/lib/overhaulSpec/hide';
+import type { OverhaulHideRow, OverhaulInboxListResult } from '@/lib/overhaulSpec/types';
 import OverhaulApplyDialog, { type ApplyPhase } from './OverhaulApplyDialog';
+import OverhaulHiddenList, { type HiddenRow } from './OverhaulHiddenList';
 import OverhaulInboxBox from './OverhaulInboxBox';
 import OverhaulPasteBox from './OverhaulPasteBox';
 import OverhaulPlaceList, { isStockShelf, type PlaceItem, type PlaceOutcome } from './OverhaulPlaceList';
@@ -33,6 +37,8 @@ import OverhaulRowsTable, { OhBadge, blockSavable, specToStockDefault } from './
 import {
   WORKER_KEY,
   addDaysYmd,
+  canHideMode,
+  hideRowOf,
   inGroup,
   kstToday,
   stockInfo,
@@ -50,7 +56,11 @@ const TABS: { key: DeviceGroup; label: string }[] = [
   { key: 'specDiff', label: '사양 다름' },
   { key: 'check', label: '확인 필요' },
   { key: 'waiting', label: '오버홀 기다림' },
+  { key: 'hidden', label: '숨긴 것' },
 ];
+
+/** 줄 치우기 칸(SQL 순서표 56번 = 오버홀 블록 F)이 아직 없을 때 — 단추 자리 안내 한 줄 */
+const HIDE_NO_COLUMN_TEXT = 'SQL 56번 먼저 — 줄 치우기는 Supabase SQL 순서표 56번(오버홀 블록 F)을 실행한 뒤에 쓸 수 있어요. 목록·저장·위치 적기는 그대로 돼요.';
 
 function timeLabel(iso: string): string {
   const d = new Date(iso);
@@ -101,6 +111,12 @@ export default function OverhaulPage() {
   const [retryBusy, setRetryBusy] = useState(false);
   const [retryMsg, setRetryMsg] = useState('');
 
+  // 줄 치우기(목록에서만 숨김) — 치운 직후 초록 띠 + 되돌리기. SQL 56번 전이면 hideNoColumn 안내만
+  const [hideBusy, setHideBusy] = useState(false);
+  const [hideNoColumn, setHideNoColumn] = useState('');
+  const [hideMsg, setHideMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const [undoRows, setUndoRows] = useState<{ recordId: string; kind: OverhaulHideKind; updatedAt: string }[]>([]);
+
   // 들여오기
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState('');
@@ -134,6 +150,8 @@ export default function OverhaulPage() {
         setBoard(res);
         setPlacedCount(0);
         setSqlMissing('');
+        // 줄 치우기 칸(SQL 56번)이 없으면 단추 자리에 안내만 — 목록·판정·저장·위치 적기는 그대로
+        setHideNoColumn(res.hideColumn === 'no_column' ? HIDE_NO_COLUMN_TEXT : '');
       } else if ('missingTable' in res && res.missingTable) {
         setSqlMissing(res.error);
       } else {
@@ -364,6 +382,96 @@ export default function OverhaulPage() {
     return out;
   };
 
+  /**
+   * 치우기·되돌리기 결과를 화면 목록에 바로 반영(판을 다시 읽지 않음 — 전송량).
+   * hide = 그 칩에서 빼고 쪽지 붙이기 / unhide = 쪽지 떼고 그 칩으로 되돌리기. updated_at 은 서버가 준 새 값으로.
+   */
+  const applyHideResults = (results: OverhaulHideRow[], mode: 'hide' | 'unhide') =>
+    setBoard((b) => {
+      if (!b) return b;
+      const ok = new Map(results.filter((r) => r.state === 'ok').map((r) => [r.recordId, r]));
+      if (!ok.size) return b;
+      return {
+        ...b,
+        devices: b.devices.map((d) => {
+          const r = ok.get(d.recordId);
+          if (!r) return d;
+          const rest = (d.hidden ?? []).filter((h) => h.kind !== r.kind);
+          return {
+            ...d,
+            updatedAt: r.updatedAt ?? d.updatedAt,
+            lists: { ...d.lists, [r.kind]: mode === 'unhide' },
+            hidden: mode === 'hide' ? [...rest, r.note ?? { kind: r.kind, at: new Date().toISOString(), by: '', why: '' }] : rest,
+          };
+        }),
+      };
+    });
+
+  /** 결과 줄 중 못 한 것이 있으면 한 줄로(값 없음) */
+  const hideProblemText = (results: OverhaulHideRow[]): string => {
+    const bad = results.filter((r) => r.state !== 'ok');
+    if (!bad.length) return '';
+    return `${bad.length}대는 못 했어요 — ${bad[0].text ?? '🔄 다시 읽기를 눌러 주세요.'}`;
+  };
+
+  /** 고른 줄을 그 목록에서 치움 — 오류 글(없으면 null) */
+  const hideRows = async (kind: OverhaulHideKind, rows: DeviceView[]): Promise<string | null> => {
+    if (hideBusy || !rows.length) return null;
+    setHideBusy(true);
+    setHideMsg(null);
+    try {
+      const res = await hideOverhaulDevices({ kind, rows: rows.map((d) => hideRowOf(d, kind)), by: worker.trim() });
+      if (!res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        if ('noColumn' in res && res.noColumn) setHideNoColumn(res.error);
+        return res.error || '치우지 못했어요';
+      }
+      applyHideResults(res.results, 'hide');
+      const okRows = res.results.filter((r) => r.state === 'ok');
+      setUndoRows(okRows.map((r) => ({ recordId: r.recordId, kind: r.kind, updatedAt: r.updatedAt ?? '' })));
+      const problem = hideProblemText(res.results);
+      setHideMsg(
+        okRows.length
+          ? { tone: 'good', text: `${okRows.length}대 치웠어요 — 목록에서만 숨긴 거예요.${problem ? ` ${problem}` : ''}` }
+          : { tone: 'bad', text: problem || '치우지 못했어요 — 🔄 다시 읽기를 눌러 주세요.' },
+      );
+      return okRows.length ? null : problem || '치우지 못했어요';
+    } catch {
+      return '치우다가 끊겼어요. 🔄 다시 읽기로 치워졌는지 확인해 주세요.';
+    } finally {
+      setHideBusy(false);
+    }
+  };
+
+  /** `다시 보이기`·`되돌리기` — 그 칩 쪽지만 지움 */
+  const unhideRows = async (rows: { recordId: string; kind: OverhaulHideKind; updatedAt: string }[]): Promise<string | null> => {
+    if (hideBusy || !rows.length) return null;
+    setHideBusy(true);
+    setHideMsg(null);
+    try {
+      const res = await unhideOverhaulDevices({ rows });
+      if (!res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        if ('noColumn' in res && res.noColumn) setHideNoColumn(res.error);
+        return res.error || '되돌리지 못했어요';
+      }
+      applyHideResults(res.results, 'unhide');
+      const okRows = res.results.filter((r) => r.state === 'ok');
+      setUndoRows((p) => p.filter((u) => !okRows.some((r) => r.recordId === u.recordId && r.kind === u.kind)));
+      const problem = hideProblemText(res.results);
+      setHideMsg(
+        okRows.length
+          ? { tone: 'good', text: `${okRows.length}대를 목록에 다시 보이게 했어요.${problem ? ` ${problem}` : ''}` }
+          : { tone: 'bad', text: problem || '되돌리지 못했어요 — 🔄 다시 읽기를 눌러 주세요.' },
+      );
+      return okRows.length ? null : problem || '되돌리지 못했어요';
+    } catch {
+      return '되돌리다가 끊겼어요. 🔄 다시 읽기로 확인해 주세요.';
+    } finally {
+      setHideBusy(false);
+    }
+  };
+
   const runImport = async () => {
     if (importLock.current) return;
     importLock.current = true;
@@ -431,14 +539,24 @@ export default function OverhaulPage() {
   const groups = useMemo(() => {
     const g: Record<'place' | 'specDiff' | 'check', DeviceView[]> = { place: [], specDiff: [], check: [] };
     const rented: DeviceView[] = [];
+    // 치워 둔 줄(칩마다 한 줄) — `숨긴 것` 목록. 서버가 "까닭이 그대로일 때만" 담아 줌
+    const hidden: HiddenRow[] = [];
     for (const d of board?.devices ?? []) {
       for (const k of ['place', 'specDiff', 'check'] as const) if (inGroup(d, k)) g[k].push(d);
       if (d.lists.rentedLater) rented.push(d);
+      for (const note of d.hidden ?? []) hidden.push({ device: d, note });
     }
-    return { ...g, rented };
+    hidden.sort((a, b) => (a.note.at < b.note.at ? 1 : a.note.at > b.note.at ? -1 : 0));
+    return { ...g, rented, hidden };
   }, [board]);
   const tabCount = (k: DeviceGroup) =>
-    k === 'waiting' ? (board?.counts.waiting ?? 0) : k === 'place' ? Math.max(0, groups.place.length - placedCount) : groups[k].length;
+    k === 'waiting'
+      ? board?.counts.waiting ?? 0
+      : k === 'hidden'
+        ? groups.hidden.length
+        : k === 'place'
+          ? Math.max(0, groups.place.length - placedCount)
+          : groups[k].length;
 
   const sheet = board?.sheet;
   const importable = board?.counts.importable ?? sheet?.importable ?? 0;
@@ -587,13 +705,35 @@ export default function OverhaulPage() {
               type="button"
               role="tab"
               aria-selected={tab === t.key}
-              className={`chip oh-tab${tab === t.key ? ' active' : ''}${t.key === 'waiting' ? ' is-muted' : ''}`}
+              className={`chip oh-tab${tab === t.key ? ' active' : ''}${t.key === 'waiting' || t.key === 'hidden' ? ' is-muted' : ''}`}
               onClick={() => setTab(t.key)}
             >
               {t.label} <span className="oh-tab-n">{board ? tabCount(t.key) : '-'}</span>
             </button>
           ))}
         </div>
+        {hideMsg ? (
+          <div className={`oh-band oh-undo${hideMsg.tone === 'good' ? ' is-good' : ' is-bad'}`}>
+            <span>{hideMsg.text}</span>
+            <span className="oh-undo-btns">
+              {undoRows.length ? (
+                <button type="button" className="oh-link" disabled={hideBusy} onClick={() => void unhideRows(undoRows)}>
+                  되돌리기
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="oh-link"
+                onClick={() => {
+                  setHideMsg(null);
+                  setUndoRows([]);
+                }}
+              >
+                ✓ 확인
+              </button>
+            </span>
+          </div>
+        ) : null}
         {boardLoading && !board ? <div className="oh-loading">목록을 읽고 있어요…</div> : null}
         {boardError && !board ? (
           <div className="oh-band is-bad">
@@ -604,8 +744,25 @@ export default function OverhaulPage() {
           </div>
         ) : null}
         {boardError && board ? <div className="oh-band is-warn">{boardError}</div> : null}
-        {board && tab !== 'waiting' ? (
-          <OverhaulPlaceList key={`${tab}-${board.readAt}`} mode={tab} devices={groups[tab]} stockWriteOn={stockWriteOn} onPlace={tab === 'place' ? place : undefined} />
+        {board && tab !== 'waiting' && tab !== 'hidden' ? (
+          <OverhaulPlaceList
+            key={`${tab}-${board.readAt}`}
+            mode={tab}
+            devices={groups[tab]}
+            stockWriteOn={stockWriteOn}
+            onPlace={tab === 'place' ? place : undefined}
+            onHide={canHideMode(tab) ? (rows) => hideRows(tab, rows) : undefined}
+            hideBusy={hideBusy}
+            hideBlocked={hideNoColumn}
+          />
+        ) : null}
+        {board && tab === 'hidden' ? (
+          <OverhaulHiddenList
+            rows={groups.hidden}
+            onUnhide={(rows) => unhideRows(rows.map((r) => ({ recordId: r.device.recordId, kind: r.note.kind, updatedAt: r.device.updatedAt ?? '' })))}
+            busy={hideBusy}
+            blocked={hideNoColumn}
+          />
         ) : null}
         {board && tab === 'waiting' ? (
           <div className="empty-state">

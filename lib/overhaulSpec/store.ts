@@ -35,6 +35,13 @@ import {
   type OverhaulSource,
 } from './config';
 import {
+  readHidden,
+  withHideNote,
+  type OverhaulHidden,
+  type OverhaulHideKind,
+  type OverhaulHideNote,
+} from './hide';
+import {
   isForeignRecord,
   OVERHAUL_FOREIGN_KEY_COL,
   OVERHAUL_OWNER_COL,
@@ -91,6 +98,8 @@ export type OverhaulSpecRow = OverhaulValues & {
   vendor_name: string;
   /** 남의 기기 같은 날 열쇠(§6-2) — 우리 기기는 늘 '' */
   foreign_key: string;
+  /** ③ 기기 목록에서 치워 둔 칩 쪽지(2026-12-16 — 블록 F). 블록 F 전 DB 에서 읽으면 {} */
+  list_hidden: OverhaulHidden;
   overhaul_date: string | null;
   category: OverhaulCategory;
   spec_unknown: string[];
@@ -126,12 +135,21 @@ export type OverhaulSpecMirrorRow = OverhaulSpecRow & { mirror_written: Record<s
  */
 const MAC_COL = 'mac_address';
 
+/**
+ * ③ 기기 목록 줄 치우기 칸(SQL 순서표 56번 = 블록 F, 2026-12-16). MAC 과 같은 방식으로 **LIST_COLS 에 넣고**,
+ * 칸이 없는 DB 면 그 칸만 빼고 한 번 다시(아래 withMissingColumnRetry) — 목록을 그릴 때 그 기록 줄을 이미 읽고 있어서.
+ * **넣으면 안 되는 곳**(설계 §4-3): OVERHAUL_VALUE_FIELDS · OVERHAUL_SHEET_DB_MAP · sheetSource.VALUE_COLS ·
+ * mirror_written(DB 검사가 막음) · EXPORT_COLS(영업웹 기기 상세) · recordView(④ 최근 기록).
+ */
+const HIDE_COL = 'list_hidden';
+
 const LIST_COL_NAMES = [
   'id',
   'asset_id',
   'asset_key',
   'raw_asset_id',
   MAC_COL,
+  HIDE_COL,
   OVERHAUL_OWNER_COL,
   OVERHAUL_VENDOR_NAME_COL,
   OVERHAUL_FOREIGN_KEY_COL,
@@ -172,6 +190,8 @@ const OPTIONAL_COLUMN_GROUPS = {
   mac: [MAC_COL],
   /** 블록 E(2026-12-16) — 남의 기기(이 셋은 늘 같이 생기고 같이 없음) */
   owner: [OVERHAUL_OWNER_COL, OVERHAUL_VENDOR_NAME_COL, OVERHAUL_FOREIGN_KEY_COL],
+  /** 블록 F(2026-12-16, 순서표 56번) — ③ 기기 목록 줄 치우기 */
+  hide: [HIDE_COL],
 } as const satisfies Record<string, readonly string[]>;
 type OptionalGroup = keyof typeof OPTIONAL_COLUMN_GROUPS;
 
@@ -303,6 +323,15 @@ export function isMissingOwnerColumns(err: PgErr): boolean {
   return missingColumnGroup(err) === 'owner';
 }
 
+/** 줄 치우기 칸(list_hidden)이 아직 없음(SQL 순서표 56번 = 블록 F 전) — 치우기 단추만 막고 목록·저장은 그대로 */
+export function isMissingListHiddenColumn(err: PgErr): boolean {
+  return missingColumnGroup(err) === 'hide';
+}
+
+/** 블록 F 전 DB 에서 줄을 치우려 할 때 사람에게 보여 줄 한 줄 */
+export const OVERHAUL_NO_HIDE_COLUMN_MESSAGE =
+  '줄 치우기는 아직 못 해요 — Supabase SQL 순서표 56번(오버홀 블록 F)을 먼저 실행해 주세요.';
+
 /** 블록 E 전 DB 에서 남의 기기를 넣으려 할 때 사람에게 보여 줄 한 줄 */
 export const OVERHAUL_NO_OWNER_COLUMN_MESSAGE =
   '남의 기기를 적을 칸이 아직 없어요 — Supabase SQL 순서표 51번(오버홀 블록 E)을 먼저 실행해 주세요.';
@@ -315,7 +344,9 @@ class OverhaulColumnError extends OverhaulStoreError {
       code,
       group === 'mac'
         ? 'MAC 주소 칸이 아직 없어요 — Supabase SQL(오버홀 블록 C)을 먼저 실행해 주세요.'
-        : OVERHAUL_NO_OWNER_COLUMN_MESSAGE,
+        : group === 'hide'
+          ? OVERHAUL_NO_HIDE_COLUMN_MESSAGE
+          : OVERHAUL_NO_OWNER_COLUMN_MESSAGE,
     );
     this.group = group;
   }
@@ -341,11 +372,13 @@ async function withMissingColumnRetry<R>(run: (cols: OverhaulColumnSet) => Promi
 
 /**
  * 읽은 줄에 없는 칸은 기본값으로 — MAC ''(블록 C 전: 거울은 빈 값이면 시트 R 을 안 씀) ·
- * 기기 주인 'ours' · 업체명·열쇠 ''(블록 E 전 DB 에는 남의 기기 기록이 생길 수 없음).
+ * 기기 주인 'ours' · 업체명·열쇠 ''(블록 E 전 DB 에는 남의 기기 기록이 생길 수 없음) ·
+ * 치운 쪽지 {}(블록 F 전 — 아무것도 안 치운 것과 같음).
  */
 function rowSafe<R>(row: R): R {
   const o = { ...(row as unknown as Record<string, unknown>) };
   if (typeof o[MAC_COL] !== 'string') o[MAC_COL] = '';
+  o[HIDE_COL] = readHidden(o[HIDE_COL]);
   o[OVERHAUL_OWNER_COL] = toOverhaulOwner(o[OVERHAUL_OWNER_COL]);
   if (typeof o[OVERHAUL_VENDOR_NAME_COL] !== 'string') o[OVERHAUL_VENDOR_NAME_COL] = '';
   if (typeof o[OVERHAUL_FOREIGN_KEY_COL] !== 'string') o[OVERHAUL_FOREIGN_KEY_COL] = '';
@@ -852,6 +885,11 @@ export async function replaceOverhaulRecord(
     return { kind: 'invalid', problem: '우리 기기 / 남의 기기는 덮어쓰기로 못 바꿔요 — 그 기록을 [취소]한 뒤 다시 저장해 주세요.' };
   }
   const supabase = admin();
+  /**
+   * 덮어 쓰면 ③ 기기 목록에서 치워 둔 쪽지도 **같이 비움**(설계 R2 — 새 원문이면 다시 보여야 함).
+   * 칸이 없는 DB(블록 F 전)면 fieldsFor 가 이 칸을 빼 줌.
+   */
+  const patchFull = { ...patch, [HIDE_COL]: {} as OverhaulHidden };
   /** 이번 update 에 어떤 칸이 들어갔는지(되돌릴 때도 같은 칸으로) */
   let writtenCols: OverhaulColumnSet = ALL_COLUMNS;
   const first = await withMissingColumnRetry(async (cols) => {
@@ -859,7 +897,7 @@ export async function replaceOverhaulRecord(
     if (foreignNeedsColumns(patch, cols)) return { ok: false as const, problem: OVERHAUL_NO_OWNER_COLUMN_MESSAGE };
     const { data, error } = await supabase
       .from(T)
-      .update(fieldsFor(patch, cols))
+      .update(fieldsFor(patchFull, cols))
       .eq('id', current.id)
       .eq('updated_at', current.updated_at)
       .is('voided_at', null)
@@ -877,7 +915,7 @@ export async function replaceOverhaulRecord(
     await replaceOverhaulRaw(current.id, rawText);
   } catch {
     const before: Record<string, unknown> = {};
-    for (const k of Object.keys(patch)) before[k] = (current as unknown as Record<string, unknown>)[k];
+    for (const k of Object.keys(patchFull)) before[k] = (current as unknown as Record<string, unknown>)[k];
     const back = fieldsFor(before, writtenCols);
     const { error: e2 } = await supabase.from(T).update(back).eq('id', current.id).eq('updated_at', got.updated_at);
     if (e2) console.error(`${OVERHAUL_LOG_TAG} store 바꾸기 — 원문 실패 뒤 되돌리기도 실패`, e2.code ?? 'unknown');
@@ -1103,6 +1141,83 @@ export async function setOverhaulWorkMinutes(id: string, minutes: number | null,
   const { data: again, error: e2 } = await supabase.from(T).select('id').eq('id', id).is('voided_at', null).limit(1);
   if (e2) throw storeFail('read_work_minutes', e2);
   return { kind: ((again ?? []) as unknown[]).length ? 'conflict' : 'not_found' };
+}
+
+// ───────── ③ 기기 목록 줄 치우기(SQL 순서표 56번 = 블록 F — 설계 2026-12-16-overhaul-list-dismiss) ─────────
+
+export type OverhaulHideSet =
+  | { kind: 'ok'; updatedAt: string; hidden: OverhaulHidden }
+  /** 칸이 아직 없음(SQL 56번 전) — 치우기 단추만 막힘 */
+  | { kind: 'no_column' }
+  /** 그 사이 기록이 바뀜·취소됨 — 화면은 "🔄 다시 읽기"만 안내(쓴 글은 안 지움) */
+  | { kind: 'conflict' }
+  | { kind: 'not_found' }
+  /** 남의 기기 줄에는 쓰지 않음(③ 목록에 아예 안 들어옴) */
+  | { kind: 'foreign' }
+  | { kind: 'invalid'; code: string };
+
+/** 치우기 전 그 줄에서 읽는 칸(쪽지 합치기·주인·취소 확인용 — 사양·원문은 안 읽음) */
+const HIDE_READ_COLS = ['id', 'updated_at', 'voided_at', OVERHAUL_OWNER_COL, HIDE_COL];
+
+/**
+ * 줄 치우기 칸이 있는 DB 인가(판을 읽을 때 1번 — 한 줄·두 칸만).
+ * 없으면(SQL 56번 전) 화면이 치우기 단추 자리에 "SQL 56번 먼저"를 **누르기 전에** 보여 줍니다. 그 밖 오류는 throw.
+ */
+export async function readOverhaulHideReady(): Promise<boolean> {
+  const { error } = await admin().from(T).select(`id,${HIDE_COL}`).limit(1);
+  if (error) {
+    if (isMissingListHiddenColumn(error)) return false;
+    throw storeFail('read_hide_ready', error);
+  }
+  return true;
+}
+
+/**
+ * ③ 기기 목록 쪽지 넣기·빼기(note null = 빼기 — **열쇠째**, `{"place": null}` 은 23514).
+ * 지금 쪽지를 먼저 읽어 합친 뒤 **화면이 본 updated_at 글자 그대로** .eq + `.is('voided_at', null)` 로 씀
+ * (기록 줄에 쓰면 updated_at 이 바뀌므로, 조건을 걸지 않으면 다른 창의 저장·소요시간과 가짜 충돌이 남).
+ * 오버홀 기록 값(사양·MAC·작업자·거울)은 **한 칸도 안 건드림** — 구글시트·IT재고·영업웹에 가는 값과 무관.
+ */
+export async function setOverhaulListHidden(input: {
+  id: string;
+  kind: OverhaulHideKind;
+  note: OverhaulHideNote | null;
+  expectUpdatedAt: string;
+}): Promise<OverhaulHideSet> {
+  const supabase = admin();
+  /** 이번에 쓸 수 있는 칸(블록 E·F 전 DB 면 그 칸이 빠짐) */
+  let used: OverhaulColumnSet = ALL_COLUMNS;
+  const row = await withMissingColumnRetry(async (cols) => {
+    used = cols;
+    const { data, error } = await supabase.from(T).select(colsOf(HIDE_READ_COLS, cols)).eq('id', input.id).maybeSingle();
+    if (error) throw storeFail('read_hide', error);
+    return (data ?? null) as Record<string, unknown> | null;
+  });
+  if (!hasCols(used, 'hide')) return { kind: 'no_column' };
+  if (!row) return { kind: 'not_found' };
+  if (isForeignRecord({ device_owner: toOverhaulOwner(row[OVERHAUL_OWNER_COL]) })) return { kind: 'foreign' };
+  if (row.voided_at != null) return { kind: 'conflict' };
+  if (String(row.updated_at ?? '') !== input.expectUpdatedAt) return { kind: 'conflict' };
+
+  const next = withHideNote(readHidden(row[HIDE_COL]), input.kind, input.note);
+  const { data, error } = await supabase
+    .from(T)
+    .update({ [HIDE_COL]: next })
+    .eq('id', input.id)
+    .eq('updated_at', input.expectUpdatedAt)
+    .is('voided_at', null)
+    .select('id,updated_at');
+  if (error) {
+    if (isMissingListHiddenColumn(error)) return { kind: 'no_column' };
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) {
+      console.warn(`${OVERHAUL_LOG_TAG} store 줄 치우기 거절`, String(error.code));
+      return { kind: 'invalid', code: String(error.code) };
+    }
+    throw storeFail('update_hide', error);
+  }
+  const got = ((data ?? []) as { id: string; updated_at: string }[])[0];
+  if (!got) return { kind: 'conflict' };
+  return { kind: 'ok', updatedAt: String(got.updated_at), hidden: next };
 }
 
 // ───────── 영업웹 기기 상세 창구용 읽기(설계 2026-12-10-it-device-spec-export DV8) ─────────

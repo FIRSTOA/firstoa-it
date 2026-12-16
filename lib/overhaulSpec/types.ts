@@ -22,6 +22,7 @@ import type {
   OverhaulSerialCheck,
   OverhaulSource,
 } from './config';
+import type { OverhaulHideKind } from './hide';
 import type { OverhaulOwner } from './owner';
 
 // ═════════════════════════ 공통 ═════════════════════════
@@ -624,6 +625,32 @@ export type OverhaulDeviceView = {
   sheetBottomDiffers: boolean;
   /** 추천 선반(최대 3) */
   shelfHints: string[];
+  /**
+   * 그 기록의 updated_at 글자 그대로(2026-12-16) — 줄 치우기·되돌리기 때 **그대로 다시 보냄**(.eq 동시 수정 확인).
+   * 없으면 ''(옛 응답) → 화면이 치우기 단추를 막음.
+   */
+  updatedAt?: string;
+  /**
+   * 지금 치워 둔 칩(설계 §3) — **치운 까닭이 그대로일 때만** 담김(까닭이 달라지면 저절로 다시 떠서 비어 있음).
+   * 그 칩은 lists 에서 false 로 빠져 있음. 비었으면 안 보냄.
+   */
+  hidden?: OverhaulHiddenView[];
+  /**
+   * 칩마다 지금 까닭 지문(hide.ts hiddenKeyOf) — 화면이 치울 때 **본 그대로** 돌려보냄.
+   * 지문이 낡았으면 그 줄은 다음 읽기에서 저절로 다시 뜸(덜 숨기는 쪽이 안전).
+   */
+  hideKeys?: Partial<Record<OverhaulHideKind, string>>;
+};
+
+/** 치워 둔 쪽지 한 장(화면 — 숨긴 목록에 어느 칩·언제·누가·왜) */
+export type OverhaulHiddenView = {
+  kind: OverhaulHideKind;
+  /** 치운 때(ISO) */
+  at: string;
+  /** 치운 사람('' = 모름) */
+  by: string;
+  /** 저절로 붙은 까닭 칩 */
+  why: string;
 };
 
 /** 최근 기록 한 줄(원문·mirror_written 없음) */
@@ -672,9 +699,12 @@ export type OverhaulBoardResult =
       devices: OverhaulDeviceView[];
       recent: OverhaulRecordView[];
       mirrorPending: number;
-      counts: { place: number; specDiff: number; check: number; waiting: number; importable: number };
+      /** hidden = 치워 둔 쪽지 수(0이어도 칩은 늘 보임 — 설계 §7-1) */
+      counts: { place: number; specDiff: number; check: number; waiting: number; importable: number; hidden?: number };
       /** 소요시간 칸 — ready · no_column(SQL 블록 B 전 — 적기 숨김) · read_failed(못 읽음 — 이번엔 '-') */
       workTimeColumn: 'ready' | 'no_column' | 'read_failed';
+      /** 줄 치우기 칸 — no_column(SQL 순서표 56번 = 블록 F 전)이면 치우기 단추 자리에 안내만. 없으면 'ready' 로 봄 */
+      hideColumn?: 'ready' | 'no_column';
     }
   | { ok: false; error: string };
 
@@ -701,6 +731,53 @@ export type OverhaulVoidInput = { id: string; updatedAt: string; reason: string;
 export type OverhaulVoidResult =
   | { ok: true; /** 시트에 이미 쓴 줄이 있음 — "시트 줄은 사람이 지워 주세요" */ sheetRowLeft: boolean }
   | { ok: false; error: string; conflict?: boolean };
+
+/**
+ * ③ 기기 목록 줄 치우기·되돌리기(2026-12-16 — 설계 docs/tasks/2026-12-16-overhaul-list-dismiss.md).
+ * **목록에서만 숨김** — 오버홀 기록·구글시트·IT재고·영업웹에 한 글자도 안 씀. 규칙은 lib/overhaulSpec/hide.ts.
+ */
+export type OverhaulHideRowInput = {
+  /** 그 기기의 가장 최근 기록 id(OverhaulDeviceView.recordId) */
+  recordId: string;
+  /** 화면이 본 updated_at 글자 그대로 */
+  updatedAt: string;
+  /** 화면이 본 까닭 지문(OverhaulDeviceView.hideKeys[kind]) — 없으면 '' */
+  key?: string;
+};
+
+export type OverhaulHideInput = {
+  kind: OverhaulHideKind;
+  rows: OverhaulHideRowInput[];
+  /** 치운 사람(로그인 이름이 있으면 서버가 그것을 씀) */
+  by?: string;
+};
+
+export type OverhaulUnhideInput = {
+  rows: { recordId: string; kind: OverhaulHideKind; updatedAt: string }[];
+};
+
+/** 줄 하나 결과 — conflict 면 화면은 쓴 글을 지우지 말고 "🔄 다시 읽기"만 안내 */
+export type OverhaulHideRow = {
+  recordId: string;
+  kind: OverhaulHideKind;
+  state: 'ok' | 'conflict' | 'not_found' | 'foreign' | 'failed';
+  /** ok 면 새 updated_at(그 줄을 바로 되돌릴 수 있게) */
+  updatedAt?: string;
+  /** 치우기가 ok 면 방금 붙은 쪽지(화면이 다시 읽지 않고 `숨긴 것` 목록에 바로 보여 줌) */
+  note?: OverhaulHiddenView;
+  text?: string;
+};
+
+export type OverhaulHideResult =
+  | {
+      ok: true;
+      results: OverhaulHideRow[];
+      /** 치운(또는 되돌린) 줄 수 */
+      done: number;
+      /** 한 번에 다룰 수 있는 수를 넘어 안 한 줄 수 */
+      stopped: number;
+    }
+  | { ok: false; error: string; /** SQL 56번(블록 F) 전 — 치우기 단추만 막힘 */ noColumn?: boolean };
 
 /** 최근 기록 소요시간 적기·고치기(text 빈 칸 = 지우기) */
 export type OverhaulWorkTimeInput = { id: string; updatedAt: string; text: string };

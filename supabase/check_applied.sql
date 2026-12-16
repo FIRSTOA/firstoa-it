@@ -86,7 +86,8 @@ steps (no, label) as (
     (52, 'customer_env_schema.sql'),
     (53, 'ai_subscription_schema.sql 블록 A'),
     (54, 'ai_subscription_schema.sql 블록 B'),
-    (55, 'ops_report_schema.sql 블록 C')
+    (55, 'ops_report_schema.sql 블록 C'),
+    (56, 'overhaul_specs_schema.sql 블록 F')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -765,7 +766,11 @@ want (no, kind, tbl, item, needle) as (
     (55, 'idx',  'it_ops_report_events',    'it_ops_report_events_report_idx',       null),
     (55, 'con',  'it_ops_report_events',    'it_ops_report_events_report_fkey',      null),
     (55, 'con',  'it_ops_report_events',    'it_ops_report_events_shape',            null),
-    (55, 'con',  'it_ops_report_events',    'it_ops_report_events_len',              null)
+    (55, 'con',  'it_ops_report_events',    'it_ops_report_events_len',              null),
+    -- 56 overhaul_specs_schema.sql 블록 F (목록에서 줄 치우기 — add column 으로 더한 칸 하나·검사 둘. 색인은 안 만듦)
+    (56, 'col',   'it_overhaul_specs',     'list_hidden',                                 null),
+    (56, 'con',   'it_overhaul_specs',     'it_overhaul_specs_list_hidden_shape',         null),
+    (56, 'con',   'it_overhaul_specs',     'it_overhaul_specs_list_hidden_note_shape',    null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -2363,6 +2363,16 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .oh-recent-table td .oh-foreign-note{display:block; margin-top:2px;}
 .oh-chips{display:flex; gap:6px; flex-wrap:wrap;}
 .oh-chip{padding:4px 12px; font-weight:800;}
+/* 줄 치우기(2026-12-16) — 목록에서만 숨김. 눈에 덜 띄는 회색 단추(진짜 할 일인 [저장]과 구분) */
+.oh-bar-btns{display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.oh-td-act{white-space:nowrap;}
+.oh-td-act .btn + .btn{margin-left:6px;}
+.oh-hide-btn, .oh-unhide-btn{color:var(--ink-700); font-weight:700;}
+.oh-hide-btn:hover:not(:disabled), .oh-unhide-btn:hover:not(:disabled){background:var(--ink-100);}
+/* 치운 직후 띠 — 글 왼쪽, [되돌리기]·[✓ 확인] 오른쪽 */
+.oh-undo{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;}
+.oh-undo-btns{display:inline-flex; align-items:center; gap:4px; flex:none;}
+.oh-hidden-table td{color:var(--ink-700);}
 /* 저장 확인 창 */
 .modal.oh-dialog{width:640px; max-width:94%;}
 .oh-dlg-list{margin:8px 0 12px; padding-left:18px; font-size:13.5px; line-height:1.8;}
@@ -4977,6 +4987,15 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .oh-inbox-bar{flex-direction:column; align-items:stretch;}
   .oh-inbox-bar .btn{width:100%;}
   .oh-inbox-table td .btn{min-height:44px;}
+  /* 줄 치우기 — 창고에서 한 손으로(단추 44px 이상, 바는 한 줄씩) */
+  .oh-bar-btns{display:flex; flex-direction:column; align-items:stretch; gap:8px; width:100%;}
+  .oh-td-act{white-space:normal;}
+  .oh-td-act .btn + .btn{margin-left:0; margin-top:6px;}
+  table.oh-table.m-cards td[data-mr~="actions"]{flex-basis:100%;}
+  table.oh-table.m-cards td[data-mr~="actions"] .oh-hide-btn, table.oh-table.m-cards td[data-mr~="actions"] .oh-unhide-btn{min-width:120px;}
+  .oh-undo{flex-direction:column; align-items:stretch; gap:6px;}
+  .oh-undo-btns{justify-content:flex-end; gap:10px;}
+  .oh-undo-btns .oh-link{min-height:44px; display:inline-flex; align-items:center;}
 }
 
 /* ITAS ⑥-a 점검표(.ck-paper·.ck-public·.itas-ck) 핸드폰 — PC 규칙은 위 "ITAS ⑥-a 점검표".

@@ -34,6 +34,17 @@ import {
   overhaulSheetSwitches,
   type OverhaulCategory,
 } from '@/lib/overhaulSpec/config';
+import {
+  hiddenKeyOf,
+  isHiddenNow,
+  isOverhaulHideKind,
+  makeHideNote,
+  OVERHAUL_HIDE_BATCH_MAX,
+  OVERHAUL_HIDE_BY_MAX,
+  OVERHAUL_HIDE_KINDS,
+  OVERHAUL_HIDE_WHY,
+  type OverhaulHideKind,
+} from '@/lib/overhaulSpec/hide';
 import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locationStatusOf, shelfHints } from '@/lib/overhaulSpec/judge';
 import { isForeignRecord, OVERHAUL_VENDOR_REQUIRED_TEXT } from '@/lib/overhaulSpec/owner';
 import { duplicateFlags, splitOverhaulPaste } from '@/lib/overhaulSpec/paste';
@@ -62,15 +73,18 @@ import {
   createOverhaulRecords,
   isOverhaulStoreError,
   OVERHAUL_MISSING_TABLE_MESSAGE,
+  OVERHAUL_NO_HIDE_COLUMN_MESSAGE,
   OVERHAUL_NO_OWNER_COLUMN_MESSAGE,
   readOverhaulActiveByForeignKeys,
   readOverhaulActiveByKeys,
   readOverhaulByIds,
+  readOverhaulHideReady,
   readOverhaulIndex,
   readOverhaulLatestByKeys,
   readOverhaulRecent,
   readOverhaulWorkMinutes,
   replaceOverhaulRecord,
+  setOverhaulListHidden,
   setOverhaulWorkMinutes,
   voidOverhaulRecordRow,
   type NewOverhaulRecord,
@@ -89,6 +103,10 @@ import type {
   OverhaulDeviceFind,
   OverhaulDeviceView,
   OverhaulExisting,
+  OverhaulHiddenView,
+  OverhaulHideInput,
+  OverhaulHideResult,
+  OverhaulHideRow,
   OverhaulImportResult,
   OverhaulParts,
   OverhaulPlaceInput,
@@ -106,6 +124,7 @@ import type {
   OverhaulSlots,
   OverhaulStockView,
   OverhaulSummary,
+  OverhaulUnhideInput,
   OverhaulVoidInput,
   OverhaulVoidResult,
   OverhaulWorkTimeInput,
@@ -672,6 +691,37 @@ function recordView(r: OverhaulSpecRow, workMinutes: Map<string, number> | null 
 const SHEET_OFF: OverhaulSheetStatus = { state: 'off', message: '오버홀 시트 들여오기가 꺼져 있어요.', rows: 0, importable: 0, imported: 0, rawConflicts: 0 };
 
 /**
+ * ③ 기기 목록에서 치워 둔 칩 빼기(2026-12-16 — 설계 docs/tasks/2026-12-16-overhaul-list-dismiss.md §3).
+ * 쪽지가 있어도 **까닭 지문이 지금 값과 다르면 무시**(R3 — 사양이 또 바뀜·위치 상태가 바뀜·확인 이유가 늘어남 → 다시 뜸).
+ * 판정(j)·IT재고 값만 보고 계산 — 시트·DB 를 더 읽지 않음.
+ */
+function hideStateOf(rec: OverhaulSpecRow, j: DeviceJudgement, stockSpecLabel: string): {
+  lists: DeviceJudgement['lists'];
+  hidden: OverhaulHiddenView[];
+  keys: Partial<Record<OverhaulHideKind, string>>;
+} {
+  const src = {
+    locationStatus: j.placeCheck.locationStatus,
+    specLabel: rec.spec_label,
+    stockSpecLabel,
+    checkReasons: j.checkReasons,
+  };
+  const notes = rec.list_hidden ?? {};
+  const lists = { ...j.lists };
+  const hidden: OverhaulHiddenView[] = [];
+  const keys: Partial<Record<OverhaulHideKind, string>> = {};
+  for (const kind of OVERHAUL_HIDE_KINDS) {
+    const nowKey = hiddenKeyOf(kind, src);
+    keys[kind] = nowKey;
+    if (!lists[kind] || !isHiddenNow(notes[kind], nowKey)) continue;
+    const note = notes[kind] as NonNullable<(typeof notes)[typeof kind]>;
+    lists[kind] = false;
+    hidden.push({ kind, at: note.at, by: note.by ?? '', why: note.why ?? '' });
+  }
+  return { lists, hidden, keys };
+}
+
+/**
  * 판 읽기 — 시트 들여오기(M7 — 모르는 줄이 OVERHAUL_IMPORT_AUTO_MAX 이하면 저절로, 앱 DB 만 씀)·되받기(M9)
  * + 위치 적기·사양 다름·확인 필요 목록 + 최근 기록. 화면 열 때·🔄 때만(자동 새로 고침 없음).
  */
@@ -742,11 +792,17 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
 
     const devices: OverhaulDeviceView[] = [];
     let waiting = 0;
+    let hiddenCount = 0;
     for (const { key, rec, a } of withRecord) {
       if (!isOverhaulPc(a.category)) continue;
       const j = judge(ctx, judgeRecordOf(rec), a);
       if (j.lists.waiting) waiting += 1;
-      if (!j.lists.place && !j.lists.specDiff && !j.lists.check && !j.lists.rentedLater) continue;
+      // 치워 둔 칩 빼기(2026-12-16) — 까닭 지문이 지금 값과 같을 때만(까닭이 달라지면 저절로 다시 뜸 — 설계 R3)
+      const hide = hideStateOf(rec, j, a.specLabel);
+      const lists = hide.lists;
+      hiddenCount += hide.hidden.length;
+      // 치운 줄도 목록에 남김(숨긴 것 칩에서 '다시 보이기' 를 하려면 화면이 그 줄을 알아야 함)
+      if (!lists.place && !lists.specDiff && !lists.check && !lists.rentedLater && !hide.hidden.length) continue;
       devices.push({
         assetId: a.assetId,
         category: a.category,
@@ -766,8 +822,11 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
         placeCheck: j.placeCheck,
         specDiffers: j.specDiffers,
         specToStockDefault: j.specToStockDefault,
-        lists: j.lists,
+        lists,
         checkReasons: j.checkReasons,
+        updatedAt: rec.updated_at,
+        hidden: hide.hidden,
+        hideKeys: hide.keys,
         sheetBottomDiffers:
           showBottom &&
           sheetBottomDiffers(sheetRows, lines, key, rec.sheet_fingerprint ?? recordFingerprint({ assetId: rec.asset_id, overhaulDate: rec.overhaul_date, rawHash: rec.raw_hash }, sha256Hex)),
@@ -775,6 +834,13 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       });
     }
     const mirrorPending = await countOverhaulMirrorPending();
+    // 줄 치우기 칸(SQL 56번) — 없으면 화면이 치우기 단추 자리에 안내만. 못 읽으면 'ready' 로 두고 누를 때 서버가 다시 알려 줌
+    let hideColumn: 'ready' | 'no_column' = 'ready';
+    try {
+      if (!(await readOverhaulHideReady())) hideColumn = 'no_column';
+    } catch {
+      hideColumn = 'ready';
+    }
     // 소요시간(칸이 없으면 null — 적기 숨김. 못 읽어도 판은 보여 줌)
     let workMinutes: Map<string, number> | null | undefined;
     try {
@@ -790,6 +856,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       waiting,
       importable: status.importable,
       rented: devices.filter((x) => x.lists.rentedLater).length,
+      hidden: hiddenCount,
     };
     return {
       ok: true,
@@ -801,6 +868,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       mirrorPending,
       counts,
       workTimeColumn: workMinutes === null ? 'no_column' : workMinutes === undefined ? 'read_failed' : 'ready',
+      hideColumn,
     };
   } catch (err) {
     return failFrom(err, 'board');
@@ -965,7 +1033,122 @@ export async function setOverhaulWorkTime(input: OverhaulWorkTimeInput): Promise
   }
 }
 
-// ───────── ⑦ IT 재고 자산 상세에서 MAC 보기 ─────────
+// ───────── ⑦ 기기 목록 줄 치우기·되돌리기(2026-12-16 — 설계 docs/tasks/2026-12-16-overhaul-list-dismiss.md) ─────────
+//
+// **목록에서만 숨김** — 오버홀 기록 값은 한 칸도 안 바뀌고 구글시트·IT재고·영업웹·카톡에 **한 글자도 안 씀**.
+// 기록을 없애는 [취소](voidOverhaulRecord)와는 전혀 다른 뜻이라 서로 부르지 않습니다.
+
+/** 줄 하나 결과를 화면 말로(값 없음) */
+const HIDE_TEXT: Record<Exclude<OverhaulHideRow['state'], 'ok'>, string> = {
+  conflict: '그 사이 이 기록이 바뀌었어요 — 🔄 다시 읽기를 눌러 주세요.',
+  not_found: '기록을 찾지 못했어요 — 🔄 다시 읽기를 눌러 주세요.',
+  foreign: '남의 기기 줄은 이 목록에 없어요.',
+  failed: '치우지 못했어요 — 🔄 다시 읽기를 눌러 주세요.',
+};
+
+/** 적는 사람 — 로그인 이름이 있으면 그것, 없으면 화면이 넘긴 이름('' 도 됨) */
+function hideBy(user: { name?: string } | null, given: unknown): string {
+  return str(user?.name ?? '', OVERHAUL_HIDE_BY_MAX) || str(given, OVERHAUL_HIDE_BY_MAX);
+}
+
+/** 화면이 보낸 줄 하나(믿지 않고 다시 본 값) */
+type HideRowInput = { id: string; updatedAt: string; key: string; kind: unknown };
+
+/** 화면이 보낸 줄 다듬기 — uuid 꼴·updated_at 있는 것만, 같은 기록은 한 번, 한 번에 OVERHAUL_HIDE_BATCH_MAX 줄까지 */
+function hideRowsOf(list: unknown): { rows: HideRowInput[]; stopped: number } {
+  const out: HideRowInput[] = [];
+  const seen = new Set<string>();
+  let stopped = 0;
+  for (const one of Array.isArray(list) ? list : []) {
+    const o = (one ?? {}) as { recordId?: unknown; updatedAt?: unknown; key?: unknown; kind?: unknown };
+    const id = parseUuid(o.recordId);
+    const updatedAt = typeof o.updatedAt === 'string' ? o.updatedAt : '';
+    if (!id || !updatedAt || seen.has(id)) continue;
+    seen.add(id);
+    if (out.length >= OVERHAUL_HIDE_BATCH_MAX) {
+      stopped += 1;
+      continue;
+    }
+    out.push({ id, updatedAt, key: typeof o.key === 'string' ? o.key : '', kind: o.kind });
+  }
+  return { rows: out, stopped };
+}
+
+/** store 결과 → 화면 줄 결과(치우기면 방금 붙은 쪽지도 같이 — 화면이 다시 읽지 않아도 되게) */
+function hideRowResult(
+  recordId: string,
+  kind: OverhaulHideKind,
+  res: Awaited<ReturnType<typeof setOverhaulListHidden>>,
+  note?: OverhaulHiddenView,
+): OverhaulHideRow {
+  if (res.kind === 'ok') return { recordId, kind, state: 'ok', updatedAt: res.updatedAt, ...(note ? { note } : {}) };
+  if (res.kind === 'conflict' || res.kind === 'not_found' || res.kind === 'foreign') {
+    return { recordId, kind, state: res.kind, text: HIDE_TEXT[res.kind] };
+  }
+  return { recordId, kind, state: 'failed', text: HIDE_TEXT.failed };
+}
+
+/**
+ * 고른 줄을 그 칩에서 치움(숨김). 까닭은 칩마다 저절로 붙고(사용자 결정 — 안 적어도 바로 치워짐),
+ * 치울 때 본 상태 지문을 같이 적어 둠 → **까닭이 달라지면 저절로 다시 뜸**(설계 R3).
+ * 지문은 화면이 본 값을 그대로 받음 — 낡은 지문이면 다음 읽기에서 그 줄이 **다시 보일 뿐**이라 덜 숨기는 쪽으로 안전합니다.
+ */
+export async function hideOverhaulDevices(input: OverhaulHideInput): Promise<OverhaulHideResult | MissingTable> {
+  const user = await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  try {
+    if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+    const kind = isOverhaulHideKind(input?.kind) ? input.kind : null;
+    if (!kind) return fail('치울 목록을 못 알아봤어요 — 🔄 다시 읽기를 눌러 주세요.');
+    const { rows, stopped } = hideRowsOf(input?.rows);
+    if (!rows.length) return fail('치울 줄을 골라 주세요.');
+    const by = hideBy(user, input?.by);
+    const at = new Date().toISOString();
+
+    const results: OverhaulHideRow[] = [];
+    for (const r of rows) {
+      const note = makeHideNote({ at, by, why: OVERHAUL_HIDE_WHY[kind], key: r.key });
+      const res = await setOverhaulListHidden({ id: r.id, kind, note, expectUpdatedAt: r.updatedAt });
+      if (res.kind === 'no_column') return { ok: false, error: OVERHAUL_NO_HIDE_COLUMN_MESSAGE, noColumn: true };
+      results.push(hideRowResult(r.id, kind, res, { kind, at: note.at, by: note.by ?? '', why: note.why ?? '' }));
+    }
+    console.info(`${OVERHAUL_LOG_TAG} hide`, kind, results.filter((x) => x.state === 'ok').length, results.length);
+    return { ok: true, results, done: results.filter((x) => x.state === 'ok').length, stopped };
+  } catch (err) {
+    return failFrom(err, 'hide');
+  }
+}
+
+/** `다시 보이기` — 그 칩 쪽지만 지움(설계 R5). 치운 직후 `되돌리기`도 같은 길 */
+export async function unhideOverhaulDevices(input: OverhaulUnhideInput): Promise<OverhaulHideResult | MissingTable> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  try {
+    if (!isSupabaseConfigured()) return fail('Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+    const { rows, stopped } = hideRowsOf(input?.rows);
+    if (!rows.length) return fail('되돌릴 줄을 골라 주세요.');
+
+    const results: OverhaulHideRow[] = [];
+    for (const r of rows) {
+      const kind = isOverhaulHideKind(r.kind) ? r.kind : null;
+      if (!kind) {
+        results.push({ recordId: r.id, kind: OVERHAUL_HIDE_KINDS[0], state: 'failed', text: HIDE_TEXT.failed });
+        continue;
+      }
+      const res = await setOverhaulListHidden({ id: r.id, kind, note: null, expectUpdatedAt: r.updatedAt });
+      if (res.kind === 'no_column') return { ok: false, error: OVERHAUL_NO_HIDE_COLUMN_MESSAGE, noColumn: true };
+      results.push(hideRowResult(r.id, kind, res));
+    }
+    console.info(`${OVERHAUL_LOG_TAG} unhide`, results.filter((x) => x.state === 'ok').length, results.length);
+    return { ok: true, results, done: results.filter((x) => x.state === 'ok').length, stopped };
+  } catch (err) {
+    return failFrom(err, 'unhide');
+  }
+}
+
+// ───────── ⑧ IT 재고 자산 상세에서 MAC 보기 ─────────
 
 /**
  * 자산 상세(components/AssetDetailModal)에서 보여 줄 MAC — 그 기기의 가장 최근 오버홀 기록 한 줄.

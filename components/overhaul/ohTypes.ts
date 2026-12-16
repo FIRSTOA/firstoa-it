@@ -1,7 +1,9 @@
 /**
  * 오버홀 사양 화면이 쓰는 모양·말·색 — 화면 전용. 서버 값 모양은 lib/overhaulSpec/types.ts(액션 입출력 절)가 기준.
- * 타입은 거기서 가져오고, 여기엔 화면 글자(짧은 라벨·색)와 날짜 helper 만 둠. 순수 — 실행 import 없음.
+ * 타입은 거기서 가져오고, 여기엔 화면 글자(짧은 라벨·색)와 날짜 helper 만 둠.
+ * 순수 — 실행 import 는 순수 파일(lib/overhaulSpec/hide.ts — 줄 치우기 칩 글자) 하나뿐.
  */
+import { OVERHAUL_HIDE_KINDS, type OverhaulHideKind } from '@/lib/overhaulSpec/hide';
 import type {
   MirrorResult,
   OverhaulBoardResult,
@@ -36,9 +38,36 @@ export const PART_LABELS: { key: keyof OverhaulParts; label: string }[] = [
 ];
 export const SLOT_NAMES = ['CPU', '세대', 'RAM', 'SSD', 'HDD', '그래픽'] as const;
 
-/** 목록 칩 — waiting 은 숫자만(기기 목록 없음), rented 는 접힌 참고 목록 */
-export type DeviceGroup = 'place' | 'specDiff' | 'check' | 'waiting';
+/** 목록 칩 — waiting 은 숫자만(기기 목록 없음), hidden 은 치워 둔 줄 목록, rented 는 접힌 참고 목록 */
+export type DeviceGroup = 'place' | 'specDiff' | 'check' | 'waiting' | 'hidden';
 export type ListMode = 'place' | 'specDiff' | 'check' | 'rented';
+
+/** 그 줄을 치울 수 있는 목록인지 — 규칙·글자는 lib/overhaulSpec/hide.ts 한 곳(사본 만들지 말 것) */
+export const canHideMode = (mode: ListMode): mode is OverhaulHideKind => (OVERHAUL_HIDE_KINDS as readonly string[]).includes(mode);
+
+/** 그 줄을 치울 때 서버로 돌려보낼 값(화면이 본 그대로 — updated_at·까닭 지문) */
+export function hideRowOf(d: DeviceView, kind: OverhaulHideKind): { recordId: string; updatedAt: string; key: string } {
+  return { recordId: d.recordId, updatedAt: d.updatedAt ?? '', key: d.hideKeys?.[kind] ?? '' };
+}
+
+/** 치울 수 있는 줄인지 — 기록 updated_at 을 못 받은 옛 응답이면 못 치움(동시 수정 확인을 못 해서) */
+export const hidable = (d: DeviceView): boolean => !!d.updatedAt;
+
+/** 치운 때 → `12-16 14:05`(한국) */
+export function hiddenAtLabel(iso: string): string {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(t);
+  const at = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${at('month')}-${at('day')} ${at('hour')}:${at('minute')}`;
+}
 
 export type Tone = OverhaulTone | 'cyan';
 

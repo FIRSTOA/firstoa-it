@@ -1202,3 +1202,209 @@ comment on column public.it_overhaul_specs.vendor_name  is '업체명 — 남의
 comment on column public.it_overhaul_specs.foreign_key  is '남의 기기 같은 날 하나 열쇠: 업체열쇠|A:자산번호 또는 S:시리얼 또는 M:MAC(앱 owner.ts foreignKeyOf). 빈 값 = 그 줄만 같은 날 막기 없음. 우리 기기는 늘 빈 칸';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 F (2026-12-16) — 오버홀 기기 목록에서 줄 치우기(숨기기): list_hidden 칸 하나
+--
+-- ※ 위 블록(본문·B·C·D·E)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(앞 블록들도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다. **순서표 56번.**
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다. CS 앱·메신저·영업웹 쪽이 아닙니다. !!
+--
+-- **블록 B(38번)·C(45번)·D(47번)·E(51번)와 상관없습니다.** 이 블록은 기록 표(it_overhaul_specs)에 **칸 하나만** 더하고
+--   색인·트리거·다른 검사는 한 글자도 건드리지 않습니다 — 특히 **블록 E 가 다시 만든 색인
+--   it_overhaul_specs_asset_day_uq(조건 … and device_owner = 'ours')를 그대로 둡니다**(이 블록엔 drop index 가 없습니다).
+--   순서표 '먼저' = **36번(본문)** 하나뿐.
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   /overhaul ③ '오버홀 기기 목록'에 손쓸 방법이 없는 줄(사양 다름 · 확인 필요 · 위치 적기)이 쌓입니다.
+--   그 줄을 **목록에서만** 치웁니다(숨김) — 오버홀 기록은 그대로라 사양·MAC·작업자·소요시간·IT재고·구글시트·
+--   영업웹 기기 상세(it-device/1)에 **한 글자도 안 바뀝니다**. 기록을 없애는 [취소](voided_at)와는 **전혀 다른 뜻**입니다.
+--   사용자 결정(2026-12-16): ① 기한으로 저절로 되살리지 않음(까닭이 달라지면 다시 뜸) ② '위치 적기' 줄도 치울 수 있음
+--   ③ 치울 때 까닭을 안 적어도 바로 치워짐(칩 하나가 저절로 붙음).
+--   설계: docs/tasks/2026-12-16-overhaul-list-dismiss.md (§3 되살아나는 규칙 → §4-1 칸·모양).
+--
+-- 칸 하나: list_hidden jsonb not null default '{}'::jsonb — 칩마다 '치웠다는 쪽지' 하나.
+--   {"specDiff": {"at": "2026-12-16T05:00:00.000Z", "by": "홍길동", "why": "그대로 둘래요", "key": "U5/225/16/512/X/내장<구분글자>i5/8/8/256/X/내장"}}
+--     at   치운 때(글자 — ISO 시각)        by  치운 사람(없으면 빈 글자)
+--     why  저절로 붙는 까닭 칩(나중에 · 그대로 둘래요 · 확인했어요)
+--     key  치울 때 본 상태 지문(앱 lib/overhaulSpec/hide.ts hiddenKeyOf — 60자로 자름).
+--          지금 지문과 다르면 앱이 숨김을 무시하고 **다시 보여 줍니다**(설계 R3 — 사양이 또 바뀜·위치 상태가 바뀜·확인 이유가 늘어남).
+--   칩 열쇠는 place(위치 적기) · specDiff(사양 다름) · check(확인 필요) 셋뿐 — 칩마다 따로 숨깁니다(설계 R4).
+--   {} = 아무것도 안 치움(기존 줄 전부 이 값). 새 기록은 늘 {} 라 **다시 오버홀하면 저절로 다시 뜹니다**(설계 R1 — 코드가 깜빡할 수 없음).
+--   지문에 쓰는 보이지 않는 구분 글자(U+0001)는 jsonb 에 그대로 들어갑니다(jsonb 가 못 받는 것은 \u0000 하나뿐).
+--
+-- DB 검사는 **모양만**(값의 뜻은 앱 몫 — 글자가 바뀌어도 23514 가 안 나게):
+--   · list_hidden 은 객체(object) · 통째로 1,000자까지(::text 기준 — 칩 셋을 다 채워도 500자 안팎이라 넉넉한 울타리)
+--   · 열쇠는 place · specDiff · check 셋만(그 밖 열쇠가 하나라도 있으면 23514)
+--   · 쪽지는 객체이고, 그 안 열쇠는 at · by · why · key 넷만, at 은 반드시 있는 글자, by·why·key 는 있으면 글자
+--   · 지문 글자의 내용·길이, 칩 이름(why)의 글자는 **안 봄** — 앱이 먼저 자르고 거릅니다.
+--
+-- 색인은 **만들지 않습니다**(설계대로) — 목록을 그릴 때 그 기록 줄을 이미 통째로 읽고 있어 더 좁힐 필요가 없습니다.
+-- 트리거도 그대로 — 본문 36번이 만든 updated_at 트리거가 이 칸을 고칠 때도 같이 돕니다(새로 만들지 않음).
+--
+-- 데이터를 바꾸는 문장 없음(insert·update·delete·truncate 없음) — 이미 있는 줄은 전부 기본값 {} 가 되어
+--   아래 검사를 그대로 통과합니다(2026-12-16 기준 약 1,050줄). 그래서 not valid·나중 validate 가 필요 없습니다.
+--
+-- 실행 전에도 앱이 도나요: 네. 칸이 없으면 앱이 **그 칸만 빼고** 읽고 씁니다
+--   (42703/PGRST204 + 낱말 경계 칸 이름일 때만 — 블록 C·E 와 같은 방식. lib/overhaulSpec/store.ts 의
+--    OPTIONAL_COLUMN_GROUPS 에 hide: ['list_hidden'] 한 줄). 그동안 목록·판정·저장·위치 적기는 그대로이고,
+--   치우기 단추 자리에만 "SQL 56번 먼저" 안내가 보입니다.
+--
+-- 여러 번 실행해도 안전합니다: add column if not exists · 검사는 **같은 이름으로 지우고 바로 다시 만듦**(전부 DO 블록 하나 안이라 틈 없음).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 방금 말한 drop constraint 줄 때문입니다
+--   — 표·데이터·색인은 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 멈추는 경우(아무것도 바꾸기 전에 쉬운 말로): 본문(36번)이 없음 · 기록 표가 표가 아님 ·
+--   list_hidden 칸이 다른 모양(jsonb 아님·null 허용·기본값 없음)으로 이미 있음 · 새 검사 이름이 이미 검사가 아닌 것으로 있음.
+--
+-- 보안: 새 표가 없어 RLS·권한은 그대로입니다(it_overhaul_specs 는 본문 36번에서 이미 RLS 켜짐 + 정책 없음 +
+--   anon·authenticated 권한 회수 → 서버 관리자 키(service_role)로만. 브라우저가 직접 읽는 길 없음).
+--   이 블록은 정책·grant·뷰를 **다시 선언하지 않습니다**(확인만 — 다시 선언하면 그때그때 권한을 되살릴 위험이 있어서).
+--   쪽지에는 **사람 이름 한 칸(by)과 사양 지문**만 들어갑니다 — 연락처·업체명·주소를 넣지 말 것(앱이 걸러 넣음).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 설계 §4-3·§7):
+--   · 이 칸을 OVERHAUL_VALUE_FIELDS · OVERHAUL_SHEET_DB_MAP · sheetSource.VALUE_COLS 에 **넣지 말 것**
+--     (넣으면 시트 들여오기·거울이 이 칸을 읽거나 쓰려 합니다 — 구글시트로 샐 길).
+--   · mirror_written 에 넣지 말 것(본문 검사가 막음) · EXPORT_COLS(영업웹 기기 상세)에 넣지 말 것 · ④ 최근 기록(recordView)과도 무관.
+--   · 쓰기는 .eq('id', …).is('voided_at', null) + **화면이 본 updated_at 문자열 그대로** .eq
+--     (DB 가 준 글자 그대로 — JS Date 로 바꾸면 µs 가 잘려 늘 충돌).
+--   · 쪽지를 지울 때는 열쇠째 빼기(list_hidden - 'place'). {"place": null} 처럼 null 을 넣으면 23514 입니다.
+--   · 같은 날 기록을 덮어 저장하면(replaceOverhaulRecord) 이 칸을 **같이 비움**(설계 R2).
+--   · 남의 기기(device_owner = 'foreign') 줄에는 쓰지 말 것 — ③ 목록에 아예 안 들어옵니다(블록 E 불변식 F 와 무관).
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에는 줄 값 — 자산번호·사양 — 이 통째로 들어갑니다).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   칸을 지우면 "치웠다"는 쪽지만 사라져 그 줄들이 목록에 **다시 전부 보입니다**. 오버홀 기록·구글시트·IT재고는 그대로입니다.
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_list_hidden_note_shape;
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_list_hidden_shape;
+--   alter table public.it_overhaul_specs drop column if exists list_hidden;
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- F 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤). **읽기만** — 표 안의 줄은 한 줄도 안 읽습니다(카탈로그만).
+--   (가) 본문(36번)의 기록 표가 있고, 표인가
+--   (나) list_hidden 칸이 이미 있으면 모양(jsonb · not null · 기본값 있음)이 맞나
+--   (다) 새 검사 두 이름이 이미 검사(check)가 아닌 것(연결·열쇠 등)으로 있나 — 아래에서 이름으로 지우고 다시 만들기 때문
+--   색인·트리거·updated_at 함수는 보지 않습니다(이 블록이 만들지도 고치지도 않음).
+--   처음 실행이면 (나)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+-- ------------------------------------------------------------------
+do $$
+declare
+  rk  "char";
+  ct  "char";
+  bad text;
+  nm  text;
+begin
+  -- (가) 본문(36번)의 기록 표
+  if to_regclass('public.it_overhaul_specs') is null then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 아직 없어요 — 이 파일 본문(순서표 36번)을 먼저 실행한 뒤 블록 F 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_overhaul_specs');
+  if rk not in ('r', 'p') then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 표가 아닌 것(뷰 등)으로 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) 새 칸이 이미 다른 모양으로 있나(없으면 아래에서 만듦)
+  select 'list_hidden (지금: ' || format_type(a.atttypid, a.atttypmod)
+           || case when a.attnotnull then ' not null' else ' (null 허용)' end
+           || case when a.atthasdef then ' default' else ' (기본값 없음)' end || ')'
+    into bad
+    from pg_attribute a
+   where a.attrelid = 'public.it_overhaul_specs'::regclass
+     and a.attname = 'list_hidden'
+     and a.attnum > 0
+     and not a.attisdropped
+     and (format_type(a.atttypid, a.atttypmod) <> 'jsonb' or not a.attnotnull or not a.atthasdef);
+  if bad is not null then
+    raise exception 'it_overhaul_specs 에 새 칸이 다른 모양으로 이미 있어요 — % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  -- (다) 새 검사 이름이 검사가 아닌 것으로 있나
+  foreach nm in array array['it_overhaul_specs_list_hidden_shape',
+                            'it_overhaul_specs_list_hidden_note_shape'] loop
+    ct := null;
+    select c.contype into ct
+      from pg_constraint c
+     where c.conrelid = 'public.it_overhaul_specs'::regclass and c.conname = nm;
+    if ct is not null and ct <> 'c' then
+      raise exception '% 라는 이름이 검사(check)가 아닌 것으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', nm;
+    end if;
+  end loop;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 칸 하나 + 검사 둘 — **DO 블록 하나 = 한 트랜잭션.** 중간에 실패하면 전부 원래대로.
+--   다시 실행하면 같은 자리에 같은 모양으로 다시 만들 뿐이라 결과가 같습니다(기존 줄은 안 건드림 — 검사만 다시 훑음).
+--   검사 안의 case 는 **순서를 못 박으려고** 쓴 것입니다: and 로 늘어놓으면 Postgres 가 순서를 바꿀 수 있어,
+--   객체가 아닌 값에 - 연산자가 먼저 닿으면 23514(검사 위반) 대신 엉뚱한 오류가 납니다.
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- 칸(이미 있으면 그대로 둠 — 기존 줄은 기본값 {} 로 보입니다. 기본값이 고정값이라 표를 다시 쓰지 않아 빠릅니다)
+  alter table public.it_overhaul_specs add column if not exists list_hidden jsonb not null default '{}'::jsonb;
+
+  -- (1) 겉모양 — 객체 · 통째 1,000자 · 칩 열쇠 셋만(앱 lib/overhaulSpec/hide.ts 의 칩 열쇠와 같은 글자)
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_list_hidden_shape;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_list_hidden_shape
+    check (
+      case
+        when jsonb_typeof(list_hidden) is distinct from 'object'                       then false
+        when char_length(list_hidden::text) > 1000                                     then false
+        when list_hidden - array['place', 'specDiff', 'check']::text[] <> '{}'::jsonb  then false
+        when (list_hidden ? 'place')
+             and jsonb_typeof(list_hidden -> 'place')    is distinct from 'object'     then false
+        when (list_hidden ? 'specDiff')
+             and jsonb_typeof(list_hidden -> 'specDiff') is distinct from 'object'     then false
+        when (list_hidden ? 'check')
+             and jsonb_typeof(list_hidden -> 'check')    is distinct from 'object'     then false
+        else true
+      end);
+
+  -- (2) 쪽지 안 모양 — 열쇠는 at·by·why·key 넷만, at 은 반드시 있는 글자, 나머지는 있으면 글자.
+  --     칩이 없거나 객체가 아니면 여기서는 통과시키고 (1) 이 거절합니다(검사 순서를 Postgres 가 정하므로).
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_list_hidden_note_shape;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_list_hidden_note_shape
+    check (
+      (case
+         when jsonb_typeof(list_hidden -> 'place') is distinct from 'object' then true
+         when (list_hidden -> 'place') - array['at', 'by', 'why', 'key']::text[] <> '{}'::jsonb then false
+         when jsonb_typeof(list_hidden -> 'place' -> 'at') is distinct from 'string' then false
+         when ((list_hidden -> 'place') ? 'by')  and jsonb_typeof(list_hidden -> 'place' -> 'by')  is distinct from 'string' then false
+         when ((list_hidden -> 'place') ? 'why') and jsonb_typeof(list_hidden -> 'place' -> 'why') is distinct from 'string' then false
+         when ((list_hidden -> 'place') ? 'key') and jsonb_typeof(list_hidden -> 'place' -> 'key') is distinct from 'string' then false
+         else true
+       end)
+      and
+      (case
+         when jsonb_typeof(list_hidden -> 'specDiff') is distinct from 'object' then true
+         when (list_hidden -> 'specDiff') - array['at', 'by', 'why', 'key']::text[] <> '{}'::jsonb then false
+         when jsonb_typeof(list_hidden -> 'specDiff' -> 'at') is distinct from 'string' then false
+         when ((list_hidden -> 'specDiff') ? 'by')  and jsonb_typeof(list_hidden -> 'specDiff' -> 'by')  is distinct from 'string' then false
+         when ((list_hidden -> 'specDiff') ? 'why') and jsonb_typeof(list_hidden -> 'specDiff' -> 'why') is distinct from 'string' then false
+         when ((list_hidden -> 'specDiff') ? 'key') and jsonb_typeof(list_hidden -> 'specDiff' -> 'key') is distinct from 'string' then false
+         else true
+       end)
+      and
+      (case
+         when jsonb_typeof(list_hidden -> 'check') is distinct from 'object' then true
+         when (list_hidden -> 'check') - array['at', 'by', 'why', 'key']::text[] <> '{}'::jsonb then false
+         when jsonb_typeof(list_hidden -> 'check' -> 'at') is distinct from 'string' then false
+         when ((list_hidden -> 'check') ? 'by')  and jsonb_typeof(list_hidden -> 'check' -> 'by')  is distinct from 'string' then false
+         when ((list_hidden -> 'check') ? 'why') and jsonb_typeof(list_hidden -> 'check' -> 'why') is distinct from 'string' then false
+         when ((list_hidden -> 'check') ? 'key') and jsonb_typeof(list_hidden -> 'check' -> 'key') is distinct from 'string' then false
+         else true
+       end));
+end
+$$;
+
+
+-- 칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_overhaul_specs.list_hidden is '오버홀 기기 목록에서 치운(숨긴) 칩별 쪽지 {place|specDiff|check: {at 치운 때, by 치운 사람, why 까닭 칩, key 치울 때 본 상태 지문}} — 목록 보기만 바뀜(기록·구글시트·IT재고·영업웹은 그대로, 취소 voided_at 와 다름). {} = 안 치움. 새 기록은 늘 {} 라 다시 오버홀하면 저절로 다시 보임, 지문이 달라져도 다시 보임';
+
+notify pgrst, 'reload schema';
