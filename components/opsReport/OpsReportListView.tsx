@@ -152,7 +152,12 @@ export default function OpsReportListView({ initial, initialPeriod, initialCompa
       <tr key={r.key}>
         <td>
           <span className="opr-co">{r.name}</span>
-          {r.names.length > 1 ? <span className="opr-co-sub">같은 업체로 묶은 상호: {r.names.map(short).join(' · ')}</span> : null}
+          {r.names.length > 1 ? (
+            <span className="opr-co-sub opr-co-names" title={r.names.join('\n')}>
+              같은 업체로 묶은 상호: {r.names.slice(0, 3).map(short).join(' · ')}
+              {r.names.length > 3 ? ' …' : ''}
+            </span>
+          ) : null}
           {r.link === 'text' && r.flag === '' && r.received > 0 ? <span className="opr-co-sub">임대리스트 거래처명과 못 이음 — 상호 글자로 묶음</span> : null}
           {r.similar.length ? <span className="opr-co-sub warn">비슷한 이름(따로 셈): {r.similar.join(' · ')}</span> : null}
           {r.flag ? <span className="opr-co-sub warn">{OPS_FLAG_LABEL[r.flag]}</span> : null}

@@ -95,7 +95,7 @@ function kstYmdHm(iso: string): string {
 const VIA_LABEL = { asset: '자산번호로 연결', lease: '임대 순번으로 연결', name: '거래처명으로 연결' } as const;
 const ASSET_FAIL_LABEL: Record<string, string> = {
   unlinked: '임대리스트에서 이 업체를 찾지 못했어요',
-  multi: '같은 이름의 거래처가 여럿이라 정하지 못했어요',
+  multi: '이어지는 거래처가 여럿이라 정하지 못했어요',
   error: '임대리스트를 읽지 못했어요',
 };
 

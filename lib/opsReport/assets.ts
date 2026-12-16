@@ -4,10 +4,11 @@ import 'server-only';
  * IT 운영 보고서 — 관리 자산 수(works 임대리스트 **읽기만**, 쓰기 0). 기존 고객사 데이터와 잇는 곳 한 곳.
  * 고객사 원본 = works assets(거래처명 name · 거래처 코드 ecount_code · 자산번호 asset_code · 순번 classification_number).
  * ITAS 접수엔 고객사 번호가 없어서 접수에 적힌 자산번호·순번(lease_no)·상호로 works 거래처를 찾음 — 별도 업체 등록 표를 만들지 않음.
+ *   ⓪ 업체 열쇠가 works 거래처명 정리 이름(company.ts nameCore)과 같으면 그 이름의 거래처 전부 합침(현장마다 코드가 따로인 업체)
  *   ① 접수 자산번호 = works asset_code · ② 접수 순번 = works classification_number → 그 줄의 거래처
  *   ③ ①② 로 못 찾으면 상호 정리 이름(contracts/nameKey) = works 거래처명 정리 이름(그 이름의 거래처가 하나일 때만)
  *   거래처가 딱 하나면 그 거래처의 **임대 중** 데스크탑·노트북·모니터 대수, 여럿이면 'multi'(미확인), 없으면 'unlinked'(미확인).
- * 거래처 열쇠(코드·이름 정리)는 이 파일 밖으로 안 나감(외부AS 업체 없는 지역 gapSource 와 같은 규칙). 서버 캐시 없음.
+ * 거래처 열쇠(코드·이름 정리)는 이 파일 밖으로 안 나감(외부AS 업체 없는 지역 gapSource 와 같은 규칙) — 업체 묶기용 거래처명 목록(companies)만 나감. 서버 캐시 없음.
  * works 를 못 읽으면 실패를 그대로(assets state 'error') — 사본(it_rental_list)으로 대신하지 않음.
  */
 import { nameKey, vendorCodeKey } from '@/lib/contracts/nameKey';
@@ -119,8 +120,23 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   return { ok: true, index };
 }
 
+function sumOf(index: OpsAssetIndex, cids: Iterable<string>, via: 'asset' | 'lease' | 'name'): OpsAssets {
+  const c = { desktop: 0, laptop: 0, monitor: 0 };
+  for (const id of cids) {
+    const x = index.customers.get(id);
+    if (!x) continue;
+    c.desktop += x.desktop;
+    c.laptop += x.laptop;
+    c.monitor += x.monitor;
+  }
+  return { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c };
+}
+
 /** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 수 */
 export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): OpsAssets {
+  // ⓪ 업체 열쇠 = works 거래처명 정리 이름(업체 묶기 ②) → 그 이름의 거래처 **전부** 합침(현장마다 거래처 코드가 따로인 업체가 있음)
+  const byKey = index.byCore.get(key);
+  if (byKey?.size) return sumOf(index, byKey, 'name');
   const strong = new Map<string, number>();
   let via: 'asset' | 'lease' | 'name' = 'asset';
   let byAssetHit = false;
@@ -143,13 +159,10 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
   } else if (strong.size > 1) {
     return { state: 'multi', readAt: index.readAt, code: 'multi_customer' };
   } else {
-    // 업체 열쇠가 works 거래처명 정리 이름과 같으면 그 거래처 → 아니면 상호 글자(contracts nameKey)로
-    const found = new Set<string>(index.byCore.get(key) ?? []);
-    if (!found.size) {
-      for (const n of names) {
-        const set = index.byName.get(nameKey(n));
-        if (set) for (const x of set) found.add(x);
-      }
+    const found = new Set<string>();
+    for (const n of names) {
+      const set = index.byName.get(nameKey(n));
+      if (set) for (const x of set) found.add(x);
     }
     if (found.size === 1) {
       cid = [...found][0];
@@ -159,8 +172,7 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
     }
   }
   if (!cid) return { state: 'unlinked', readAt: index.readAt, code: 'not_found' };
-  const c = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0 };
-  return { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, desktop: c.desktop, laptop: c.laptop, monitor: c.monitor };
+  return sumOf(index, [cid], via);
 }
 
 export function assetsReadFailed(code: string): OpsAssets {
