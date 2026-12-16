@@ -3,6 +3,44 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "9ce2b08cb4",
+    "date": "2026-12-17",
+    "time": "04:06",
+    "subject": "SQL 순서표 — 46·52번도 실행함(2026-12-17) · 밀린 SQL 없음",
+    "crew": []
+  },
+  {
+    "hash": "f7230891fc",
+    "date": "2026-12-17",
+    "time": "04:02",
+    "subject": "SQL 순서표 — 45·47·49·51·55·56·57번 실행함(2026-12-17)",
+    "crew": []
+  },
+  {
+    "hash": "0221c35151",
+    "date": "2026-12-17",
+    "time": "03:49",
+    "subject": "IT 재고를 앱 DB 로 옮기기 ①단계 — 표 3개 SQL(순서표 57번) · 자산번호 바꾸기 설계",
+    "crew": [
+      "db-schema",
+      "sql-review",
+      "feature-planner"
+    ]
+  },
+  {
+    "hash": "26f29d522c",
+    "date": "2026-12-17",
+    "time": "03:49",
+    "subject": "IT 재고 — 인치가 안 보이는 모니터·노트북에 인치 넣기(보기만, 쓰기 스위치 꺼짐)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "a98a4bb6a9",
     "date": "2026-12-17",
     "time": "03:27",

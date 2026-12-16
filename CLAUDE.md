@@ -870,7 +870,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 ### '품목항목' 탭에 모델→인치 넣기 (/ IT 재고 리스트 `📐 인치를 모르는 기기`) — 2026-12-17, 스위치 꺼짐
 
 사용자 신고(2026-12-16 모니터 인치 빈칸) → 설계 `docs/tasks/2026-12-16-screen-inch-register.md`. **모니터·노트북 화면크기는 사람이 적는 칸이 아니라 시트 수식이 모델명으로 `품목항목` 탭에서 찾아 넣는 값** — 그 표에 모델이 없으면 영영 빈칸이라 사람이 시트를 직접 열어야 했음.
-- **스위치 `lib/inventory/itemCatalogConfig.ts ITEM_CATALOG_WRITE_ENABLED` = false**(지금). **켜는 커밋은 사용자 승인 뒤 + 그때 integration-rules 다시**, 첫 1건은 사용자와 같이. 꺼져 있으면 창에 "지금은 쓰기가 꺼져 있어요. 보기만 돼요." 비상 끄기 = 그 줄 false.
+- **스위치 `lib/inventory/itemCatalogConfig.ts ITEM_CATALOG_WRITE_ENABLED` — 2026-12-17 켬**(사용자 "둘다해" 승인 + integration-rules 통과 뒤. 첫 1건은 사용자와 같이). 꺼져 있으면 창에 "지금은 쓰기가 꺼져 있어요. 보기만 돼요." 비상 끄기 = 그 줄 false.
 - **시트에 쓰는 파일은 `lib/inventory/itemCatalogSheet.ts` 한 곳**(server-only). 쓰는 함수 둘 다 첫 줄이 `assertSwitchOn()` — 꺼져 있으면 열쇠·fetch 전에 멈춤(오버홀 `sheetMirror` 와 같은 방식). 순수 판정은 `lib/inventory/itemCatalog.ts`(**import 0줄**).
 - **'품목항목' 탭은 1행 안내 글·2행 머리줄·3행부터 데이터** — 머리줄을 **맨 위 5줄 안에서** 찾고(A `품목`·E `모델명`, D `화면…`·Q `출처`·R `비고` 도 봄) 다르면 **읽지도 쓰지도 않음**(`bad_header`). 2행을 코드에 박지 말 것.
 - **쓰는 칸 A~R 뿐**(`isWritableColumnRange` 가 끝 칸 > R 이면 거절) — **S `주사율`·T `=IMAGE(…)` 수식 182줄은 어느 길로도 못 씀**. `updateCells` + `fields:userEnteredValue` 만(`values.update`·`append`·`INSERT_ROWS` 금지, 줄이 모자랄 때만 `appendDimension` 1번). 새 줄 자리는 T열 IMAGE 까지 보고 계산.

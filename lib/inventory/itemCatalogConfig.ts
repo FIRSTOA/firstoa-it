@@ -7,8 +7,12 @@
  * (시트 → 앱 DB 이사 ②단계에서 인치가 앱 DB 칸이 되면 이 한 줄로 끕니다)
  */
 
-/** 시트 '품목항목' 에 줄을 쓸 수 있는지 — 처음 배포는 false(보기만) */
-export const ITEM_CATALOG_WRITE_ENABLED = false;
+/**
+ * 시트 '품목항목' 에 줄을 쓸 수 있는지.
+ * **2026-12-17 켬** — 사용자 승인("둘다해") + integration-rules(연동희) 통과 뒤.
+ * 비상 끄기 = 이 줄을 false 로. 이미 시트에 쓴 값은 되돌아가지 않습니다(사람이 시트에서 고침).
+ */
+export const ITEM_CATALOG_WRITE_ENABLED = true;
 
 /** 탭 이름 — IT재고 워크북 안의 모델 사전 탭(시트 ID 는 환경값, 여기엔 없음) */
 export const ITEM_CATALOG_TAB = '품목항목';
