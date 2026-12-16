@@ -182,7 +182,7 @@ export default function ImportPanel({ data, onDash, onCheck }: { data: AiSubData
 
       <section className="panel ais-panel" aria-labelledby="ais-step1">
         <h2 id="ais-step1" className="ais-step">
-          <span aria-hidden="true">①</span> 어사이드에 시키기
+          <span aria-hidden="true">①</span> 어사이드에 시키기 <small className="ais-dim">(손으로 넣을 때 — 평소엔 매일 자동 받기가 해요)</small>
         </h2>
         <PromptCopyBox today={today} everCollected={batches.length > 0} />
       </section>

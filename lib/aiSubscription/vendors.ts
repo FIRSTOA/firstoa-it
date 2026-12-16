@@ -14,7 +14,7 @@ import type { AiKind, AiReceiptRow } from './types';
 /** 종류 이름표 — firstoa-system KINDS 와 같은 글자 */
 export const AI_KINDS: Record<AiKind, { name: string; short: string; desc: string }> = {
   sub: { name: '구독·계정', short: '구독', desc: '월정액 계정 요금' },
-  api: { name: 'API·토큰', short: 'API', desc: '사용한 만큼 나가는 토큰 비용' },
+  api: { name: 'API·추가 사용', short: 'API·사용량', desc: '쓴 만큼 나가는 비용(API·토큰, 요금제 한도를 넘겨 쓴 추가 사용량 충전)' },
   credit: { name: '충전·발송', short: '충전', desc: '문자·메일 발송 크레딧' },
   infra: { name: '인프라', short: '인프라', desc: '서버·DB 사용료' },
 };
@@ -32,6 +32,10 @@ export type AiVendor = {
   hasApi: boolean;
   /** 보낸 곳 도메인(아래 하위 도메인 포함) — fromDomain 대조용 */
   domains: readonly string[];
+  /** domains 말고도 이 서비스의 영수증이 진짜로 오는 곳 — 보낸 곳 대조(senderOk)만 씀. domains 에 넣으면 서비스 알아보기까지 바뀌므로 따로 둠 */
+  autoSenders?: readonly string[];
+  /** 결제 대행(stripe.com)으로 안 오는 서비스 */
+  noShared?: boolean;
   /** 메일 검색에 쓸 글자(도메인 또는 주소) */
   search: readonly string[];
   /** 결제 대행(stripe.com) 영수증 제목에 나오는 회사 이름 */
@@ -66,7 +70,7 @@ export const AI_VENDORS: readonly AiVendor[] = [
   {
     key: 'google_ws', name: 'Google Workspace', kind: 'sub', hasApi: false,
     // google.com 은 다른 구글 결제도 오는 주소라 domains 에 넣지 않음(도메인만으로 Workspace 라고 보지 않게)
-    domains: [], search: ['payments-noreply@google.com'], companies: [],
+    domains: [], autoSenders: ['google.com'], noShared: true, search: ['payments-noreply@google.com'], companies: [],
     re: /google\s*workspace|\bgws\b|g\s?suite/i,
     needsConfirm: { re: /google|구글/i, confirm: /workspace|워크스페이스|g\s?suite/i },
   },
@@ -93,7 +97,7 @@ export const AI_VENDORS: readonly AiVendor[] = [
   {
     // 'make' 는 흔한 낱말이라 이름이 딱 그것일 때만
     key: 'make', name: 'Make', kind: 'sub', hasApi: false,
-    domains: ['make.com', 'integromat.com'], search: ['make.com'], companies: ['Make.com', 'Celonis'],
+    domains: ['make.com', 'integromat.com'], autoSenders: ['celonis.com'], search: ['make.com'], companies: ['Make.com', 'Celonis'],
     re: /^\s*make\s*$|\bmake\.com\b|integromat|celonis/i,
   },
   {
@@ -138,6 +142,13 @@ export function domainIn(domain: string, base: string): boolean {
   return d === base || d.endsWith(`.${base}`);
 }
 
+/** 이 서비스의 영수증이 진짜로 오는 곳인지(보낸 곳 대조) — 서비스 주소·결제 대행. 모르는 서비스·빈 보낸 곳은 false */
+export function senderOk(vendorKey: string, fromDomain: string): boolean {
+  const v = BY_KEY.get(vendorKey);
+  if (!v || !fromDomain) return false;
+  return [...v.domains, ...(v.autoSenders ?? []), ...(v.noShared ? [] : SHARED_SENDERS)].some((d) => domainIn(fromDomain, d));
+}
+
 /**
  * 서비스 글자·보낸 도메인 → 사전 열쇠('' = 모름 → 사람이 고름).
  * ① 서비스 글자가 사전의 **딱 하나**에 맞으면 그것(둘 이상 맞으면 모름) ② 'Google' 처럼 넓은 이름은 상품·제목에 확인 글자가 있을 때만
@@ -170,15 +181,26 @@ export function vendorName(vendorKey: string, vendorText = ''): string {
 // 구독 글자를 API 글자보다 먼저 본다(firstoa-system classify.kindOf 와 같은 순서 — 바꾸지 말 것)
 const SUB_RE = /subscription|\bsub\b|\bteam\b|\bplan\b|\bplus\b|\bpro\b|\bmax\b|\bbusiness\b|\benterprise\b|\bseats?\b|구독|요금제|플랜|좌석/i;
 const API_RE = /\bapi\b|\btokens?\b|\bcredits?\b|토큰|크레딧/i;
+/**
+ * 구독 글자보다 먼저 — 요금제 한도를 넘겨 쓴 만큼 저절로 충전된 것. 상품이 'Auto recharge extra usage, Team plan' 이라 'Team plan' 때문에
+ * 구독으로 잡히던 것(2026-12-16 — 11월에만 31건. 구독료가 부풀어 보이고, 예상이 다음 달 같은 날 또 올 결제로 셌음).
+ */
+const USAGE_RE = /\bextra\s+usage\b|\bauto[-\s]?recharge\b|추가\s*사용|자동\s*충전/i;
 
-/** 종류 규칙 — 사전 기본 종류, API 가 있는 서비스는 상품(비면 제목)에 API·credit 이 보이고 구독 글자가 없을 때 api */
+/** 종류 규칙 — 사전 기본 종류, API 가 있는 서비스는 상품(비면 제목)에 추가 사용량 충전이 보이거나, API·credit 이 보이고 구독 글자가 없을 때 api */
 export function kindOf(vendorKey: string, product: string, subject = ''): AiKind {
   const v = BY_KEY.get(vendorKey);
   if (!v) return 'sub';
   if (!v.hasApi) return v.kind;
   const s = product.trim() || subject;
+  if (USAGE_RE.test(s)) return 'api';
   if (SUB_RE.test(s)) return 'sub';
   return API_RE.test(s) ? 'api' : v.kind;
+}
+
+/** DB 에 적힌 규칙 종류 읽기 — USAGE_RE 가 없던 때 '구독'으로 저장된 추가 사용량 충전을 바로잡음(store 가 줄을 읽을 때만. 사람이 바꾼 종류는 그대로 우선) */
+export function storedKind(vendorKey: string, product: string, kind: AiKind): AiKind {
+  return kind === 'sub' && BY_KEY.get(vendorKey)?.hasApi && USAGE_RE.test(product) ? 'api' : kind;
 }
 
 /** 사람이 바꾼 종류가 있으면 그것, 없으면 규칙 종류 */

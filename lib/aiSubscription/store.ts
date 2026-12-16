@@ -31,6 +31,7 @@ import type {
   AiReceiptState,
   AiSumRow,
 } from './types';
+import { storedKind } from './vendors';
 
 // ───────── 오류 ─────────
 
@@ -105,6 +106,9 @@ const EXISTING_COLS =
 const BATCH_COLS = 'id,fingerprint,mailboxes,period_from,period_to,collected_at,aside_session,counts,uploaded_by,uploaded_at';
 const FX_COLS = 'key,rate,set_by,updated_at';
 
+/** 자동 받기가 더 읽는 두 칸(순서표 53번 — mail_time) */
+const TIME_COLS = ',mail_date,mail_time';
+
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const strOrNull = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
 const ymd = (v: unknown) => (typeof v === 'string' && v !== '' ? v.slice(0, 10) : null);
@@ -144,7 +148,7 @@ function receiptOf(r: Db): AiReceiptRow {
     mailDate: ymd(r.mail_date),
     fromDomain: str(r.from_domain),
     subject: str(r.subject),
-    kind: str(r.kind) as AiKind,
+    kind: storedKind(str(r.vendor_key), str(r.product), str(r.kind) as AiKind),
     kindOverride: strOrNull(r.kind_override) as AiKind | null,
     checkReasons: list(r.check_reasons).filter((c): c is AiCheckReason => KNOWN_REASONS.has(c)),
     amountText: str(r.amount_text),
@@ -254,15 +258,17 @@ export async function readReceipt(id: string): Promise<AiReceiptRow | null> {
 
 /**
  * 판정에 쓸 이미 있는 줄 — 세 갈래를 **다** 읽음(types.ts AiExistingLookup 주석). 하나라도 실패하면 던짐(빈 목록으로 넘기지 않음 —
- * 그러면 이미 있는 영수증이 '새로'로 보여 같은 돈이 두 번 세짐).
+ * 그러면 이미 있는 영수증이 '새로'로 보여 같은 돈이 두 번 세짐). times(자동 받기만) = 메일 받은 날·시각도 같이.
  */
-export async function lookupExisting(plan: AiLookupPlan): Promise<AiExistingLookup> {
+export async function lookupExisting(plan: AiLookupPlan, opts: { times?: boolean } = {}): Promise<AiExistingLookup> {
   const sb = createAdminClient();
+  const cols = opts.times ? EXISTING_COLS + TIME_COLS : EXISTING_COLS;
+  const existing = opts.times ? (r: Db): AiExistingRow => ({ ...existingOf(r), mailDate: ymd(r.mail_date), mailTime: strOrNull(r.mail_time) }) : existingOf;
   const byIn = async (what: string, col: 'dedup_key' | 'receipt_no', values: readonly string[]) => {
     const out: AiExistingRow[] = [];
     for (const set of inChunks(values)) {
-      const rows = await readAll(what, (a, b) => sb.from(AI_RECEIPTS_TABLE).select(EXISTING_COLS).filter(col, 'in', set).order('id').range(a, b));
-      out.push(...rows.map(existingOf));
+      const rows = await readAll(what, (a, b) => sb.from(AI_RECEIPTS_TABLE).select(cols).filter(col, 'in', set).order('id').range(a, b));
+      out.push(...rows.map(existing));
     }
     return out;
   };
@@ -270,9 +276,9 @@ export async function lookupExisting(plan: AiLookupPlan): Promise<AiExistingLook
     if (!plan.paidFrom || !plan.paidTo) return [];
     const [from, to] = [plan.paidFrom, plan.paidTo];
     const rows = await readAll('같은 기간 영수증 읽기', (a, b) =>
-      sb.from(AI_RECEIPTS_TABLE).select(EXISTING_COLS).gte('paid_on', from).lte('paid_on', to).order('paid_on').order('id').range(a, b),
+      sb.from(AI_RECEIPTS_TABLE).select(cols).gte('paid_on', from).lte('paid_on', to).order('paid_on').order('id').range(a, b),
     );
-    return rows.map(existingOf);
+    return rows.map(existing);
   };
   const [byKey, byReceiptNo, byPaidOn] = await Promise.all([
     byIn('중복 열쇠로 읽기', 'dedup_key', plan.keys),
@@ -292,9 +298,14 @@ export async function readKeysStartingWith(prefix: string): Promise<string[]> {
 
 // ───────── 영수증 쓰기 ─────────
 
+/** mail_time 칸이 아직 없음(순서표 53번 전) — 칸 이름까지 볼 것(다른 칸 문제를 이것으로 보지 않게). message 는 여기서만 보고 밖으로 안 냄 */
+function isMissingMailTime(err: (PgErr & { message?: string | null }) | null | undefined): boolean {
+  return (err?.code === '42703' || err?.code === 'PGRST204') && /\bmail_time\b/.test(String(err?.message ?? ''));
+}
+
 /**
  * 새 영수증 넣기 — 요청 하나(= 전부 들어가거나 전부 안 들어감). 그 사이 누가 먼저 넣은 열쇠는 조용히 건너뜀.
- * 반환 = 실제로 들어간 수(DB 가 돌려준 id 수).
+ * 반환 = 실제로 들어간 수(DB 가 돌려준 id 수). 받은 시각은 있을 때만 보내고, 칸이 없으면 그 칸만 빼고 한 번 더(앞 요청은 하나도 안 들어간 것).
  */
 export async function insertReceipts(plans: readonly AiInsertPlan[], batchId: string, by: string): Promise<number> {
   if (plans.length === 0) return 0;
@@ -307,10 +318,10 @@ export async function insertReceipts(plans: readonly AiInsertPlan[], batchId: st
     created_by: cutBy(by),
     ...receiptCols(p.receipt),
   }));
-  const { data, error } = await createAdminClient()
-    .from(AI_RECEIPTS_TABLE)
-    .upsert(rows, { onConflict: 'dedup_key', ignoreDuplicates: true })
-    .select('id');
+  const send = (list: Db[]) => createAdminClient().from(AI_RECEIPTS_TABLE).upsert(list, { onConflict: 'dedup_key', ignoreDuplicates: true }).select('id');
+  const timed = plans.some((p) => p.mailTime);
+  let { data, error } = await send(timed ? rows.map((r, i) => ({ ...r, mail_time: plans[i].mailTime ?? null })) : rows);
+  if (timed && isMissingMailTime(error)) ({ data, error } = await send(rows));
   if (error) throw aiStoreError('영수증 넣기', error);
   return (data ?? []).length;
 }
@@ -378,25 +389,30 @@ export function saveState(input: {
   });
 }
 
-/** 사람이 직접 넣기(source 'manual', 바로 확인된 줄). 같은 열쇠가 이미 있으면(23505) duplicate */
+/**
+ * 사람이 직접 넣기(source 'manual', 바로 확인된 줄). 같은 열쇠가 이미 있으면(23505) duplicate.
+ * auto = 자동 받기가 남겨 둔 줄의 [넣기] — 값은 어사이드가 모은 것이라 source 'aside'(다음 실행이 값이 바뀐 것을 알아봄), 만든 이 createdBy, 확인한 이 by.
+ */
 export async function insertManual(input: {
   dedupKey: string;
   receipt: AiReceiptClean;
   kindOverride: AiKind | null;
   krwActual: number | null;
   by: string;
+  auto?: { createdBy: string; mailTime: string | null };
 }): Promise<{ kind: 'ok'; row: AiReceiptRow } | { kind: 'duplicate' }> {
   const { data, error } = await createAdminClient()
     .from(AI_RECEIPTS_TABLE)
     .insert({
       dedup_key: input.dedupKey,
-      source: 'manual',
+      source: input.auto ? 'aside' : 'manual',
       state: 'ok',
       check_reasons: [],
       ...receiptCols(input.receipt),
+      ...(input.auto?.mailTime ? { mail_time: input.auto.mailTime } : {}),
       kind_override: input.kindOverride,
       krw_actual: input.krwActual,
-      created_by: cutBy(input.by),
+      created_by: cutBy(input.auto?.createdBy ?? input.by),
       edited_by: cutBy(input.by),
       edited_at: new Date().toISOString(),
     })
@@ -497,6 +513,56 @@ export async function countCheckReceipts(): Promise<number> {
   const { count, error } = await createAdminClient().from(AI_RECEIPTS_TABLE).select('id', { count: 'exact', head: true }).eq('state', 'check');
   if (error) throw aiStoreError('확인 필요 세기', error);
   return count ?? 0;
+}
+
+// ───────── 자동 받기(판정·기간 계산에 필요한 칸만) ─────────
+
+/** 최고 금액·처음 보는 서비스·지난달 합계·다달이 오던 결제를 볼 때 쓰는 얇은 줄 */
+export type AiHistoryRow = {
+  id: string;
+  source: AiReceiptSource;
+  vendorKey: string;
+  kind: AiKind;
+  kindOverride: AiKind | null;
+  state: AiReceiptState;
+  product: string;
+  fromDomain: string;
+  paidOn: string;
+  currency: string;
+  total: number;
+  krwActual: number | null;
+};
+
+/** 결제일이 from 이후인 줄 전부(뺀 줄 포함) — 영수증 번호·제목·카드는 안 읽음 */
+export async function readHistoryRows(from: string): Promise<AiHistoryRow[]> {
+  const sb = createAdminClient();
+  const rows = await readAll('지난 영수증 읽기', (a, b) =>
+    sb.from(AI_RECEIPTS_TABLE)
+      .select('id,source,vendor_key,kind,kind_override,state,product,from_domain,paid_on,currency,total,krw_actual')
+      .gte('paid_on', from).order('id').range(a, b),
+  );
+  return rows.map((r) => ({
+    id: str(r.id),
+    source: str(r.source) as AiReceiptSource,
+    vendorKey: str(r.vendor_key),
+    kind: storedKind(str(r.vendor_key), str(r.product), str(r.kind) as AiKind),
+    kindOverride: strOrNull(r.kind_override) as AiKind | null,
+    state: str(r.state) as AiReceiptState,
+    product: str(r.product),
+    fromDomain: str(r.from_domain),
+    paidOn: ymd(r.paid_on) ?? '',
+    currency: str(r.currency),
+    total: numOrNull(r.total) ?? 0,
+    krwActual: numOrNull(r.krw_actual),
+  }));
+}
+
+/** id 로 몇 줄(남겨 둠 '바뀜' 줄의 지금 값) — 판정용 칸 그대로 */
+export async function readExistingByIds(ids: readonly string[]): Promise<AiExistingRow[]> {
+  if (ids.length === 0) return [];
+  const { data, error } = await createAdminClient().from(AI_RECEIPTS_TABLE).select(EXISTING_COLS).filter('id', 'in', `(${ids.join(',')})`).limit(PAGE);
+  if (error) throw aiStoreError('영수증 몇 줄 읽기', error);
+  return ((data ?? []) as unknown as Db[]).map(existingOf);
 }
 
 /** 합계에 필요한 네 칸만(뺀 줄 빼고) — 나머지 칸은 빈 값이라 sumRows 말고 다른 데 쓰지 말 것 */

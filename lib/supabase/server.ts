@@ -115,6 +115,12 @@ export const NOTICE_SENDS_TABLE = 'it_notice_sends';
 export const AI_RECEIPTS_TABLE = 'it_ai_receipts';
 export const AI_IMPORT_BATCHES_TABLE = 'it_ai_import_batches';
 export const AI_FX_TABLE = 'it_ai_fx';
+/** AI 구독 결제 — 매일 자동 받기 기록·아는 메일함·남겨 둔 영수증(SQL 53 — supabase/ai_subscription_schema.sql 블록 A, 설계 docs/tasks/2026-12-16-ai-subscription-auto.md §6) — lib/aiSubscription/autoStore.ts 만 읽고 씀(실행 기록의 signals 칸만 outlookStore.ts 도 읽기) */
+export const AI_AUTO_RUNS_TABLE = 'it_ai_auto_runs';
+export const AI_AUTO_BOXES_TABLE = 'it_ai_auto_boxes';
+export const AI_HOLDS_TABLE = 'it_ai_holds';
+/** AI 구독 결제 — 하루 한 줄 비용 예상(SQL 54 — 같은 파일 블록 B) — lib/aiSubscription/outlookStore.ts 만 읽고 씀 */
+export const AI_OUTLOOKS_TABLE = 'it_ai_outlooks';
 /** IT 운영 보고서 — 업체 × 기간 보고서·초안 만들기 기록(SQL 49 — supabase/ops_report_schema.sql 블록 A) — lib/opsReport/store.ts 만 읽고 씀 */
 export const OPS_REPORTS_TABLE = 'it_ops_reports';
 export const OPS_REPORT_RUNS_TABLE = 'it_ops_report_runs';

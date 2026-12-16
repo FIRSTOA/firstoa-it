@@ -11,8 +11,8 @@ import { vendorName } from '@/lib/aiSubscription/vendors';
 export type AiSubTab = 'dash' | 'list' | 'import' | 'settings';
 
 /** 영수증 탭 거르기 — 대시보드 "확인 필요" 카드가 바꿔 주므로 탭 밖(AiSubHome)에 둠 */
-export type ReceiptFilter = { view: 'all' | 'check' | 'void'; vendor: string; month: string; query: string };
-export const DEFAULT_RECEIPT_FILTER: ReceiptFilter = { view: 'all', vendor: 'all', month: 'all', query: '' };
+export type ReceiptFilter = { view: 'all' | 'check' | 'void'; vendor: string; month: string; query: string; /** 자동(어사이드)으로 들어온 것만 */ auto: boolean };
+export const DEFAULT_RECEIPT_FILTER: ReceiptFilter = { view: 'all', vendor: 'all', month: 'all', query: '', auto: false };
 
 /** 서버 답을 못 받으면(로그인 끊김·옛 화면·연결 끊김) code 'network' + 쉬운 말 — 저장은 됐는지 모르는 상태 */
 export async function callAction<T extends { ok: boolean }>(run: () => Promise<T>, what: string): Promise<T | AiActionFail> {

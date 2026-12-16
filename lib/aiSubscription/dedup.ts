@@ -74,13 +74,19 @@ const CONF_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, '': 3 }
 /**
  * 줄마다 중복 열쇠 — 번호 없는 같은 열쇠는 메일함 안에서 메일 날짜·제목·상품 순으로 #1·#2(다시 올려도 같은 번호).
  * 같은 열쇠가 이 글 안에 또 있으면 하나만 남김(자신 있는 줄 → 앞줄). 남긴 줄과 값이 다르면 batch_conflict, 번호 없이 두 메일함에 있으면 cross_mailbox.
+ * numbers(자동 받기만) = 번호 없는 줄의 #n 을 이미 정한 것(줄 index → n — autoCopies.placeRows). 그 줄은 메일함을 안 나누고 이 번호를 그대로 씀.
  */
-export function assignDedupKeys(rows: readonly AiParsedRow[]): AiKeyedRow[] {
+export function assignDedupKeys(rows: readonly AiParsedRow[], numbers?: ReadonlyMap<number, number>): AiKeyedRow[] {
   const out = new Map<number, AiKeyedRow>();
   const groups = new Map<string, AiParsedRow[]>();
   for (const r of rows) {
     if (!r.receipt) {
       out.set(r.index, { ...r, key: `row:${r.index}`, sameAs: null });
+      continue;
+    }
+    const n = r.receipt.receiptNo ? undefined : numbers?.get(r.index);
+    if (n !== undefined) {
+      out.set(r.index, { ...r, reasons: n > 1 ? addReason(r.reasons, 'same_day_same_amount') : r.reasons, key: keyOf(r.receipt, n), sameAs: null });
       continue;
     }
     const g = r.receipt.receiptNo ? `#${r.index}` : `${r.receipt.mailbox} ${dedupBase(r.receipt)}`;
@@ -275,7 +281,14 @@ export function batchCounts(preview: AiPreviewCounts, saved: { inserted: number;
 
 // ═════════════════════════ 저장 계획 ═════════════════════════
 
-export type AiInsertPlan = { dedupKey: string; receipt: AiReceiptClean; state: Exclude<AiReceiptState, 'void'>; checkReasons: AiCheckReason[] };
+export type AiInsertPlan = {
+  dedupKey: string;
+  receipt: AiReceiptClean;
+  state: Exclude<AiReceiptState, 'void'>;
+  checkReasons: AiCheckReason[];
+  /** 메일 받은 시각 'HH:MM'(자동 받기만 — 안 주면 칸을 안 보냄) */
+  mailTime?: string | null;
+};
 export type AiUpdatePlan = {
   id: string;
   /** 조건부 update 의 updated_at(글자 그대로) */

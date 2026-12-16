@@ -9,8 +9,9 @@ import { kstTodayYmd } from '@/lib/contracts/renewal';
  * 숫자는 화면이 열릴 때 서버 액션으로 1번 읽음(useAiSubscription) — 여기서는 오늘 날짜·탭·로그인 이름(있을 때)만 넘김.
  */
 export const dynamic = 'force-dynamic';
-// 미리보기·저장(서버 액션)도 이 화면 한도를 따름 — 영수증 500줄까지 DB 에서 찾고 넣음
-export const maxDuration = 30;
+// 미리보기·저장(서버 액션)도 이 화면 한도를 따름 — 영수증 500줄까지 DB 에서 찾고 넣음.
+// 60 = 예상 설명 [다시 쓰기](AI 답을 최대 40초 기다림)
+export const maxDuration = 60;
 
 const TABS = ['dash', 'list', 'import', 'settings'] as const;
 type Tab = (typeof TABS)[number];

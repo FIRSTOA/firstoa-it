@@ -6,8 +6,12 @@ import { formatOriginal, formatWon, wonOf } from '@/lib/aiSubscription/money';
 import { AI_PERIOD_LABEL, type AiPeriodKey, type AiServiceSummary, type AiSum } from '@/lib/aiSubscription/types';
 import { AI_KINDS } from '@/lib/aiSubscription/vendors';
 import { deltaText, mdText, noWonText, seriesOf, sumText } from './aiSubShared';
+import AutoStatusBar from './AutoStatusBar';
 import CollectStatusBar from './CollectStatusBar';
+import HoldList from './HoldList';
 import MonthBars from './MonthBars';
+import OutlookBox from './OutlookBox';
+import type { AiAutoData } from './useAiAuto';
 import type { AiSubData } from './useAiSubscription';
 
 const PERIODS: AiPeriodKey[] = ['this', 'last', '3', '6', '12'];
@@ -35,16 +39,42 @@ function NextCell({ s, today }: { s: AiServiceSummary; today: string }) {
 }
 
 /** 대시보드 — 숫자는 전부 aggregate.buildDashboard 가 계산(여기는 보여 주기만) */
-export default function Dashboard({ data, onImport, onSettings, onCheck }: { data: AiSubData; onImport: () => void; onSettings: () => void; onCheck: () => void }) {
+export default function Dashboard({
+  data,
+  auto,
+  onImport,
+  onSettings,
+  onCheck,
+}: {
+  data: AiSubData;
+  auto: AiAutoData;
+  onImport: () => void;
+  onSettings: () => void;
+  onCheck: () => void;
+}) {
   const { rows, fx, today, batches } = data;
   const [period, setPeriod] = useState<AiPeriodKey>('this');
   const d = useMemo(() => buildDashboard({ rows, fx, today, period }), [rows, fx, today, period]);
   const empty = useMemo(() => rows.every((r) => r.state === 'void'), [rows]);
 
+  // 자동 받기가 켜져 있고 잘 돌면 "지난달 안 모음" 줄은 같은 말이라 숨김(문제가 있으면 둘 다 보임)
+  const autoGood = auto.status !== null && auto.status.mode === 'on' && !auto.status.noTable && auto.status.tone === 'good';
+  // 남겨 둠을 넣거나 버린 뒤 — 영수증 목록(합계)과 자동 받기 상태를 다시 읽음
+  const decided = async () => {
+    await Promise.all([data.reload(), auto.reload()]);
+  };
+  const autoBlocks = (
+    <>
+      <AutoStatusBar status={auto.status} error={auto.statusError} onChanged={auto.reloadStatus} />
+      <HoldList status={auto.status} onDecided={decided} />
+    </>
+  );
+
   if (empty) {
     return (
       <>
-        <CollectStatusBar batches={batches} today={today} />
+        {autoBlocks}
+        {autoGood ? null : <CollectStatusBar batches={batches} today={today} />}
         <div className="panel ais-panel ais-start">
           <h2>결제 영수증을 넣으면 여기에 달마다 얼마 나갔는지 나와요</h2>
           <ol>
@@ -72,7 +102,9 @@ export default function Dashboard({ data, onImport, onSettings, onCheck }: { dat
 
   return (
     <>
-      <CollectStatusBar batches={batches} today={today} onImport={onImport} />
+      <OutlookBox data={data} auto={auto} />
+      {autoBlocks}
+      {autoGood ? null : <CollectStatusBar batches={batches} today={today} onImport={onImport} />}
 
       {usdLost > 0 || (noDays && usdBase > 0) ? (
         <div className="ct-band warn" role="alert">
@@ -149,7 +181,7 @@ export default function Dashboard({ data, onImport, onSettings, onCheck }: { dat
       <div className="panel ais-panel">
         <div className="pcl-head">
           <h2>서비스별</h2>
-          <span className="pcl-hint">같은 서비스라도 구독과 API 는 따로 세요. 다음 결제는 지난 결제 날짜로 어림잡은 것이에요.</span>
+          <span className="pcl-hint">같은 서비스라도 구독과 쓴 만큼 내는 돈(API·추가 사용)은 따로 세요. 다음 결제는 지난 결제 날짜로 어림잡은 것이에요.</span>
         </div>
         <div className="ais-tablewrap">
           <table className="m-cards ais-table ais-svc">
@@ -249,7 +281,7 @@ export default function Dashboard({ data, onImport, onSettings, onCheck }: { dat
         <div className="pcl-head">
           <h2>월별</h2>
           <span className="pcl-hint">
-            <span className="ais-only-pc">최근 12개월 — 막대에 마우스를 올리면 그 달 서비스별 금액이 나와요. 구독과 API 는 합쳐 그려요.</span>
+            <span className="ais-only-pc">최근 12개월 — 막대에 마우스를 올리면 그 달 서비스별 금액이 나와요. 구독과 API·사용량은 합쳐 그려요.</span>
             <span className="ais-only-m">최근 6개월 — 누르면 그 달 서비스별 금액이 나와요.</span>
           </span>
         </div>

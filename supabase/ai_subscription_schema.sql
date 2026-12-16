@@ -633,3 +633,834 @@ comment on column public.it_ai_fx.key   is 'base(기본 환율) 또는 YYYY-MM(�
 comment on column public.it_ai_fx.rate  is '500~3000';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 A (2026-12-16) — AI 결제 매일 자동 받기: 실행 기록 · 아는 메일함 · 남겨 둔 영수증 + 영수증 표에 메일 받은 시각 한 칸
+--
+-- ※ 위 본문(순서표 48번)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run). 순서표 53번.
+--   파일 전체를 다시 실행해도 결과는 같습니다(본문도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase**(서울) SQL Editor 입니다.
+--    그룹웨어·영업웹·CS 앱·카톡 메신저·카드 결의서 화면 쪽 Supabase 에서 실행하지 마세요. !!
+--
+-- 사용자 말(12-16, 요지): "매달 하는 게 아니라 매일 올 때마다 캐치해서 자동으로" · 하루 한 번 · 다음메일 + 지메일 2~3개 계정.
+--   설계: docs/tasks/2026-12-16-ai-subscription-auto.md (맨 위 "팀장 결정" → §6 → §4).
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   매일 아침 어사이드(AI 브라우저)가 메일함들과 ChatGPT 결제 화면을 읽고, 우리 전용 화면에 붙여넣으면 영수증이 저절로 들어갑니다.
+--   사람이 안 보는 저장이라 "정말 돌았는지"·"어느 메일함을 못 봤는지"·"이상해서 안 넣은 것"을 남길 자리가 필요합니다.
+--     it_ai_auto_runs   한 번 돈 것 = 한 줄. 메일함마다 봤음/못 봤음·숫자·알림 종류만(**붙여넣은 글 원문·금액·제목 없음**).
+--     it_ai_auto_boxes  한 번이라도 나온 메일함 = 한 줄(지메일 1 · 다음메일 같은 **번호 이름만 — 메일 주소 없음**) + 사람이 붙인 별명.
+--     it_ai_holds       이상해서 **합계에 안 넣고 남겨 둔** 영수증 = 한 줄. 사람이 [넣기]/[버리기]. 진짜 삭제 없음.
+--     it_ai_receipts.mail_time  메일 받은 시각 "09:12"(모르면 null) — 번호 없는 충전 영수증이 같은 메일의 사본인지 따로 낸 돈인지 가름.
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 이미 있는 영수증 줄은 mail_time 이 null 일 뿐 그대로이고, 기존 검사도 안 바꿉니다.
+--
+-- 실행 전에도 앱이 도나요: 네.
+--   · 지금 돌고 있는 앱은 이 표들과 새 칸을 모릅니다 — 먼저 실행해도 그대로입니다(기존 읽기는 칸 이름을 하나씩 적어 읽음).
+--   · 자동 받기 판이 이 블록보다 먼저 배포되면 전용 화면만 "꺼져 있음"(표 없음 판정 42P01/PGRST205 만), 나머지 AI 구독 결제 화면은 그대로.
+--
+-- 먼저 있어야 하는 것: 이 파일 본문(48번 — 영수증·묶음 표, updated_at 함수). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+-- 여러 번 실행해도 안전합니다: create table / add column / create index 는 if not exists, 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦
+--   (검사는 DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 방금 말한 drop constraint if exists · drop trigger if exists 줄과
+--   아래 되돌리기 예시 글자 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 나중에 본문(48번)을 다시 실행해도 이 블록이 만든 칸·검사·표는 그대로 남습니다(본문은 자기 검사 이름만 지우고 다시 만듦).
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 멈추는 경우: 48번이 없음 · updated_at 함수가 없거나 내용이 다름 · 새 표 이름이 표가 아닌 것(뷰 등)으로 있음 ·
+--   새 표·새 칸이 이미 다른 모양(칸·열쇠·연결)으로 있음 · 색인·검사 이름이 다른 것에 쓰여 있음.
+--
+-- 보안: 본문의 세 표와 같은 모델 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수 → 서버(관리자 키, service_role)로만. 시퀀스 없음.
+--   **안 들어가는 것**: 메일 주소(메일함은 번호 이름만) · 메일 본문·붙여넣은 글 원문 · 카드 번호(끝 4자리만) · 알림 메일의 제목·내용.
+--   it_ai_holds.receipt 에는 정리된 영수증 값(제목·금액·영수증 번호)이 들어감 → 로그·오류 문구·전용 화면에 쓰지 말 것.
+--   오류의 details("Failing row contains (…)")에도 줄 값이 통째로 들어 있음 — 로그·응답엔 code 만.
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 새 표 셋을 읽고 쓰기는 lib/aiSubscription/autoStore.ts 한 곳):
+--   · 순서(설계 §4-1): 실행 기록 한 줄(status 'running' · complete false) → 저장 켬이면 묶음 → 영수증 → finishBatch + 남겨 둠
+--     → 실행 기록 마무리(status 와 complete 를 같은 update 에서). 실행 기록이 먼저 있어야 남겨 둠 run_id 가 들어감(아니면 23503).
+--   · 기본값을 **일부러 안 둔** 칸(빼먹으면 23502): runs 의 run_day·mode · boxes 의 box · holds 의 hold_key·kind·receipt.
+--     null 이 되는 칸은 runs 의 prompt_version·batch_id · boxes 의 retired_at · holds 의 receipt_id·run_id·decided_at · 영수증의 mail_time 뿐 —
+--     그 밖의 글자 칸(code·alias·decided_by)은 null 을 보내면 23502 → ''.
+--   · 메일함 이름은 넣기 전에 앱이 정해진 이름으로 바꿈 — '@' 가 하나라도 남으면(메일 주소째 적힘) 실행 기록이 23514 로 안 들어감.
+--   · 남겨 둠 넣기 = upsert onConflict 'hold_key' + ignoreDuplicates(on conflict do nothing) — 다음 날 같은 줄이 또 와도 안 늘고, 버린 줄이 안 되살아남.
+--     hold_key = 중복 열쇠(dedup_key) 그대로, '바뀜'이면 뒤에 금액·날짜를 붙임(다른 값으로 또 바뀌면 새 줄).
+--     여러 줄을 한 번에 넣으면 한 줄만 검사에 걸려도 전부 안 들어감 → receipt 는 정리된 값만·4,096자 안으로.
+--   · [넣기]/[버리기] = update … where state = 'open'(0줄이면 이미 처리됨) — decided_at 을 같은 update 에서 꼭(state 와 짝 — 검사).
+--     다시 open 으로 되돌리면 decided_at 은 null.
+--   · mail_time 은 'HH:MM'(24시간, 앞자리 0) 아니면 null — '9:12'·'' 는 23514. **사람 붙여넣기 길은 53번 전에도 돌아야 하므로**
+--     값이 있을 때만 이 칸을 보내거나, 없는 칸(42703/PGRST204 + 'mail_time')이면 빼고 한 번 다시.
+--   · 새 표에 delete 를 쓰는 코드를 만들지 말 것(메일함은 retired_at, 남겨 둠은 state 로).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 정말 지워야 할 때 팀장과 확인하고 sql-review 를 거친 뒤 한 번만.
+--   앱 스위치(AI_AUTO_MODE)를 끄고 어사이드 루틴을 멈춘 뒤에. 들어간 영수증(it_ai_receipts)은 그대로 남습니다.
+--   !! 지우면 영구히 사라짐: 언제 무엇을 봤는지 기록(→ "어디까지 읽었나"를 잊어 처음부터 다시 읽음) · 메일함 별명 ·
+--      **아직 안 정한 남겨 둠**과 "버림" 표시(→ 버렸던 줄이 다시 뜸) · 메일 받은 시각(→ 번호 없는 충전의 사본 가리기가 약해짐). !!
+--   먼저 셈: select count(*) from public.it_ai_holds where state = 'open';   -- 0 이 아니면 화면에서 먼저 정리
+--   drop table if exists public.it_ai_holds;        -- 실행 기록·영수증을 가리키므로 먼저
+--   drop table if exists public.it_ai_auto_runs;
+--   drop table if exists public.it_ai_auto_boxes;
+--   alter table public.it_ai_receipts drop constraint if exists it_ai_receipts_mail_time_form;
+--   alter table public.it_ai_receipts drop column if exists mail_time;
+--   notify pgrst, 'reload schema';
+--   ※ 본문(48번)의 되돌리기(영수증·묶음 표 지우기)는 이 블록의 표가 그 표들을 가리켜서 멈춥니다(조용히 지워지지 않음) → 그때는 이 되돌리기를 먼저.
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- A 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만 — 표 안의 줄은 안 읽음)
+--   (가) 본문(48번)의 영수증·묶음 표가 있고 id 가 기본 열쇠인가(새 표가 가리킴)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 새 표 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 새 표·새 칸이 이미 있으면 모양(종류 · not null · 기본값 있음/없음) · 열쇠 · 연결(지우면 비움)
+--   (마) 색인·열쇠 이름이 다른 것에 쓰였나 · 아래에서 "지우고 다시 만들" 검사 이름이 검사 아닌 것에 쓰였나
+--   처음 실행이면 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과(나중 블록이 칸을 더해도 통과).
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  t       text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  r       record;
+begin
+  -- (가) 본문(48번)의 두 표
+  foreach t in array array['it_ai_receipts', 'it_ai_import_batches'] loop
+    if to_regclass('public.' || t) is null then
+      raise exception 'AI 구독 결제 표(%)가 아직 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행한 뒤 블록 A 를 실행해 주세요. 아무것도 바꾸지 않았어요.', t;
+    end if;
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = to_regclass('public.' || t) and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'AI 구독 결제 표(%)에 기본 열쇠(id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  -- (나) updated_at 함수
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_src is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  foreach t in array array['it_ai_auto_runs', 'it_ai_auto_boxes', 'it_ai_holds'] loop
+    rk := null;
+    select c.relkind into rk from pg_class c where c.oid = to_regclass('public.' || t);
+    if rk is not null and rk not in ('r', 'p') then
+      raise exception '% 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  -- (라-1) 칸 모양 — 새 표는 있을 때만, 영수증 표의 새 칸은 그 칸이 있을 때만
+  select string_agg(
+           w.tbl || '.' || w.col || coalesce(
+             ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+               || case when a.attnotnull then ' not null' else '' end
+               || case when a.atthasdef then ' default' else '' end || ')',
+             ' (칸 없음)'),
+           ', ' order by w.tbl, w.ord)
+    into bad
+    from (values
+      ('it_ai_auto_runs',   1, 'id',             'uuid',                     true,  true ),
+      ('it_ai_auto_runs',   2, 'run_day',        'date',                     true,  false),
+      ('it_ai_auto_runs',   3, 'created_at',     'timestamp with time zone', true,  true ),
+      ('it_ai_auto_runs',   4, 'mode',           'text',                     true,  false),
+      ('it_ai_auto_runs',   5, 'status',         'text',                     true,  true ),
+      ('it_ai_auto_runs',   6, 'complete',       'boolean',                  true,  true ),
+      ('it_ai_auto_runs',   7, 'prompt_version', 'integer',                  false, false),
+      ('it_ai_auto_runs',   8, 'boxes',          'jsonb',                    true,  true ),
+      ('it_ai_auto_runs',   9, 'missed',         'integer',                  true,  true ),
+      ('it_ai_auto_runs',  10, 'counts',         'jsonb',                    true,  true ),
+      ('it_ai_auto_runs',  11, 'signals',        'jsonb',                    true,  true ),
+      ('it_ai_auto_runs',  12, 'code',           'text',                     true,  true ),
+      ('it_ai_auto_runs',  13, 'batch_id',       'uuid',                     false, false),
+      ('it_ai_auto_boxes',  1, 'box',            'text',                     true,  false),
+      ('it_ai_auto_boxes',  2, 'alias',          'text',                     true,  true ),
+      ('it_ai_auto_boxes',  3, 'retired_at',     'timestamp with time zone', false, false),
+      ('it_ai_auto_boxes',  4, 'created_at',     'timestamp with time zone', true,  true ),
+      ('it_ai_auto_boxes',  5, 'updated_at',     'timestamp with time zone', true,  true ),
+      ('it_ai_holds',       1, 'id',             'uuid',                     true,  true ),
+      ('it_ai_holds',       2, 'hold_key',       'text',                     true,  false),
+      ('it_ai_holds',       3, 'kind',           'text',                     true,  false),
+      ('it_ai_holds',       4, 'receipt',        'jsonb',                    true,  false),
+      ('it_ai_holds',       5, 'receipt_id',     'uuid',                     false, false),
+      ('it_ai_holds',       6, 'reasons',        'text[]',                   true,  true ),
+      ('it_ai_holds',       7, 'state',          'text',                     true,  true ),
+      ('it_ai_holds',       8, 'run_id',         'uuid',                     false, false),
+      ('it_ai_holds',       9, 'created_at',     'timestamp with time zone', true,  true ),
+      ('it_ai_holds',      10, 'decided_at',     'timestamp with time zone', false, false),
+      ('it_ai_holds',      11, 'decided_by',     'text',                     true,  true ),
+      ('it_ai_holds',      12, 'updated_at',     'timestamp with time zone', true,  true ),
+      ('it_ai_receipts',    1, 'mail_time',      'text',                     false, false)
+    ) as w(tbl, ord, col, typ, nn, def)
+    left join pg_attribute a
+      on a.attrelid = to_regclass('public.' || w.tbl)
+     and a.attname = w.col
+     and a.attnum > 0
+     and not a.attisdropped
+   where to_regclass('public.' || w.tbl) is not null
+     and not (w.tbl = 'it_ai_receipts' and a.attname is null)   -- 새 칸은 아직 없는 게 정상(아래에서 만듦)
+     and (a.attname is null
+          or format_type(a.atttypid, a.atttypmod) <> w.typ
+          or a.attnotnull <> w.nn
+          or a.atthasdef  <> w.def);
+
+  if bad is not null then
+    raise exception 'AI 결제 자동 받기 표가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  -- (라-2) 기본 열쇠 · 겹침 막기(유일) · 연결(가리키는 줄을 지우면 그 칸만 비움 = on delete set null)
+  for r in
+    select * from (values
+      ('it_ai_auto_runs',  'p', 'it_ai_auto_runs_pkey',          'id',         null::text),
+      ('it_ai_auto_runs',  'f', 'it_ai_auto_runs_batch_id_fkey', 'batch_id',   'it_ai_import_batches'),
+      ('it_ai_auto_boxes', 'p', 'it_ai_auto_boxes_pkey',         'box',        null),
+      ('it_ai_holds',      'p', 'it_ai_holds_pkey',              'id',         null),
+      ('it_ai_holds',      'u', 'it_ai_holds_hold_key_key',      'hold_key',   null),
+      ('it_ai_holds',      'f', 'it_ai_holds_receipt_id_fkey',   'receipt_id', 'it_ai_receipts'),
+      ('it_ai_holds',      'f', 'it_ai_holds_run_id_fkey',       'run_id',     'it_ai_auto_runs')
+    ) as v(tbl, typ, con, col, ref)
+  loop
+    if to_regclass('public.' || r.tbl) is not null
+       and not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = r.col and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = to_regclass('public.' || r.tbl) and c.contype::text = r.typ
+            and c.conname = r.con and c.conkey = array[a.attnum]
+            and (r.ref is null or (c.confrelid = to_regclass('public.' || r.ref) and c.confdeltype = 'n'))) then
+      raise exception 'AI 결제 자동 받기 표 %에 열쇠·연결 %(% 칸)이 없거나 모양이 달라요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', r.tbl, r.con, r.col;
+    end if;
+  end loop;
+
+  -- (마-1) 색인·열쇠 이름: 있으면 그 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  for r in
+    select * from (values
+      ('it_ai_auto_runs_pkey',        'it_ai_auto_runs'),
+      ('it_ai_auto_runs_run_day_idx', 'it_ai_auto_runs'),
+      ('it_ai_auto_boxes_pkey',       'it_ai_auto_boxes'),
+      ('it_ai_holds_pkey',            'it_ai_holds'),
+      ('it_ai_holds_hold_key_key',    'it_ai_holds'),
+      ('it_ai_holds_open_idx',        'it_ai_holds')
+    ) as v(name, tbl)
+  loop
+    if to_regclass('public.' || r.name) is not null
+       and not exists (select 1 from pg_index i
+                        where i.indexrelid = to_regclass('public.' || r.name)
+                          and i.indrelid   = to_regclass('public.' || r.tbl)) then
+      raise exception '% 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', r.name;
+    end if;
+  end loop;
+
+  -- (마-2) 검사 이름이 검사 아닌 종류로 쓰였으면 멈춤(아래 drop constraint if exists 가 그것을 지우지 않게)
+  bad := null;
+  select string_agg(k.conname, ', ' order by k.conname)
+    into bad
+    from pg_constraint k
+   where k.conrelid in (select x.rel
+                          from (values (to_regclass('public.it_ai_auto_runs')),
+                                       (to_regclass('public.it_ai_auto_boxes')),
+                                       (to_regclass('public.it_ai_holds')),
+                                       (to_regclass('public.it_ai_receipts'))) as x(rel)
+                         where x.rel is not null)
+     and k.contype <> 'c'
+     and k.conname in (
+       'it_ai_auto_runs_mode_values',
+       'it_ai_auto_runs_status_values',
+       'it_ai_auto_runs_complete_rule',
+       'it_ai_auto_runs_test_no_batch',
+       'it_ai_auto_runs_prompt_version_range',
+       'it_ai_auto_runs_boxes_shape',
+       'it_ai_auto_runs_missed_range',
+       'it_ai_auto_runs_counts_shape',
+       'it_ai_auto_runs_signals_shape',
+       'it_ai_auto_runs_code_form',
+       'it_ai_auto_boxes_box_values',
+       'it_ai_auto_boxes_alias_form',
+       'it_ai_holds_hold_key_len',
+       'it_ai_holds_kind_values',
+       'it_ai_holds_receipt_shape',
+       'it_ai_holds_reasons_form',
+       'it_ai_holds_state_values',
+       'it_ai_holds_decided_pair',
+       'it_ai_holds_decided_by_len',
+       'it_ai_receipts_mail_time_form');
+
+  if bad is not null then
+    raise exception 'AI 결제 표에 검사 이름과 같은 이름의 다른 제약(열쇠·연결 등)이 있어요 — %: 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- A-① 실행 기록 — 자동 받기 한 번 = 한 줄. 영수증이 0건이어도 남음(그래서 "조용한 날"과 "멈춘 날"이 구별됨).
+--    하루 6번 제한·"오늘 모음"·메일함마다 어디까지 봤는지(밀린 날 메우기)의 근거. updated_at 칸·트리거 없음(처음 한 번 넣고 끝날 때 한 번 고침).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_auto_runs (
+  id              uuid not null default gen_random_uuid()
+                  constraint it_ai_auto_runs_pkey primary key,
+  run_day         date not null,                      -- 돈 날(한국 날짜). 기본값 없음 — 앱이 오늘(한국)을 넣음
+  created_at      timestamptz not null default now(), -- 시작한 때(오래 'running' 이면 중간에 멈춘 것)
+  mode            text not null,                      -- test(판정만, 영수증 안 넣음) · on(저장까지). 기본값 없음
+  status          text not null default 'running',    -- running 도는 중 · saved 끝남(test 는 판정까지) · held_all 통째로 남겨 둠 · failed 실패
+  complete        boolean not null default false,     -- 끝까지 했고 **아는 메일함을 전부 봄**(= "오늘 모음"). 하나라도 못 봤으면 false("일부만")
+  prompt_version  integer,                            -- 어사이드 지시문 판(답에 안 적혀 있으면 null)
+  boxes           jsonb not null default '[]'::jsonb, -- 메일함마다 [{box, done, listed, why, periods}] — **메일 주소 금지**(검사: '@' 거절)
+  missed          integer not null default 0,         -- 못 본 곳 수
+  counts          jsonb not null default '{}'::jsonb, -- 새로·같음·남겨 둠 … **숫자만**(검사)
+  signals         jsonb not null default '[]'::jsonb, -- 알림 메일 [{서비스 열쇠, 날짜, 종류}] — 제목·내용 금지
+  code            text not null default '',           -- 실패·멈춘 까닭 code 만(값·문장 금지)
+  batch_id        uuid
+                  constraint it_ai_auto_runs_batch_id_fkey
+                  references public.it_ai_import_batches(id) on delete set null   -- 이 실행이 만든 묶음(test·실패면 null)
+);
+
+
+-- ------------------------------------------------------------------
+-- A-② 아는 메일함 — 한 번이라도 결과에 나온 곳 = 한 줄. **메일 주소는 저장하지 않음**(번호 이름과 사람이 붙인 별명만).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_auto_boxes (
+  box         text not null
+              constraint it_ai_auto_boxes_pkey primary key,  -- 지메일 1~지메일 9 · 다음메일 · ChatGPT 결제 화면 · 새 지메일(검사). 기본값 없음
+  alias       text not null default '',             -- 사람이 붙인 별명(20자, '@' 금지)
+  retired_at  timestamptz,                          -- [이제 안 봄]을 누른 때 — null = 보는 중
+  created_at  timestamptz not null default now(),   -- 처음 나온 때
+  updated_at  timestamptz not null default now()    -- 트리거가 모든 update 에서 갱신
+);
+
+
+-- ------------------------------------------------------------------
+-- A-③ 남겨 둠 — 이상해서 **합계에 안 넣은** 영수증 = 한 줄. 사람이 [넣기](added)·[버리기](dropped).
+--    진짜 삭제 없음(버린 줄이 남아 있어야 다음 날 같은 줄이 또 안 뜸).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_holds (
+  id           uuid not null default gen_random_uuid()
+               constraint it_ai_holds_pkey primary key,
+  hold_key     text not null
+               constraint it_ai_holds_hold_key_key unique,  -- 중복 열쇠(dedup_key) 그대로, '바뀜'이면 + 금액·날짜. 기본값 없음
+  kind         text not null,                        -- new 새 영수증 · changed 이미 있는 줄과 값이 다름. 기본값 없음
+  receipt      jsonb not null,                       -- 정리된 영수증 값(4,096자 — 원문·카드 번호·메일 주소 없음). 기본값 없음
+  receipt_id   uuid
+               constraint it_ai_holds_receipt_id_fkey
+               references public.it_ai_receipts(id) on delete set null,   -- 바뀜이면 이미 있는 그 줄, 새 줄이면 [넣기] 뒤 생긴 줄(없으면 null)
+  reasons      text[] not null default '{}',         -- 남겨 둔 까닭 code(쉬운 말은 화면이)
+  state        text not null default 'open',         -- open 아직 · added 넣음 · dropped 버림
+  run_id       uuid
+               constraint it_ai_holds_run_id_fkey
+               references public.it_ai_auto_runs(id) on delete set null,  -- 처음 남겨 둔 실행
+  created_at   timestamptz not null default now(),
+  decided_at   timestamptz,                          -- 넣거나 버린 때 — state 'open' 이면 null(검사가 짝을 봄)
+  decided_by   text not null default '',             -- 정한 사람(50자)
+  updated_at   timestamptz not null default now()    -- 트리거가 모든 update 에서 갱신
+);
+
+
+-- ------------------------------------------------------------------
+-- A-④ 영수증에 메일 받은 시각 한 칸 + 검사 — DO 블록 하나 = 한 트랜잭션(틈 없음, 중간에 실패하면 전부 원래대로).
+--   본문(48번)의 검사 이름은 하나도 안 건드림. 글자 수는 char_length(한글 한 글자 = 1).
+--   값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수(lib/aiSubscription)와 같이.
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- 영수증 — 'HH:MM'(24시간, 앞자리 0). null = 모름(예전 줄·사람이 넣은 줄). '' 은 거절("없음"이 두 모양이 되지 않게)
+  alter table public.it_ai_receipts add column if not exists mail_time text;
+
+  alter table public.it_ai_receipts drop constraint if exists it_ai_receipts_mail_time_form;
+  alter table public.it_ai_receipts add constraint it_ai_receipts_mail_time_form
+    check (mail_time is null or mail_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+
+  -- ① 실행 기록 -------------------------------------------------------
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_mode_values;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_mode_values
+    check (mode in ('test', 'on'));
+
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_status_values;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_status_values
+    check (status in ('running', 'saved', 'held_all', 'failed'));
+
+  -- "오늘 모음"은 끝난 실행만(도는 중·실패인데 모음으로 보이면 멈춘 것을 모름)
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_complete_rule;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_complete_rule
+    check (not complete or status in ('saved', 'held_all'));
+
+  -- 시험 모드는 영수증을 안 넣으므로 묶음이 있을 수 없음
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_test_no_batch;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_test_no_batch
+    check (mode = 'on' or batch_id is null);
+
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_prompt_version_range;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_prompt_version_range
+    check (prompt_version is null or prompt_version between 0 and 100000);
+
+  -- 메일함 목록: 객체만 든 배열 30개·8,000자까지, 글자 어디에도 '@' 없음(메일 주소 막기). 이름은 여기서 느슨하게 — 정확한 이름 검사는 ② box.
+  -- case 로 순서를 정함: 배열이 아니면 안을 보기 전에 거절(오류 대신 23514)
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_boxes_shape;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_boxes_shape
+    check (
+      case when jsonb_typeof(boxes) = 'array'
+           then jsonb_array_length(boxes) <= 30
+                and char_length(boxes::text) <= 8000
+                and strpos(boxes::text, '@') = 0
+                and not jsonb_path_exists(boxes, 'strict $[*] ? (@.type() != "object")')
+           else false
+      end
+    );
+
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_missed_range;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_missed_range
+    check (missed between 0 and 1000);
+
+  -- 숫자만 든 객체 1,000자까지(본문 it_ai_import_batches.counts 와 같은 방식)
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_counts_shape;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_counts_shape
+    check (
+      case when jsonb_typeof(counts) = 'object'
+           then char_length(counts::text) <= 1000
+                and not jsonb_path_exists(counts, 'strict $.* ? (@.type() != "number")')
+           else false
+      end
+    );
+
+  -- 알림 메일: 객체만 든 배열 100개·8,000자까지, '@' 없음(주소가 섞이지 않게)
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_signals_shape;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_signals_shape
+    check (
+      case when jsonb_typeof(signals) = 'array'
+           then jsonb_array_length(signals) <= 100
+                and char_length(signals::text) <= 8000
+                and strpos(signals::text, '@') = 0
+                and not jsonb_path_exists(signals, 'strict $[*] ? (@.type() != "object")')
+           else false
+      end
+    );
+
+  -- 우리 code·DB 오류 code(예 broken_json · 23514 · PGRST204)만 — 문장·값 금지
+  alter table public.it_ai_auto_runs drop constraint if exists it_ai_auto_runs_code_form;
+  alter table public.it_ai_auto_runs add constraint it_ai_auto_runs_code_form
+    check (code ~ '^[A-Za-z0-9_.:-]{0,60}$');
+
+  -- ② 아는 메일함 -----------------------------------------------------
+  -- 정해진 이름만(번호 이름 — 메일 주소가 들어올 수 없음). 지메일이 10개를 넘으면 이 줄을 고쳐 다시 실행
+  alter table public.it_ai_auto_boxes drop constraint if exists it_ai_auto_boxes_box_values;
+  alter table public.it_ai_auto_boxes add constraint it_ai_auto_boxes_box_values
+    check (box in ('지메일 1', '지메일 2', '지메일 3', '지메일 4', '지메일 5', '지메일 6', '지메일 7', '지메일 8', '지메일 9',
+                   '다음메일', 'ChatGPT 결제 화면', '새 지메일'));
+
+  alter table public.it_ai_auto_boxes drop constraint if exists it_ai_auto_boxes_alias_form;
+  alter table public.it_ai_auto_boxes add constraint it_ai_auto_boxes_alias_form
+    check (char_length(alias) <= 20 and strpos(alias, '@') = 0);
+
+  -- ③ 남겨 둠 ---------------------------------------------------------
+  -- 중복 열쇠(200자까지) + 바뀜이면 금액·날짜
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_hold_key_len;
+  alter table public.it_ai_holds add constraint it_ai_holds_hold_key_len
+    check (char_length(hold_key) between 1 and 300);
+
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_kind_values;
+  alter table public.it_ai_holds add constraint it_ai_holds_kind_values
+    check (kind in ('new', 'changed'));
+
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_receipt_shape;
+  alter table public.it_ai_holds add constraint it_ai_holds_receipt_shape
+    check (case when jsonb_typeof(receipt) = 'object' then char_length(receipt::text) <= 4096 else false end);
+
+  -- 우리 code 만 20개까지(본문 check_reasons 와 같은 꼴). null 원소는 '!' 로 바뀌어 거절
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_reasons_form;
+  alter table public.it_ai_holds add constraint it_ai_holds_reasons_form
+    check (cardinality(reasons) <= 20
+           and array_to_string(reasons, ',', '!') ~ '^([a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39})*)?$');
+
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_state_values;
+  alter table public.it_ai_holds add constraint it_ai_holds_state_values
+    check (state in ('open', 'added', 'dropped'));
+
+  -- 아직(open) ⇔ 정한 때 없음
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_decided_pair;
+  alter table public.it_ai_holds add constraint it_ai_holds_decided_pair
+    check ((state = 'open') = (decided_at is null));
+
+  alter table public.it_ai_holds drop constraint if exists it_ai_holds_decided_by_len;
+  alter table public.it_ai_holds add constraint it_ai_holds_decided_by_len
+    check (char_length(decided_by) <= 50);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- A 색인(설계 §6) — 겹침 막기(hold_key)·기본 열쇠 색인은 표와 같이 생김. 메일함 표는 많아야 12줄이라 없음.
+-- ------------------------------------------------------------------
+-- 최근 실행·오늘 몇 번 돌았나·지난 60일 어디까지 봤나
+create index if not exists it_ai_auto_runs_run_day_idx
+  on public.it_ai_auto_runs (run_day desc, created_at desc);
+
+-- 남겨 둠 건수·목록(아직인 줄만 든 작은 색인)
+create index if not exists it_ai_holds_open_idx
+  on public.it_ai_holds (state)
+  where state = 'open';
+
+
+-- ------------------------------------------------------------------
+-- A updated_at 자동 갱신 — 본문과 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_ai_auto_boxes_set_updated_at on public.it_ai_auto_boxes;
+create trigger it_ai_auto_boxes_set_updated_at
+  before update on public.it_ai_auto_boxes
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists it_ai_holds_set_updated_at on public.it_ai_holds;
+create trigger it_ai_holds_set_updated_at
+  before update on public.it_ai_holds
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- A 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만(본문과 같은 방식)
+-- ------------------------------------------------------------------
+alter table public.it_ai_auto_runs  enable row level security;
+alter table public.it_ai_auto_boxes enable row level security;
+alter table public.it_ai_holds      enable row level security;
+
+revoke all on table
+  public.it_ai_auto_runs,
+  public.it_ai_auto_boxes,
+  public.it_ai_holds
+from anon, authenticated;
+
+grant select, insert, update, delete on table
+  public.it_ai_auto_runs,
+  public.it_ai_auto_boxes,
+  public.it_ai_holds
+to service_role;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_ai_receipts.mail_time         is '메일 받은 시각 HH:MM(24시간) — 번호 없는 영수증이 같은 메일의 사본인지 가릴 때. null = 모름(예전 줄·사람이 넣은 줄)';
+
+comment on table  public.it_ai_auto_runs                  is 'AI 구독 결제 — 매일 자동 받기 한 번 = 한 줄(메일함마다 봤음/못 봤음·숫자·알림 종류). 붙여넣은 글 원문·금액·제목·메일 주소 없음. lib/aiSubscription/autoStore.ts 만 읽고 씀. 서버만';
+comment on column public.it_ai_auto_runs.run_day          is '돈 날(한국 날짜) — 하루 6번 제한·"오늘 자동 받기가 아직" 알림의 근거';
+comment on column public.it_ai_auto_runs.mode             is 'test(판정만 — 영수증 안 넣음, batch_id 없음) · on(저장까지)';
+comment on column public.it_ai_auto_runs.status           is 'running 도는 중(오래되면 멈춘 것) · saved 끝남 · held_all 한꺼번에 너무 많거나 커서 통째로 남겨 둠 · failed 실패(code)';
+comment on column public.it_ai_auto_runs.complete         is '끝까지 했고 아는 메일함을 전부 봄 = "오늘 모음". false 인데 saved 면 "일부만"(missed)';
+comment on column public.it_ai_auto_runs.boxes            is '메일함마다 [{box, done, listed, why, periods}] — 번호 이름만, 메일 주소 금지';
+comment on column public.it_ai_auto_runs.counts           is '판정·저장 숫자만 — 금액·제목 금지';
+comment on column public.it_ai_auto_runs.signals          is '알림 메일 [{서비스 열쇠, 날짜, 종류}] — 사용량 경고·결제 실패 등, 제목·내용 금지';
+comment on column public.it_ai_auto_runs.batch_id         is '이 실행이 만든 묶음(it_ai_import_batches) — 시험·실패면 null';
+
+comment on table  public.it_ai_auto_boxes                 is 'AI 구독 결제 — 자동 받기가 아는 메일함(번호 이름). 메일 주소는 저장하지 않음. 서버만';
+comment on column public.it_ai_auto_boxes.box             is '지메일 1~지메일 9 · 다음메일 · ChatGPT 결제 화면 · 새 지메일(번호 없는 계정이 보임)';
+comment on column public.it_ai_auto_boxes.alias           is '사람이 붙인 별명(20자, 메일 주소 금지) — 어사이드가 여는 전용 화면에는 보이지 않게';
+comment on column public.it_ai_auto_boxes.retired_at      is '[이제 안 봄]을 누른 때 — null = 보는 중';
+
+comment on table  public.it_ai_holds                      is 'AI 구독 결제 — 이상해서 합계에 안 넣고 남겨 둔 영수증. 사람이 넣기/버리기. 진짜 삭제 없음(버린 줄이 다시 안 뜨게). 합계·홈·예상에 섞지 말 것. 서버만';
+comment on column public.it_ai_holds.hold_key             is '겹침 막기(유일) — 중복 열쇠 그대로, 바뀜이면 + 금액·날짜. 넣기는 on conflict do nothing';
+comment on column public.it_ai_holds.kind                 is 'new 새 영수증 · changed 이미 있는 줄(receipt_id)과 값이 다름';
+comment on column public.it_ai_holds.receipt              is '정리된 영수증 값(원문·카드 번호·메일 주소 없음) — 로그·전용 화면 금지';
+comment on column public.it_ai_holds.reasons              is '남겨 둔 까닭 code 만 — 쉬운 말은 화면이';
+comment on column public.it_ai_holds.state                is 'open 아직 · added 넣음 · dropped 버림(같은 줄이 또 와도 안 뜸)';
+comment on column public.it_ai_holds.run_id               is '처음 남겨 둔 실행(it_ai_auto_runs)';
+
+notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 B (2026-12-16) — AI 결제 비용 예상: 하루 한 줄(이번 달·다음 달 예상과 설명 글) — 새 표 it_ai_outlooks
+--
+-- ※ 위 본문(순서표 48번)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run). 순서표 54번.
+--   블록 A(53번 — 자동 받기)와는 서로 안 기댑니다 — 어느 쪽을 먼저 해도, 하나만 해도 됩니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase**(서울) SQL Editor 입니다. 다른 앱 쪽 Supabase 가 아닙니다. !!
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   하루에 한 번, 이미 들어온 영수증으로 "이번 달은 얼마쯤 나오겠다 · 지난달보다 늘겠다/줄겠다 · 다음 달은 얼마쯤"을 계산해 그날 한 줄로 남깁니다.
+--   어제 줄과 오늘 줄의 차이가 곧 "이번 달 움직임"이고, 홈은 이 한 줄만 읽습니다(영수증 전체를 안 읽음).
+--   **금액은 전부 코드가 계산** — AI 는 설명 글과 "더 나올 것 같다/아니다" 의견만(lean). 예상 금액을 영수증으로 저장하지 않습니다.
+--   사용자 말(12-16, 요지): "액션이 발생될 때마다 AI 판단하에 이번 달이 늘어나겠다 줄어들겠다, 마지막 달에는 다음 달 예상 비용".
+--   설계: docs/tasks/2026-12-16-ai-subscription-auto.md (맨 위 "팀장 결정" → §6 → §5).
+--   데이터를 바꾸는 문장 없음. 기존 표는 읽지도 바꾸지도 않습니다(새 표 하나뿐).
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 앱은 이 표를 모릅니다. 예상 기능 판이 먼저 배포되면 저장된 설명 글·"이번 달 움직임"만 없고
+--   나머지는 그대로(표 없음 판정 42P01/PGRST205 만).
+--
+-- 먼저 있어야 하는 것: updated_at 함수(본문 48번이 만듦). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+-- 여러 번 실행해도 안전합니다: create table if not exists · 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦(검사는 DO 블록 하나 = 한 트랜잭션).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면 그 줄들과 아래 되돌리기 예시 글자 때문입니다 — 데이터는 지우지 않으니 그대로 실행하세요.
+--
+-- 보안: 본문의 세 표와 같은 모델 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만. 시퀀스 없음.
+--   들어가는 것은 합계 금액·서비스별 사실·설명 글뿐 — 영수증 번호·카드·메일 제목·사람 이름·상품 원문은 넣지 말 것(설계 §5-4).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 읽고 쓰기는 lib/aiSubscription/outlookStore.ts 한 곳):
+--   · 하루 한 줄 = upsert onConflict 'day'(한국 날짜 — **day 가 기본 열쇠, id 칸 없음**). 날짜는 앱이 오늘(한국)을 넣음.
+--   · 금액은 **원 단위 정수**로 반올림해서(소수를 보내면 22P02). low ≤ mid ≤ high · next_low ≤ next_mid ≤ next_high(뒤집히면 23514).
+--     못 구한 값은 0 이 아니라 null — null 이 되는 칸은 prev_actual·next_mid·next_low·next_high·direction·lean·input_tokens·output_tokens 뿐.
+--     기본값을 일부러 안 둔 칸(빼먹으면 23502): day·month·paid·low·mid·high.
+--   · AI 가 글을 못 쓴 날 = text_source 'rule'(틀 문장) · model '' · lean null.
+--   · [다시 쓰기] 한도는 tries(AI 를 부른 횟수)로 — 부르기 전에 tries 를 조건부 update 로 하나 올려 차지.
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   앱을 먼저 예상 기능 전으로 되돌린 뒤에. 지우면 날마다의 예상 기록("이번 달 움직임")과 설명 글이 사라집니다 — 영수증은 영향 없음, 오늘 예상은 다시 계산됨.
+--   drop table if exists public.it_ai_outlooks;
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- B 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) updated_at 함수가 있고 다른 파일들과 같은 내용인가  (나) 새 표 이름이 표가 아닌 것으로 있나
+--   (다) 표가 이미 있으면 칸 모양·기본 열쇠(day)             (라) 열쇠·검사 이름이 다른 것에 쓰였나
+--   다시 실행이면 이 블록이 만든 모양이라 늘 통과(나중 블록이 칸을 더해도 통과).
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+begin
+  -- (가) updated_at 함수
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_src is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행한 뒤 블록 B 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) 같은 이름이 표가 아닌 것으로
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ai_outlooks');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_ai_outlooks 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  if rk is not null then
+    -- (다) 칸 모양
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'day',           'date',                     true,  false),
+        ( 2, 'month',         'text',                     true,  false),
+        ( 3, 'paid',          'bigint',                   true,  false),
+        ( 4, 'low',           'bigint',                   true,  false),
+        ( 5, 'mid',           'bigint',                   true,  false),
+        ( 6, 'high',          'bigint',                   true,  false),
+        ( 7, 'prev_actual',   'bigint',                   false, false),
+        ( 8, 'next_mid',      'bigint',                   false, false),
+        ( 9, 'next_low',      'bigint',                   false, false),
+        (10, 'next_high',     'bigint',                   false, false),
+        (11, 'direction',     'text',                     false, false),
+        (12, 'facts',         'jsonb',                    true,  true ),
+        (13, 'text',          'jsonb',                    true,  true ),
+        (14, 'text_source',   'text',                     true,  true ),
+        (15, 'lean',          'text',                     false, false),
+        (16, 'model',         'text',                     true,  true ),
+        (17, 'input_tokens',  'integer',                  false, false),
+        (18, 'output_tokens', 'integer',                  false, false),
+        (19, 'tries',         'integer',                  true,  true ),
+        (20, 'created_at',    'timestamp with time zone', true,  true ),
+        (21, 'updated_at',    'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = to_regclass('public.it_ai_outlooks')
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'AI 결제 예상 표(it_ai_outlooks)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = day(하루 한 줄 — on conflict (day) 가 이것에 기댐)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'day' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = to_regclass('public.it_ai_outlooks') and c.contype = 'p'
+            and c.conname = 'it_ai_outlooks_pkey' and c.conkey = array[a.attnum]) then
+      raise exception 'AI 결제 예상 표(it_ai_outlooks)에 기본 열쇠(day)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (라) 열쇠 이름 · 검사 이름
+  if to_regclass('public.it_ai_outlooks_pkey') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_ai_outlooks_pkey')
+                        and i.indrelid   = to_regclass('public.it_ai_outlooks')) then
+    raise exception 'it_ai_outlooks_pkey 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  bad := null;
+  select string_agg(k.conname, ', ' order by k.conname)
+    into bad
+    from pg_constraint k
+   where k.conrelid = to_regclass('public.it_ai_outlooks')
+     and k.contype <> 'c'
+     and k.conname in (
+       'it_ai_outlooks_month_form',
+       'it_ai_outlooks_amounts_nonneg',
+       'it_ai_outlooks_range_order',
+       'it_ai_outlooks_direction_values',
+       'it_ai_outlooks_facts_shape',
+       'it_ai_outlooks_text_shape',
+       'it_ai_outlooks_text_source_values',
+       'it_ai_outlooks_lean_values',
+       'it_ai_outlooks_model_form',
+       'it_ai_outlooks_tokens_nonneg',
+       'it_ai_outlooks_tries_range');
+  if bad is not null then
+    raise exception 'AI 결제 예상 표에 검사 이름과 같은 이름의 다른 제약(열쇠·연결 등)이 있어요 — %: 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- B 예상 — 하루(한국 날짜) = 한 줄. 금액은 원 단위 정수.
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_outlooks (
+  day            date not null
+                 constraint it_ai_outlooks_pkey primary key,  -- 계산한 날(한국 날짜) — 하루 한 줄. 기본값 없음
+  month          text not null,                       -- 예상한 달 'YYYY-MM'. 기본값 없음
+  paid           bigint not null,                     -- 이번 달 이미 낸 돈(원). 기본값 없음
+  low            bigint not null,                     -- 이번 달 예상 — 낮게 잡으면
+  mid            bigint not null,                     -- 이번 달 예상 — 가운데
+  high           bigint not null,                     -- 이번 달 예상 — 높게 잡으면
+  prev_actual    bigint,                              -- 지난달 실제(자료가 없으면 null)
+  next_mid       bigint,                              -- 다음 달 예상 — 가운데(못 구하면 null)
+  next_low       bigint,
+  next_high      bigint,
+  direction      text,                                -- up 늘어남 · same 비슷 · down 줄어듦 · null = 견줄 지난달이 없음
+  facts          jsonb not null default '{}'::jsonb,  -- 코드가 만든 사실(AI 에게 준 것) 8,192자까지
+  "text"         jsonb not null default '{}'::jsonb,  -- 설명 글 {headline, why, next, leanWhy …} 4,096자까지
+  text_source    text not null default 'rule',        -- ai · rule(틀 문장)
+  lean           text,                                -- AI 의견 more 더 나올 듯 · same · less — null = 의견 없음. 예상 숫자는 안 바꿈
+  model          text not null default '',            -- 쓴 모델 이름(틀 문장이면 '')
+  input_tokens   integer,                             -- 비용 확인용(안 불렀거나 모르면 null)
+  output_tokens  integer,
+  tries          integer not null default 0,          -- 그날 AI 를 부른 횟수(0~20)
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()   -- 트리거가 모든 update 에서 갱신
+);
+
+
+-- ------------------------------------------------------------------
+-- B 검사 — DO 블록 하나 = 한 트랜잭션. 한도·값 목록을 바꾸면 이 블록을 고쳐 다시 실행(앱 상수와 같이).
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_month_form;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_month_form
+    check (month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$');
+
+  -- null 은 통과(못 구한 값)
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_amounts_nonneg;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_amounts_nonneg
+    check (paid >= 0 and low >= 0 and mid >= 0 and high >= 0
+           and (prev_actual is null or prev_actual >= 0)
+           and (next_mid is null or next_mid >= 0)
+           and (next_low is null or next_low >= 0)
+           and (next_high is null or next_high >= 0));
+
+  -- 범위가 뒤집히면 화면 "○○~○○원"이 거짓말이 됨
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_range_order;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_range_order
+    check (low <= mid and mid <= high
+           and (next_low is null or next_mid is null or next_low <= next_mid)
+           and (next_mid is null or next_high is null or next_mid <= next_high));
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_direction_values;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_direction_values
+    check (direction is null or direction in ('up', 'same', 'down'));
+
+  -- 사실 목록: 객체 또는 배열, 8,192자까지. case 로 순서를 정함(오류 대신 23514)
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_facts_shape;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_facts_shape
+    check (case when jsonb_typeof(facts) in ('object', 'array') then char_length(facts::text) <= 8192 else false end);
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_text_shape;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_text_shape
+    check (case when jsonb_typeof("text") = 'object' then char_length("text"::text) <= 4096 else false end);
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_text_source_values;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_text_source_values
+    check (text_source in ('ai', 'rule'));
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_lean_values;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_lean_values
+    check (lean is null or lean in ('more', 'same', 'less'));
+
+  -- 모델 이름 꼴(예 claude-opus-5-5): 소문자·숫자·점·하이픈 80자
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_model_form;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_model_form
+    check (model ~ '^[a-z0-9.-]{0,80}$');
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_tokens_nonneg;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_tokens_nonneg
+    check ((input_tokens is null or input_tokens >= 0) and (output_tokens is null or output_tokens >= 0));
+
+  alter table public.it_ai_outlooks drop constraint if exists it_ai_outlooks_tries_range;
+  alter table public.it_ai_outlooks add constraint it_ai_outlooks_tries_range
+    check (tries between 0 and 20);
+end
+$$;
+
+-- 색인은 기본 열쇠(day)로 충분 — 1년에 365줄, 읽기는 늘 날짜 순.
+
+
+-- B updated_at 자동 갱신 — 본문과 같은 함수(이 블록은 함수를 다시 만들지 않음)
+drop trigger if exists it_ai_outlooks_set_updated_at on public.it_ai_outlooks;
+create trigger it_ai_outlooks_set_updated_at
+  before update on public.it_ai_outlooks
+  for each row execute function public.set_updated_at();
+
+
+-- B 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만(본문과 같은 방식)
+alter table public.it_ai_outlooks enable row level security;
+
+revoke all on table public.it_ai_outlooks from anon, authenticated;
+
+grant select, insert, update, delete on table public.it_ai_outlooks to service_role;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_ai_outlooks              is 'AI 구독 결제 — 하루 한 줄 비용 예상(이번 달·다음 달)과 설명 글. 금액은 코드가 계산(AI 가 만든 금액 없음). lib/aiSubscription/outlookStore.ts 만 읽고 씀. 서버만';
+comment on column public.it_ai_outlooks.day          is '계산한 날(한국 날짜) — 하루 한 줄(기본 열쇠)';
+comment on column public.it_ai_outlooks.month        is '예상한 달 YYYY-MM';
+comment on column public.it_ai_outlooks.paid         is '그날까지 이번 달에 이미 낸 돈(원)';
+comment on column public.it_ai_outlooks.mid          is '이번 달 예상(원) — 범위는 low~high';
+comment on column public.it_ai_outlooks.prev_actual  is '지난달 실제(원) — 자료가 없으면 null(0 으로 넣지 말 것)';
+comment on column public.it_ai_outlooks.next_mid     is '다음 달 예상(원) — 범위는 next_low~next_high, 못 구하면 null';
+comment on column public.it_ai_outlooks.direction    is '지난달 대비 — up 늘어남 · same 비슷 · down 줄어듦 · null 견줄 것이 없음(코드가 정함)';
+comment on column public.it_ai_outlooks.facts        is '코드가 만든 사실(AI 에게 준 것) — 영수증 번호·카드·메일 제목·사람 이름 금지';
+comment on column public.it_ai_outlooks."text"       is '화면에 보일 설명 글(값을 끼워 넣은 뒤)';
+comment on column public.it_ai_outlooks.text_source  is 'ai · rule(틀 문장 — AI 를 끄거나 실패한 날)';
+comment on column public.it_ai_outlooks.lean         is 'AI 의견 — more · same · less, null 의견 없음. 예상 숫자를 바꾸지 않음';
+comment on column public.it_ai_outlooks.tries        is '그날 AI 를 부른 횟수 — 다시 쓰기 한도';
+
+notify pgrst, 'reload schema';

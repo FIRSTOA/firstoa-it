@@ -51,7 +51,7 @@ export type AiMailbox = 'gmail' | 'daum';
 export const AI_MAILBOXES: readonly AiMailbox[] = ['gmail', 'daum'];
 export const AI_MAILBOX_LABEL: Record<AiMailbox, string> = { gmail: '지메일', daum: '다음메일' };
 
-/** 종류 4가지(AM16 — firstoa-system 과 같은 글자). 이름·설명은 vendors.ts AI_KINDS */
+/** 종류 4가지(AM16 — firstoa-system 과 같은 글자, api 만 2026-12-16 "API·추가 사용"으로 넓힘). 이름·설명은 vendors.ts AI_KINDS */
 export type AiKind = 'sub' | 'api' | 'credit' | 'infra';
 
 /** 어사이드가 적은 자신 있는 정도. '' = 안 적음 */
@@ -145,7 +145,8 @@ export type AiReceiptClean = {
 
 /**
  * 확인 필요 이유(§4-2) — DB check_reasons 에 이 글자 그대로. 하나라도 있으면 state='check' 로 저장.
- * 앞의 11개 = 줄 검사(importParse), 뒤의 4개 = 다른 줄과 견줘 본 것(dedup).
+ * 앞의 11개 = 줄 검사(importParse), 그다음 4개 = 다른 줄과 견줘 본 것(dedup),
+ * 마지막 3개 = 2026-12-16 자동 받기와 같이 더한 것: sender_mismatch 는 사람 미리보기에도(intake.markSenders), first_seen·medium_confidence 는 자동 받기만(autoPolicy).
  */
 export const AI_CHECK_REASONS = [
   'amount_text_mismatch',
@@ -163,6 +164,9 @@ export const AI_CHECK_REASONS = [
   'same_day_same_amount',
   'cross_mailbox',
   'batch_conflict',
+  'sender_mismatch',
+  'first_seen',
+  'medium_confidence',
 ] as const;
 export type AiCheckReason = (typeof AI_CHECK_REASONS)[number];
 
@@ -182,6 +186,9 @@ export const AI_CHECK_REASON_TEXT: Record<AiCheckReason, string> = {
   same_day_same_amount: '같은 날 같은 금액이 또 있어요',
   cross_mailbox: '두 메일함에 같은 날 같은 금액이 있어 한 건으로 봤어요 — 따로 낸 돈이면 직접 넣어 주세요',
   batch_conflict: '같은 영수증이 이 글 안에 다른 값으로 또 있어요',
+  sender_mismatch: '보낸 곳이 그 서비스의 주소가 아니에요 — 진짜 영수증인지 메일에서 확인해 주세요',
+  first_seen: '처음 보는 서비스·종류예요',
+  medium_confidence: '어사이드가 PDF·표에서 찾아 적은 줄이에요 — 금액을 한 번 확인해 주세요',
 };
 
 /** 못 읽은 줄 이유(줄 모양 자체가 틀림 — 저장할 수 없음) */
@@ -414,7 +421,11 @@ export type AiExistingRow = Pick<
   AiReceiptRow,
   | 'id' | 'dedupKey' | 'source' | 'state' | 'vendorKey' | 'vendorText' | 'product' | 'receiptNo' | 'paidOn' | 'currency'
   | 'subtotal' | 'tax' | 'total' | 'seats' | 'cardLast4' | 'editedFields' | 'editedAt' | 'updatedAt'
->;
+> & {
+  /** 메일 받은 날·시각 — 자동 받기만 읽음(store.lookupExisting 의 times). 시각 null = 모름(예전 줄·사람이 넣은 줄) */
+  mailDate?: string | null;
+  mailTime?: string | null;
+};
 
 /**
  * 판정(dedup.judgeRows)에 넘길 "이미 있는 줄" — 서버가 dedup.lookupPlan(keyed) 이 준 값으로 **세 번 다** 읽어 채움(같은 줄이 겹쳐도 됨).

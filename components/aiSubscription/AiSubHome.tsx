@@ -8,6 +8,7 @@ import Dashboard from './Dashboard';
 import ImportPanel from './ImportPanel';
 import ReceiptList from './ReceiptList';
 import SettingsPanel from './SettingsPanel';
+import { useAiAuto } from './useAiAuto';
 import { useAiSubscription } from './useAiSubscription';
 
 const TABS: { v: AiSubTab; icon: string; long: string; short: string }[] = [
@@ -24,6 +25,11 @@ const tabOf = (v: string | null): AiSubTab => TABS.find((t) => t.v === v)?.v ?? 
  */
 export default function AiSubHome({ today, initialTab, userName }: { today: string; initialTab: AiSubTab; userName: string }) {
   const data = useAiSubscription(today);
+  // 자동 받기 상태·예상 설명 — 열 때 1번 + [다시 읽기] 때만. 실패해도 영수증 화면은 그대로
+  const auto = useAiAuto();
+  const reloadAll = useCallback(async () => {
+    await Promise.all([data.reload(), auto.reload()]);
+  }, [data, auto]);
   const [tab, setTab] = useState<AiSubTab>(initialTab);
   const [filter, setFilter] = useState<ReceiptFilter>(DEFAULT_RECEIPT_FILTER);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -87,8 +93,8 @@ export default function AiSubHome({ today, initialTab, userName }: { today: stri
           ))}
         </div>
         {userName ? null : <ByField />}
-        <button type="button" className="btn btn-ghost ais-reload" disabled={data.refreshing} onClick={() => void data.reload()}>
-          {data.refreshing ? '읽는 중…' : '🔄 다시 읽기'}
+        <button type="button" className="btn btn-ghost ais-reload" disabled={data.refreshing || auto.refreshing} onClick={() => void reloadAll()}>
+          {data.refreshing || auto.refreshing ? '읽는 중…' : '🔄 다시 읽기'}
         </button>
       </div>
 
@@ -120,7 +126,7 @@ export default function AiSubHome({ today, initialTab, userName }: { today: stri
       ) : null}
 
       <div role="tabpanel" id="ais-panel-dash" aria-labelledby="ais-tab-dash" hidden={!ready || tab !== 'dash'}>
-        {ready ? <Dashboard data={data} onImport={() => go('import')} onSettings={() => go('settings')} onCheck={goCheck} /> : null}
+        {ready ? <Dashboard data={data} auto={auto} onImport={() => go('import')} onSettings={() => go('settings')} onCheck={goCheck} /> : null}
       </div>
       <div role="tabpanel" id="ais-panel-list" aria-labelledby="ais-tab-list" hidden={!ready || tab !== 'list'}>
         {ready ? <ReceiptList data={data} filter={filter} onFilter={setFilter} /> : null}

@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import Anthropic from '@anthropic-ai/sdk';
+import { callClaude, hasClaudeKey } from '@/lib/ai/anthropic';
 import { createAdminClient, isSupabaseConfigured, ITAS_AI_RUNS_TABLE, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
 import {
   ITAS_AI_CASES_MAX,
@@ -32,8 +32,9 @@ import { loadItasSimilar } from './similarQuery';
 export type { ItasGuideFailCode, ItasGuideRunResult, ItasGuideState, ItasGuideUsage, ItasGuideView };
 
 /*
- * ITAS 🤖 AI 안내 — Anthropic 부르기 한 길(server-only). 설계 docs/tasks/2026-12-11-itas-ai-guide-photos.md §4-2 · N4~N14 · QA1·QA5.
- *  - **`@anthropic-ai/sdk` import 는 저장소 전체에서 이 파일 하나**, ITAS 에서 ANTHROPIC_API_KEY 읽기도 여기만(N10). lib/ocr.ts·priceSearch.ts 는 그대로.
+ * ITAS 🤖 AI 안내 — ITAS 에서 AI 를 부르는 한 길(server-only). 설계 docs/tasks/2026-12-11-itas-ai-guide-photos.md §4-2 · N4~N14 · QA1·QA5.
+ *  - SDK 부르기·ANTHROPIC_API_KEY 읽기는 공통부 lib/ai/anthropic.ts 로 옮김(2026-12-16 — `@anthropic-ai/sdk` import 는 저장소 전체에서 그 파일 하나).
+ *    모델·effort·시간·글자 한도는 여기서 넘기는 aiConfig 값 그대로. ITAS 안에서 그 파일을 부르는 곳은 여기뿐(N10).
  *  - 부르는 곳 = route POST /api/itas/ai(runItasGuide — 서버 액션 아님: 한 화면의 액션은 차례로 돌아 20~60초 동안 [저장]이 멈춤, N14) 뿐.
  *    저장된 안내 읽기(readItasGuide)는 AI 호출 0 — 상세 열기·받기·저장·폴링·목록·홈에 AI 를 붙이지 말 것(N4).
  *  - 한도(N13): 부르기 **전에** it_itas_ai_runs 에 한 줄 → 오늘(한국 0시~) 줄 수(limit_day·limit_ticket 줄 뺌, abandoned·실패도 셈) > 30 이면 limit_day,
@@ -85,12 +86,9 @@ function fail(code: ItasGuideFailCode, error: string = MSG[code]): Extract<ItasG
   return { ok: false, code, error };
 }
 
-function apiKey(): string {
-  return (process.env.ANTHROPIC_API_KEY ?? '').trim();
-}
 /** 스위치 + 키 — 화면 단추 보이기(enabled)와 부르기 전 확인이 같은 판정 */
 function aiReady(): boolean {
-  return ITAS_AI_ENABLED && apiKey() !== '';
+  return ITAS_AI_ENABLED && hasClaudeKey();
 }
 function parseId(v: unknown): string | null {
   if (typeof v !== 'string') return null;
@@ -109,11 +107,6 @@ function kstMidnightIso(ms: number): string {
   const ymd = new Date(ms + 9 * 3600_000).toISOString().slice(0, 10);
   return new Date(`${ymd}T00:00:00+09:00`).toISOString();
 }
-/** DB 검사 ^[a-z0-9.\-]{0,80}$ 에 맞춤 */
-function cleanModel(v: unknown): string {
-  return (typeof v === 'string' ? v : '').toLowerCase().replace(/[^a-z0-9.-]/g, '-').slice(0, 80);
-}
-const tokenCount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
 
 async function followMerged(sb: Supa, mergedInto: string): Promise<string> {
   let cur = mergedInto;
@@ -260,58 +253,6 @@ async function finishRun(sb: Supa, rowId: number, patch: Omit<RunPatch, 'done_at
   }
 }
 
-type ModelReply =
-  | { kind: 'ok'; text: string; stop: string | null; model: string; inTok: number | null; outTok: number | null }
-  | { kind: 'err'; code: ItasGuideFailCode; http: number | null };
-
-/** SDK 오류 → code(문구 비교 없음 — 타입 클래스로) */
-function sdkFailCode(err: unknown): { code: ItasGuideFailCode; http: number | null } {
-  if (err instanceof Anthropic.APIConnectionTimeoutError) return { code: 'timeout', http: null };
-  if (err instanceof Anthropic.APIConnectionError) return { code: 'api_error', http: null };
-  if (err instanceof Anthropic.RateLimitError) return { code: 'overloaded', http: 429 };
-  if (err instanceof Anthropic.OverloadedError) return { code: 'overloaded', http: 529 };
-  if (err instanceof Anthropic.InternalServerError && err.type === 'overloaded_error') {
-    return { code: 'overloaded', http: typeof err.status === 'number' ? err.status : null };
-  }
-  if (err instanceof Anthropic.APIError) {
-    const http = typeof err.status === 'number' ? err.status : null;
-    return { code: http === 529 ? 'overloaded' : 'api_error', http };
-  }
-  return { code: 'api_error', http: null };
-}
-
-/** Anthropic 한 번(N11 그대로 — thinking·temperature·top_p·미리 채우기 없음, 자동 재시도 0) */
-async function callModel(system: string, user: string): Promise<ModelReply> {
-  try {
-    const client = new Anthropic({ apiKey: apiKey() });
-    const msg = await client.beta.messages.create(
-      {
-        model: ITAS_AI_MODEL,
-        max_tokens: ITAS_AI_MAX_TOKENS,
-        system,
-        messages: [{ role: 'user', content: user }],
-        output_config: { effort: ITAS_AI_EFFORT, format: { type: 'json_schema', schema: GUIDE_JSON_SCHEMA } },
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-      },
-      { timeout: ITAS_AI_TIMEOUT_MS, maxRetries: 0 },
-    );
-    // 글 블록만 이어 붙임(생각·fallback 등 다른 블록은 건너뜀)
-    const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
-    return {
-      kind: 'ok',
-      text,
-      stop: msg.stop_reason ?? null,
-      model: cleanModel(msg.model),
-      inTok: tokenCount(msg.usage?.input_tokens),
-      outTok: tokenCount(msg.usage?.output_tokens),
-    };
-  } catch (err) {
-    const f = sdkFailCode(err);
-    return { kind: 'err', code: f.code, http: f.http };
-  }
-}
-
 /**
  * [🤖 AI 안내 받기]·[🔄 다시 만들기] 한 번(route 만 부름). 예외를 던지지 않음.
  * 순서(§4-2): 스위치·키·이름 → 접수(merged 면 redirectTo) → 처리 줄 → 비슷한 지난 접수(처리내용 있는 것 8) → 프롬프트·지문
@@ -425,7 +366,15 @@ async function runGuide(ticketIdRaw: string, byRaw: string, tr: Trace): Promise<
 
     // 7. SDK
     const started = Date.now();
-    const reply = await callModel(prompt.system, prompt.user);
+    const reply = await callClaude({
+      model: ITAS_AI_MODEL,
+      maxTokens: ITAS_AI_MAX_TOKENS,
+      effort: ITAS_AI_EFFORT,
+      timeoutMs: ITAS_AI_TIMEOUT_MS,
+      system: prompt.system,
+      user: prompt.user,
+      schema: GUIDE_JSON_SCHEMA,
+    });
     tr.ms = Date.now() - started;
     if (reply.kind === 'err') {
       if (reply.http !== null) tr.extra += ` http=${reply.http}`;

@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { restoreAiReceipt } from '@/app/ai-subscription/actions';
 import { dashboardFrom, sumRows } from '@/lib/aiSubscription/aggregate';
+import { AI_AUTO_BY } from '@/lib/aiSubscription/autoConfig';
 import { formatOriginal, wonText } from '@/lib/aiSubscription/money';
 import { AI_CHECK_REASON_TEXT, AI_MAILBOX_LABEL, type AiReceiptRow } from '@/lib/aiSubscription/types';
 import { AI_KINDS, AI_VENDOR_OPTIONS, effectiveKind, vendorName } from '@/lib/aiSubscription/vendors';
@@ -44,7 +45,14 @@ export default function ReceiptList({ data, filter, onFilter }: { data: AiSubDat
     onFilter({ ...filter, ...patch });
   };
 
-  const counts = useMemo(() => ({ check: rows.filter((r) => r.state === 'check').length, void: rows.filter((r) => r.state === 'void').length }), [rows]);
+  const counts = useMemo(
+    () => ({
+      check: rows.filter((r) => r.state === 'check').length,
+      void: rows.filter((r) => r.state === 'void').length,
+      auto: rows.filter((r) => r.createdBy === AI_AUTO_BY).length,
+    }),
+    [rows],
+  );
   const vendors = useMemo(() => {
     const have = new Set(rows.map(vendorOf));
     const known = AI_VENDOR_OPTIONS.filter((v) => have.has(v.key));
@@ -58,6 +66,7 @@ export default function ReceiptList({ data, filter, onFilter }: { data: AiSubDat
       if (filter.view !== 'all' && r.state !== filter.view) return false;
       if (filter.vendor !== 'all' && vendorOf(r) !== filter.vendor) return false;
       if (filter.month !== 'all' && !r.paidOn.startsWith(filter.month)) return false;
+      if (filter.auto && r.createdBy !== AI_AUTO_BY) return false;
       if (words.length === 0) return true;
       const t = searchText(r);
       return words.every((w) => t.includes(w));
@@ -81,7 +90,7 @@ export default function ReceiptList({ data, filter, onFilter }: { data: AiSubDat
     setNote({ tone: 'good', text: '되살렸어요 — 다시 숫자에 들어가요.' });
   }
 
-  const filtered = filter.view !== 'all' || filter.vendor !== 'all' || filter.month !== 'all' || filter.query.trim() !== '';
+  const filtered = filter.view !== 'all' || filter.vendor !== 'all' || filter.month !== 'all' || filter.query.trim() !== '' || filter.auto;
 
   return (
     <>
@@ -127,6 +136,11 @@ export default function ReceiptList({ data, filter, onFilter }: { data: AiSubDat
               <button type="button" className={`chip${filter.view === 'void' ? ' active' : ''}`} aria-pressed={filter.view === 'void'} onClick={() => set({ view: 'void' })}>
                 뺀 것 {counts.void}
               </button>
+              {counts.auto > 0 || filter.auto ? (
+                <button type="button" className={`chip${filter.auto ? ' active' : ''}`} aria-pressed={filter.auto} onClick={() => set({ auto: !filter.auto })} title="어사이드가 매일 자동으로 넣은 영수증만 보기">
+                  자동으로 들어온 것 {counts.auto}
+                </button>
+              ) : null}
             </div>
           </div>
           <div className="filter-row">

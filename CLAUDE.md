@@ -330,7 +330,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     로그인 붙일 때 같이 막을 곳: `app/itas/checklistActions.ts` 전부(같은 사이트 확인만 있음) — `/checklist` 는 예외(링크 열쇠).
   - **🤖 AI 안내 · 📷 처리 전·후 사진 · 📨 카톡 처리 보고**(2026-12-11, 설계 `docs/tasks/2026-12-11-itas-ai-guide-photos.md` — 맨 위 사용자 답 QA1~QA7 → N1~N36 → §17 검사실 조건 K12~K21 우선. 사용자 "점검표는 너가 만들어주는거 아니였어? 3가지만 우선 나오고 펼쳐서 … 퍼스트가 당장 고객에게 안내할수있는 방법 3가지 저렴하게 처리할수있는 방법 3가지", "처리 전후 사진 … 카톡방으로까지"):
     - 사용자 답: QA1 AI 는 **[🤖 AI 안내 받기]를 누를 때만**(접수마다 저장, 다시 만들기도 누를 때만) · QA2 싼 방법은 대략 비용 + 누가 내는지(퍼스트/고객/확인 필요) 둘 다 · QA4 카톡은 **[📨 카톡 보내기] 단추로만**(저장으로 저절로 안 감) · QA5 싼 방법 3가지 글은 합쳐 500~1,000자(서버가 1,000자로 맞춤, 웹 검색 없음) · QA6 누가 내는지 = 임대 기기 고장·노후 퍼스트 / 고객 과실·고객 소유·소모품·고객 구매 SW·'유상' 고객 / 그 밖 확인 필요 · QA7 방 **`신)it접수 as`**(④⑤ CS 지역 AS 방과 **다른 방** — 사용자 "다른 방이야").
-    - AI 한 길 = `lib/itas/ai.ts`(server-only) — **`@anthropic-ai/sdk` import 는 저장소 전체에서 이 파일 하나**, ITAS 안 `ANTHROPIC_API_KEY` 읽기도 여기만(ocr·priceSearch 는 예전 fetch 그대로). 모델 `claude-opus-5-5`·effort medium·json_schema·`fallbacks:'default'`(server-side-fallback 베타)·자동 재시도 0·90초. 부르는 곳 = route `POST /api/itas/ai`(maxDuration 120 — 서버 액션은 한 화면에서 줄 서서 [저장]이 멈춤) · 저장된 안내 읽기 `getItasGuide`.
+    - AI 한 길 = `lib/itas/ai.ts`(server-only) → 실제 부르기는 공용 `lib/ai/anthropic.ts callClaude`(2026-12-16 — AI 구독 결제 예상 글과 같이 씀) — **`@anthropic-ai/sdk` import·`ANTHROPIC_API_KEY` 읽기는 그 파일 하나**(ocr·priceSearch 는 예전 fetch 그대로). 모델 `claude-opus-5-5`·effort medium·json_schema·`fallbacks:'default'`(server-side-fallback 베타)·자동 재시도 0·90초. 부르는 곳 = route `POST /api/itas/ai`(maxDuration 120 — 서버 액션은 한 화면에서 줄 서서 [저장]이 멈춤) · 저장된 안내 읽기 `getItasGuide`.
       AI 에 가는 글 = `aiPrompt.ts`(순수) `scrubForAi` — 업체·주소·성함·자산번호·시리얼·전화·메일·URL·IP·6자리 넘는 숫자 가림(채움 글 '없음'·'모름' 은 가리기 목록에서 뺌). 결과 검사 `aiGuide.ts validateGuide`(DB 에서 읽은 것도 다시), 화면은 글자로만. 한도 하루 30번·접수당 5번(`it_itas_ai_runs` 줄로 셈, 진행 중 하나만). **'use client' 파일이 ai.ts·aiPrompt.ts·SDK 를 import 하지 말 것**(타입은 aiGuide 에서). 한 번 약 110~170원.
     - 사진 = 공개 버킷 `prep-photos` 의 ITAS 앨범 폴더(경로는 서버가 정함 — **앨범 id ≠ 접수 id**, `it_itas_albums`), JPEG 2MB·처리 전/후 종류마다 15장, 공개 앨범 `/album?id=` 넷째 갈래(출고 → 반출 → 입고 → ITAS). 카톡 보고에 든 사진은 잠김(지우기 409 — 잘못 올린 잠긴 사진은 사람이 Storage 에서). 알고 감: 잠금 확인과 지우기 사이에 보고가 저장되면 막 잠긴 사진이 지워질 수 있음(앨범 장 수가 글보다 하나 적을 뿐, 카톡이 두 번 가진 않음) · 종류마다 15장은 동시 올리기로 조금 넘을 수 있음(글은 15장으로 자름).
     - 카톡 한 길 = `lib/itas/reportStore.ts deliverItasReportKakao`(반출·입고와 같은 규칙 — sent_at 조건부 차지 뒤에만 outbox, 확실한 거절만 되돌림, 모름은 [확인함], 다시 보내기는 저장된 글). 방 이름 상수는 `lib/itas/reportConfig.ts` 한 곳(바꾸면 설명서 `docs/itas.ts` 와 이 절의 글자도 같이). 글은 **서버가 DB 값으로**(`reportDraft`·`reportMessage` — 화면 seenMessage 는 비교만), 연락처·주소·자산번호·시리얼 0, 1,500자. 접수마다 `n번째` 보고(같은 글·모름 남음이면 거절).
@@ -469,7 +469,25 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   이름 = 로그인 이름 → 화면 `쓰는 분 이름`(`by`, 20자 — 메일·전화 꼴이면 버림, localStorage `it_ai_sub_by`) → ''. **공지는 계속 로그인한 사람만**(카톡방에 글이 나감).
   홈 카드(`loadAiSubscriptionCard`)도 로그인 없이 숫자를 보여 줌(같은 날 같이 바꿈).
 - 화면 `components/aiSubscription/*`(열 때 1번 + 다시 읽기, 폴링 없음, 탭은 숨기기만 — 붙여넣던 글이 안 사라지게), CSS `.ais-*`, 설명서 `ai-subscription`. 막대 색은 서비스에 고정(`aiSubShared.ts` — 순위로 다시 칠하지 말 것), 그림 높이 200px 는 CSS 와 `MonthBars PLOT_H` 를 같이.
-- 안 하는 것: 카드 결의서 화면(다른 저장소) 옮기기·고치기, 결제 실패·환불·사용량 경고 모으기, 어사이드가 화면에 직접 붙여넣기(나중 후보 — 저장은 그때도 사람).
+- 안 하는 것: 카드 결의서 화면(다른 저장소) 옮기기·고치기, 환불 모으기, 구글 앱스 스크립트·IMAP 으로 메일 읽기(사용자 "어사이드로 할수가 없냐고" — 메일함이 다음메일 + 지메일 여러 계정이고 ChatGPT 구독료는 메일이 안 옴).
+
+### 매일 자동 받기 · 이번 달/다음 달 예상 — 2026-12-16 (자동 받기는 **시험 모드**)
+
+설계 `docs/tasks/2026-12-16-ai-subscription-auto.md`(맨 위 팀장 결정 TL1~TL4 → AU 결정 표가 본문과 앞 설계보다 우선). 사용자 요청: "매달하는게 아니라 매일 올떄마다 캐치해서 자동으로 … ai판단하에 이번달이 늘어나겠다 줄어들겠다 마지막달에는 다음달 예상 비용" · "어사이드로" · "하루에 한번" → 설계안에 **"추천대로 해줘"**.
+그 답에 든 것: 이 PC 의 어사이드 루틴 매일 10시 · 이상한 영수증은 합계에 안 넣고 **남겨 둠** · 설명 글은 AI(유료, 한 달 3천 원 안팎) · 알림은 **홈·화면만**(카톡은 나중에 — 방 이름·승인·integration-rules) · 어사이드가 엉뚱한 단추를 누르는 것을 기계적으로 막는 장치는 없음을 알고 진행.
+- **"저장은 사람이"의 예외는 전용 화면 하나뿐** = `/ai-subscription/auto`(Shell·메뉴·링크 없음, 단추는 [저장] 하나 — 어사이드만 엶). 사람 길(붙여넣기 → 미리보기 → 저장)과 처음용·매달용 지시문은 예비로 그대로.
+- **★ 전용 화면과 그 액션 둘(`getAutoIntake`·`submitAutoReceipts`)의 답에는 고정 글·날짜·숫자·정해진 이름만** — 별명·메일 제목·상품 이름·메모·AI 글·DB 오류 글을 절대 싣지 말 것(어사이드가 그 화면을 읽으므로 남이 쓴 글이 지시가 될 수 있음). 칸을 더할 때 꼭 볼 것.
+- **스위치 `lib/aiSubscription/autoConfig.ts AI_AUTO_MODE`**: `'off'` · `'test'`(판정만 하고 실행 기록만 남김 — 영수증·묶음·남겨 둠에 안 씀, 지금) · `'on'`. **'on' 커밋은 사용자 "켜" 뒤에만** — 그 전에 이미 저장된 기간을 매일용 지시문으로 두 번 읽혀 줄마다 비교(새로 0·빠짐 0·남겨 둠 오판 0). 켤 때 설명서 `docs/aiSubscription.ts` 의 "시험 중" 글도 같이. 비상 끄기 = 'off' 한 줄(들어온 줄은 목록 `자동으로 들어온 것` 칩으로 골라 숫자에서 빼기).
+- 무엇을 읽을지는 **앱이 메일함마다 계산해** 전용 화면에 보여 줌(`autoPeriod.ts` — 최근 5일 + 밀린 날 13일까지, 60일 안). 꺼져 있던 날은 다음 실행이 메움. 읽은 날로 치는 근거도 답의 말이 아니라 앱이 보여 준 기간. 메일함 이름은 `지메일 1`·`다음메일` 같은 정해진 글자만 — **메일 주소는 `설정`의 지시문 칸(브라우저 화면 안, 새로 고치면 지워짐)과 어사이드 루틴에만** — 서버·DB·브라우저 저장·로그에 남기지 말 것.
+- 판정 순서 `autoRun.ts runAuto` = 사람 길과 같은 줄 검사(`parseAutoImport`) → 같은 메일 사본 합치기·번호 없는 줄 자리 정하기(`autoCopies.ts`) → `judgeRows` → 자동 전용 규칙(`autoPolicy.ts` — 모르는 서비스·보낸 곳 다름·최고 금액의 3배 초과·금액/날짜가 바뀐 줄 등은 남겨 둠, 저장된 줄을 덮지 않음). 저장 순서는 사람 길과 같은 `intake.ts storeIntake` 한 곳.
+- 표 = SQL 순서표 **53**(`it_ai_auto_runs`·`it_ai_auto_boxes`·`it_ai_holds` + `it_ai_receipts.mail_time`) — 읽고 쓰기 `autoStore.ts` 한 곳. **남겨 둠은 합계·예상에 안 들어감**, [넣기]/[버리기]는 사람(`autoHold.ts`), 버린 줄은 다시 와도 안 되살아남. 멈춤·밀림 글은 `autoHealth.ts` 한 곳(대시보드와 홈이 같은 말, 영업일로만 셈 — 공휴일은 모름).
+- 매일용 지시문 = `prompt.ts dailyPrompt`. 글을 고치면 `AI_DAILY_PROMPT_VERSION` 을 하나 올리고(화면이 "다시 복사해 주세요") 어사이드 루틴에도 다시 넣을 것. 전용 화면의 결과 글(`끝 — …`·`실패 — …`)을 지시문이 알아보므로 둘은 같이 고침.
+- **예상 숫자는 코드만**(순수 `forecast.ts buildForecast` — 화면·서버 같은 함수, 지난 달들로 맞는지 보는 `forecastBacktest.ts`). AI 는 자리표가 든 설명만 쓰고 `outlookText.ts checkOutlookAnswer` 가 **숫자를 직접 적거나 방향이 다르면 버리고** 틀 문장으로. 표 = 순서표 **54**(`it_ai_outlooks` — 하루 한 줄), 읽고 쓰기 `outlookStore.ts`.
+  범위 = 이번 달은 위아래 같은 폭(`spanOf`·`rangeOf`), 다음 달은 위·아래를 따로(`nextRangeOf` — 같은 폭이면 아래가 0원까지 내려갔음). 바꾸면 `지난 달로 맞춰 보기`로 다시 잴 것.
+- **구독 ↔ 쓴 만큼**: 클로드 팀의 "추가 사용량 충전"은 상품 이름에 plan 이 들어가도 구독이 아님 — `vendors.ts USAGE_RE` 가 구독 낱말보다 먼저, 이미 저장된 줄은 읽을 때 `storedKind` 가 바로잡음(DB 안 고침, 사람이 정한 종류가 우선). 구독으로 세면 예상이 "안 온 결제 수십 건"으로 부풀음.
+  AI 는 하루 한 번(자동 받기가 끝난 뒤 `after()`, 시험이어도) + [다시 쓰기] 1번까지 = 하루 2번. AI 에 가는 것은 서비스 이름·합계·날짜뿐(메일 제목·카드·주소 없음). 비상 끄기 = `outlookConfig.ts AI_OUTLOOK_AI=false`(숫자는 그대로).
+- 홈 카드 = 이번 달 합계 · 이번 달 예상(▲▼, 25일부터 다음 달) · 확인할 것. 홈은 AI 를 부르지 않고 적어 둔 값만 읽음.
+- 로그 `[ai-auto]`·`[ai-outlook]` code·건수·ms 만. **로그인 붙일 때 같이 막을 곳**: `autoActions.ts`·`outlookActions.ts`(첫 줄 `requireUser` — 'on' 이면 저절로), `/ai-subscription/auto` 는 어사이드 브라우저에도 로그인해 두어야 함. `after()` 안에서는 requireUser 를 부르지 말 것.
 
 ## 출고 준비 리스트 (/shipment-prep) — 2026-11 구축
 

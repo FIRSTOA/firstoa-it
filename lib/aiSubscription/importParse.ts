@@ -12,6 +12,10 @@
  *   그 묶음이 통째로 안 들어감. 저장할 수 없는 값(결제일·합계·통화)은 '못 읽음', 나머지는 비우거나 자르고 reasons 로 알림. SQL 검사를 바꾸면 여기도 같이.
  */
 import { maskPhones } from '@/lib/itas/rules';
+import { AI_AUTO_BOXES, AI_BOX_CHATGPT, AI_BOX_DAUM, AI_BOX_NEW } from './autoTypes';
+import type { AiAutoBox, AiAutoParsed, AiAutoRow, AiAutoWhy } from './autoTypes';
+import { AI_SIGNAL_TEXT } from './outlookTypes';
+import type { AiSignal, AiSignalType } from './outlookTypes';
 import {
   AI_CSV_COLUMNS,
   AI_MAILBOXES,
@@ -35,6 +39,7 @@ import type {
   AiParseFailCode,
   AiParseResult,
   AiParseWarning,
+  AiParsedBatch,
   AiParsedRow,
   AiRawReceipt,
   AiReceiptClean,
@@ -483,50 +488,60 @@ function countSkipped(v: unknown): AiSkipCount[] {
   return [...m].map(([reason, count]) => ({ reason, count }));
 }
 
+/** 글에서 찾은 덩어리(doc — CSV 면 빈 것)와 줄 원문(rawRows)까지 — 자동 길이 새 칸을 더 읽을 때 씀 */
+type ReadImport = { ok: true; batch: AiParsedBatch; doc: Obj; rawRows: unknown[] } | { ok: false; fail: AiParseFail };
+
 /**
  * 붙여 넣은 글 → 줄들. today = 한국 날짜(미래 날짜 검사용 — 서버가 kstTodayYmd() 로 줌).
  * 서버 액션은 미리보기·저장 둘 다 이 함수로 같은 글을 다시 읽을 것.
  */
 export function parseAiImport(text: string, today: string): AiParseResult {
-  if (typeof text !== 'string' || text.trim() === '') return fail('empty');
-  if (text.length > AI_PASTE_MAX_BYTES || new TextEncoder().encode(text).length > AI_PASTE_MAX_BYTES) return fail('too_large');
+  const r = readImport(text, today);
+  return r.ok ? r.batch : r.fail;
+}
+
+/** fix = 줄 원문을 검사하기 전에 고칠 것(자동 길만 — 메일함 이름을 메일함 칸으로) */
+function readImport(text: string, today: string, fix: (raw: unknown) => unknown = (r) => r): ReadImport {
+  const no = (code: AiParseFailCode, envelope?: AiEnvelope): ReadImport => ({ ok: false, fail: fail(code, envelope) });
+  if (typeof text !== 'string' || text.trim() === '') return no('empty');
+  if (text.length > AI_PASTE_MAX_BYTES || new TextEncoder().encode(text).length > AI_PASTE_MAX_BYTES) return no('too_large');
   // 화면에서 복사하면 들여쓰기가 특수 공백으로 오기도 함(JSON 이 못 읽음)
   const body = text.replace(/^\uFEFF/, '').replace(/\u00A0/g, ' ').replace(/\r\n?/g, '\n');
 
   const found: Found = { docs: [], wrongSchema: false, envelope: NO_ENVELOPE, envelopes: 0, texts: [] };
   collect(body, found, 0);
   const env = found.envelope;
-  if (found.envelopes > 1) return fail('multiple_documents', env);
+  if (found.envelopes > 1) return no('multiple_documents', env);
 
   const real = found.docs.filter((d) => !isTemplate(d));
   const docs = [...new Map(real.map((d) => [JSON.stringify(d), d])).values()];
-  if (docs.length > 1) return fail('multiple_documents', env);
+  if (docs.length > 1) return no('multiple_documents', env);
 
   let format: 'json' | 'csv' = 'json';
   let rawRows: unknown[];
   let doc: Obj = {};
   if (docs.length === 1) {
     doc = docs[0];
-    if (!Array.isArray(doc.receipts)) return fail('bad_shape', env);
+    if (!Array.isArray(doc.receipts)) return no('bad_shape', env);
     rawRows = doc.receipts;
   } else {
     const csv = found.texts.map(readCsv).find((c) => c !== null);
     if (!csv) {
-      if (found.docs.length > 0) return fail('prompt_pasted', env);
-      if (found.texts.some((t) => t.includes(AI_RECEIPTS_SCHEMA))) return fail('broken_json', env);
-      if (found.wrongSchema) return fail('wrong_schema', env);
-      if (isIncompleteRun(env)) return fail('aside_no_answer', env);
-      return fail('no_document', env);
+      if (found.docs.length > 0) return no('prompt_pasted', env);
+      if (found.texts.some((t) => t.includes(AI_RECEIPTS_SCHEMA))) return no('broken_json', env);
+      if (found.wrongSchema) return no('wrong_schema', env);
+      if (isIncompleteRun(env)) return no('aside_no_answer', env);
+      return no('no_document', env);
     }
     format = 'csv';
     rawRows = csv;
   }
-  if (rawRows.length > AI_PASTE_MAX_ROWS) return fail('too_many_rows', env);
+  if (rawRows.length > AI_PASTE_MAX_ROWS) return no('too_many_rows', env);
 
   const rows = rawRows.map((r, i): AiParsedRow =>
     r === 'csv_columns' && format === 'csv'
       ? { index: i + 1, receipt: null, reasons: [], unreadable: 'csv_columns', hint: '' }
-      : toParsedRow(r, i + 1, today),
+      : toParsedRow(fix(r), i + 1, today),
   );
 
   const named = (Array.isArray(doc.mailboxes) ? doc.mailboxes : []).map(readMailbox);
@@ -540,11 +555,103 @@ export function parseAiImport(text: string, today: string): AiParseResult {
   if (!period.to) warnings.push('no_period');
   if (mailboxes.length === 0) warnings.push('no_mailbox');
 
-  return {
+  const batch: AiParsedBatch = {
     ok: true, format, envelope: env, collectedAt: readIso(doc.collectedAt), period, mailboxes, rows,
     skipped: countSkipped(doc.skipped), warnings,
   };
+  return { ok: true, batch, doc, rawRows };
 }
+
+// ═════════════════════════ 자동 받기 — 매일용 답의 새 칸(box·mailTime·run·signals) ═════════════════════════
+
+/**
+ * 메일함 이름 정리 — 정해진 이름만(번호 이름). **메일 주소째 적혀 와도 이름만 남김**: `지메일 1 (a@b)` → `지메일 1`, 주소만 있으면 ''.
+ * 번호 없는 지메일·10번 넘는 것은 `새 지메일`(지시문에 번호를 더하라고 알림).
+ */
+export function readAutoBox(v: unknown): AiAutoBox | '' {
+  const s = cleanText(v).toLowerCase();
+  if (/^(?:새|new)\s*(?:지메일|gmail)/.test(s)) return AI_BOX_NEW;
+  const n = /^(?:지메일|gmail)\s*#?([1-9])(?!\d)/.exec(s)?.[1];
+  if (n) return AI_AUTO_BOXES.find((b) => b === `지메일 ${n}`) ?? '';
+  if (/^(?:지메일|gmail)(?![a-z0-9@.])/.test(s)) return AI_BOX_NEW;
+  if (/^(?:다음|daum|hanmail)(?![a-z0-9@.])/.test(s)) return AI_BOX_DAUM;
+  return /^(?:chat\s*gpt|챗\s*gpt|챗지피티)(?![a-z0-9@.])/.test(s) ? AI_BOX_CHATGPT : '';
+}
+
+/** 받은 시각 → 'HH:MM'(24시간). `9:12`·`09:12:30`·`오후 3:40`·`3:40 PM` 도. 못 읽으면 null(→ 시각 모름) */
+export function readMailTime(v: unknown): string | null {
+  const s = cleanText(v).toUpperCase();
+  const m = /^(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/.exec(s);
+  if (!m || (m[1] && m[4])) return null;
+  const half = m[1] ?? m[4] ?? '';
+  let h = Number(m[2]);
+  if (half && (h < 1 || h > 12)) return null;
+  if (half) h = (h % 12) + (half === '오후' || half === 'PM' ? 12 : 0);
+  return h > 23 || Number(m[3]) > 59 ? null : `${String(h).padStart(2, '0')}:${m[3]}`;
+}
+
+const AUTO_WHY: readonly AiAutoWhy[] = ['logged_out', 'not_finished', 'not_found'];
+const SIGNALS_MAX = 50;
+
+/** 알림 메일 — 아는 서비스·제대로 된 날짜·정해진 종류만(제목·내용 칸이 있어도 안 읽음). 같은 것은 한 번 */
+function readSignals(v: unknown, today: string): AiSignal[] {
+  const out = new Map<string, AiSignal>();
+  for (const x of Array.isArray(v) ? v : []) {
+    if (!isObject(x) || out.size >= SIGNALS_MAX) continue;
+    const vendorKey = resolveVendorKey({ vendorText: cutText(cleanText(x.vendor), AI_TEXT_MAX.vendorText) });
+    const date = readYmd(x.date);
+    const type = cleanText(x.type).toLowerCase();
+    if (!vendorKey || !date || date > today || !Object.hasOwn(AI_SIGNAL_TEXT, type)) continue;
+    out.set(`${vendorKey}|${date}|${type}`, { vendorKey, date, type: type as AiSignalType });
+  }
+  return [...out.values()];
+}
+
+/**
+ * 자동 받기(매일용 지시문)의 답 — 사람 길과 **같은 줄 검사**를 지나고, 새 칸만 더 읽음. 사람 길(parseAiImport)은 이 칸들을 모르는 채 그대로.
+ * - CSV 는 받지 않음(매일용은 늘 JSON). 메일함 칸(mailbox)은 줄의 box 로 정함 — ChatGPT 화면 줄은 비움.
+ * - 끝까지 못 한 답(겉봉투 outcome)이면 어느 메일함도 "다 봄"으로 안 침.
+ */
+export function parseAutoImport(text: string, today: string): ({ ok: true } & AiAutoParsed) | AiParseFail {
+  const r = readImport(text, today, (raw) => {
+    if (!isObject(raw)) return raw;
+    const box = readAutoBox(raw.box);
+    return box ? { ...raw, mailbox: box === AI_BOX_CHATGPT ? null : box === AI_BOX_DAUM ? 'daum' : 'gmail' } : raw;
+  });
+  if (!r.ok) return r.fail;
+  if (r.batch.format !== 'json') return fail('no_document', r.batch.envelope);
+  const rows = r.batch.rows.map((row, i): AiAutoRow => {
+    const raw = r.rawRows[i];
+    return { ...row, box: isObject(raw) ? readAutoBox(raw.box) : '', mailTime: isObject(raw) ? readMailTime(raw.mailTime) : null };
+  });
+  const run = isObject(r.doc.run) ? r.doc.run : {};
+  const version = readNumber(run.promptVersion);
+  const boxes = new Map<AiAutoBox, AiAutoParsed['run']['boxes'][number]>();
+  for (const b of Array.isArray(run.boxes) ? run.boxes : []) {
+    const box = isObject(b) ? readAutoBox(b.box) : '';
+    if (!isObject(b) || !box) continue;
+    // 글자 "true" 로 적어도(답 모양이 글자라) 받음
+    const done = (b.done === true || cleanText(b.done).toLowerCase() === 'true') && !isIncompleteRun(r.batch.envelope);
+    const listed = readNumber(b.listed);
+    const why = cleanText(b.why).toLowerCase() as AiAutoWhy;
+    const before = boxes.get(box);
+    // 같은 이름이 두 번이면(새 지메일이 둘 등) 하나라도 못 본 것이 있으면 못 본 것
+    boxes.set(box, {
+      box,
+      done: done && (before?.done ?? true),
+      listed: (listed !== null && Number.isInteger(listed) && listed >= 0 && listed < 100_000 ? listed : 0) + (before?.listed ?? 0),
+      why: done ? (before?.why ?? '') : AUTO_WHY.includes(why) ? why : 'not_finished',
+    });
+  }
+  return {
+    ok: true,
+    batch: r.batch,
+    rows,
+    run: { promptVersion: version !== null && Number.isInteger(version) && version >= 0 && version <= 100_000 ? version : null, boxes: [...boxes.values()] },
+    signals: readSignals(r.doc.signals, today),
+  };
+}
+
 
 // ═════════════════════════ 사람이 직접 넣기·고치기(서버가 다시 검사) ═════════════════════════
 

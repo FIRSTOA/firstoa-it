@@ -6,6 +6,8 @@ import { monthsEndingAt } from '@/lib/aiSubscription/aggregate';
 import { formatOriginal, isValidRate } from '@/lib/aiSubscription/money';
 import { AI_FX_MAX, AI_FX_MIN, AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
 import { callAction, kstFull, kstMd, mdText, monthText, typedBy } from './aiSubShared';
+import AutoPromptBox from './AutoPromptBox';
+import BacktestTable from './BacktestTable';
 import type { AiSubData } from './useAiSubscription';
 
 const BATCH_PAGE = 20;
@@ -119,6 +121,14 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
     <>
       <div className="panel ais-panel">
         <div className="pcl-head">
+          <h2>매일 자동 받기</h2>
+          <span className="pcl-hint">어사이드가 매일 한 번 결제 영수증을 찾아 넣어 줘요.</span>
+        </div>
+        <AutoPromptBox />
+      </div>
+
+      <div className="panel ais-panel">
+        <div className="pcl-head">
           <h2>환율</h2>
           <span className="pcl-hint">넣을 것이 없어요 — 달러 결제는 결제한 날의 환율로 저절로 바꿔요.</span>
         </div>
@@ -206,6 +216,8 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
           </>
         )}
       </div>
+
+      <BacktestTable data={data} />
     </>
   );
 }

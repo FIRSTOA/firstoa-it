@@ -10,20 +10,8 @@
  * - 이 앱 DB 세 표만 씀 — 시트·네이버·카톡·메일 호출 0.
  * 로그인 붙일 때 같이 막을 곳: 이 파일 전부('on' 이면 저절로).
  */
-import { createHash } from 'node:crypto';
 import { headers } from 'next/headers';
-import {
-  assignDedupKeys,
-  batchCounts,
-  canonicalBatchText,
-  countVerdicts,
-  dedupBase,
-  judgeRows,
-  lookupPlan,
-  manualDedupKey,
-  planSave,
-  similarExisting,
-} from '@/lib/aiSubscription/dedup';
+import { countVerdicts, dedupBase, manualDedupKey, planSave, similarExisting } from '@/lib/aiSubscription/dedup';
 import {
   cleanEditPatch,
   cleanManualReceipt,
@@ -36,13 +24,10 @@ import {
   type AiFieldError,
 } from '@/lib/aiSubscription/importParse';
 import { loadDailyUsdKrw } from '@/lib/aiSubscription/fxDaily';
+import { fingerprintOf, judgeImport, storeIntake } from '@/lib/aiSubscription/intake';
 import { fxFromRows, isFxKey, isValidRate } from '@/lib/aiSubscription/money';
 import {
-  applyUpdatePlan,
-  finishBatch,
-  insertBatch,
   insertManual,
-  insertReceipts,
   isAiMissingTable,
   listBatchRows,
   listReceiptRows,
@@ -67,9 +52,7 @@ import type {
   AiListInput,
   AiListResult,
   AiMailbox,
-  AiParsedBatch,
   AiPreviewResult,
-  AiPreviewRow,
   AiRestoreInput,
   AiRowResult,
   AiSaveInput,
@@ -133,15 +116,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** updated_at 글자 — 그대로 돌려받은 것만(바꾸지 않음) */
 const stamp = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 && v.length <= 64 ? v : null);
 
-// ───────── 미리보기·저장(같은 길) ─────────
-
-const fingerprintOf = (b: AiParsedBatch) => createHash('sha256').update(canonicalBatchText(b), 'utf8').digest('hex');
-
-/** 글을 읽은 것 → 판정한 줄들(이미 있는 줄은 세 갈래를 다 읽음 — 하나라도 실패하면 throw) */
-async function judge(parsed: AiParsedBatch): Promise<AiPreviewRow[]> {
-  const keyed = assignDedupKeys(parsed.rows);
-  return judgeRows(keyed, await lookupExisting(lookupPlan(keyed)));
-}
+// ───────── 미리보기·저장(같은 길 — 판정·저장 순서는 lib/aiSubscription/intake.ts, 자동 받기와 같이 씀) ─────────
 
 /** 1) 미리보기 — 아무것도 안 씀 */
 export async function previewAiReceipts(text: string): Promise<AiPreviewResult> {
@@ -153,7 +128,7 @@ export async function previewAiReceipts(text: string): Promise<AiPreviewResult> 
     const parsed = parseAiImport(text, kstTodayYmd());
     if (!parsed.ok) return fail(parsed.code, parsed.error);
     const fingerprint = fingerprintOf(parsed);
-    const [rows, alreadyUploaded] = await Promise.all([judge(parsed), readLatestBatchByFingerprint(fingerprint)]);
+    const [rows, alreadyUploaded] = await Promise.all([judgeImport(parsed), readLatestBatchByFingerprint(fingerprint)]);
     const counts = countVerdicts(rows, parsed.skipped);
     console.info(`[ai-receipts] 미리보기 code=ok 줄=${rows.length} 새로=${counts.new} 확인=${counts.check} ms=${Date.now() - t0}`);
     return {
@@ -190,8 +165,8 @@ function readPicks(v: unknown): AiSavePick[] | null {
 }
 
 /**
- * 2) 저장 — 묶음 줄을 **먼저** 넣되 "끝까지 못 함"(incomplete 1)으로, 영수증을 다 넣은 뒤에야 진짜 숫자로 고침.
- * 중간에 멈추면 그 묶음은 "모았음"으로 안 세어져 "지난달 아직 안 모음" 알림이 꺼지지 않음. 고른 줄이 0개여도 묶음은 남김.
+ * 2) 저장 — 같은 글을 처음부터 다시 읽어 지문이 같을 때만. 넣는 순서(묶음 먼저 "끝까지 못 함" → 영수증 → 묶음 마무리)는 storeIntake.
+ * 고른 줄이 0개여도 묶음은 남김.
  */
 export async function saveAiReceipts(input: AiSaveInput): Promise<AiSaveResult> {
   const u = await requireUser();
@@ -201,50 +176,39 @@ export async function saveAiReceipts(input: AiSaveInput): Promise<AiSaveResult> 
   if (!picks || typeof input.text !== 'string' || !/^[0-9a-f]{64}$/.test(String(input.fingerprint))) return fail('invalid');
   const t0 = Date.now();
 
-  let batchId: string;
   let plan: ReturnType<typeof planSave>;
-  let finish: (saved: { inserted: number; updated: number }) => Promise<void>;
+  let ready: Parameters<typeof storeIntake>[0];
   try {
     const parsed = parseAiImport(input.text, kstTodayYmd());
     if (!parsed.ok) return fail(parsed.code, parsed.error);
     const fingerprint = fingerprintOf(parsed);
     if (fingerprint !== input.fingerprint) return fail('stale');
-    const rows = await judge(parsed);
-    const preview = countVerdicts(rows, parsed.skipped);
+    const rows = await judgeImport(parsed);
     plan = planSave(rows, picks);
-    batchId = await insertBatch({
+    ready = {
       fingerprint,
       mailboxes: parsed.mailboxes,
-      periodFrom: parsed.period.from,
-      periodTo: parsed.period.to,
+      period: parsed.period,
       collectedAt: parsed.collectedAt,
       asideSession: parsed.envelope.session,
-      counts: batchCounts(preview, { inserted: 0, updated: 0 }, true),
+      preview: countVerdicts(rows, parsed.skipped),
+      plan,
+      incomplete: isIncompleteRun(parsed.envelope),
       by: g.by,
-    });
-    const id = batchId;
-    finish = (saved) => finishBatch(id, batchCounts(preview, saved, isIncompleteRun(parsed.envelope)));
+    };
   } catch (err) {
     return failFrom(err, '저장 시작 실패');
   }
 
-  let inserted = 0;
-  let updated = 0;
-  let conflicted = plan.conflicted;
-  try {
-    inserted = await insertReceipts(plan.inserts, batchId, g.by);
-    for (const one of plan.updates) {
-      if (await applyUpdatePlan(one)) updated++;
-      else conflicted++;
-    }
-  } catch (err) {
-    return failFrom(err, `저장 중간에 멈춤 새로=${inserted} 고침=${updated}`, 'interrupted');
+  const r = await storeIntake(ready);
+  if (!r.ok) {
+    if (r.stage === 'start') return failFrom(r.err, '저장 시작 실패');
+    return r.stage === 'rows'
+      ? failFrom(r.err, `저장 중간에 멈춤 새로=${r.inserted} 고침=${r.updated}`, 'interrupted')
+      : failFrom(r.err, `묶음 마무리 실패 새로=${r.inserted} 고침=${r.updated}`, 'batch_unfinished');
   }
-  try {
-    await finish({ inserted, updated });
-  } catch (err) {
-    return failFrom(err, `묶음 마무리 실패 새로=${inserted} 고침=${updated}`, 'batch_unfinished');
-  }
+  const { batchId, inserted, updated } = r;
+  const conflicted = plan.conflicted + r.conflicted;
   const alreadyThere = plan.alreadyThere + (plan.inserts.length - inserted);
   console.info(`[ai-receipts] 저장 code=ok 새로=${inserted} 고침=${updated} 이미=${alreadyThere} 겹침=${conflicted} ms=${Date.now() - t0}`);
   return { ok: true, batchId, inserted, updated, skipped: plan.skipped, alreadyThere, conflicted };

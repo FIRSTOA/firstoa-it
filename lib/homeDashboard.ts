@@ -7,8 +7,10 @@ import 'server-only';
  */
 import { listPrepEvents, type PrepEventRow } from '@/app/shipment-prep/actions';
 import { collectStatus, monthEnd, sumRows } from '@/lib/aiSubscription/aggregate';
+import { loadAutoSummary } from '@/lib/aiSubscription/autoStatus';
 import { loadDailyUsdKrw } from '@/lib/aiSubscription/fxDaily';
 import { fxFromRows } from '@/lib/aiSubscription/money';
+import { loadOutlookSummary } from '@/lib/aiSubscription/outlookStore';
 import { countCheckReceipts, isAiMissingTable, listBatchRows, readFxRows, readSumRows } from '@/lib/aiSubscription/store';
 import { AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
 import { summarizeReview } from '@/lib/billingAllocation';
@@ -657,9 +659,12 @@ export async function loadNoticeCard(): Promise<WorkCard> {
 }
 
 /**
- * AI 구독 결제 — 이번 달 합계(원화) · 확인 필요 · 지난달 영수증을 모았는지(로그인 없이도 보임 — 2026-12-16 사용자 결정,
- * 로그인을 'on' 으로 켜면 홈이 통째로 잠김). 확인 필요가 있거나 지난달을 아직 안 모았으면 warn, 표가 없으면(순서표 48번 전) muted.
- * 환율이 없어 원화를 못 구한 영수증은 0원으로 섞지 않고 몇 건 빠졌는지 알림.
+ * AI 구독 결제 — 이번 달 합계(원화) · 이번 달 예상(25일부터는 다음 달) · 확인할 것(로그인 없이도 보임 — 2026-12-16 사용자 결정,
+ * 로그인을 'on' 으로 켜면 홈이 통째로 잠김). 표가 없으면(순서표 48번 전) muted.
+ * - 예상은 그날 한 번 적어 둔 값(outlookStore) — 홈이 AI 를 부르지 않음. 아직 없으면 그 칸은 예전의 '지난달 모으기'.
+ * - 매일 자동 받기를 켜 뒀으면('on') 그 상태(autoHealth — 대시보드와 같은 글)가 띠 색과 알림에 들어감. 자동 받기가 잘 돌면
+ *   "지난달 안 모음" 알림은 뺌(메일함을 매일 봄). 시험·꺼짐이면 예전 그대로.
+ * - 환율이 없어 원화를 못 구한 영수증은 0원으로 섞지 않고 몇 건 빠졌는지 알림.
  */
 export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
   const href = '/ai-subscription';
@@ -669,18 +674,25 @@ export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
   if (!isSupabaseConfigured()) return errorCard('ai-subscription', title, icon, href, 'Supabase 설정이 필요해요.');
   try {
     const monthStart = `${today.slice(0, 7)}-01`;
-    const [rows, fxRows, check, batches, days] = await Promise.all([
+    const [rows, fxRows, check, batches, days, outlook, auto] = await Promise.all([
       readSumRows(monthStart, monthEnd(today.slice(0, 7))),
       readFxRows(),
       countCheckReceipts(),
       // 지난달을 말일까지 덮으려면 지난달 말일(한국) 뒤에 올린 묶음이어야 함 → 그 뒤 것만
       listBatchRows({ limit: 1000, since: `${addDaysYmd(monthStart, -1)}T00:00:00+09:00` }),
       loadDailyUsdKrw(today),
+      // 이 둘은 던지지 않음(없으면 null · 회색 한 줄)
+      loadOutlookSummary(today),
+      loadAutoSummary(today),
     ]);
     const sum = sumRows(rows, fxFromRows(fxRows, days));
     const status = collectStatus(batches, today);
-    const late = status.filter((s) => s.overdue).map((s) => AI_MAILBOX_LABEL[s.mailbox]);
+    const autoOn = auto.mode === 'on';
+    const late = autoOn && auto.tone === 'good' ? [] : status.filter((s) => s.overdue).map((s) => AI_MAILBOX_LABEL[s.mailbox]);
     const noWonOnly = sum.count > 0 && sum.noWonCount === sum.count;
+    const todo = check + auto.openHolds;
+    const autoAlert = autoOn && (auto.tone === 'bad' || auto.tone === 'warn') ? auto.line : '';
+    const mark = outlook?.direction === 'up' ? '▲ ' : outlook?.direction === 'down' ? '▼ ' : '';
     return {
       key: 'ai-subscription',
       title,
@@ -693,22 +705,27 @@ export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
           value: noWonOnly ? '환율 없음' : `${shortWon(sum.won)}원`,
           tone: sum.noWonCount ? 'warn' : undefined,
         },
-        { label: '확인 필요', value: check, tone: check ? 'warn' : 'good' },
-        {
-          label: '지난달 모으기',
-          value: late.length ? '안 모음' : status.every((s) => s.lastMonthDone) ? '모음' : '아직',
-          tone: late.length ? 'warn' : undefined,
-        },
+        !outlook
+          ? {
+              label: '지난달 모으기',
+              value: late.length ? '안 모음' : status.every((s) => s.lastMonthDone) ? '모음' : '아직',
+              tone: late.length ? 'warn' : undefined,
+            }
+          : outlook.nextMid !== null
+            ? { label: '다음 달 예상(약)', value: `${shortWon(outlook.nextMid)}원` }
+            : { label: '이번 달 예상(약)', value: `${mark}${shortWon(outlook.mid)}원` },
+        { label: '확인할 것', value: todo, tone: todo ? 'warn' : 'good' },
       ],
       alert:
         [
+          autoAlert,
           late.length ? `지난달 AI 영수증 아직 안 모음(${late.join('·')})` : '',
           check ? `AI 영수증 확인 필요 ${check}건` : '',
           sum.noWonCount ? `원화를 몰라 합계에서 빠진 영수증 ${sum.noWonCount}건(환율을 못 찾음)` : '',
         ]
           .filter(Boolean)
           .join(' · ') || null,
-      tone: check || late.length ? 'warn' : 'good',
+      tone: autoAlert && auto.tone === 'bad' ? 'bad' : autoAlert || todo || late.length ? 'warn' : 'good',
     };
   } catch (err) {
     if (isAiMissingTable(err)) return note('AI 구독 결제 표가 아직 없어요 — 순서표 48번 SQL 먼저');
