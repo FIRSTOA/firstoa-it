@@ -113,6 +113,11 @@ export function groupByCompany(tickets: readonly OpsTicket[], known: { saved?: r
   return groups;
 }
 
+/** 이 기간 접수가 없는 업체의 빈 묶음(등록 업체·점검만 있는 업체 — 접수 0건) */
+export function emptyGroup(key: string, name: string): OpsCompanyGroup {
+  return { key, name, names: [], flag: companyFlagOf(key), link: 'saved', similar: [], tickets: [], received: 0, done: 0, open: 0, cancel: 0 };
+}
+
 /** 자산번호 정리(비교용) — 대문자·글자·숫자만, 3자 미만은 '' */
 export function assetKey(s: string | null | undefined): string {
   const k = String(s ?? '').normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');

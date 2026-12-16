@@ -2,21 +2,54 @@
 
 /**
  * IT 운영 보고서 화면 액션 — 얇은 감싸기. async 함수만 export('use server').
- * 쓰는 곳 = 우리 표(it_ops_reports·it_ops_report_runs)뿐 — ITAS 표·works·시트·카톡에 안 씀. revalidatePath 안 부름(돌려준 값으로 화면 갱신).
- * 이름 = 그룹웨어 로그인 이름 → 없으면 화면이 보낸 "쓰는 분 이름"(20자). 저장·상태·초안 만들기는 이름이 있어야 함.
+ * 쓰는 곳 = 우리 표(it_ops_reports·it_ops_report_runs·it_ops_companies)뿐 — ITAS 표·works·시트·카톡·메일에 안 씀(전송은 사람이, 여기는 결과만 적음). revalidatePath 안 부름(돌려준 값으로 화면 갱신).
+ * 이름 = 그룹웨어 로그인 이름 → 없으면 화면이 보낸 "쓰는 분 이름"(20자). 등록·설정·저장·상태·전송 기록·초안 만들기는 이름이 있어야 함.
  * 로그인 붙일 때 같이 막을 곳: 이 파일 전부 · /ops-report · /ops-report/view · /ops-report/print(업체명·AS 내용이 나감).
  */
 import { requireUser } from '@/lib/auth/session';
 import { generateOpsDrafts } from '@/lib/opsReport/generate';
 import { isValidPeriod } from '@/lib/opsReport/period';
-import { createOpsReport, loadOpsDetail, loadOpsList, refreshOpsAuto, saveOpsManual, setOpsStatus } from '@/lib/opsReport/query';
+import {
+  createOpsReport,
+  loadOpsCandidates,
+  loadOpsCompany,
+  loadOpsDetail,
+  loadOpsHistory,
+  loadOpsList,
+  recordOpsSend,
+  refreshOpsAuto,
+  registerOpsCompanies,
+  saveOpsCompany,
+  saveOpsManual,
+  setOpsStatus,
+  type OpsActor,
+} from '@/lib/opsReport/query';
 import { cleanName } from '@/lib/opsReport/store';
-import type { OpsDetailResult, OpsGenerateResult, OpsListResult, OpsReportStatus, OpsWriteResult } from '@/lib/opsReport/types';
+import {
+  OPS_SEND_STATUSES,
+  type OpsCandidatesResult,
+  type OpsCompanyResult,
+  type OpsDetailResult,
+  type OpsGenerateResult,
+  type OpsHistoryResult,
+  type OpsListResult,
+  type OpsRegisterResult,
+  type OpsReportStatus,
+  type OpsSendInput,
+  type OpsWriteResult,
+} from '@/lib/opsReport/types';
 
-async function actorName(typed: unknown): Promise<string> {
+/** 로그인한 사람이면 그 이름·권한, 아니면 적은 이름(권한 없음) */
+async function actorOf(typed: unknown): Promise<OpsActor> {
   const user = await requireUser();
-  return cleanName(user?.name || '') || cleanName(typed);
+  const name = cleanName(user?.name || '');
+  return name ? { by: name, role: user?.role ?? '' } : { by: cleanName(typed), role: '' };
 }
+async function actorName(typed: unknown): Promise<string> {
+  return (await actorOf(typed)).by;
+}
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const revOf = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : -1);
 
 function cleanKey(v: unknown): string {
   return typeof v === 'string' ? v.slice(0, 80) : '';
@@ -24,10 +57,51 @@ function cleanKey(v: unknown): string {
 
 const NO_NAME = { ok: false as const, code: 'no_name' as const, error: '이름을 적어 주세요(누가 했는지 남겨요)' };
 
-export async function getOpsReportList(input: { period: string; companyKey?: string }): Promise<OpsListResult> {
+export async function getOpsReportList(input: { period: string }): Promise<OpsListResult> {
   await requireUser();
-  const period = typeof input?.period === 'string' ? input.period : '';
-  return loadOpsList(period, cleanKey(input?.companyKey));
+  return loadOpsList(str(input?.period));
+}
+
+/** 등록창 업체 목록(ITAS 접수 이력 전체 — 읽기만) */
+export async function getOpsCandidates(): Promise<OpsCandidatesResult> {
+  await requireUser();
+  return loadOpsCandidates();
+}
+
+/** 고른 업체 등록(중지된 업체면 다시 사용) */
+export async function registerOpsCompanyList(input: { keys: string[]; by?: string }): Promise<OpsRegisterResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const keys = Array.isArray(input?.keys) ? input.keys.slice(0, 3000).map(cleanKey).filter(Boolean) : [];
+  return registerOpsCompanies(keys, by);
+}
+
+export async function getOpsCompany(input: { key: string }): Promise<OpsCompanyResult> {
+  await requireUser();
+  return loadOpsCompany(cleanKey(input?.key));
+}
+
+/** 업체 설정 저장·등록 중지·다시 사용 */
+export async function saveOpsCompanySettings(input: { key: string; rev: number; patch: unknown; by?: string }): Promise<OpsCompanyResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return saveOpsCompany(cleanKey(input?.key), revOf(input?.rev), input?.patch, by);
+}
+
+/** 전송 기록·변경 이력 */
+export async function getOpsReportHistory(input: { id: string }): Promise<OpsHistoryResult> {
+  await requireUser();
+  return loadOpsHistory(str(input?.id));
+}
+
+/** 전송 상태 바꾸기·전송 결과 적기(보내지 않음) */
+export async function recordOpsReportSend(input: { id: string; rev: number; send: OpsSendInput; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const s = input?.send;
+  if (!OPS_SEND_STATUSES.includes(s?.to)) return { ok: false, code: 'invalid', error: '전송 상태를 골라 주세요' };
+  const clean: OpsSendInput = { to: s.to, method: s.method, at: str(s.at), fail: str(s.fail), note: str(s.note), confirmed: s.confirmed === true, reason: str(s.reason) };
+  return recordOpsSend(str(input?.id), revOf(input?.rev), clean, by);
 }
 
 export async function getOpsReportDetail(input: { companyKey: string; period: string }): Promise<OpsDetailResult> {
@@ -35,7 +109,7 @@ export async function getOpsReportDetail(input: { companyKey: string; period: st
   return loadOpsDetail(cleanKey(input?.companyKey), typeof input?.period === 'string' ? input.period : '');
 }
 
-/** `보고서 초안 생성` — 그 기간(또는 고른 업체) 초안 만들기. 확정·검토 완료는 그대로, 담당자 칸은 안 건드림 */
+/** `월간 보고서 생성` — 그 기간 등록 업체(또는 고른 업체)의 초안 만들기. 확정·검토 완료는 그대로, 담당자 칸은 안 건드림 */
 export async function createOpsReportDrafts(input: { period: string; companyKey?: string; by?: string }): Promise<OpsGenerateResult> {
   const by = await actorName(input?.by);
   if (!by) return NO_NAME;
@@ -61,14 +135,14 @@ export async function saveOpsReport(input: { id: string; rev: number; manual: un
   return saveOpsManual(input.id, rev, input.manual, by);
 }
 
-/** 상태 바꾸기(검토 완료·확정·확정 풀기·초안으로) */
-export async function setOpsReportStatus(input: { id: string; rev: number; to: OpsReportStatus; by?: string }): Promise<OpsWriteResult> {
-  const by = await actorName(input?.by);
-  if (!by) return NO_NAME;
+/** 상태 바꾸기(검토 완료·확정·초안으로 · 확정 풀기는 reason 필수) */
+export async function setOpsReportStatus(input: { id: string; rev: number; to: OpsReportStatus; by?: string; reason?: string }): Promise<OpsWriteResult> {
+  const actor = await actorOf(input?.by);
+  if (!actor.by) return NO_NAME;
   const to = input?.to === 'draft' || input?.to === 'reviewed' || input?.to === 'final' ? input.to : null;
   const rev = typeof input?.rev === 'number' && Number.isInteger(input.rev) && input.rev >= 0 ? input.rev : -1;
   if (typeof input?.id !== 'string' || !to || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
-  return setOpsStatus(input.id, rev, to, by);
+  return setOpsStatus(input.id, rev, to, actor, str(input?.reason));
 }
 
 /** 자동 집계 다시 하기(초안·검토 완료만) */

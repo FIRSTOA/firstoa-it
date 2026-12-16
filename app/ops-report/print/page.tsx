@@ -11,6 +11,7 @@ import '@/components/opsReport/opsReport.css';
 /**
  * IT 운영 보고서 인쇄·PDF `/ops-report/print?c=&p=(&print=1)` — Shell 없음(메뉴·단추 없이 종이만 인쇄). A4 세로(opsReport.css @page opr).
  * 저장된 보고서가 있으면 그 내용(담당자 글 포함), 없으면 지금 데이터로 계산한 미리보기.
+ * 고객에게 나가는 건 **확정 보고서** 기준 — 확정 전에는 쪽마다 '확정 전 — 검토용' 표시가 찍힘(draftMark).
  * 탭 제목 = 파일 이름(업체명_월간IT운영보고서_YYYY-MM) — 브라우저 "PDF로 저장"이 그 이름을 씀(OpsPrintOnOpen).
  * 업체명·AS 내용이 나가는 화면 — 로그인 붙일 때 막을 곳(CLAUDE.md "IT 운영 보고서").
  */
@@ -53,11 +54,11 @@ export default async function OpsReportPrintPage({ searchParams }: { searchParam
       </div>
       {status !== 'final' ? (
         <p className="opr-print-hint" style={{ margin: '0 auto 10px' }}>
-          아직 확정 전 보고서예요({status ? OPS_STATUS_LABEL[status] : '저장 전'}). 고객에게 보내기 전에 상세 화면에서 검토·확정해 주세요.
+          아직 확정 전 보고서예요({status ? OPS_STATUS_LABEL[status] : '저장 전'}) — 쪽마다 &apos;확정 전 — 검토용&apos;이 찍혀 나와요. 고객에게는 확정한 뒤 다시 저장한 PDF 를 보내 주세요.
         </p>
       ) : null}
       <div className="opr-paper-wrap">
-        <OpsReportPaper auto={d.auto} manual={d.report?.manual ?? {}} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint />
+        <OpsReportPaper auto={d.auto} manual={d.report?.manual ?? {}} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint draftMark={status !== 'final'} />
       </div>
       <p className="opr-print-hint">
         인쇄 창에서 대상을 &apos;PDF로 저장&apos;으로 고르면 파일로 저장돼요(파일 이름: {fileName}.pdf). &apos;머리글과 바닥글&apos;을 끄고 &apos;배경 그래픽&apos;을 켜면 화면과 같은 색으로

@@ -5,6 +5,7 @@ import 'server-only';
  * - 기간(접수일 receipt_date) 안 접수 중 흡수된 줄(merged_into)은 뺌, 목록 기본 숨김(앱 지움·IT 아님·시트에서 사라짐 + 처리 줄 없음)도 뺌
  *   — ITAS 목록과 같은 판정(rules.isHiddenByDefault·isOpenForIt — 사본 금지).
  * - 연락처·주소·증상 원문·사진은 안 읽음(요약 summary 는 가져올 때 전화 꼴을 가린 값). 처리여부는 jsonb 안 result 한 칸만(->>).
+ * - 기간 안 접수 = readOpsTickets · 전체 기간 상호 글자만 = readAllVendors(업체 등록창).
  * - Supabase 한 번 1000줄 → 페이지로(상한 20000줄 → truncated).
  * - 로그 '[ops-report]' code·건수만.
  */
@@ -62,7 +63,8 @@ function statusOf(v: unknown): ItasStatus {
   return STATUSES.includes(v as ItasStatus) ? (v as ItasStatus) : '대기';
 }
 
-function flagOf(t: TicketRow): '' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone' {
+type FlagRow = Pick<TicketRow, 'app_key' | 'cs_sheet_key' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone'>;
+function flagOf(t: FlagRow): '' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone' {
   if (t.cs_deleted) return 'cs_deleted';
   if (t.cs_not_it) return 'cs_not_it';
   if (!t.app_key && !t.cs_sheet_key && t.sheet_gone) return 'sheet_gone';
@@ -111,6 +113,47 @@ function text(v: unknown): string {
 export type OpsSourceResult =
   | { ok: true; tickets: OpsTicket[]; truncated: boolean; today: string }
   | { ok: false; code: 'no_table' | 'db_error'; error: string };
+
+const VENDORS_MAX = 60_000;
+export type OpsVendorsResult =
+  | { ok: true; tickets: OpsTicket[]; truncated: boolean }
+  | { ok: false; code: 'no_table' | 'db_error'; error: string };
+
+/**
+ * 전체 기간 접수의 상호만(업체 등록창 — 어떤 업체가 몇 건). 세는 기준은 readOpsTickets 와 같음(흡수된 줄·기본 숨김 뺌).
+ * 상호·접수일만 채운 OpsTicket 을 돌려줘 업체 묶기(groupByCompany)를 그대로 씀 — 결과(완료·진행)는 안 읽음.
+ */
+export async function readAllVendors(): Promise<OpsVendorsResult> {
+  if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
+  const t0 = Date.now();
+  try {
+    const sb = createAdminClient();
+    const read = async (withCsKey: boolean): Promise<{ tickets: OpsTicket[]; truncated: boolean }> => {
+      const cols = `id, vendor, receipt_date, app_key, cs_deleted, cs_not_it, sheet_gone, has_work${withCsKey ? ', cs_sheet_key' : ''}`;
+      const tickets: OpsTicket[] = [];
+      for (let start = 0; start < VENDORS_MAX; start += 1000) {
+        const { data, error } = await sb.from(ITAS_TICKETS_TABLE).select(cols).is('merged_into', null).order('id').range(start, start + 999);
+        if (error && withCsKey && isMissingCsSheetKeyError(error)) return read(false);
+        check(error);
+        const rows = (data ?? []) as unknown as (FlagRow & Pick<TicketRow, 'id' | 'vendor' | 'receipt_date' | 'has_work'>)[];
+        for (const r of rows) {
+          if (isHiddenByDefault({ flag: flagOf(r) }, r.has_work ? { status: '대기' } : null)) continue;
+          tickets.push({ id: r.id, receiptDate: String(r.receipt_date ?? '').slice(0, 10), vendor: text(r.vendor), leaseNo: '', assetNo: '', model: '', item: '', title: '', summary: '', outcome: 'open', result: '', resultKind: 'none' });
+        }
+        if (rows.length < 1000) return { tickets, truncated: false };
+      }
+      return { tickets, truncated: true };
+    };
+    const { tickets, truncated } = await read(true);
+    console.log(`[ops-report] vendors used=${tickets.length} truncated=${truncated} ms=${Date.now() - t0}`);
+    return { ok: true, tickets, truncated };
+  } catch (err) {
+    const code = err instanceof OpsSourceError ? err.pgCode : 'exception';
+    if (code === '42P01' || code === 'PGRST205') return { ok: false, code: 'no_table', error: 'ITAS 표가 아직 없어요 — ITAS SQL 을 먼저 실행해 주세요' };
+    console.warn(`[ops-report] vendors 읽기 실패(${code})`);
+    return { ok: false, code: 'db_error', error: `ITAS 업체를 못 읽었어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
+  }
+}
 
 /** 기간 안 ITAS 접수(보고서에 셀 것만) — 결과(진행·완료·취소)는 지금 기준 */
 export async function readOpsTickets(period: string): Promise<OpsSourceResult> {

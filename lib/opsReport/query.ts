@@ -1,37 +1,60 @@
 import 'server-only';
 
 /**
- * IT 운영 보고서 — 목록·상세 읽기 + 사람이 하는 쓰기(초안 하나 만들기·담당자 칸 저장·상태 바꾸기·자동 집계 다시 하기).
- * 읽기는 ITAS(읽기만)·works(읽기만)·고객 환경 파악(읽기만)·우리 표. 쓰기는 우리 표만(store.ts). 화면 액션은 app/ops-report/actions.ts.
+ * IT 운영 보고서 — 관리 목록·상세·기록 읽기 + 사람이 하는 쓰기(업체 등록·설정 · 초안 하나 만들기 · 담당자 칸 저장 · 상태·전송 상태 바꾸기 · 자동 집계 다시 하기).
+ * 읽기는 ITAS(읽기만)·works(읽기만)·고객 환경 파악(읽기만)·우리 표. 쓰기는 우리 표만(store.ts · registry.ts). 화면 액션은 app/ops-report/actions.ts.
+ * 이 앱은 카카오톡·이메일을 보내지 않음 — 전송 결과는 사람이 보낸 뒤 적음(recordOpsSend).
  */
-import { groupByCompany } from './aggregate';
+import { emptyGroup, groupByCompany } from './aggregate';
 import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
-import { isValidPeriod, periodRange, prevPeriod } from './period';
+import { canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
+import { isValidPeriod, prevPeriod } from './period';
+import { canRegister, cleanPatch, companiesOrNone, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
 import { readOpsTickets } from './source';
-import { companyFlagOf, NO_NAME_KEY } from './company';
+import { NO_NAME_KEY } from './company';
 import {
   cleanManual,
+  clip,
   codeOfError,
   insertReport,
   isMissingTable,
+  listEvents,
   listReportBriefs,
+  methodOf,
   readLastRun,
   readPrevAssets,
   readReport,
   readReportById,
   updateReportAuto,
   updateReportManual,
+  updateReportSend,
   updateReportStatus,
   withoutCodes,
   type ReportBrief,
 } from './store';
-import type { OpsCompanyRow, OpsDetailResult, OpsListResult, OpsReportStatus, OpsWriteResult } from './types';
+import {
+  OPS_REASON_MAX,
+  OPS_SEND_LABEL,
+  type OpsCandidatesResult,
+  type OpsCompanyReg,
+  type OpsCompanyResult,
+  type OpsDetailResult,
+  type OpsHistoryResult,
+  type OpsListResult,
+  type OpsManageRow,
+  type OpsRegisterResult,
+  type OpsReportStatus,
+  type OpsSendInput,
+  type OpsWriteResult,
+} from './types';
 
-function dbFail(err: unknown, what: string): { ok: false; code: 'no_table' | 'db_error'; error: string } {
+const NEED_55 = '등록·전송 기록 표가 아직 없어요 — SQL 순서표 55번을 먼저 실행해 주세요';
+
+function dbFail(err: unknown, what: string, missing = '보고서 표가 아직 없어요 — SQL 순서표 49번을 먼저 실행해 주세요'): { ok: false; code: 'no_table' | 'db_error'; error: string } {
   const code = codeOfError(err);
-  if (isMissingTable(code)) return { ok: false, code: 'no_table', error: '보고서 표가 아직 없어요 — SQL 순서표 49번을 먼저 실행해 주세요' };
+  if (isMissingTable(code)) return { ok: false, code: 'no_table', error: missing };
   console.warn(`[ops-report] ${what} ${code}`);
   return { ok: false, code: 'db_error', error: `보고서를 못 읽거나 못 썼어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
 }
@@ -49,121 +72,150 @@ async function briefsOf(period: string): Promise<Briefs> {
   }
 }
 
-/** 업체 묶기에 쓰는 이미 아는 업체(company.ts resolveCompanies ①②) */
-function knownOf(briefs: readonly ReportBrief[], index: OpsAssetIndex | null) {
-  return { saved: briefs.map((b) => ({ key: b.companyKey, name: b.companyName })), works: index?.companies ?? [] };
+/** 업체 묶기에 쓰는 이미 아는 업체(company.ts resolveCompanies ①②) — 등록 업체 먼저(이름도 등록 이름), 그다음 이 기간 보고서 */
+function knownOf(regs: readonly OpsCompanyReg[], briefs: readonly ReportBrief[], index: OpsAssetIndex | null) {
+  return { saved: [...regs, ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index?.companies ?? [] };
 }
 
-/** 목록 — 그 기간 접수가 있는 업체 + 저장된 보고서(접수가 없어진 업체도 줄로) */
-export async function loadOpsList(period: string, companyKey: string): Promise<OpsListResult> {
+/**
+ * 관리 목록 — 등록 업체(사용 중) + 이 기간 보고서가 저장된 업체(등록을 중지했거나 안 했어도 — 지난 보고서가 사라져 보이지 않게).
+ * 등록 표(SQL 55)가 아직 없으면 이 기간 접수가 있는 업체(이름이 확실한 것)를 미리보기로 보여 줌(reg 'unknown').
+ */
+export async function loadOpsList(period: string): Promise<OpsListResult> {
   if (!isValidPeriod(period)) return { ok: false, code: 'bad_period', error: '기간이 맞지 않아요' };
-  const [src, b, idx, lastRun] = await Promise.all([
+  const [src, b, regs, idx, lastRun] = await Promise.all([
     readOpsTickets(period),
     briefsOf(period),
+    companiesOrNone(),
     loadOpsAssetIndex(),
     readLastRun().catch(() => null),
   ]);
   if (!src.ok) return src;
   const { briefs, reportsTable } = b;
-  const groups = groupByCompany(src.tickets, knownOf(briefs, idx.ok ? idx.index : null));
-  const byKey = new Map(briefs.map((x) => [x.companyKey, x]));
+  const groups = groupByCompany(src.tickets, knownOf(regs.list, briefs, idx.ok ? idx.index : null));
+  const groupOf = new Map(groups.map((g) => [g.key, g]));
+  const regOf = new Map(regs.list.map((r) => [r.key, r]));
+  const briefOf = new Map(briefs.map((x) => [x.companyKey, x]));
+  const active = regs.list.filter((r) => r.active);
 
-  const rows: OpsCompanyRow[] = groups.map((g) => {
-    const b = byKey.get(g.key);
+  const keys = new Set([...active.map((r) => r.key), ...briefs.map((x) => x.companyKey), ...(regs.state === 'ok' ? [] : groups.filter((g) => g.flag === '').map((g) => g.key))]);
+  const rows: OpsManageRow[] = [...keys].map((key) => {
+    const g = groupOf.get(key);
+    const r = regOf.get(key);
+    const rep = briefOf.get(key);
     return {
-      key: g.key,
-      name: g.name,
-      names: g.names,
-      flag: g.flag,
-      link: g.link,
-      similar: g.similar,
-      received: g.received,
-      done: g.done,
-      open: g.open,
-      cancel: g.cancel,
-      report: b ? { id: b.id, status: b.status, updatedAt: b.updatedAt } : null,
+      key,
+      name: r?.name || g?.name || rep?.companyName || key,
+      names: g?.names ?? [],
+      reg: regs.state !== 'ok' ? 'unknown' : !r ? 'none' : r.active ? 'active' : 'stopped',
+      live: { received: g?.received ?? 0, done: g?.done ?? 0, open: g?.open ?? 0 },
+      report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, send: rep.send } : null,
     };
   });
-  const seen = new Set(groups.map((g) => g.key));
-  for (const b of briefs) {
-    if (seen.has(b.companyKey)) continue;
-    rows.push({
-      key: b.companyKey,
-      name: b.companyName || b.companyKey,
-      names: [],
-      flag: companyFlagOf(b.companyKey),
-      link: 'saved',
-      similar: [],
-      received: 0,
-      done: 0,
-      open: 0,
-      cancel: 0,
-      report: { id: b.id, status: b.status, updatedAt: b.updatedAt },
-    });
-  }
-  const companies = rows.map((r) => ({ key: r.key, name: r.name, flag: r.flag, received: r.received })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  const picked = companyKey ? rows.filter((r) => r.key === companyKey) : rows;
-  const totals = { companies: 0, received: 0, done: 0, open: 0, cancel: 0 };
-  for (const r of picked) {
-    if (r.received > 0) totals.companies += 1;
-    totals.received += r.received;
-    totals.done += r.done;
-    totals.open += r.open;
-    totals.cancel += r.cancel;
-  }
-  const { from, to } = periodRange(period);
+  rows.sort((x, y) => (y.report?.counts ?? y.live).received - (x.report?.counts ?? x.live).received || x.name.localeCompare(y.name, 'ko'));
   return {
     ok: true,
     period,
-    from,
-    to,
-    today: src.today,
-    rows: picked,
-    companies,
-    totals,
+    rows,
+    registered: active.length,
+    stopped: regs.list.length - active.length,
+    unregistered: regs.state === 'ok' ? groups.filter((g) => g.flag === '' && !regOf.has(g.key)).length : 0,
     truncated: src.truncated,
     reportsTable,
+    companiesTable: regs.state,
     worksNames: idx.ok ? 'ok' : 'error',
     lastRun: reportsTable === 'ok' ? lastRun : null,
   };
 }
 
+// ───────── 등록 업체 ─────────
+
+/** 등록창 업체 목록(ITAS 접수 이력 전체 — 읽기만) */
+export async function loadOpsCandidates(): Promise<OpsCandidatesResult> {
+  const [c, reportsTable] = await Promise.all([
+    loadCandidates(),
+    readLastRun().then(
+      () => 'ok' as const,
+      (err) => (isMissingTable(codeOfError(err)) ? ('no_table' as const) : ('error' as const)),
+    ),
+  ]);
+  if (!c.ok) return c;
+  return { ok: true, rows: c.rows, truncated: c.truncated, reportsTable, companiesTable: c.companiesTable, worksNames: c.worksNames };
+}
+
+/** 고른 업체 등록 — 목록을 서버가 다시 만들어 그 안에 있는 열쇠만(이름도 그 목록 것) */
+export async function registerOpsCompanies(keys: readonly string[], by: string): Promise<OpsRegisterResult> {
+  const want = new Set(keys);
+  if (!want.size) return { ok: false, code: 'invalid', error: '등록할 업체를 골라 주세요' };
+  const c = await loadCandidates();
+  if (!c.ok) return { ok: false, code: 'db_error', error: c.error };
+  if (c.companiesTable === 'no_table') return { ok: false, code: 'no_table', error: NEED_55 };
+  if (c.companiesTable === 'error') return { ok: false, code: 'db_error', error: '등록 업체를 못 읽었어요 — 잠시 뒤 다시 해 보세요' };
+  if (c.worksNames === 'error') return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 업체를 정확히 묶을 수 없어요 — 잠시 뒤 다시 해 보세요(등록한 것 없음)' };
+  const picked = c.rows.filter((r) => want.has(r.key) && canRegister(r));
+  try {
+    const r = await registerCompanies(picked, by);
+    console.log(`[ops-report] register want=${want.size} added=${r.added} resumed=${r.resumed} already=${r.already}`);
+    return { ok: true, ...r, skipped: want.size - picked.length };
+  } catch (err) {
+    return dbFail(err, 'register', NEED_55);
+  }
+}
+
+export async function loadOpsCompany(key: string): Promise<OpsCompanyResult> {
+  try {
+    const r = await readCompany(key);
+    return r ? { ok: true, company: r } : { ok: false, code: 'not_found', error: '등록한 업체가 아니에요 — [+ 업체 등록]에서 먼저 등록해 주세요' };
+  } catch (err) {
+    return dbFail(err, 'company read', NEED_55);
+  }
+}
+
+/** 설정 저장·등록 중지·다시 사용 */
+export async function saveOpsCompany(key: string, rev: number, patch: unknown, by: string): Promise<OpsCompanyResult> {
+  const clean = cleanPatch(patch);
+  if (!clean) return { ok: false, code: 'invalid', error: '설정 값이 맞지 않아요 — 발송 방법과 발송 예정일(1~31일)을 확인해 주세요' };
+  try {
+    const cur = await readCompany(key);
+    if (!cur) return { ok: false, code: 'not_found', error: '등록한 업체가 아니에요' };
+    const r = cur.rev === rev ? await updateCompany(cur, clean, by) : null;
+    if (r) return { ok: true, company: r };
+    const now = await readCompany(key);
+    return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 설정을 고쳤어요 — 새로 읽은 내용을 확인한 뒤 다시 저장해 주세요', ...(now ? { company: now } : {}) };
+  } catch (err) {
+    return dbFail(err, 'company save', NEED_55);
+  }
+}
+
+// ───────── 보고서 ─────────
+
 const NO_DATA = '이 기간에 이 업체의 ITAS 접수도, 저장된 고객 환경 파악 점검도 없어요';
 const WORKS_MISS = '임대리스트(works) 거래처명을 못 읽어 이 업체의 접수를 찾지 못했어요 — 잠시 뒤 다시 해 보세요';
 
-/** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기(저장된 보고서 · works 거래처명)로 업체를 찾음. 접수가 없어도 고객 환경 파악 점검이 있으면 보고서를 만들 수 있음(found) */
+/** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기로 업체를 찾음. 접수가 없어도 등록 업체이거나 고객 환경 파악 점검이 있으면 보고서를 만들 수 있음(found) */
 async function computeLive(period: string, companyKey: string) {
-  const [src, b, idx, prevMap, envs] = await Promise.all([
+  const [src, b, regs, idx, prevMap, envs] = await Promise.all([
     readOpsTickets(period),
     briefsOf(period),
+    companiesOrNone(),
     loadOpsAssetIndex(),
     readPrevAssets(prevPeriod(period), [companyKey]).catch(() => null), // 표 없음 등 — 비교 없이
     readEnvs([companyKey]),
   ]);
   if (!src.ok) return src;
   const index = idx.ok ? idx.index : null;
-  const group = groupByCompany(src.tickets, knownOf(b.briefs, index)).find((g) => g.key === companyKey);
+  const group = groupByCompany(src.tickets, knownOf(regs.list, b.briefs, index)).find((g) => g.key === companyKey);
   const checks = envs.state === 'ok' ? (envs.byKey.get(companyKey) ?? []) : [];
-  const g = group ?? {
-    key: companyKey,
-    name: companyKey === NO_NAME_KEY ? '(업체명 없음)' : (index?.companies.find((c) => c.key === companyKey)?.name ?? checks[0]?.companyName) || companyKey,
-    names: [],
-    flag: companyFlagOf(companyKey),
-    link: 'text' as const,
-    similar: [],
-    tickets: [],
-    received: 0,
-    done: 0,
-    open: 0,
-    cancel: 0,
-  };
-  const prev = prevMap?.get(companyKey);
+  const reg = regs.list.find((r) => r.key === companyKey);
+  const g =
+    group ??
+    emptyGroup(companyKey, companyKey === NO_NAME_KEY ? '(업체명 없음)' : (reg?.name ?? index?.companies.find((c) => c.key === companyKey)?.name ?? checks[0]?.companyName) || companyKey);
   return {
     ok: true as const,
     group: g,
-    found: !!group || checks.length > 0,
+    found: !!group || !!reg || checks.length > 0,
     worksOk: idx.ok,
-    auto: autoFor(period, g, g.tickets.length || index?.byCore.has(companyKey) ? index : null, idx.ok ? 'no_tickets' : idx.code, prev, envFor(envs, companyKey)),
+    auto: autoFor(period, g, index, idx.ok ? '' : idx.code, prevMap?.get(companyKey), envFor(envs, companyKey)),
   };
 }
 
@@ -229,25 +281,100 @@ export async function saveOpsManual(id: string, expectedRev: number, manual: unk
   }
 }
 
-const NEXT: Record<OpsReportStatus, OpsReportStatus[]> = {
-  draft: ['reviewed', 'final'],
-  reviewed: ['draft', 'final'],
-  final: ['reviewed'],
-};
+export type OpsActor = { by: string; role: string };
 
-/** 상태 바꾸기 — 초안 ↔ 검토 완료 → 확정, 확정 → 검토 완료(확정 풀기) */
-export async function setOpsStatus(id: string, expectedRev: number, to: OpsReportStatus, by: string): Promise<OpsWriteResult> {
+/**
+ * 작성 상태 바꾸기 — 초안 → 검토 완료 → 확정(건너뛰지 않음), 확정 → 검토 완료(확정 풀기).
+ * - 확정: 등록 업체가 발송 대상이면 전송 상태도 같이 '전송 대기'로.
+ * - 확정 풀기: 사유 필수 + 확정한 사람·담당자(또는 로그인 관리자)만(manageRules.canUnlock). 전송 상태는 '미전송'으로(지난 전송은 기록에 남음).
+ */
+export async function setOpsStatus(id: string, expectedRev: number, to: OpsReportStatus, actor: OpsActor, reason: string): Promise<OpsWriteResult> {
   try {
     const cur = await readReportById(id);
     if (!cur) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
     if (cur.rev !== expectedRev) return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', report: cur };
-    if (!NEXT[cur.status].includes(to)) return { ok: false, code: 'invalid', error: '그 상태로는 바로 바꿀 수 없어요', report: cur };
-    const r = await updateReportStatus(cur, to, by);
+    if (!OPS_NEXT_STATUS[cur.status].includes(to)) {
+      return { ok: false, code: 'invalid', error: cur.status === 'draft' && to === 'final' ? '검토 완료를 먼저 눌러 주세요 — 초안 → 검토 완료 → 확정 순서예요' : '그 상태로는 바로 바꿀 수 없어요', report: cur };
+    }
+    const regs = cur.status === 'final' || to === 'final' ? await companiesOrNone() : null;
+    const reg = regs?.list.find((r) => r.key === cur.companyKey);
+    let send: 'waiting' | 'none' | undefined;
+    let note = '';
+    if (cur.status === 'final') {
+      // 확정을 푼 까닭을 남길 기록 표가 없으면 풀지 않음
+      if (!cur.manageReady) return { ok: false, code: 'no_table', error: `확정을 푼 까닭을 남길 곳이 아직 없어요 — ${NEED_55.split(' — ')[1]}`, report: cur };
+      note = clip(reason.replace(/\s+/g, ' '), OPS_REASON_MAX);
+      if (Array.from(note).length < 2) return { ok: false, code: 'invalid', error: '확정을 푸는 까닭을 적어 주세요(기록에 남아요)', report: cur };
+      if (!canUnlock({ by: actor.by, role: actor.role, finalizedBy: cur.finalizedBy, manager: reg?.manager ?? '' })) {
+        const who = [cur.finalizedBy ? `확정한 사람(${cur.finalizedBy})` : '', reg?.manager ? `보고서 담당자(${reg.manager})` : ''].filter(Boolean).join('이나 ');
+        return { ok: false, code: 'denied', error: `${who || '관리자'}만 확정을 풀 수 있어요 — 담당자가 바뀌었으면 목록의 [설정]에서 보고서 담당자를 먼저 고쳐 주세요`, report: cur };
+      }
+      send = 'none';
+    } else if (to === 'final' && reg?.active && reg.sendEnabled) send = 'waiting';
+    const r = await updateReportStatus(cur, to, actor.by, { send, reason: note });
     if (r) return { ok: true, report: r };
     const again = await readReportById(id);
     return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', ...(again ? { report: again } : {}) };
   } catch (err) {
     return dbFail(err, 'status');
+  }
+}
+
+/**
+ * 전송 상태 바꾸기·전송 결과 적기 — **보내지 않음**(사람이 보낸 뒤 결과만 적음). 확정한 보고서만.
+ * 전송 완료는 담당자가 발송 성공(또는 직접 전달)을 확인했다고 체크한 때만(confirmed).
+ */
+export async function recordOpsSend(id: string, expectedRev: number, input: OpsSendInput, by: string): Promise<OpsWriteResult> {
+  try {
+    const cur = await readReportById(id);
+    if (!cur) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
+    const no = (error: string): OpsWriteResult => ({ ok: false, code: 'invalid', error, report: cur });
+    if (!cur.manageReady) return { ok: false, code: 'no_table', error: NEED_55 };
+    if (cur.status !== 'final') return no('확정한 보고서만 전송할 수 있어요 — 먼저 검토 완료 → 확정을 해 주세요');
+    if (cur.rev !== expectedRev) return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', report: cur };
+    const { to } = input;
+    if (!OPS_NEXT_SEND[cur.send.status].includes(to)) return no(`${OPS_SEND_LABEL[cur.send.status]}에서 ${OPS_SEND_LABEL[to]}(으)로는 바로 바꿀 수 없어요`);
+
+    let r;
+    if (to === 'none' || to === 'waiting') {
+      const reason = clip((input.reason ?? '').replace(/\s+/g, ' '), OPS_REASON_MAX);
+      if (cur.send.status === 'sent' && Array.from(reason).length < 2) return no('전송 완료를 되돌리는 까닭을 적어 주세요(기록에 남아요)');
+      if (to === 'waiting' && cur.send.status === 'none') {
+        const reg = await readCompany(cur.companyKey);
+        if (reg && !reg.sendEnabled) return no('발송 대상을 중지한 업체예요 — 목록의 [설정]에서 발송 대상을 켜 주세요');
+      }
+      r = await updateReportSend(cur, { to, reason }, by);
+    } else {
+      const method = methodOf(input.method);
+      if (!method) return no('전송 방법을 골라 주세요');
+      const at = kstLocalToIso(input.at);
+      if (!at) return no('전송 시각을 적어 주세요');
+      const t = sendTimeProblem(at, cur.finalizedAt, Date.now());
+      if (t === 'future') return no('전송 시각이 지금보다 뒤예요 — 실제로 보낸 때를 적어 주세요');
+      if (t === 'before_final') return no(`전송 시각이 확정한 날(${isoToKstLocal(cur.finalizedAt).slice(0, 10)})보다 앞이에요`);
+      const fail = clip((input.fail ?? '').replace(/\s+/g, ' '), OPS_REASON_MAX);
+      if (to === 'failed' && !fail) return no('실패 사유를 적어 주세요');
+      if (to === 'sent' && input.confirmed !== true) return no('고객에게 실제로 전달된 것을 확인한 뒤 체크해 주세요');
+      r = await updateReportSend(cur, { to, at, method, fail: to === 'failed' ? fail : '', note: clip((input.note ?? '').replace(/\s+/g, ' '), OPS_REASON_MAX) }, by);
+    }
+    if (r) return { ok: true, report: r };
+    const again = await readReportById(id);
+    return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', ...(again ? { report: again } : {}) };
+  } catch (err) {
+    return dbFail(err, 'send', NEED_55);
+  }
+}
+
+/** 전송 기록·변경 이력 창 — 보고서 + 기록 + 업체 설정(수신처는 여기서만) */
+export async function loadOpsHistory(id: string): Promise<OpsHistoryResult> {
+  try {
+    const report = await readReportById(id);
+    if (!report) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
+    if (!report.manageReady) return { ok: false, code: 'no_table', error: NEED_55 };
+    const [events, company] = await Promise.all([listEvents(id), readCompany(report.companyKey)]);
+    return { ok: true, report, events, company };
+  } catch (err) {
+    return dbFail(err, 'history', NEED_55);
   }
 }
 

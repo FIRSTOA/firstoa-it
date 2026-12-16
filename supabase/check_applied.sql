@@ -85,7 +85,8 @@ steps (no, label) as (
     (51, 'overhaul_specs_schema.sql 블록 E'),
     (52, 'customer_env_schema.sql'),
     (53, 'ai_subscription_schema.sql 블록 A'),
-    (54, 'ai_subscription_schema.sql 블록 B')
+    (54, 'ai_subscription_schema.sql 블록 B'),
+    (55, 'ops_report_schema.sql 블록 C')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -741,7 +742,30 @@ want (no, kind, tbl, item, needle) as (
     (54, 'con',  'it_ai_outlooks',          'it_ai_outlooks_model_form',             null),
     (54, 'con',  'it_ai_outlooks',          'it_ai_outlooks_tokens_nonneg',          null),
     (54, 'con',  'it_ai_outlooks',          'it_ai_outlooks_tries_range',            null),
-    (54, 'trg',  'it_ai_outlooks',          'it_ai_outlooks_set_updated_at',         null)
+    (54, 'trg',  'it_ai_outlooks',          'it_ai_outlooks_set_updated_at',         null),
+    -- 55 ops_report_schema.sql 블록 C (보고서 관리 — 업체 등록·전송 상태·변경 기록)
+    (55, 'table','it_ops_companies',        null,                                    null),
+    (55, 'con',  'it_ops_companies',        'it_ops_companies_company_key_key',      null),
+    (55, 'con',  'it_ops_companies',        'it_ops_companies_len',                  null),
+    (55, 'con',  'it_ops_companies',        'it_ops_companies_values',               null),
+    (55, 'trg',  'it_ops_companies',        'it_ops_companies_set_updated_at',       null),
+    (55, 'col',  'it_ops_reports',          'send_status',                           null),
+    (55, 'col',  'it_ops_reports',          'send_at',                               null),
+    (55, 'col',  'it_ops_reports',          'send_method',                           null),
+    (55, 'col',  'it_ops_reports',          'send_by',                               null),
+    (55, 'col',  'it_ops_reports',          'send_fail',                             null),
+    (55, 'col',  'it_ops_reports',          'send_note',                             null),
+    (55, 'col',  'it_ops_reports',          'send_tries',                            null),
+    (55, 'col',  'it_ops_reports',          'change_note',                           null),
+    (55, 'con',  'it_ops_reports',          'it_ops_reports_send_final',             null),
+    (55, 'con',  'it_ops_reports',          'it_ops_reports_send_shape',             null),
+    (55, 'con',  'it_ops_reports',          'it_ops_reports_send_len',               null),
+    (55, 'trg',  'it_ops_reports',          'it_ops_reports_log',                    null),
+    (55, 'table','it_ops_report_events',    null,                                    null),
+    (55, 'idx',  'it_ops_report_events',    'it_ops_report_events_report_idx',       null),
+    (55, 'con',  'it_ops_report_events',    'it_ops_report_events_report_fkey',      null),
+    (55, 'con',  'it_ops_report_events',    'it_ops_report_events_shape',            null),
+    (55, 'con',  'it_ops_report_events',    'it_ops_report_events_len',              null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -1,13 +1,16 @@
 import 'server-only';
 
 /**
- * IT 운영 보고서 — 우리 표 읽고 쓰기 한 곳(it_ops_reports · it_ops_report_runs — SQL 순서표 49).
+ * IT 운영 보고서 — 우리 표 읽고 쓰기 한 곳(it_ops_reports · it_ops_report_runs — SQL 순서표 49, 전송 칸·it_ops_report_events — 55).
+ *   등록 업체 표(it_ops_companies)는 registry.ts.
+ * - 전송 칸(send_* · change_note)이 아직 없는 DB(49만 실행)에서는 그 칸을 빼고 다시 읽고 씀(withSend) — 보고서 저장·상태는 그대로 됨(manageReady false).
+ * - 상태·전송·담당자 글 기록(it_ops_report_events)은 **DB 트리거**가 같은 트랜잭션에 남김 — 여기서 따로 안 씀(읽기만).
  * - 표 없음 판정은 42P01/PGRST205 만(→ "SQL 49번 먼저"). 그 밖 오류는 db_error. 로그·응답엔 code 만(오류 details 엔 줄 값이 통째로 있음).
  * - 사람 수정(manual·상태)은 rev 조건(사람만 올림) — 자동 집계(auto·auto_at·company_name)는 rev 를 안 건드리고 **초안(draft)일 때만** 씀.
- *   두 쪽이 다른 칸을 쓰므로 서로의 내용을 지우지 않음. 확정(final)은 자동 집계·사람 수정 둘 다 거절(확정 풀기만).
+ *   두 쪽이 다른 칸을 쓰므로 서로의 내용을 지우지 않음. 확정(final)은 자동 집계·사람 수정 둘 다 거절(확정 풀기만 — 전송 칸은 미전송으로 되돌아감).
  * - 진짜 삭제 없음.
  */
-import { createAdminClient, isSupabaseConfigured, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
+import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
 import {
   OPS_AREA_KEYS,
   OPS_AREA_STATUSES,
@@ -19,20 +22,25 @@ import {
   OPS_PROPOSAL_REASON_MAX,
   OPS_PROPOSAL_TITLE_MAX,
   OPS_PROPOSALS_MAX,
+  OPS_SEND_METHODS,
+  OPS_SEND_STATUSES,
   OPS_TEXT_MAX,
   OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
   type OpsAuto,
+  type OpsEvent,
   type OpsManual,
   type OpsProposal,
   type OpsReportRecord,
   type OpsReportStatus,
   type OpsRunBrief,
+  type OpsSendMethod,
+  type OpsSendStatus,
 } from './types';
 
 type Supa = ReturnType<typeof createAdminClient>;
-type DbError = { code?: string | null; message?: string | null } | null | undefined;
+type DbError = { code?: string | null; message?: string | null; details?: string | null; hint?: string | null } | null | undefined;
 
 export class OpsStoreError extends Error {
   constructor(readonly pgCode: string) {
@@ -62,7 +70,7 @@ export function storeReady(): boolean {
 
 // ───────── 글 다듬기(서버가 화면 값을 안 믿음) ─────────
 
-function clip(v: unknown, max: number): string {
+export function clip(v: unknown, max: number): string {
   if (typeof v !== 'string') return '';
   // eslint-disable-next-line no-control-regex
   const s = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
@@ -162,12 +170,42 @@ type ReportRow = {
   finalized_at: string | null;
   created_at: string;
   updated_at: string;
+  send_status?: string | null;
+  send_at?: string | null;
+  send_method?: string | null;
+  send_by?: string | null;
+  send_fail?: string | null;
+  send_note?: string | null;
+  send_tries?: number | null;
 };
+const SEND_COLS = ', send_status, send_at, send_method, send_by, send_fail, send_note, send_tries';
+
+/** SQL 55 전 DB(전송 칸 없음) 판정 — select 42703 · 쓰기 PGRST204 + 오류 글에 그 칸 이름이 있을 때만 */
+function isMissingSendCols(error: DbError): boolean {
+  const code = String(error?.code ?? '');
+  if (code !== '42703' && code !== 'PGRST204') return false;
+  return /\b(send_(status|at|method|by|fail|note|tries)|change_note)\b/.test(`${error?.message ?? ''} ${error?.details ?? ''} ${error?.hint ?? ''}`);
+}
+
+/** 전송 칸까지 → 그 칸이 없으면 한 번 더 빼고(실패한 문장은 아무것도 안 바꿈) */
+async function withSend<R extends { error: DbError }>(run: (send: boolean) => PromiseLike<R>): Promise<R> {
+  const r = await run(true);
+  return r.error && isMissingSendCols(r.error) ? run(false) : r;
+}
+
 const REPORT_COLS =
   'id, company_key, company_name, period, status, auto, auto_at, manual, rev, created_via, created_by, updated_by, reviewed_by, reviewed_at, finalized_by, finalized_at, created_at, updated_at';
 
+const cols = (send: boolean): string => (send ? REPORT_COLS + SEND_COLS : REPORT_COLS);
+
 function statusOf(v: string): OpsReportStatus {
   return v === 'reviewed' || v === 'final' ? v : 'draft';
+}
+function sendStatusOf(v: unknown): OpsSendStatus {
+  return OPS_SEND_STATUSES.includes(v as OpsSendStatus) ? (v as OpsSendStatus) : 'none';
+}
+export function methodOf(v: unknown): OpsSendMethod | '' {
+  return OPS_SEND_METHODS.includes(v as OpsSendMethod) ? (v as OpsSendMethod) : '';
 }
 
 function toRecord(r: ReportRow): OpsReportRecord {
@@ -190,24 +228,57 @@ function toRecord(r: ReportRow): OpsReportRecord {
     finalizedAt: r.finalized_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    send: {
+      status: sendStatusOf(r.send_status),
+      at: r.send_at ?? null,
+      method: methodOf(r.send_method),
+      by: r.send_by ?? '',
+      fail: r.send_fail ?? '',
+      note: r.send_note ?? '',
+      tries: Number(r.send_tries) || 0,
+    },
+    manageReady: r.send_status !== undefined,
   };
 }
 
-export type ReportBrief = { id: string; companyKey: string; companyName: string; status: OpsReportStatus; updatedAt: string };
+export type ReportBrief = {
+  id: string;
+  companyKey: string;
+  companyName: string;
+  status: OpsReportStatus;
+  rev: number;
+  /** 그 보고서에 저장된 접수·완료 수(없으면 null) */
+  counts: { received: number; done: number } | null;
+  send: { status: OpsSendStatus; at: string | null; tries: number };
+};
 
-/** 기간 안 보고서 짧게(목록·초안 만들기용 — auto·manual 안 읽음) */
+type BriefRow = Pick<ReportRow, 'id' | 'company_key' | 'company_name' | 'status' | 'rev' | 'send_status' | 'send_at' | 'send_tries'> & { received: unknown; done: unknown };
+
+/** 기간 안 보고서 짧게(목록·초안 만들기용 — auto 는 접수·완료 수 두 칸만, manual 안 읽음) */
 export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
   const out: ReportBrief[] = [];
   for (let start = 0; start < 10_000; start += 1000) {
-    const { data, error } = await db()
-      .from(OPS_REPORTS_TABLE)
-      .select('id, company_key, company_name, status, updated_at')
-      .eq('period', period)
-      .order('company_key')
-      .range(start, start + 999);
+    const { data, error } = await withSend((send) =>
+      db()
+        .from(OPS_REPORTS_TABLE)
+        .select(`id, company_key, company_name, status, rev, received:auto->counts->received, done:auto->counts->done${send ? ', send_status, send_at, send_tries' : ''}`)
+        .eq('period', period)
+        .order('company_key')
+        .range(start, start + 999),
+    );
     check(error);
-    const rows = (data ?? []) as unknown as { id: string; company_key: string; company_name: string; status: string; updated_at: string }[];
-    for (const r of rows) out.push({ id: r.id, companyKey: r.company_key, companyName: r.company_name ?? '', status: statusOf(r.status), updatedAt: r.updated_at });
+    const rows = (data ?? []) as unknown as BriefRow[];
+    for (const r of rows) {
+      out.push({
+        id: r.id,
+        companyKey: r.company_key,
+        companyName: r.company_name ?? '',
+        status: statusOf(r.status),
+        rev: Number(r.rev) || 0,
+        counts: typeof r.received === 'number' && typeof r.done === 'number' ? { received: r.received, done: r.done } : null,
+        send: { status: sendStatusOf(r.send_status), at: r.send_at ?? null, tries: Number(r.send_tries) || 0 },
+      });
+    }
     if (rows.length < 1000) break;
   }
   return out;
@@ -246,13 +317,13 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
 }
 
 export async function readReport(companyKey: string, period: string): Promise<OpsReportRecord | null> {
-  const { data, error } = await db().from(OPS_REPORTS_TABLE).select(REPORT_COLS).eq('company_key', companyKey).eq('period', period).maybeSingle();
+  const { data, error } = await withSend((send) => db().from(OPS_REPORTS_TABLE).select(cols(send)).eq('company_key', companyKey).eq('period', period).maybeSingle());
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
 
 export async function readReportById(id: string): Promise<OpsReportRecord | null> {
-  const { data, error } = await db().from(OPS_REPORTS_TABLE).select(REPORT_COLS).eq('id', id).maybeSingle();
+  const { data, error } = await withSend((send) => db().from(OPS_REPORTS_TABLE).select(cols(send)).eq('id', id).maybeSingle());
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
@@ -266,22 +337,24 @@ export async function insertReport(input: {
   via: 'manual' | 'cron';
   by: string;
 }): Promise<OpsReportRecord | null> {
-  const { data, error } = await db()
-    .from(OPS_REPORTS_TABLE)
-    .insert({
-      company_key: input.companyKey,
-      company_name: Array.from(input.companyName).slice(0, 120).join(''),
-      period: input.period,
-      status: 'draft',
-      auto: input.auto,
-      auto_at: input.auto.computedAt,
-      manual: {},
-      created_via: input.via,
-      created_by: input.by,
-      updated_by: input.by,
-    })
-    .select(REPORT_COLS)
-    .maybeSingle();
+  const { data, error } = await withSend((send) =>
+    db()
+      .from(OPS_REPORTS_TABLE)
+      .insert({
+        company_key: input.companyKey,
+        company_name: Array.from(input.companyName).slice(0, 120).join(''),
+        period: input.period,
+        status: 'draft',
+        auto: input.auto,
+        auto_at: input.auto.computedAt,
+        manual: {},
+        created_via: input.via,
+        created_by: input.by,
+        updated_by: input.by,
+      })
+      .select(cols(send))
+      .maybeSingle(),
+  );
   if (error && String(error.code) === '23505') return null;
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
@@ -292,37 +365,52 @@ export async function insertReport(input: {
  * 확정은 절대 안 씀. 바뀐 줄이 없으면 null.
  */
 export async function updateReportAuto(id: string, auto: OpsAuto, companyName: string, opts: { allowReviewed: boolean }): Promise<OpsReportRecord | null> {
-  const q = db()
-    .from(OPS_REPORTS_TABLE)
-    .update({ auto, auto_at: auto.computedAt, company_name: Array.from(companyName).slice(0, 120).join('') })
-    .eq('id', id);
-  const { data, error } = await (opts.allowReviewed ? q.in('status', ['draft', 'reviewed']) : q.eq('status', 'draft')).select(REPORT_COLS).maybeSingle();
+  const { data, error } = await withSend((send) => {
+    const q = db()
+      .from(OPS_REPORTS_TABLE)
+      .update({ auto, auto_at: auto.computedAt, company_name: Array.from(companyName).slice(0, 120).join('') })
+      .eq('id', id);
+    return (opts.allowReviewed ? q.in('status', ['draft', 'reviewed']) : q.eq('status', 'draft')).select(cols(send)).maybeSingle();
+  });
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
 
 /** 사람 수정(manual) — rev 같고 확정 아님일 때만. 바뀐 줄이 없으면 null */
 export async function updateReportManual(id: string, expectedRev: number, manual: OpsManual, by: string): Promise<OpsReportRecord | null> {
-  const { data, error } = await db()
-    .from(OPS_REPORTS_TABLE)
-    .update({ manual, rev: expectedRev + 1, updated_by: by })
-    .eq('id', id)
-    .eq('rev', expectedRev)
-    .neq('status', 'final')
-    .select(REPORT_COLS)
-    .maybeSingle();
+  const { data, error } = await withSend((send) =>
+    db()
+      .from(OPS_REPORTS_TABLE)
+      .update({ manual, rev: expectedRev + 1, updated_by: by })
+      .eq('id', id)
+      .eq('rev', expectedRev)
+      .neq('status', 'final')
+      .select(cols(send))
+      .maybeSingle(),
+  );
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
 
-/** 상태 바꾸기 — rev 같을 때만. 확정은 finalized_*, 검토 완료는 reviewed_* 를 같이(확정 풀기는 finalized_* 비움) */
+/** 전송 칸 비우기(미전송·전송 대기로 갈 때) — 지난 전송은 기록 표에 남아 있음. send_tries 는 안 줄임 */
+const SEND_EMPTY = { send_at: null, send_method: '', send_by: '', send_fail: '', send_note: '' } as const;
+
+/**
+ * 상태 바꾸기 — rev 같을 때만. 확정은 finalized_*, 검토 완료는 reviewed_* 를 같이(확정 풀기는 finalized_* 비움).
+ * send = 같이 바꿀 전송 상태(확정하면서 '전송 대기' · 확정을 풀면 '미전송'), reason = 기록에 남길 사유.
+ */
 export async function updateReportStatus(
   cur: OpsReportRecord,
   to: OpsReportStatus,
   by: string,
+  extra: { send?: 'waiting' | 'none'; reason?: string } = {},
 ): Promise<OpsReportRecord | null> {
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = { status: to, rev: cur.rev + 1, updated_by: by };
+  if (cur.manageReady) {
+    patch.change_note = extra.reason ?? '';
+    if (extra.send) Object.assign(patch, SEND_EMPTY, { send_status: extra.send });
+  }
   if (to === 'final') {
     patch.finalized_by = by;
     patch.finalized_at = now;
@@ -341,16 +429,58 @@ export async function updateReportStatus(
       patch.reviewed_at = null;
     }
   }
+  const { data, error } = await withSend((send) =>
+    db().from(OPS_REPORTS_TABLE).update(patch).eq('id', cur.id).eq('rev', cur.rev).eq('status', cur.status).select(cols(send)).maybeSingle(),
+  );
+  check(error);
+  return data ? toRecord(data as unknown as ReportRow) : null;
+}
+
+/** 전송 상태 바꾸기 — 확정이고 rev·전송 상태가 그대로일 때만. 완료·실패는 send_tries +1(트리거가 전송 기록 한 줄) */
+export async function updateReportSend(
+  cur: OpsReportRecord,
+  next: { to: 'none' | 'waiting'; reason: string } | { to: 'sent' | 'failed'; at: string; method: OpsSendMethod; fail: string; note: string },
+  by: string,
+): Promise<OpsReportRecord | null> {
+  const patch: Record<string, unknown> = { send_status: next.to, rev: cur.rev + 1, updated_by: by };
+  if ('reason' in next) Object.assign(patch, SEND_EMPTY, { change_note: next.reason });
+  else Object.assign(patch, { send_at: next.at, send_method: next.method, send_by: by, send_fail: next.fail, send_note: next.note, send_tries: cur.send.tries + 1, change_note: '' });
   const { data, error } = await db()
     .from(OPS_REPORTS_TABLE)
     .update(patch)
     .eq('id', cur.id)
     .eq('rev', cur.rev)
-    .eq('status', cur.status)
-    .select(REPORT_COLS)
+    .eq('status', 'final')
+    .eq('send_status', cur.send.status)
+    .select(cols(true))
     .maybeSingle();
   check(error);
   return data ? toRecord(data as unknown as ReportRow) : null;
+}
+
+/** 그 보고서의 변경·전송 기록(최근 것부터 200줄) */
+export async function listEvents(reportId: string): Promise<OpsEvent[]> {
+  const { data, error } = await db()
+    .from(OPS_REPORT_EVENTS_TABLE)
+    .select('id, kind, from_state, to_state, by_name, note, method, fail_reason, happened_at, fields, created_at')
+    .eq('report_id', reportId)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  check(error);
+  type Row = { id: string; kind: string; from_state: string; to_state: string; by_name: string; note: string; method: string; fail_reason: string; happened_at: string | null; fields: unknown; created_at: string };
+  return ((data ?? []) as unknown as Row[]).map((r) => ({
+    id: r.id,
+    kind: r.kind === 'send' || r.kind === 'send_state' || r.kind === 'edit' ? r.kind : 'status',
+    from: r.from_state ?? '',
+    to: r.to_state ?? '',
+    by: r.by_name ?? '',
+    note: r.note ?? '',
+    method: methodOf(r.method),
+    fail: r.fail_reason ?? '',
+    happenedAt: r.happened_at,
+    fields: Array.isArray(r.fields) ? r.fields.filter((x): x is string => typeof x === 'string') : [],
+    at: r.created_at,
+  }));
 }
 
 // ───────── 초안 만들기 기록(runs) ─────────

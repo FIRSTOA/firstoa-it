@@ -6,6 +6,10 @@
  *                       자동 집계를 다시 해도 manual 은 안 건드림(칸이 다름). 확정(final)은 자동 집계가 절대 안 덮음.
  *                       사람 수정 동시 확인은 rev(사람만 올림 — 자동 집계가 updated_at 을 바꿔도 가짜 충돌 없음).
  *   it_ops_report_runs  초안 만들기 한 번(사람 단추·매월 자동) = 한 줄 — 결과 숫자·실패 code. 한 번에 하나만(running 유일 색인).
+ * 관리 화면(SQL 순서표 55 — 같은 파일 블록 C):
+ *   it_ops_companies      보고서를 만들 업체(등록) + 담당자·자동 생성·발송 설정. 중지해도 줄은 남음.
+ *   it_ops_reports.send_* 전송 상태(작성 상태 status 와 따로) — 확정일 때만 '미전송' 밖으로(DB 검사도 같음).
+ *   it_ops_report_events  상태·전송·담당자 글 저장 기록(DB 트리거가 남김, 더하기만).
  */
 
 /** 기간 = 'YYYY-MM'(월간) 또는 'YYYY'(연간) */
@@ -13,6 +17,19 @@ export type OpsPeriod = string;
 
 export type OpsReportStatus = 'draft' | 'reviewed' | 'final';
 export const OPS_STATUS_LABEL: Record<OpsReportStatus, string> = { draft: '초안', reviewed: '검토 완료', final: '확정' };
+
+/** 전송 상태 — 작성 상태와 따로. 순서: 확정 → 전송 대기 → 전송 완료 / 전송 실패 */
+export type OpsSendStatus = 'none' | 'waiting' | 'sent' | 'failed';
+export const OPS_SEND_STATUSES: readonly OpsSendStatus[] = ['none', 'waiting', 'sent', 'failed'];
+export const OPS_SEND_LABEL: Record<OpsSendStatus, string> = { none: '미전송', waiting: '전송 대기', sent: '전송 완료', failed: '전송 실패' };
+
+/** 발송 방법 — 이 앱은 보내지 않음(사람이 보낸 뒤 결과만 적음) */
+export type OpsSendMethod = 'kakao' | 'email' | 'manual';
+export const OPS_SEND_METHODS: readonly OpsSendMethod[] = ['kakao', 'email', 'manual'];
+export const OPS_METHOD_LABEL: Record<OpsSendMethod, string> = { kakao: '카카오톡', email: '이메일', manual: '수동 전달' };
+
+/** 보고서 한 줄의 전송 칸(at = 마지막으로 전달을 시도한 때 — 완료·실패) */
+export type OpsSend = { status: OpsSendStatus; at: string | null; method: OpsSendMethod | ''; by: string; fail: string; note: string; tries: number };
 
 /** 업체 식별 상태 — '' 확실 · no_name 업체명 없음 · unclear 이름이 너무 짧거나 '개인'·'미상' 같은 말 */
 export type OpsCompanyFlag = '' | 'no_name' | 'unclear';
@@ -49,22 +66,26 @@ export type OpsAreaStatus = (typeof OPS_AREA_STATUSES)[number];
 export const OPS_AREA_STATUS_LABEL: Record<OpsAreaStatus, string> = { 미확인: '미점검', 정상: '양호', 주의: '주의', '조치 필요': '조치 필요' };
 export const OPS_AREA_STATUS_ORDER: readonly OpsAreaStatus[] = ['정상', '주의', '조치 필요', '미확인'];
 
-/** 목록 한 줄(업체 × 기간) */
-export type OpsCompanyRow = {
+/**
+ * 관리 목록 한 줄(업체 × 기간) — 등록 업체 + (등록을 안 했거나 중지했어도) 이 기간 보고서가 저장된 업체.
+ * 등록 표(SQL 55)가 아직 없으면 이 기간 접수가 있는 업체 전부를 미리보기로(reg 'unknown').
+ */
+export type OpsManageRow = {
   key: string;
   name: string;
   /** 같은 업체로 묶인 접수의 상호 글자들(다르게 적힌 것 — 최대 5) */
   names: string[];
-  flag: OpsCompanyFlag;
-  /** 어떻게 묶었나 — saved 저장된 보고서 · works 임대리스트 거래처명 · text 상호 글자만(lib/opsReport/company.ts) */
-  link: 'saved' | 'works' | 'text';
-  /** 이름이 서로를 품는 다른 업체(합치지 않음 — 사람이 확인) */
-  similar: string[];
-  received: number;
-  done: number;
-  open: number;
-  cancel: number;
-  report: { id: string; status: OpsReportStatus; updatedAt: string } | null;
+  reg: 'active' | 'stopped' | 'none' | 'unknown';
+  /** 지금 ITAS 에서 센 수(이 기간) */
+  live: { received: number; done: number; open: number };
+  /** 저장된 보고서 — counts 는 그 보고서에 저장된 숫자(못 읽으면 null) */
+  report: {
+    id: string;
+    status: OpsReportStatus;
+    rev: number;
+    counts: { received: number; done: number } | null;
+    send: { status: OpsSendStatus; at: string | null; tries: number };
+  } | null;
 };
 
 export type OpsRunBrief = {
@@ -78,19 +99,22 @@ export type OpsRunBrief = {
   by: string;
 };
 
+export type OpsTableState = 'ok' | 'no_table' | 'error';
+
 export type OpsListResult =
   | {
       ok: true;
       period: string;
-      from: string;
-      to: string;
-      today: string;
-      rows: OpsCompanyRow[];
-      /** 업체 고르기 목록(이 기간 접수가 있는 업체 — 확인 필요 포함) */
-      companies: { key: string; name: string; flag: OpsCompanyFlag; received: number }[];
-      totals: { companies: number; received: number; done: number; open: number; cancel: number };
+      rows: OpsManageRow[];
+      /** 등록(사용) 업체 수 · 중지한 업체 수 — 등록 표가 없으면 0 */
+      registered: number;
+      stopped: number;
+      /** 이 기간 접수가 있는데 등록 안 한 업체 수(이름이 확실한 것만) */
+      unregistered: number;
       truncated: boolean;
-      reportsTable: 'ok' | 'no_table' | 'error';
+      reportsTable: OpsTableState;
+      /** 등록 업체 표(SQL 55) */
+      companiesTable: OpsTableState;
       /** works 임대리스트 거래처명을 읽었나(못 읽으면 상호 글자로만 묶음 — 같은 업체가 여러 줄일 수 있음) */
       worksNames: 'ok' | 'error';
       lastRun: OpsRunBrief | null;
@@ -210,6 +234,88 @@ export const OPS_PROPOSALS_MAX = 6;
 export const OPS_PROPOSAL_TITLE_MAX = 40;
 export const OPS_PROPOSAL_REASON_MAX = 120;
 export const OPS_PROPOSAL_PRICE_MAX = 20;
+
+// ───────── 등록 업체(SQL 55) ─────────
+
+/** 업체 설정 한 줄 — recipient 는 설정·전송 기록 창에만(목록에는 안 실음) */
+export type OpsCompanyReg = {
+  key: string;
+  name: string;
+  active: boolean;
+  autoGenerate: boolean;
+  sendEnabled: boolean;
+  manager: string;
+  sendMethod: OpsSendMethod | '';
+  recipient: string;
+  sendDay: number | null;
+  rev: number;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+  stoppedBy: string;
+  stoppedAt: string | null;
+};
+export type OpsCompanyPatch = Partial<Pick<OpsCompanyReg, 'autoGenerate' | 'sendEnabled' | 'manager' | 'sendMethod' | 'recipient' | 'sendDay' | 'active'>>;
+export const OPS_RECIPIENT_MAX = 100;
+export const OPS_REASON_MAX = 200;
+
+/** 등록창 목록 한 줄 — ITAS 에 접수 이력이 있는 업체(전체 기간) + 등록해 둔 업체 */
+export type OpsCandidate = {
+  key: string;
+  name: string;
+  names: string[];
+  flag: OpsCompanyFlag;
+  /** 이름이 서로를 품는 다른 업체(합치지 않음 — 사람이 확인) */
+  similar: string[];
+  /** 전체 기간 접수 건수 · 마지막 접수일 */
+  received: number;
+  lastDate: string;
+  state: 'new' | 'active' | 'stopped';
+};
+export type OpsCandidatesResult =
+  | { ok: true; rows: OpsCandidate[]; truncated: boolean; reportsTable: OpsTableState; companiesTable: OpsTableState; worksNames: 'ok' | 'error' }
+  | { ok: false; code: 'no_table' | 'db_error'; error: string };
+export type OpsRegisterResult =
+  | { ok: true; added: number; resumed: number; already: number; skipped: number }
+  | { ok: false; code: 'no_table' | 'db_error' | 'no_name' | 'invalid' | 'works'; error: string };
+export type OpsCompanyResult =
+  | { ok: true; company: OpsCompanyReg }
+  | { ok: false; code: 'no_table' | 'db_error' | 'no_name' | 'invalid' | 'not_found' | 'conflict'; error: string; company?: OpsCompanyReg };
+
+// ───────── 변경·전송 기록(SQL 55) ─────────
+
+export type OpsEvent = {
+  id: string;
+  kind: 'status' | 'send_state' | 'send' | 'edit';
+  from: string;
+  to: string;
+  by: string;
+  note: string;
+  method: OpsSendMethod | '';
+  fail: string;
+  /** 전송 시각(send 만) */
+  happenedAt: string | null;
+  fields: string[];
+  at: string;
+};
+export type OpsHistoryResult =
+  | { ok: true; report: OpsReportRecord; events: OpsEvent[]; company: OpsCompanyReg | null }
+  | { ok: false; code: 'no_table' | 'db_error' | 'not_found'; error: string };
+
+/** 전송 상태 바꾸기 — waiting 대기로 · none 미전송으로 · sent/failed 결과 적기(sent 는 confirmed 가 true 일 때만) */
+export type OpsSendInput = {
+  to: OpsSendStatus;
+  method?: OpsSendMethod | '';
+  /** 한국 시각 'YYYY-MM-DDTHH:mm' */
+  at?: string;
+  fail?: string;
+  note?: string;
+  confirmed?: boolean;
+  /** 전송 완료를 되돌릴 때의 사유 */
+  reason?: string;
+};
+
 export type OpsReportRecord = {
   id: string;
   companyKey: string;
@@ -229,6 +335,9 @@ export type OpsReportRecord = {
   finalizedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  send: OpsSend;
+  /** 전송 칸·기록 표(SQL 55)가 있나 — 없으면 전송 기록·변경 이력을 못 씀 */
+  manageReady: boolean;
 };
 
 export type OpsDetailResult =
@@ -248,7 +357,7 @@ export type OpsDetailResult =
 
 export type OpsWriteResult =
   | { ok: true; report: OpsReportRecord }
-  | { ok: false; code: 'no_table' | 'db_error' | 'conflict' | 'final' | 'not_found' | 'no_name' | 'invalid' | 'no_company'; error: string; report?: OpsReportRecord };
+  | { ok: false; code: 'no_table' | 'db_error' | 'conflict' | 'final' | 'not_found' | 'no_name' | 'invalid' | 'no_company' | 'denied'; error: string; report?: OpsReportRecord };
 
 export type OpsGenerateCounts = {
   companies: number;
@@ -256,10 +365,11 @@ export type OpsGenerateCounts = {
   refreshed: number;
   keptReviewed: number;
   keptFinal: number;
-  skippedUnclear: number;
+  /** 자동 생성을 꺼 둔 등록 업체 */
+  skippedOff: number;
   failed: number;
 };
 
 export type OpsGenerateResult =
   | { ok: true; state: 'ok' | 'partial' | 'switch_off'; period: string; counts: OpsGenerateCounts; assetsState: 'ok' | 'error' }
-  | { ok: false; code: 'busy' | 'no_table' | 'db_error' | 'bad_period' | 'no_name' | 'works'; error: string };
+  | { ok: false; code: 'busy' | 'no_table' | 'db_error' | 'bad_period' | 'no_name' | 'works' | 'no_targets'; error: string };

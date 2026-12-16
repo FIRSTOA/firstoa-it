@@ -65,6 +65,8 @@ type Props = {
   writtenOn: string;
   slots?: OpsPaperSlots;
   forPrint?: boolean;
+  /** 확정 전 인쇄 — 쪽마다 '확정 전 — 검토용' 표시(종이 배치는 그대로) */
+  draftMark?: boolean;
 };
 
 function Items({ items }: { items: PaperItem[] }) {
@@ -118,7 +120,7 @@ function Unknown({ children }: { children: string }) {
   return <span className="opr-unk">{children}</span>;
 }
 
-export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, forPrint = false }: Props) {
+export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, forPrint = false, draftMark = false }: Props) {
   const month = isMonthPeriod(period);
   const thisWord = month ? '이번 달' : '올해';
   const nextWord = month ? '다음 달' : '다음 해';
@@ -138,7 +140,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
   const cost = saving.cost != null ? `${fmtNum(saving.cost)}원` : null;
 
   return (
-    <article className="opr-paper">
+    <article className={`opr-paper${draftMark ? ' draft' : ''}`}>
       {/* ───── 첫 장 ───── */}
       <div className="opr-sheet first">
         <header className="opr-hd">

@@ -3,8 +3,9 @@
  * ITAS 접수에는 고객사 번호 칸이 없고, 상호(vendor) 칸에 **상호 + 현장·메모 + 마감구분**이 붙어 들어옴
  *   (형식 예: 'OO상사 본관 > 별관' · 'OO상사-매월마감' · '(주)OO상사2026-05-21 교체분기마감' · '1주식회사 OO상사본사 / 메모' · '(주)OO상사별관 공사현장').
  * 그래서 접수 하나의 업체 열쇠는 아래 순서로 정함(먼저 걸린 것):
- *   ① 이 기간에 이미 저장된 보고서 열쇠가 상호의 앞부분과 같음(가장 긴 것) — 저장된 보고서와 안 끊기게
- *   ② works 임대리스트 거래처명(정리 이름)이 상호의 앞부분과 같음(가장 긴 것) — 기존 고객사 데이터로 묶음(따로 업체 표를 만들지 않음)
+ *   ① 저장된 열쇠(보고서 관리에 등록한 업체 · 이 기간 보고서)가 상호의 앞부분과 같음(가장 긴 것) — 저장된 것과 안 끊기게
+ *   ② works 임대리스트 거래처명(정리 이름)이 상호의 앞부분과 같음(가장 긴 것) — 기존 고객사 데이터로 묶음
+ *     ①②가 다 걸리면 **더 긴 쪽**(같으면 ①) — 등록한 'OO상사'가 임대리스트의 다른 거래처 'OO상사건설' 접수를 끌어안지 않게(2026-12-16)
  *   ③ 상호 글자 정리(현장·메모·날짜·마감구분 뗌 — vendorHead) → 같은 기간의 다른 ③ 열쇠가 이 열쇠의 앞부분이면 짧은 쪽으로 합침
  *   앞부분 비교는 3글자 이상일 때만(완전히 같으면 길이 상관없음).
  * 열쇠는 it_ops_reports.company_key 로 **저장**됨 — 규칙을 바꾸면 저장된 보고서와 끊길 수 있음(①이 붙잡아 주지만 바꿀 땐 조심).
@@ -149,7 +150,7 @@ function longestPrefix(dict: Dict, cores: readonly string[]): DictEntry | null {
 
 /**
  * 상호 글자들 → 업체 열쇠(맨 위 설명 ①②③). 같은 상호 글자는 한 번만 셈.
- * saved = 이 기간 저장된 보고서(열쇠·이름), works = 임대리스트 거래처(nameCore 열쇠·거래처명).
+ * saved = 등록 업체 · 이 기간 저장된 보고서(열쇠·이름), works = 임대리스트 거래처(nameCore 열쇠·거래처명).
  */
 export function resolveCompanies(vendors: readonly string[], known: { saved?: readonly KnownCompany[]; works?: readonly KnownCompany[] } = {}): Map<string, CompanyPick> {
   const saved = makeDict(known.saved);
@@ -164,11 +165,11 @@ export function resolveCompanies(vendors: readonly string[], known: { saved?: re
     }
     const cores = [...vendorCores(raw), tk];
     const s = longestPrefix(saved, cores);
-    if (s) {
+    const w = longestPrefix(works, cores);
+    if (s && (!w || s.n >= w.n)) {
       out.set(raw, { key: s.key, link: 'saved', name: s.name });
       continue;
     }
-    const w = longestPrefix(works, cores);
     if (w) {
       out.set(raw, { key: w.key, link: 'works', name: w.name });
       continue;

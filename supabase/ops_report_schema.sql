@@ -1,7 +1,7 @@
 -- ==================================================================
 -- IT 운영 보고서 — 표 2개 it_ops_reports · it_ops_report_runs (2026-12-16)
 --   순서표 49번 = 이 파일의 블록 A(맨 끝 "-- 블록 B (2026-12-16)" 머리 줄 **앞까지**).
---   순서표 50번 = 맨 끝 블록 B(매월 1일 자동 초안 예약) — **예약을 켤 때만. 지금은 실행하지 마세요**(사용자 지시 2026-12-16).
+--   순서표 50번 = 블록 B(매월 1일 자동 초안 예약) — **예약을 켤 때만. 지금은 실행하지 마세요**(사용자 지시 2026-12-16). · 순서표 55번 = 맨 끝 블록 C(업체 등록·전송 상태).
 --
 -- 목적(쉬운 말):
 --   /ops-report(ITAS › IT 운영 보고서)에서 ITAS 접수·처리 데이터로 업체별 월간·연간 IT 운영 보고서를 만들고,
@@ -426,7 +426,7 @@ notify pgrst, 'reload schema';
 -- ==================================================================
 -- 블록 B (2026-12-16) — 매월 1일 09:00(한국) 지난달 초안 자동 만들기 예약(pg_cron·pg_net·Vault)
 --   순서표 50번. **예약을 켤 때만 — 지금은 실행하지 마세요**(사용자 지시 2026-12-16 "실제 운영 스케줄을 바로 활성화하지 마세요").
---   보고서 화면·[보고서 초안 생성] 단추에는 필요 없습니다(그건 49번만).
+--   보고서 화면·[월간 보고서 생성] 단추에는 필요 없습니다(그건 49·55번).
 --
 -- 무엇을 하나(쉬운 말):
 --   Supabase 예약 기능(pg_cron)이 매월 1일 UTC 00:00(= 한국 09:00)에 우리 앱의 /api/cron/ops-report-draft 를 한 번 부릅니다
@@ -439,7 +439,7 @@ notify pgrst, 'reload schema';
 -- 켜는 순서(사용자 승인 뒤, 한 사람이):
 --   ① 앱 스위치 lib/opsReport/config.ts OPS_REPORT_AUTO_ENABLED 를 true 로 바꾼 커밋을 배포(꺼져 있으면 깨워도 기록 한 줄만 남김).
 --   ② 44번(공지 블록 W)을 이미 실행했는지 확인 — Vault 값 두 개가 그때 들어감. 안 했으면 notice_schema.sql 블록 W 머리 주석 ①②대로 Vault 값부터.
---   ③ 이 블록("-- 블록 B (2026-12-16)" 줄부터 파일 끝까지)을 SQL Editor 에서 Run 한 번.
+--   ③ 이 블록("-- 블록 B (2026-12-16)" 줄부터 블록 C 앞까지)을 SQL Editor 에서 Run 한 번.
 --   ④ 끝에 나오는 확인 표: '일' 한 줄(it-ops-report-draft · 0 0 1 * * · 켜짐)이면 됨.
 --
 -- 먼저 있어야 하는 것: 49번(블록 A — 보고서 표) · Vault 이름 두 개 · pg_cron·pg_net 확장(44번이 켬 — 아니면 이 블록이 켬).
@@ -520,3 +520,286 @@ select '일' as "무엇",
 -- 잘 돌았는지 볼 때(읽기만 — 예시):
 --     select period, trigger_kind, state, counts, error_code, started_at from public.it_ops_report_runs order by started_at desc limit 5;
 -- ------------------------------------------------------------------
+
+
+-- ==================================================================
+-- 블록 C (2026-12-16) — 보고서 관리 화면: 업체 등록 · 전송 상태 · 변경·전송 기록
+--   순서표 55번. 49번(블록 A — 보고서 표)이 먼저. 50번(블록 B — 매월 자동 예약)과는 상관없습니다(예약을 켜지 않음).
+--
+-- 목적(쉬운 말):
+--   IT 운영 보고서 관리 화면에서 보고서를 만들 업체를 등록하고, 작성 상태(초안·검토 완료·확정)와 따로
+--   전송 상태(미전송·전송 대기·전송 완료·전송 실패)를 남기기 위한 자리입니다.
+--     새 표 it_ops_companies      보고서 관리 대상 업체(업체 열쇠 하나 = 한 줄) + 담당자·자동 생성·발송 설정
+--     새 표 it_ops_report_events  작성 상태·전송 상태가 바뀔 때마다, 담당자 글을 저장할 때마다 한 줄(더하기만 — 고치기·지우기 권한 없음)
+--     새 칸 it_ops_reports        send_status · send_at · send_method · send_by · send_fail · send_note · send_tries · change_note
+--     새 트리거 it_ops_reports_log 위 기록을 DB 가 저절로 남김 — 상태만 바뀌고 기록이 빠지는 일이 없게(한 트랜잭션)
+--   **확정 전에는 전송할 수 없음**을 DB 검사(it_ops_reports_send_final)로도 막습니다.
+--
+-- 실행 방법: 이 블록("-- 블록 C (2026-12-16)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 전에도 앱이 도나요: 네. 관리 화면이 "SQL 55번 먼저" 띠를 보이고 업체 등록·전송 기록만 막힙니다. 49번만 실행한 상태면 보고서 저장·상태는 됩니다.
+-- 여러 번 실행해도 안전합니다: create table if not exists / add column if not exists / 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦.
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면 그 줄들 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 데이터를 바꾸는 문장 없음(트리거 안의 insert 는 앞으로 보고서가 바뀔 때만). ITAS 표·임대리스트·고객사 데이터는 건드리지 않습니다.
+--
+-- 보안: 다른 it_* 대장과 같음 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수 → 서버(service_role)로만.
+--   recipient(고객 수신처)에는 메일·전화가 들어올 수 있음 → 목록·로그·오류 문구에 넣지 말 것(설정·전송 기록 창에서만 봄).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 정말 지워야 할 때 팀장과 확인한 뒤 한 번만.
+--   !! 지우면 영구히 사라짐: 업체 등록·발송 설정, 전송 기록, 변경 이력. 블록 A 를 되돌릴 때도 이 예시가 먼저(기록 표가 보고서 표를 가리킴). !!
+--   drop trigger if exists it_ops_reports_log on public.it_ops_reports;
+--   drop function if exists public.it_ops_report_log();
+--   drop table if exists public.it_ops_report_events;
+--   drop table if exists public.it_ops_companies;
+--   alter table public.it_ops_reports drop constraint if exists it_ops_reports_send_final, drop constraint if exists it_ops_reports_send_shape,
+--     drop constraint if exists it_ops_reports_send_len, drop column if exists send_status, drop column if exists send_at, drop column if exists send_method,
+--     drop column if exists send_by, drop column if exists send_fail, drop column if exists send_note, drop column if exists send_tries, drop column if exists change_note;
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- C 먼저 확인 — 아무것도 바꾸기 전에(읽기만)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad text;
+  t   text;
+  rk  "char";
+begin
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ops_reports');
+  if rk is null or rk not in ('r', 'p') then
+    raise exception 'IT 운영 보고서 표(it_ops_reports)가 아직 없어요 — 순서표 49번(이 파일 위쪽 블록 A)을 먼저 실행한 뒤 블록 C 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  foreach t in array array['it_ops_companies', 'it_ops_report_events'] loop
+    rk := null;
+    select c.relkind into rk from pg_class c where c.oid = to_regclass('public.' || t);
+    if rk is not null and rk not in ('r', 'p') then
+      raise exception '% 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  -- 이미 있으면 칸 종류가 같아야 함(있는 표·있는 칸만)
+  select string_agg(w.tbl || '.' || w.col || coalesce(' (지금: ' || format_type(a.atttypid, a.atttypmod) || ')', ' (칸 없음)'), ', ' order by w.tbl, w.col)
+    into bad
+    from (values
+      ('it_ops_companies',     'id',            'uuid',                     true),
+      ('it_ops_companies',     'company_key',   'text',                     true),
+      ('it_ops_companies',     'company_name',  'text',                     true),
+      ('it_ops_companies',     'active',        'boolean',                  true),
+      ('it_ops_companies',     'auto_generate', 'boolean',                  true),
+      ('it_ops_companies',     'send_enabled',  'boolean',                  true),
+      ('it_ops_companies',     'manager',       'text',                     true),
+      ('it_ops_companies',     'send_method',   'text',                     true),
+      ('it_ops_companies',     'recipient',     'text',                     true),
+      ('it_ops_companies',     'send_day',      'smallint',                 true),
+      ('it_ops_companies',     'rev',           'integer',                  true),
+      ('it_ops_companies',     'stopped_at',    'timestamp with time zone', true),
+      ('it_ops_report_events', 'id',            'uuid',                     true),
+      ('it_ops_report_events', 'report_id',     'uuid',                     true),
+      ('it_ops_report_events', 'kind',          'text',                     true),
+      ('it_ops_report_events', 'from_state',    'text',                     true),
+      ('it_ops_report_events', 'to_state',      'text',                     true),
+      ('it_ops_report_events', 'happened_at',   'timestamp with time zone', true),
+      ('it_ops_report_events', 'fields',        'text[]',                   true),
+      ('it_ops_reports',       'send_status',   'text',                     false),
+      ('it_ops_reports',       'send_at',       'timestamp with time zone', false),
+      ('it_ops_reports',       'send_method',   'text',                     false),
+      ('it_ops_reports',       'send_by',       'text',                     false),
+      ('it_ops_reports',       'send_fail',     'text',                     false),
+      ('it_ops_reports',       'send_note',     'text',                     false),
+      ('it_ops_reports',       'send_tries',    'integer',                  false),
+      ('it_ops_reports',       'change_note',   'text',                     false)
+    ) as w(tbl, col, typ, must)
+    left join pg_attribute a
+      on a.attrelid = to_regclass('public.' || w.tbl) and a.attname = w.col and a.attnum > 0 and not a.attisdropped
+   where to_regclass('public.' || w.tbl) is not null
+     and ((a.attname is null and w.must) or (a.attname is not null and format_type(a.atttypid, a.atttypmod) <> w.typ));
+  if bad is not null then
+    raise exception '보고서 관리 표·칸이 이미 다른 모양으로 있어요 — %: 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- C-① 보고서 관리 대상 업체 — 업체 열쇠 하나 = 한 줄. 중지해도 줄은 남김(active = false) — 지난 보고서·전송 기록도 그대로.
+-- ------------------------------------------------------------------
+create table if not exists public.it_ops_companies (
+  id             uuid not null default gen_random_uuid()
+                 constraint it_ops_companies_pkey primary key,
+  company_key    text not null,                      -- 업체 열쇠 — it_ops_reports.company_key 와 같은 규칙(lib/opsReport/company.ts)
+  company_name   text not null default '',           -- 보이는 업체명(등록할 때 ITAS 업체 목록의 이름)
+  active         boolean not null default true,      -- 등록 사용(true)·중지(false)
+  auto_generate  boolean not null default true,      -- [월간 보고서 생성] 대상인가
+  send_enabled   boolean not null default true,      -- 보고서 발송 대상인가(false 면 확정해도 '전송 대기'로 안 감)
+  manager        text not null default '',           -- 보고서 담당자
+  send_method    text not null default '',           -- '' 아직 · kakao 카카오톡 · email 이메일 · manual 수동 전달
+  recipient      text not null default '',           -- 고객 수신처(메일·카톡방·받는 분 — 100자)
+  send_day       smallint,                           -- 매월 발송 예정일(1~31, null = 안 정함)
+  rev            integer not null default 0,         -- 설정 수정 번호(동시 수정 확인)
+  created_by     text not null default '',
+  updated_by     text not null default '',
+  stopped_by     text not null default '',
+  stopped_at     timestamptz,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint it_ops_companies_company_key_key unique (company_key)
+);
+
+
+-- ------------------------------------------------------------------
+-- C-② 보고서 표에 전송 칸(작성 상태 status 와 따로)
+-- ------------------------------------------------------------------
+alter table public.it_ops_reports add column if not exists send_status text not null default 'none';      -- none 미전송 · waiting 전송 대기 · sent 전송 완료 · failed 전송 실패
+alter table public.it_ops_reports add column if not exists send_at     timestamptz;                       -- 마지막으로 전달을 시도한 때(완료·실패)
+alter table public.it_ops_reports add column if not exists send_method text not null default '';          -- kakao · email · manual
+alter table public.it_ops_reports add column if not exists send_by     text not null default '';          -- 전송 담당자
+alter table public.it_ops_reports add column if not exists send_fail   text not null default '';          -- 실패 사유
+alter table public.it_ops_reports add column if not exists send_note   text not null default '';          -- 전송 메모(선택)
+alter table public.it_ops_reports add column if not exists send_tries  integer not null default 0;        -- 전송 결과를 적은 횟수(늘 때마다 전송 기록 한 줄)
+alter table public.it_ops_reports add column if not exists change_note text not null default '';          -- 마지막 상태 변경의 사유(확정 풀기·전송 되돌리기)
+
+
+-- ------------------------------------------------------------------
+-- C-③ 변경·전송 기록 — 더하기만. 보고서 표의 트리거가 넣음(앱이 직접 넣지 않음).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ops_report_events (
+  id            uuid not null default gen_random_uuid()
+                constraint it_ops_report_events_pkey primary key,
+  report_id     uuid not null
+                constraint it_ops_report_events_report_fkey references public.it_ops_reports (id),
+  company_key   text not null,
+  company_name  text not null default '',
+  period        text not null,
+  kind          text not null,                       -- status 작성 상태 · send_state 전송 상태(대기·되돌리기) · send 전송 결과 · edit 담당자 글 저장
+  from_state    text not null default '',
+  to_state      text not null default '',
+  by_name       text not null default '',
+  note          text not null default '',            -- 사유·메모
+  method        text not null default '',            -- 전송 방법(send 만)
+  fail_reason   text not null default '',            -- 실패 사유(send 만)
+  happened_at   timestamptz,                         -- 전송 시각(send 만 — 담당자가 적은 때)
+  fields        text[] not null default '{}',        -- 고친 칸 이름(edit 만 — 글 내용은 안 남김)
+  created_at    timestamptz not null default clock_timestamp()
+);
+
+create index if not exists it_ops_report_events_report_idx
+  on public.it_ops_report_events (report_id, created_at desc);
+
+
+-- ------------------------------------------------------------------
+-- C 검사 — 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션)
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_ops_companies drop constraint if exists it_ops_companies_len;
+  alter table public.it_ops_companies add constraint it_ops_companies_len
+    check (char_length(company_key) between 1 and 80 and char_length(company_name) <= 120
+           and char_length(manager) <= 50 and char_length(recipient) <= 100
+           and char_length(created_by) <= 50 and char_length(updated_by) <= 50 and char_length(stopped_by) <= 50);
+
+  alter table public.it_ops_companies drop constraint if exists it_ops_companies_values;
+  alter table public.it_ops_companies add constraint it_ops_companies_values
+    check (send_method in ('', 'kakao', 'email', 'manual') and (send_day is null or send_day between 1 and 31) and rev >= 0
+           and (active or stopped_at is not null));
+
+  -- 확정한 보고서만 전송 쪽으로 갈 수 있음
+  alter table public.it_ops_reports drop constraint if exists it_ops_reports_send_final;
+  alter table public.it_ops_reports add constraint it_ops_reports_send_final
+    check (send_status = 'none' or status = 'final');
+
+  -- 완료·실패는 시각·방법·담당자가 있어야 하고, 실패는 사유도 있어야 함
+  alter table public.it_ops_reports drop constraint if exists it_ops_reports_send_shape;
+  alter table public.it_ops_reports add constraint it_ops_reports_send_shape
+    check (send_status in ('none', 'waiting', 'sent', 'failed')
+           and send_method in ('', 'kakao', 'email', 'manual')
+           and send_tries >= 0
+           and (send_status not in ('sent', 'failed') or (send_at is not null and send_method <> '' and send_by <> ''))
+           and (send_status <> 'failed' or send_fail <> ''));
+
+  alter table public.it_ops_reports drop constraint if exists it_ops_reports_send_len;
+  alter table public.it_ops_reports add constraint it_ops_reports_send_len
+    check (char_length(send_by) <= 50 and char_length(send_fail) <= 200 and char_length(send_note) <= 200 and char_length(change_note) <= 200);
+
+  alter table public.it_ops_report_events drop constraint if exists it_ops_report_events_shape;
+  alter table public.it_ops_report_events add constraint it_ops_report_events_shape
+    check (kind in ('status', 'send_state', 'send', 'edit')
+           and (kind <> 'send' or (to_state in ('sent', 'failed') and method <> '' and happened_at is not null)));
+
+  alter table public.it_ops_report_events drop constraint if exists it_ops_report_events_len;
+  alter table public.it_ops_report_events add constraint it_ops_report_events_len
+    check (char_length(by_name) <= 50 and char_length(note) <= 200 and char_length(fail_reason) <= 200 and cardinality(fields) <= 40);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- C 트리거 — 보고서 줄이 생기거나 상태·전송·담당자 글이 바뀌면 기록 한 줄(같은 트랜잭션 — 기록을 못 남기면 바꾸기도 안 됨)
+--   자동 집계(auto)만 새로 쓸 때는 기록하지 않음.
+-- ------------------------------------------------------------------
+create or replace function public.it_ops_report_log() returns trigger language plpgsql set search_path = '' as $$
+declare
+  changed text[];
+begin
+  if tg_op = 'INSERT' then
+    insert into public.it_ops_report_events (report_id, company_key, company_name, period, kind, to_state, by_name)
+    values (new.id, new.company_key, new.company_name, new.period, 'status', new.status, new.created_by);
+    return null;
+  end if;
+
+  if new.manual is distinct from old.manual then
+    select coalesce(array_agg(x.k order by x.k), '{}')
+      into changed
+      from (select jsonb_object_keys(old.manual) as k union select jsonb_object_keys(new.manual)) x
+     where (old.manual -> x.k) is distinct from (new.manual -> x.k);
+    insert into public.it_ops_report_events (report_id, company_key, company_name, period, kind, from_state, to_state, by_name, fields)
+    values (new.id, new.company_key, new.company_name, new.period, 'edit', old.status, new.status, new.updated_by, changed[1:40]);
+  end if;
+
+  if new.status is distinct from old.status then
+    insert into public.it_ops_report_events (report_id, company_key, company_name, period, kind, from_state, to_state, by_name, note)
+    values (new.id, new.company_key, new.company_name, new.period, 'status', old.status, new.status, new.updated_by, new.change_note);
+  end if;
+
+  if new.send_tries <> old.send_tries then
+    insert into public.it_ops_report_events (report_id, company_key, company_name, period, kind, from_state, to_state, by_name, note, method, fail_reason, happened_at)
+    values (new.id, new.company_key, new.company_name, new.period, 'send', old.send_status, new.send_status, new.send_by, new.send_note, new.send_method, new.send_fail, new.send_at);
+  elsif new.send_status is distinct from old.send_status then
+    insert into public.it_ops_report_events (report_id, company_key, company_name, period, kind, from_state, to_state, by_name, note)
+    values (new.id, new.company_key, new.company_name, new.period, 'send_state', old.send_status, new.send_status, new.updated_by,
+            case when new.status is distinct from old.status then '' else new.change_note end);
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists it_ops_reports_log on public.it_ops_reports;
+create trigger it_ops_reports_log
+  after insert or update on public.it_ops_reports
+  for each row execute function public.it_ops_report_log();
+
+drop trigger if exists it_ops_companies_set_updated_at on public.it_ops_companies;
+create trigger it_ops_companies_set_updated_at
+  before update on public.it_ops_companies
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- C 보안 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수. 기록 표는 service_role 도 읽기·더하기만, 업체 표는 지우기 없음.
+-- ------------------------------------------------------------------
+alter table public.it_ops_companies     enable row level security;
+alter table public.it_ops_report_events enable row level security;
+
+revoke all on table public.it_ops_companies, public.it_ops_report_events from anon, authenticated, service_role;
+grant select, insert, update on table public.it_ops_companies     to service_role;
+grant select, insert         on table public.it_ops_report_events to service_role;
+
+
+comment on table  public.it_ops_companies             is 'IT 운영 보고서 — 관리 대상 업체(업체 열쇠 하나 = 한 줄) + 담당자·자동 생성·발송 설정. 중지는 active=false(지우지 않음). 서버만';
+comment on column public.it_ops_companies.recipient   is '고객 수신처(메일·카톡방·받는 분) — 목록·로그에 넣지 말 것';
+comment on table  public.it_ops_report_events         is 'IT 운영 보고서 — 작성 상태·전송 상태 변경·전송 결과·담당자 글 저장 기록(더하기만). it_ops_reports 트리거가 넣음. 서버만';
+comment on column public.it_ops_reports.send_status   is 'none 미전송 · waiting 전송 대기 · sent 전송 완료 · failed 전송 실패 — 확정(final)일 때만 none 밖으로';
+comment on column public.it_ops_reports.send_tries    is '전송 결과(완료·실패)를 적을 때마다 +1 — 늘면 트리거가 전송 기록 한 줄을 남김';
+
+notify pgrst, 'reload schema';

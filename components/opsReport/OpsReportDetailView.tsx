@@ -14,12 +14,13 @@ import {
   OPS_AREAS,
   OPS_COUNT_MAX,
   OPS_MINUTES_MAX,
-  OPS_NAME_MAX,
   OPS_NOTE_MAX,
   OPS_PROPOSAL_PRICE_MAX,
   OPS_PROPOSAL_REASON_MAX,
   OPS_PROPOSAL_TITLE_MAX,
   OPS_PROPOSALS_MAX,
+  OPS_REASON_MAX,
+  OPS_SEND_LABEL,
   OPS_STATUS_LABEL,
   OPS_TEXT_MAX,
   OPS_WAGE_MAX,
@@ -32,11 +33,13 @@ import {
   type OpsReportStatus,
   type OpsWriteResult,
 } from '@/lib/opsReport/types';
+import { NameField, useRememberedBy } from './OpsDrawer';
 import OpsReportPaper, { type OpsPaperSlots } from './OpsReportPaper';
+import OpsSendDrawer from './OpsSendDrawer';
 import './opsReport.css';
 
 /**
- * IT 운영 보고서 상세(/ops-report/view?c=&p=) — 종이 보기 · 수정(담당자 칸) · 상태(초안 → 검토 완료 → 확정) · 자동 집계 다시 하기 · PDF(새 탭 인쇄 페이지).
+ * IT 운영 보고서 상세(/ops-report/view?c=&p=) — 종이 보기 · 수정(담당자 칸) · 상태(초안 → 검토 완료 → 확정, 확정 풀기는 사유와 함께) · 전송 기록·변경 이력 창 · 자동 집계 다시 하기 · PDF(새 탭 인쇄 페이지).
  * - 저장된 보고서가 없으면 지금 데이터로 계산한 미리보기 — [초안 만들기] 또는 [수정]을 누르면 그때 저장.
  * - 수정 = 종이의 칸 자리에 입력칸. 고객 환경 파악에서 온 글은 입력칸에 미리 들어 있고, 고치면 담당자 글로 저장([점검 내용으로]로 되돌림).
  *   자동 숫자(ITAS·임대리스트)는 그대로 보임.
@@ -46,8 +49,6 @@ import './opsReport.css';
  */
 
 type NumKey = 'assetTotal' | 'assetNew' | 'assetOut' | 'saveCases' | 'saveMinutes' | 'hourlyWage' | 'remoteCount' | 'visitCount';
-
-const BY_KEY = 'it_ops_report_by';
 
 type Msg = { kind: 'ok' | 'err'; text: string } | null;
 
@@ -102,25 +103,12 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const [envNewer, setEnvNewer] = useState(initialEnvNewer);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<OpsManual>(initialReport?.manual ?? {});
-  const [by, setBy] = useState('');
+  const [by, rememberBy] = useRememberedBy();
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
-
-  useEffect(() => {
-    try {
-      setBy(window.localStorage.getItem(BY_KEY) ?? '');
-    } catch {
-      /* 저장소를 못 쓰는 브라우저 — 빈 칸 */
-    }
-  }, []);
-  const rememberBy = useCallback((v: string) => {
-    setBy(v);
-    try {
-      window.localStorage.setItem(BY_KEY, v);
-    } catch {
-      /* 무시 */
-    }
-  }, []);
+  /** 확정 풀기 사유 칸(null = 닫힘) · 전송 기록 창 */
+  const [unlock, setUnlock] = useState<string | null>(null);
+  const [history, setHistory] = useState(false);
 
   const tableReady = reportsTable === 'ok';
   const noName = companyKey === NO_NAME_KEY;
@@ -231,15 +219,15 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     setMsg(null);
   };
 
-  const onStatus = (to: OpsReportStatus) => {
+  const onStatus = (to: OpsReportStatus, reason = '') => {
     if (!report) return;
     if (dirty) {
       setMsg({ kind: 'err', text: '고친 내용을 먼저 저장하거나 취소해 주세요' });
       return;
     }
-    if (to === 'final' && !window.confirm('확정하면 자동 집계가 이 보고서를 더 이상 바꾸지 않고, 고치려면 `확정 풀기`를 눌러야 해요. 확정할까요?')) return;
+    if (to === 'final' && !window.confirm("확정하면 글과 숫자를 더 고칠 수 없어요(고치려면 사유를 적고 확정 풀기).\n발송 대상 업체면 전송 상태가 '전송 대기'로 바뀌어요. 고객에게 저절로 보내지는 않아요.\n\n확정할까요?")) return;
     void run('status', async () => {
-      const r = await setOpsReportStatus({ id: report.id, rev: report.rev, to, by });
+      const r = await setOpsReportStatus({ id: report.id, rev: report.rev, to, by, reason });
       if (!r.ok) {
         failed(r);
         return;
@@ -247,7 +235,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       takeReport(r.report);
       setDraft(r.report.manual);
       setEditing(false);
-      setMsg({ kind: 'ok', text: `${OPS_STATUS_LABEL[r.report.status]}(으)로 바꿨어요` });
+      setUnlock(null);
+      setMsg({ kind: 'ok', text: `${OPS_STATUS_LABEL[r.report.status]}(으)로 바꿨어요${r.report.send.status === 'waiting' ? ' — 전송 대기예요' : ''}` });
     });
   };
 
@@ -500,13 +489,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           {companyName} · {periodLabel(period)}
         </h2>
         <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '저장 전'}</span>
+        {report?.manageReady && (status === 'final' || report.send.tries > 0) ? <span className={`opr-pill send-${report.send.status}`}>{OPS_SEND_LABEL[report.send.status]}</span> : null}
         <div className="opr-detail-actions">
-          {canWrite ? (
-            <label className="opr-name">
-              쓰는 분
-              <input className="opr-input" maxLength={OPS_NAME_MAX} placeholder="이름" value={by} onChange={(e) => rememberBy(e.target.value)} />
-            </label>
-          ) : null}
+          {canWrite ? <NameField by={by} onBy={rememberBy} /> : null}
           {editing ? (
             <>
               <button type="button" className="btn btn-primary" disabled={isBusy || !tableReady} onClick={onSave} title={tableReady ? '' : '보고서 표(SQL 순서표 49)가 생기면 저장돼요'}>
@@ -538,14 +523,19 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
                   초안으로
                 </button>
               ) : null}
-              {report && status !== 'final' ? (
+              {report && status === 'reviewed' ? (
                 <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('final')}>
                   확정
                 </button>
               ) : null}
               {report && status === 'final' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('reviewed')}>
+                <button type="button" className="btn btn-ghost" disabled={isBusy || unlock !== null} onClick={() => setUnlock('')}>
                   확정 풀기
+                </button>
+              ) : null}
+              {report?.manageReady ? (
+                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setHistory(true)}>
+                  전송·변경 이력
                 </button>
               ) : null}
               {report && status !== 'final' ? (
@@ -576,11 +566,25 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       {reportsTable === 'error' && editing ? <div className="opr-band bad">보고서 표를 읽지 못해 지금은 저장할 수 없어요 — 잠시 뒤 새로 고쳐 주세요.</div> : null}
       {noName ? <div className="opr-band warn">업체명이 없는 접수 묶음이에요 — 보고서를 만들 수 없어요. ITAS 접수에서 업체명을 확인해 주세요.</div> : null}
       {auto.company.flag === 'unclear' && !noName ? (
-        <div className="opr-band warn">업체 이름이 짧거나 일반적인 말이라 같은 업체인지 확인이 필요해요(자동 초안 만들기에서는 빠져요). 확인 뒤 이 화면에서 직접 만들 수 있어요.</div>
+        <div className="opr-band warn">업체 이름이 짧거나 일반적인 말이라 같은 업체인지 확인이 필요해요. 맞는 업체인지 ITAS 접수를 확인한 뒤 쓰세요.</div>
       ) : null}
       {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
       {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
-      {status === 'final' ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
+      {status === 'final' && unlock === null ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
+      {status === 'final' && unlock !== null ? (
+        <div className="opr-band warn opr-unlock">
+          <span>
+            확정을 풀면 검토 완료로 돌아가고 전송 상태는 미전송이 돼요(지난 전송 기록은 남아요). 확정한 사람{report?.finalizedBy ? `(${report.finalizedBy})` : ''}이나 보고서 담당자만 풀 수 있어요.
+          </span>
+          <input className="opr-input" aria-label="확정을 푸는 사유" autoFocus maxLength={OPS_REASON_MAX} placeholder="사유(기록에 남아요) — 예: AS 건수 다시 확인" value={unlock} onChange={(e) => setUnlock(e.target.value)} />
+          <button type="button" className="btn btn-primary" disabled={isBusy || Array.from(unlock.trim()).length < 2} onClick={() => onStatus('reviewed', unlock)}>
+            확정 풀기
+          </button>
+          <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setUnlock(null)}>
+            취소
+          </button>
+        </div>
+      ) : null}
       {envNewer && status !== 'final' ? (
         <div className="opr-band info">
           이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
@@ -611,6 +615,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       <div className="opr-paper-wrap">
         <OpsReportPaper auto={auto} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} />
       </div>
+      {history && report ? <OpsSendDrawer reportId={report.id} by={by} onBy={rememberBy} onClose={() => setHistory(false)} onChanged={takeReport} /> : null}
     </div>
   );
 }
