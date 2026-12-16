@@ -30,6 +30,7 @@ import SpreadsheetLinkButton from './SpreadsheetLinkButton';
 import StatsRow from './StatsRow';
 import StockForecastBox from './StockForecastBox';
 import StockInquiryModal from './StockInquiryModal';
+import ScreenInchFix from './inventory/ScreenInchFix';
 
 const CPU_COUNT_ORDER = ['I7', 'I5', 'U7', 'U5', '미상'];
 
@@ -347,6 +348,8 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
           <div className="dashboard-subtitle">{filters.category.join(' · ')}</div>
         )}
       </div>
+
+      {dataSource === 'sheets' && <ScreenInchFix items={items} />}
 
       <div className="topbar" style={{ marginBottom: '14px' }}>
         <div className="meta" style={{ fontSize: '12.5px', color: 'var(--ink-500)' }}>

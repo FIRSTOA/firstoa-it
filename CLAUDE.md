@@ -867,6 +867,23 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   **소문자·빗금 한 번에**(2026-12-16 사용자 "사양은 소문자로 입력해도 대문자로 들어갈수 있게 / i5/12/32/500/2/1660 처럼 / 로 구분해서 한번에"): `specLabel.ts` 에 **더하기만** — `upperSpecInput`(영문 a~z 만 대문자, 한글·숫자 그대로) · `upperSpecLabel` · `parseSpecPaste`(전각 `／` 정리, 6조각 아니면 오류 글, **빈 조각은 '' 로 두어 그 칸을 안 건드림**).
   `normalizeSlot`·`checkSpecLabel`·`specLabelOf`·`planSpecEdit` 은 한 글자도 안 바꿈. 화면은 `SpecSlotsEditor` 한 곳에 `📋 빗금으로 한 번에` → AssetModal·SpecChangeDialog·ReceivingModal·ReceivingCompleteModal 네 곳에 저절로. **소문자가 왜 문제였나** = `gubunFromLabel` 이 라벨 앞 두 글자를 그대로 씀(시트 `LEFT(B,2)` 사본) → `i5…` 와 `I5…` 가 다른 구분으로 갈라졌음. 종이 사양표 인쇄는 4단계(사용자에게 지금 사양표 모양을 받는 중).
 
+### '품목항목' 탭에 모델→인치 넣기 (/ IT 재고 리스트 `📐 인치를 모르는 기기`) — 2026-12-17, 스위치 꺼짐
+
+사용자 신고(2026-12-16 모니터 인치 빈칸) → 설계 `docs/tasks/2026-12-16-screen-inch-register.md`. **모니터·노트북 화면크기는 사람이 적는 칸이 아니라 시트 수식이 모델명으로 `품목항목` 탭에서 찾아 넣는 값** — 그 표에 모델이 없으면 영영 빈칸이라 사람이 시트를 직접 열어야 했음.
+- **스위치 `lib/inventory/itemCatalogConfig.ts ITEM_CATALOG_WRITE_ENABLED` = false**(지금). **켜는 커밋은 사용자 승인 뒤 + 그때 integration-rules 다시**, 첫 1건은 사용자와 같이. 꺼져 있으면 창에 "지금은 쓰기가 꺼져 있어요. 보기만 돼요." 비상 끄기 = 그 줄 false.
+- **시트에 쓰는 파일은 `lib/inventory/itemCatalogSheet.ts` 한 곳**(server-only). 쓰는 함수 둘 다 첫 줄이 `assertSwitchOn()` — 꺼져 있으면 열쇠·fetch 전에 멈춤(오버홀 `sheetMirror` 와 같은 방식). 순수 판정은 `lib/inventory/itemCatalog.ts`(**import 0줄**).
+- **'품목항목' 탭은 1행 안내 글·2행 머리줄·3행부터 데이터** — 머리줄을 **맨 위 5줄 안에서** 찾고(A `품목`·E `모델명`, D `화면…`·Q `출처`·R `비고` 도 봄) 다르면 **읽지도 쓰지도 않음**(`bad_header`). 2행을 코드에 박지 말 것.
+- **쓰는 칸 A~R 뿐**(`isWritableColumnRange` 가 끝 칸 > R 이면 거절) — **S `주사율`·T `=IMAGE(…)` 수식 182줄은 어느 길로도 못 씀**. `updateCells` + `fields:userEnteredValue` 만(`values.update`·`append`·`INSERT_ROWS` 금지, 줄이 모자랄 때만 `appendDimension` 1번). 새 줄 자리는 T열 IMAGE 까지 보고 계산.
+- **D(인치)는 숫자만**(`numberValue`, 10~110·소수 한 자리). 시트 수식이 `INDEX(D:D)&"인치"` 라 **D 에 `24인치` 를 쓰면 `24인치인치`** 가 됨. 실측 D칸 = 숫자 238·글자 36줄 → **값이 있으면 `has_value` 로 거절**(사람이 적은 줄 안 건드림), 수식이면 `formula` 거절.
+- **모델명에 `* ? ~` 가 있으면 거절** — 시트 `MATCH(값,범위,0)` 이 와일드카드로 읽어 엉뚱한 줄을 찾음. 앞뒤 공백·제어문자·60자 초과도 거절. 열쇠 `sheetMatchKey`(소문자) 는 MATCH 와 같은 규칙.
+- 쓰기 직전 탭을 **다시 읽어 모델 열쇠로 찾음**(줄 번호를 화면에서 안 받음). 같은 모델이 **2줄 이상이면 `duplicate` 로 멈춤**(E열에 이미 중복 26개), 글자만 다른 변종이 있어도 새 줄 안 만듦(`similar`). 쓴 뒤 `verifyAfterWrite` 로 한 번 더 읽되 **어긋나도 재시도 0**.
+- **429 = 확실히 안 씀**(`quota`, 다시 누르라고 안내) / **5xx·끊김·시간 초과 = 모름**(`uncertain` — 시트를 열어 보라고 안내). 자동 재시도 없음.
+- IT재고 5탭에는 **한 글자도 안 씀**(`lib/inventory/sheets.ts` diff 0) — 쓴 뒤 기기 한 대 확인에 `findAssetsInSheets` 읽기 1회만. 네이버·카톡·works·영업웹·Supabase 쓰기 0, `revalidatePath` 0.
+- 화면 `components/inventory/ScreenInchFix.tsx`(목록 `ScreenInchFix` + 수정 창 안내 `ScreenInchHint` — `createPortal`) · CSS **따로 파일** `components/inventory/screenInch.css`(접두 `.si-*` — `app/globals.css` 안 건드림) · 액션 `app/inventoryScreenActions.ts`(전부 `requireUser` + 같은 사이트 확인) · 설명서 `inventory` 꼭지 `screen-inch`.
+- `fixModelInch`(앱이 넣은 줄 고치기) 액션은 만들어 뒀지만 **화면에서 아직 안 부름**. 켤 때 확인 창(지금 n대가 바뀐다는 글)을 다시 볼 것.
+- **로그인 붙일 때 같이 막을 곳**: `app/inventoryScreenActions.ts` 전부(이미 `requireUser`).
+- 알고 감: `ScreenInchFix` 가 `InventoryPage`·`AssetModal` 둘 다에서 정적 import 라 **`/` 묶음이 302 → 311kB**(First Load). 줄이려면 띠와 창(`RegisterDialog`)을 나눠 창만 `next/dynamic` 으로 — 두 곳 다 바꿔야 효과가 남(`ScreenInchHint` 가 같은 파일).
+- 인치는 **소수 한 자리까지 허용**(13.3·15.6 노트북, 23.5 모니터) — 두 자리 이상은 `decimals` 로 거절.
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
 설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.

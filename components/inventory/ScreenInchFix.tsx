@@ -1,0 +1,418 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  loadItemCatalogFor,
+  registerModelInch,
+  type LoadItemCatalogResult,
+  type RegisterInchResult,
+  type ScreenActionCode,
+} from '@/app/inventoryScreenActions';
+import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
+import { inchLabel } from '@/lib/receivingDetail';
+import type { Asset } from '@/lib/types';
+import {
+  buildCatalogValues,
+  checkInch,
+  formatInch,
+  pickScreenFixRows,
+  type ItemCatalogCategory,
+  type ScreenFixGroup,
+} from '@/lib/inventory/itemCatalog';
+import './screenInch.css';
+
+const CHIPS: Record<ItemCatalogCategory, number[]> = {
+  모니터: [24, 27, 32, 34],
+  노트북: [13.3, 14, 15.6, 16],
+};
+
+const STATE_LABEL: Record<ScreenFixGroup['state'], string> = {
+  no_row: '줄 없음',
+  empty_inch: '인치 비었음',
+};
+
+/** 실패·모름 code → 사람 말 한 줄 */
+const CODE_TEXT: Record<ScreenActionCode, string> = {
+  not_same_site: '이 앱 화면에서만 할 수 있어요.',
+  off: '지금은 구글시트 연동 중이 아니라 이 기능을 쓸 수 없어요.',
+  not_configured: '구글시트 설정이 없어 모델 표를 읽지 못해요. 개발 담당에게 알려 주세요.',
+  bad_category: '모니터·노트북만 인치를 넣을 수 있어요.',
+  bad_model: '모델명에 문제가 있어요. 기기 수정 창에서 모델명을 고친 뒤 다시 해 주세요.',
+  bad_inch: '인치 값이 올바르지 않아요. 10~110 사이 숫자(소수 한 자리까지)로 적어 주세요.',
+  write_off: '지금은 시트에 쓰기가 꺼져 있어요. 보기만 돼요.',
+  bad_header: "시트 '품목항목' 표 모양이 바뀌었어요 — 개발 담당에게 알려 주세요.",
+  duplicate: "'품목항목' 표에 같은 모델 줄이 둘 이상이에요. 시트에서 하나만 남겨 주세요.",
+  similar: '표에 글자만 조금 다른 같은 모델이 이미 있어요(띄어쓰기·대소문자 등). 시트에서 그 줄의 모델명을 맞춰 주세요.',
+  has_value: '그 모델 줄에 이미 인치 값이 적혀 있어요. 사람이 적은 줄은 앱이 바꾸지 않아요 — 시트에서 고쳐 주세요.',
+  formula: '그 줄의 인치 칸이 수식이라 앱이 쓰지 않았어요. 시트에서 확인해 주세요.',
+  row_missing: '시트에서 그 모델 줄을 찾지 못했어요. 창을 닫고 다시 열어 확인해 주세요.',
+  cannot_fix: '앱이 넣은 줄이 아니라서 앱이 고칠 수 없어요. 시트에서 직접 고쳐 주세요.',
+  invalid: '값이 맞지 않아 아무것도 쓰지 않았어요. 창을 닫고 다시 열어 주세요.',
+  quota: '지금 구글시트가 바빠요 — 아무것도 쓰지 않았어요. 1분쯤 뒤에 다시 눌러 주세요.',
+  uncertain: '시트에 썼는지 알 수 없어요. 시트 ‘품목항목’ 탭을 열어 그 모델 줄이 생겼는지 확인해 주세요.',
+  sheet: '시트에 쓰지 못했어요 — 아무것도 쓰지 않았어요. 잠시 뒤 다시 해 주세요.',
+};
+
+type Target = {
+  model: string;
+  category: ItemCatalogCategory;
+  maker: string;
+  assetId: string;
+  suggestInch: number | null;
+  total: number;
+};
+
+// ───────── 등록 창 ─────────
+
+function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: () => void; onDone: (key: string) => void }) {
+  const [load, setLoad] = useState<LoadItemCatalogResult | null>(null);
+  const [inchText, setInchText] = useState('');
+  const [maker, setMaker] = useState(target.maker);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<RegisterInchResult | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadItemCatalogFor({ model: target.model, category: target.category })
+      .then((r) => alive && setLoad(r))
+      .catch(() => alive && setLoad({ ok: false, code: 'sheet', message: '' }));
+    return () => {
+      alive = false;
+    };
+  }, [target.model, target.category]);
+
+  const done = Boolean(result?.ok);
+  const view = load && load.ok ? load.view : null;
+  const writeOff = load && load.ok && !load.writeEnabled;
+  const headerBad = Boolean(view?.headerError);
+  const suggest = view?.suggestInch ?? target.suggestInch;
+
+  // 그 모델 줄 상태 — 새 줄 / 빈 인치 칸 채우기 / 이미 값 있음 / 줄 둘 이상 / 글자만 다른 줄
+  let rowNote = '';
+  let canWrite = true;
+  let fillRow: number | null = null;
+  if (view) {
+    if (view.rows.length > 1) {
+      rowNote = "'품목항목' 표에 같은 모델 줄이 둘 이상이에요. 시트에서 하나만 남겨 주세요.";
+      canWrite = false;
+    } else if (view.rows.length === 0 && view.similar.length > 0) {
+      rowNote = `표에 글자만 조금 다른 같은 모델(줄 ${view.similar[0].rowNumber})이 있어요. 시트에서 모델명을 맞춰 주세요.`;
+      canWrite = false;
+    } else if (view.rows.length === 1) {
+      const r = view.rows[0];
+      if (r.inchFormula) {
+        rowNote = '그 줄의 인치 칸이 수식이에요. 시트에서 확인해 주세요.';
+        canWrite = false;
+      } else if (r.inchText.trim() !== '') {
+        rowNote = `그 모델 줄에 이미 인치(${r.inchText})가 적혀 있어요. 앱은 사람이 적은 값을 바꾸지 않아요.`;
+        canWrite = false;
+      } else {
+        fillRow = r.rowNumber;
+      }
+    }
+  }
+
+  const parsed = checkInch(inchText);
+  const values =
+    parsed.ok && load && load.ok
+      ? buildCatalogValues({
+          category: target.category,
+          model: target.model,
+          maker,
+          inch: parsed.inch,
+          assetId: target.assetId,
+          todayShort: load.todayShort,
+        })
+      : null;
+
+  const disabled = busy || done || !load || !load.ok || writeOff || headerBad || !canWrite || !parsed.ok;
+
+  async function submit() {
+    if (disabled) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await registerModelInch({
+        model: target.model,
+        category: target.category,
+        maker,
+        inch: inchText.trim(),
+        assetId: target.assetId,
+      });
+      setResult(r);
+      if (r.ok) onDone(`${target.category}\u0000${target.model.toLowerCase()}`);
+    } catch {
+      setResult({ ok: false, code: 'uncertain', message: '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const node = (
+    <div className="modal-overlay open si-overlay" onClick={(e) => { e.stopPropagation(); if (!busy) onClose(); }}>
+      <div className="modal si-modal" role="dialog" aria-label="인치 넣기" onClick={(e) => e.stopPropagation()}>
+        <h2>📐 인치 넣기</h2>
+        <div className="sub">
+          인치는 기기 줄에 적는 값이 아니라, 모델 이름으로 시트 ‘품목항목’ 표에서 찾아오는 값이에요. 그래서 기기를 고치는 게 아니라 표에 모델 한 줄을 넣는 일이에요.
+        </div>
+
+        <div className="si-kv">
+          <div>
+            <span>모델명</span>
+            <b>{target.model}</b>
+          </div>
+          <div>
+            <span>품목</span>
+            <b>{target.category}</b>
+          </div>
+          <div className="si-maker">
+            <span>제조사</span>
+            <input value={maker} onChange={(e) => setMaker(e.target.value)} disabled={busy || done} maxLength={40} placeholder="모르면 비워 두세요" />
+          </div>
+        </div>
+
+        {!load && <div className="si-note">시트 표를 읽는 중이에요…</div>}
+        {load && !load.ok && (
+          <div className={load.code === 'quota' ? 'si-note si-warn' : 'si-note si-bad'}>{CODE_TEXT[load.code]}</div>
+        )}
+        {headerBad && <div className="si-note si-bad">시트 ‘품목항목’ 표 모양이 바뀌었어요 — 개발 담당에게 알려 주세요.</div>}
+        {writeOff && <div className="si-note si-off">지금은 쓰기가 꺼져 있어요. 보기만 돼요.</div>}
+        {rowNote && <div className="si-note si-warn">{rowNote}</div>}
+        {fillRow !== null && !rowNote && (
+          <div className="si-note">표에 이 모델 줄(줄 {fillRow})이 이미 있고 인치 칸만 비어 있어요. 인치 칸만 채워요.</div>
+        )}
+
+        <div className="si-label">인치 고르기</div>
+        <div className="si-chips">
+          {CHIPS[target.category].map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={`si-chip${inchText === String(c) ? ' on' : ''}`}
+              disabled={busy || done}
+              onClick={() => setInchText(String(c))}
+            >
+              {c}
+              {suggest === c ? <em>추천</em> : null}
+            </button>
+          ))}
+          {suggest !== null && !CHIPS[target.category].includes(suggest) && (
+            <button
+              type="button"
+              className={`si-chip${inchText === String(suggest) ? ' on' : ''}`}
+              disabled={busy || done}
+              onClick={() => setInchText(String(suggest))}
+            >
+              {formatInch(suggest)}
+              <em>추천</em>
+            </button>
+          )}
+          <input
+            className="si-inch-input"
+            inputMode="decimal"
+            value={inchText}
+            disabled={busy || done}
+            onChange={(e) => setInchText(e.target.value)}
+            placeholder="직접 입력"
+            aria-label="인치 직접 입력"
+          />
+        </div>
+        {suggest !== null && <div className="si-hint">모델 이름으로 보면 {formatInch(suggest)}인치일 수 있어요(추천은 참고만 — 직접 눌러야 들어가요).</div>}
+        {inchText.trim() !== '' && !parsed.ok && <div className="si-hint si-hint-bad">{CODE_TEXT.bad_inch}</div>}
+
+        <div className="si-label">시트에 적을 값 미리 보기</div>
+        {values ? (
+          <table className="si-preview">
+            <tbody>
+              <tr><th>품목</th><td>{values.item}</td></tr>
+              <tr><th>제조사</th><td>{values.maker || '(비움)'}</td></tr>
+              <tr><th>구분</th><td>{values.gubun || '(비움)'}</td></tr>
+              <tr><th>인치</th><td>{formatInch(values.inch)}</td></tr>
+              <tr><th>모델명</th><td>{values.model}</td></tr>
+              <tr><th>출처</th><td>{values.source}</td></tr>
+              <tr><th>비고</th><td>{values.note}</td></tr>
+            </tbody>
+          </table>
+        ) : (
+          <div className="si-hint">인치를 고르면 여기에 시트에 적힐 값이 보여요.</div>
+        )}
+
+        <div className="si-warnbox">
+          이 모델의 <b>모든 기기</b>(지금 {target.total}대 + 앞으로 들어올 기기) 인치가 바뀌어요.
+          {target.category === '모니터' ? ' 모니터는 사양 칸과 재고 구분 글자도 같이 바뀌어요.' : ''} 되돌리려면 시트에서 그 줄을 지워야 해요.
+        </div>
+
+        {result && result.ok && (
+          <div className="si-note si-good">
+            <b>넣었어요</b>(줄 {result.rowNumber}). 기기 화면에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요.
+            {!result.verified && !result.verifyFailed && <div>다시 읽어 봤더니 값이 조금 달라 보여요. 시트 ‘품목항목’ 탭에서 그 줄을 확인해 주세요.</div>}
+            {result.verifyFailed && <div>넣은 뒤 확인 읽기는 못 했어요. 시트에서 그 줄을 한 번 봐 주세요.</div>}
+            {result.device && result.device.found && !result.device.tabsFailed && (
+              <div>
+                기기 {result.device.assetId}: {result.device.screen && result.device.screen !== '-' ? `${result.device.screen} 로 보여요` : '아직 인치가 안 보여요(시트가 계산하는 데 잠시 걸려요 — 🔄 다시 읽기)'}
+              </div>
+            )}
+          </div>
+        )}
+        {result && !result.ok && (
+          <div className={result.code === 'uncertain' ? 'si-note si-warn' : result.code === 'quota' ? 'si-note si-warn' : 'si-note si-bad'}>
+            {CODE_TEXT[result.code]}
+          </div>
+        )}
+
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            {done ? '닫기' : '취소'}
+          </button>
+          {!done && (
+            <button type="button" className="btn btn-primary" onClick={submit} disabled={disabled}>
+              {busy ? '넣는 중…' : '등록할게요'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+  return typeof document === 'undefined' ? null : createPortal(node, document.body);
+}
+
+// ───────── 뒷받침: 수정 창 안내 ─────────
+
+/** 기기 수정 창 화면크기 줄 아래 한 줄 — 누르면 그 모델 창을 바로 엶 */
+export function ScreenInchHint({ category, model, brand, assetId, screen }: { category: string; model: string; brand: string; assetId: string; screen: string }) {
+  const [open, setOpen] = useState(false);
+  const isTarget = (category === '노트북' || category === '모니터') && inchLabel(screen) === '';
+  if (!isTarget) return null;
+  const m = model.trim();
+  const target: Target | null =
+    m !== '' && (category === '노트북' || category === '모니터')
+      ? { model, category, maker: brand.trim(), assetId, suggestInch: null, total: 1 }
+      : null;
+  return (
+    <div className="si-modal-hint">
+      인치는 모델 이름으로 자동으로 채워져요 — <b>✎ 인치 적기</b> 에서 모델을 등록하면 생겨요.
+      {target ? (
+        <>
+          {' '}
+          <button type="button" className="si-link" onClick={() => setOpen(true)}>
+            이 모델 인치 넣기
+          </button>
+          {open && <RegisterDialog target={target} onClose={() => setOpen(false)} onDone={() => undefined} />}
+        </>
+      ) : (
+        ' (먼저 모델명을 적어 주세요)'
+      )}
+    </div>
+  );
+}
+
+// ───────── 띠 + 목록 ─────────
+
+export default function ScreenInchFix({ items }: { items: Asset[] }) {
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<Target | null>(null);
+  const [doneKeys, setDoneKeys] = useState<Set<string>>(() => new Set());
+
+  const rows = useMemo(
+    () => pickScreenFixRows(items, { inchLabel, internalStockStatuses: INTERNAL_STOCK_STATUSES }),
+    [items],
+  );
+  const { totals, groups, noModel } = rows;
+  if (totals.devices + totals.noModel === 0) return null;
+
+  const doneKeyOf = (g: ScreenFixGroup) => `${g.category}\u0000${g.model.toLowerCase()}`;
+
+  return (
+    <div className="panel si-strip">
+      <div className="si-strip-head">
+        <div className="si-strip-text">
+          📐 인치를 모르는 기기 <b>{totals.devices + totals.noModel}대</b>
+          {totals.models > 0 && <> · 모델 <b>{totals.models}종</b></>}
+        </div>
+        <button type="button" className="btn btn-ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          {open ? '접기' : '✎ 인치 적기'}
+        </button>
+      </div>
+
+      {open && (
+        <div className="si-body">
+          <div className="si-lead">
+            인치는 모델 이름으로 시트 ‘품목항목’ 표에서 찾아오는 값이라, 표에 모델이 없으면 계속 빈칸이에요. 모델 하나에 인치를 넣으면 그 모델 기기 전부가 한 번에 채워져요.
+          </div>
+          {groups.length > 0 && (
+            <table className="si-table m-cards">
+              <thead>
+                <tr>
+                  <th data-m="title">모델명</th>
+                  <th data-m="badge">상태</th>
+                  <th data-m="inline">제조사</th>
+                  <th data-m="inline">품목</th>
+                  <th data-m="inline">기기</th>
+                  <th data-m="sub">보기 자산번호</th>
+                  <th data-m="actions">인치</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((g) => {
+                  const done = doneKeys.has(doneKeyOf(g));
+                  return (
+                    <tr key={g.key}>
+                      <td>
+                        {g.model}
+                        {g.mismatch > 0 && <div className="si-mismatch">글자가 다른 모델명 {g.mismatch}대는 등록해도 안 채워져요(모델명을 맞춰야 해요)</div>}
+                      </td>
+                      <td>
+                        <span className={`si-tag ${g.state === 'empty_inch' ? 'si-tag-warn' : 'si-tag-muted'}`}>{done ? '넣었어요' : STATE_LABEL[g.state]}</span>
+                      </td>
+                      <td>{g.maker || '-'}</td>
+                      <td>{g.category}</td>
+                      <td>{g.total}대</td>
+                      <td>{g.samples[0] ?? '-'}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-ghost si-btn"
+                          onClick={() =>
+                            setTarget({
+                              model: g.model,
+                              category: g.category,
+                              maker: g.maker,
+                              assetId: g.assetId,
+                              suggestInch: g.suggestInch,
+                              total: g.total,
+                            })
+                          }
+                        >
+                          인치 넣기
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          {noModel.length > 0 && (
+            <div className="si-nomodel">
+              <span className="si-tag si-tag-muted">모델명 없음</span> 모델명이 비어 있는 기기 {noModel.length}대 — 먼저 기기 모델명을 적어 주세요(기기 수정 창).
+              <div className="si-nomodel-ids">
+                {noModel.slice(0, 8).map((n) => n.assetId).join(' · ')}
+                {noModel.length > 8 ? ` 외 ${noModel.length - 8}대` : ''}
+              </div>
+            </div>
+          )}
+          <div className="si-after">넣은 뒤 기기 화면에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요.</div>
+        </div>
+      )}
+
+      {target && (
+        <RegisterDialog
+          target={target}
+          onClose={() => setTarget(null)}
+          onDone={(k) => setDoneKeys((s) => new Set(s).add(k))}
+        />
+      )}
+    </div>
+  );
+}

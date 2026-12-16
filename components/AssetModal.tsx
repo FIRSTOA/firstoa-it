@@ -6,6 +6,7 @@ import { upsertAssetPurchaseInfo } from '@/app/billing/actions';
 import type { DataSource } from '@/lib/dataSource';
 import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { BRAND_MAX, BRANDS, CATEGORIES, SPECS, STATUSES, type Asset } from '@/lib/types';
+import { ScreenInchHint } from './inventory/ScreenInchFix';
 import SpecSlotsEditor, { type SpecEditorResult } from './inventory/SpecSlotsEditor';
 
 const BLANK: Asset = {
@@ -262,6 +263,8 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
               <div className="form-field">
                 <label>사양분류</label>
                 <select value={form.spec} onChange={(e) => set('spec', e.target.value)}>
+                  {/* 사양 분류는 PC 전용이라 모니터·빔·기타는 빈 값 — 목록에 없는 값이면 '-' 선택지를 앞에 둡니다 */}
+                  {!(SPECS as readonly string[]).includes(form.spec) && <option value="">-</option>}
                   {SPECS.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -295,6 +298,7 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
                 화면크기는 시트가 모델명으로 &apos;품목항목&apos; 탭에서 찾아 넣어요(앱에서 직접 못 바꿈).
               </div>
             )}
+            {sheetsMode && <ScreenInchHint category={form.category} model={form.model} brand={form.brand} assetId={form.assetId} screen={form.screen} />}
           </div>
           <div className="form-field">
             <label>위치</label>
