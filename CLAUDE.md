@@ -691,6 +691,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - SQL 45번 전에 거울이 끝난(`done`) 기록은 R 에 **저절로 안 붙음** → 그 기기는 다시 붙여넣어 저장해야 채워짐.
 - **스위치** `lib/overhaulSpec/config.ts`: `OVERHAUL_SHEET_IMPORT=true`(시트 → 앱 DB 들여오기만) · `OVERHAUL_SHEET_MIRROR` · `OVERHAUL_STOCK_WRITE`. **거울·IT재고 쓰기를 켜는 커밋은 사용자 승인 뒤, 그때 integration-rules — 첫날 새 줄 1건·기기 1~2대로 시험**(검사실 조건).
   **2026-12-10 거울·IT재고 쓰기 둘 다 켬**(사용자 "시트에도 적어야하고 재고에도 반영이 되어야해 그리고 위치도 적는칸도 있어야하고 물론 나중에 적어도 될수도 있지만", PC2 — integration-rules 후 검사 통과: 켠 직후 기존 1,047줄에 쓰는 코드 없음·`off`·`done` 은 읽지도 차지하지도 않음).
+  **2026-12-16 시트 둘 다 끔**(사용자 "오버홀 시트랑 연결은 끊어주고"): `OVERHAUL_SHEET_IMPORT`·`OVERHAUL_SHEET_MIRROR` = false, **`OVERHAUL_STOCK_WRITE` 는 true 그대로**(IT재고 B 사양·J 위치는 계속 씀 — 다른 시트 파일). integration-rules 통과(시트 쓰기는 `sheetMirror.ts` 한 길뿐이고 켜짐 확인에서 먼저 `off` 로 돌아감, 들여오기·`importOverhaulSheet` 도 거절).
+  화면은 시트 칩·`🔁 시트에 다시 적기`·`📥 시트 옛 기록 들여오기`·"시트에 아직 못 적은 기록 n" 띠를 저절로 숨김. **앞으로 저장하는 사양은 IT재고 O~Y(IMPORTRANGE)·자산 상세 화면에 안 나옴** — 앱 오버홀 화면과 영업웹 `it-device/1` 에만 보임(설계 §12 "시트 끊기"를 앞당긴 셈 — 자산 상세를 앱 DB 최근 기록으로 바꾸는 일은 아직 안 함).
+  되돌리기 = 그 두 줄 true + integration-rules. 다만 **끈 동안 만든 기록은 `mirror_state='off'` 라 다시 켜도 시트에 안 붙음**(그 기기를 다시 붙여넣어 저장해야 함).
   **①단계(미리보기) 때 만든 기록은 `mirror_state='off'` 라 영영 시트에 안 붙음** — 같은 날 다시 저장해도 `off` 유지(actions.ts `cur.mirror_state === 'off' ? 'off' : 'pending'`), `🔁 시트에 다시 적기`도 pending·error·conflict·5분 넘은 writing 만 봄. 시트에도 넣으려면 그 기록을 [취소]하고 새로 붙여넣어 저장(새 기록은 pending). 되돌리기는 두 줄을 false 로 — **이미 시트·IT재고에 쓴 것은 안 되돌아감**(사람이 고침).
   연동희 참고: 위치 적기 30대는 기기당 호출 ~3회라 분당 60회 한도에 거의 맞닿음(12대 넘으면 3초 쉼) — 많이 할 때는 나눠서.
 - 순수 = `paste`(조각 나누기 40·400KB)·`parse`·`summary`(6조각 — SSD 는 급 128~2048, E 칸 꼬리 F/K 뗌, 그래픽 외장 우선 하나)·`judge`(시리얼·기준일 = 반출 회수일 → 비고 회수 → 비고 출고 → 자산 이력, 같은 날 노랑, 임대중+끝은 `lists.rentedLater` 참고만)·`mirrorPlan`(지문 = `sheetRowFingerprint` 한 곳). 관례 실측 6조각 전부 같음 841/907.

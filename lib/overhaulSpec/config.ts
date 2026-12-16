@@ -35,15 +35,19 @@
 /**
  * 시트 → 앱 DB 들여오기(전환기 — M7·M8·M9). 시트에는 쓰지 않고 앱 DB 만 씀. ① 단계부터 켬(M20·V18★).
  * 시트를 끊는 날(§12) false 로.
+ *
+ * **2026-12-16 끔**(사용자 "오버홀 시트랑 연결은 끊어주고"). 시트 → 앱 들여오기 호출 0. 다시 켜려면 이 줄만 true 로 + integration-rules.
  */
-export const OVERHAUL_SHEET_IMPORT = true;
+export const OVERHAUL_SHEET_IMPORT = false;
 
 /**
  * 앱 기록 → 시트 '오버홀사양' 거울(M10·M11·M13 — lib/overhaulSpec/sheetMirror.ts). false 면 시트 쓰기 호출 0(서버가 확인 — 화면 값 안 믿음),
  * 꺼진 동안 만든 기록은 mirror_state 'off'(나중에 켜도 안 붙임 — M14). 켜는 커밋은 사용자 확인 + integration-rules 후 검사 통과 뒤 이 줄만.
  * **2026-12-10 켬**(사용자 "시트에도 적어야하고 재고에도 반영이 되어야해"). 끄려면 이 줄만 false 로.
+ *
+ * **2026-12-16 끔**(사용자 "오버홀 시트랑 연결은 끊어주고"). 시트 쓰기 호출 0 — 이 뒤 기록은 mirror_state 'off' 라 나중에 켜도 안 붙음. 다시 켜려면 이 줄만 true 로 + integration-rules.
  */
-export const OVERHAUL_SHEET_MIRROR = true;
+export const OVERHAUL_SHEET_MIRROR = false;
 
 /**
  * IT재고 노트북·데스크탑 B 사양·J 위치 쓰기(lib/overhaulSpec/apply.ts — V15·V16). false 면 updateAssetInSheet 호출 0.
