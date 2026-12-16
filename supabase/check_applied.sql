@@ -87,7 +87,8 @@ steps (no, label) as (
     (53, 'ai_subscription_schema.sql 블록 A'),
     (54, 'ai_subscription_schema.sql 블록 B'),
     (55, 'ops_report_schema.sql 블록 C'),
-    (56, 'overhaul_specs_schema.sql 블록 F')
+    (56, 'overhaul_specs_schema.sql 블록 F'),
+    (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -770,7 +771,32 @@ want (no, kind, tbl, item, needle) as (
     -- 56 overhaul_specs_schema.sql 블록 F (목록에서 줄 치우기 — add column 으로 더한 칸 하나·검사 둘. 색인은 안 만듦)
     (56, 'col',   'it_overhaul_specs',     'list_hidden',                                 null),
     (56, 'con',   'it_overhaul_specs',     'it_overhaul_specs_list_hidden_shape',         null),
-    (56, 'con',   'it_overhaul_specs',     'it_overhaul_specs_list_hidden_note_shape',    null)
+    (56, 'con',   'it_overhaul_specs',     'it_overhaul_specs_list_hidden_note_shape',    null),
+    -- 57 stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ① — 새 표 셋. 검사는 DO 블록으로 더해서 하나씩,
+    --    유일 열쇠는 표와 같이 생기지만 "겹침 막기"가 핵심이라 이름까지 봄. 옛 표 it_assets 는 1번이 봄)
+    (57, 'table', 'it_stock_assets',       null,                                         null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_category_row_key',           null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_category_values',            null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_row_range',                  null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_source_values',              null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_lengths',                    null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_spec_lengths',               null),
+    (57, 'con',   'it_stock_assets',       'it_stock_assets_extra_shape',                null),
+    (57, 'idx',   'it_stock_assets',       'it_stock_assets_asset_id_idx',               null),
+    (57, 'idx',   'it_stock_assets',       'it_stock_assets_category_location_idx',      null),
+    (57, 'idx',   'it_stock_assets',       'it_stock_assets_updated_at_idx',             null),
+    (57, 'trg',   'it_stock_assets',       'it_stock_assets_set_updated_at',             null),
+    (57, 'table', 'it_stock_model_screen', null,                                         null),
+    (57, 'con',   'it_stock_model_screen', 'it_stock_model_screen_row_key',              null),
+    (57, 'con',   'it_stock_model_screen', 'it_stock_model_screen_row_range',            null),
+    (57, 'con',   'it_stock_model_screen', 'it_stock_model_screen_lengths',              null),
+    (57, 'idx',   'it_stock_model_screen', 'it_stock_model_screen_model_key_idx',        null),
+    (57, 'trg',   'it_stock_model_screen', 'it_stock_model_screen_set_updated_at',       null),
+    (57, 'table', 'it_stock_sync_state',   null,                                         null),
+    (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_id_values',              null),
+    (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_error_form',             null),
+    (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_shapes',                 null),
+    (57, 'trg',   'it_stock_sync_state',   'it_stock_sync_state_set_updated_at',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (
