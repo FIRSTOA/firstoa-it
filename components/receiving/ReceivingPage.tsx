@@ -17,7 +17,9 @@ import { gubunFromLabel } from '@/lib/inventory/gubunRule';
 import { failAllTabs } from '@/lib/inventory/tabRead';
 import type { ReceivingReportListItem } from '@/lib/receivingReport/types';
 import {
+  countBatchSizes,
   EMPTY_RECEIVING_FILTERS,
+  pickBatchPending,
   type ReceivingEntry,
   type ReceivingInput,
 } from '@/lib/receiving';
@@ -232,6 +234,10 @@ export default function ReceivingPage({
       });
   }, [categories, entries, detailById, view, detailOf]);
 
+  // 같이 등록한 묶음(2026-12-17) — 줄 수는 **거른 목록(visible)이 아니라 전체 entries** 로 셈(거르기를 걸어도 단추가 사라지지 않게).
+  // 서버 질의 0번 — 화면이 이미 들고 있는 줄로만 셉니다.
+  const batchSizes = useMemo(() => countBatchSizes(entries), [entries]);
+
   // K4 표 위 합계 — 보이는 줄 수 + 상태별 대수
   const statusUnits = useMemo(() => {
     const units: Record<string, number> = {};
@@ -413,6 +419,32 @@ export default function ReceivingPage({
     setCompleteTargets([entry]);
   }
 
+  /**
+   * `같이 등록한 n건`(2026-12-17 사용자 요청) — 한 전표·한 붙여넣기로 **같이 등록한 줄**(batch_id)을 한 번에 고릅니다.
+   * 업체 기준이 아니라 묶음 기준이라, 같은 업체여도 따로 등록했으면 따로입니다.
+   * 묶음에는 이미 입고완료·취소된 줄이 섞일 수 있어 **고르는 것은 `입고대기`뿐**(기존 [입고완료 처리] 와 같은 규칙).
+   * 고른 뒤 [입고완료 처리]는 사람이 누릅니다 — 여기서는 화면 선택만 바꾸고 서버에 아무것도 안 씁니다.
+   */
+  function handleSelectBatch(entry: ReceivingEntry) {
+    const { total, pendingIds } = pickBatchPending(entries, entry.batchId);
+    if (pendingIds.length === 0) {
+      showToast(`같이 등록한 ${total}건은 이미 모두 처리됐어요.`, true);
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of pendingIds) next.add(id);
+      return next;
+    });
+    const done = total - pendingIds.length;
+    showToast(
+      done > 0
+        ? `같이 등록한 ${total}건 중 입고대기 ${pendingIds.length}건을 골랐어요 — 이미 처리된 ${done}건은 뺐어요.`
+        : `같이 등록한 ${pendingIds.length}건을 골랐어요 — [입고완료 처리]를 눌러 주세요.`,
+      done > 0,
+    );
+  }
+
   function handleCompleteSubmit(updates: CompleteUpdate[], report: CompleteReport | null) {
     startTransition(async () => {
       const results = await runWithConcurrency(updates, 3, async (u): Promise<DetailResult> => {
@@ -586,10 +618,12 @@ export default function ReceivingPage({
       let success = 0;
       const failures: string[] = [];
       for (const entry of selectedEntries) {
-        const { id, seq, completedAt, ...base } = entry;
+        // batchId(같이 등록한 묶음)는 고치는 값이 아니라 ReceivingInput 에 없음 — 같이 빼냅니다
+        const { id, seq, completedAt, batchId, ...base } = entry;
         void id;
         void seq;
         void completedAt;
+        void batchId;
         const result = await updateReceiving(entry.id, { ...base, ...patch });
         if (result.ok) success++;
         else failures.push(`${entry.assetId || entry.model || entry.seq}: ${result.error}`);
@@ -708,6 +742,8 @@ export default function ReceivingPage({
       <ReceivingTable
         detailById={tableDetailById}
         reportedIds={reportedIds}
+        batchSizes={batchSizes}
+        onSelectBatch={handleSelectBatch}
         entries={visible}
         disabled={pending}
         selectedIds={selectedIds}

@@ -88,7 +88,8 @@ steps (no, label) as (
     (54, 'ai_subscription_schema.sql 블록 B'),
     (55, 'ops_report_schema.sql 블록 C'),
     (56, 'overhaul_specs_schema.sql 블록 F'),
-    (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)')
+    (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)'),
+    (58, 'receiving_schema.sql 블록 G (같이 등록한 묶음)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -796,7 +797,10 @@ want (no, kind, tbl, item, needle) as (
     (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_id_values',              null),
     (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_error_form',             null),
     (57, 'con',   'it_stock_sync_state',   'it_stock_sync_state_shapes',                 null),
-    (57, 'trg',   'it_stock_sync_state',   'it_stock_sync_state_set_updated_at',         null)
+    (57, 'trg',   'it_stock_sync_state',   'it_stock_sync_state_set_updated_at',         null),
+    -- 58 receiving_schema.sql 블록 G (같이 등록한 묶음 — add column 으로 더한 칸 하나 + 부분 색인 하나. 새 표·제약·트리거 없음)
+    (58, 'col',   'it_receiving_log',      'batch_id',                                   null),
+    (58, 'idx',   'it_receiving_log',      'it_receiving_log_batch_idx',                 null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

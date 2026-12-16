@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react';
 import { normalizeWonInput } from '@/lib/currency';
-import { RECEIVING_KINDS, type ReceivingEntry, type ReceivingInput } from '@/lib/receiving';
+import { PENDING_STATUS, RECEIVING_KINDS, type ReceivingEntry, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES } from '@/lib/types';
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
@@ -21,11 +21,13 @@ function todayStr(): string {
 }
 
 function toInput(entry: ReceivingEntry): ReceivingInput {
-  const { id, seq, completedAt, createdAt, ...input } = entry;
+  // batchId(같이 등록한 묶음)는 고치는 값이 아니라 ReceivingInput 에 없음 — 같이 빼냅니다
+  const { id, seq, completedAt, createdAt, batchId, ...input } = entry;
   void id;
   void seq;
   void completedAt;
   void createdAt;
+  void batchId;
   return input;
 }
 
@@ -53,6 +55,9 @@ type RowProps = {
   onEdit: (entry: ReceivingEntry) => void;
   onDelete: (id: string) => void;
   onComplete: (entry: ReceivingEntry) => void;
+  /** 같이 등록한 묶음의 줄 수(2 이상일 때만 `같이 등록한 n건` 단추). 0·1 이면 단추를 아예 안 그림 */
+  batchSize: number;
+  onSelectBatch: (entry: ReceivingEntry) => void;
   /** 입고 보고(카톡)에 든 줄 — 상태 옆 📨 표시 */
   reported?: boolean;
   /** 세부 구분(글자만). undefined 면 구분 칸 자체를 안 그림 */
@@ -78,11 +83,13 @@ function ReceivingRow({
   reported,
   detail,
   showDetail,
+  batchSize,
   onToggleSelect,
   onInlineSave,
   onEdit,
   onDelete,
   onComplete,
+  onSelectBatch,
 }: RowProps) {
   const [form, setForm] = useState<ReceivingInput>(() => toInput(entry));
 
@@ -292,7 +299,25 @@ function ReceivingRow({
         />
       </td>
       <td>
-        <div className="row-actions">
+        {/* 단추가 둘 이상이면 칸(150px) 안에서 아랫줄로 — 표를 옆으로 밀지 않게 */}
+        <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+          {/*
+            같이 등록한 묶음(2026-12-17) — 한 전표·한 붙여넣기로 같이 넣은 줄이 2건 이상일 때만.
+            이 줄 자체가 아직 `입고대기`일 때만 보입니다 — 이미 끝난 줄에 붙이면 눌러도
+            "이미 모두 처리됐어요"만 뜨고(사진 일괄 등록은 등록과 동시에 전부 입고완료)
+            줄 키만 46px → 78px 로 커집니다.
+          */}
+          {batchSize >= 2 && entry.status === PENDING_STATUS && (
+            <button
+              type="button"
+              className="chip"
+              title={`이 줄과 같이 등록한 ${batchSize}건 중 아직 입고대기인 줄을 한 번에 고릅니다`}
+              disabled={disabled}
+              onClick={() => onSelectBatch(entry)}
+            >
+              같이 등록한 {batchSize}건
+            </button>
+          )}
           {entry.status === '입고대기' && (
             <button type="button" className="chip" title="입고완료 처리" disabled={disabled} onClick={() => onComplete(entry)}>
               입고완료
@@ -404,6 +429,9 @@ type Props = {
   onEdit: (entry: ReceivingEntry) => void;
   onDelete: (id: string) => void;
   onComplete: (entry: ReceivingEntry) => void;
+  /** 같이 등록한 묶음 id → 그 묶음의 줄 수(화면이 가진 전체 줄로 셈 — 거르기를 걸어도 안 변함) */
+  batchSizes?: Record<string, number>;
+  onSelectBatch: (entry: ReceivingEntry) => void;
   reportedIds?: ReadonlySet<string>;
   /** 줄 id → 세부 구분(27인치·U5고사노 …). 안 넘기면 구분 칸이 없음 */
   detailById?: Record<string, { bucket: string; from: string }>;
@@ -419,6 +447,8 @@ export default function ReceivingTable({
   onEdit,
   onDelete,
   onComplete,
+  batchSizes,
+  onSelectBatch,
   reportedIds,
   detailById,
 }: Props) {
@@ -468,11 +498,13 @@ export default function ReceivingTable({
               reported={reportedIds?.has(entry.id) ?? false}
               detail={detailById?.[entry.id]}
               showDetail={showDetail}
+              batchSize={(entry.batchId && batchSizes?.[entry.batchId]) || 0}
               onToggleSelect={onToggleSelect}
               onInlineSave={onInlineSave}
               onEdit={onEdit}
               onDelete={onDelete}
               onComplete={onComplete}
+              onSelectBatch={onSelectBatch}
             />
           ))}
         </tbody>

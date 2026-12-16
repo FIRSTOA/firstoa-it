@@ -268,6 +268,13 @@
   읽기 `app/receiving/dupActions.ts`(`requireUser`+같은 사이트, **읽기만**, 열 칸만, `입고대기` 만, **1000줄 페이지로 끝까지** — 잘리면 오래된 입고대기를 못 봐 뜻이 없음, `revalidatePath`·시트·폴링 0, [저장] 때 1번). **조회 실패해도 등록을 막지 않음**(경고만).
   **`[이 줄을 입고완료 처리]` 는 기존 `ReceivingCompleteModal` 을 열기만 함** — `updateReceiving` 로 상태를 바꾸는 우회 금지(재고에 넣는 길은 `입고완료 처리` 하나뿐). 창을 여는 것만으로는 시트에 안 씀.
   붙인 길 넷 = 직접 등록·붙여넣기·구매입력·사진 일괄. **반출 → 입고 대장 넘기기·수리 발주에는 안 붙임.**
+- **같이 등록한 묶음으로 한 번에 입고완료**(2026-12-17 사용자 "입고대기등록 할때 한번에 여러개 같은업체에서 들어오는걸 등록하는건 입고완료 등록을 할때도 한번에 선택할수있게 해줘" → 답 **"같이 등록한 묶음으로"**, 업체 기준 아님):
+  칸 `it_receiving_log.batch_id`(uuid·null 허용) + 부분 색인 — **SQL 순서표 58번**(`receiving_schema.sql` 블록 G). 한 번의 등록으로 같이 만든 줄에 같은 값. **채우는 곳 셋** = `createReceiving`(두 갈래 다)·`createReceivingBatch`(붙여넣기·구매입력)·`createAndCompleteReceivingBatch`(루프 밖에서 1개). `requestRepair`·`handoffStockToReceiving` 는 **null 그대로**(한 줄짜리).
+  **`ReceivingInput` 의 `Omit` 에 `batchId` 가 들어 있음** — `updateReceiving`·일괄 수정·줄 고치기가 묶음을 **구조적으로 못 건드림**(지우지 말 것). `receivingInputToRow` 는 안 고치고 insert 부르는 쪽에서 `{...row, batch_id}` 로 묻혀 보냄.
+  칸 없음 판정 `isMissingBatchIdColumn`(42703/PGRST204 + `\bbatch_id\b`). **`runWithSpecFallback` → `runWithOptionalColumns`** 로 넓힘: `OPTIONAL_COLUMNS = [spec_label, batch_id]` 중 **오류가 가리키는 칸 하나만** 벗기고 **최대 2번** 다시(rows 에 그 칸이 없으면 안 돎 → 무한 루프 없음). `lostBatch` 는 사람에게 **안 알림**.
+  단추 보이는 조건 = `batchId !== null` + 묶음 ≥ 2 + **그 줄이 `입고대기`**(순수 `countBatchSizes`·`pickBatchPending`, 상수 `PENDING_STATUS` 한 곳 — 세기는 화면이 든 전체 entries 로 **서버 질의 0번**). 끝난 줄에 붙이면 쓸모없는 단추가 줄 키만 46→78px 키움(사진 일괄은 등록과 동시에 전부 완료).
+  **`dupActions` 의 `FULL_COLS_NEW/OLD` 에 batch_id 를 넣지 말 것**(입고완료 창은 묶음을 안 씀 — 선택적 칸 조합이 4가지로 늘어남). `completeReceiving`·`ReceivingCompleteModal` 변경 0 — 시트 쓰기 길은 그대로.
+  알고 감: 옛 줄은 영영 null(되채우기 SQL 은 블록 G 머리 주석에 **실행 금지**로만 — `created_at` 기준이라 사진 일괄은 안 묶이고 같은 순간이면 잘못 묶임) · 58번 실행 전에는 insert 마다 DB 왕복 1번 늘어남 · 목록 1000줄 경계에 걸친 묶음은 `n건` 이 적게 보임.
 - **아직 안 들어온 줄이 맨 위**(2026-12-17 사용자 "입고 아직안된 리스트는 항상 제일 위에 보여야해"): `lib/receivingDetail.ts pendingReceivingFirst`(순수 — `입고대기` 와 나머지 두 덩이로 나눠 붙이기만 하는 **안정** 정렬, 같은 상태끼리 차례는 서버가 준 등록 최신순 그대로) 를 `ReceivingPage` 가 `filterReceiving` **뒤**에 한 번. 거르기·찾기를 걸어도 늘 위에 옴.
   숫자(표시 n건·상태별 대수·품목 카드·세부 칩)는 차례와 무관해 안 바뀜. 서버 `order` 는 안 건드림(`created_at desc, seq desc`).
 - **일괄 수정으로 '입고완료' 못 바꿈**(2026-12-16 신고 "입고완료라고 되어있는데 재고에 왜 안 나와, 2시간 넘었어"): `일괄 수정`·`입고 건 수정` 은 `updateReceiving` 만 불러 **입고 대장 줄만** 고침 → 거기서 상태를 '입고완료'로 바꾸면 IT재고에 줄이 없는 채로 완료 표시만 되고 `completed_at` 도 빔(📊 구매 통계에도 안 셈).

@@ -1,5 +1,6 @@
 'use server';
 
+import { randomUUID } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { createAsset, updateAsset } from '@/app/actions';
 import { writeReceivedPurchaseInfo } from '@/lib/inventory/purchaseInfo';
@@ -14,6 +15,7 @@ import {
   COMPLETE_FILL_FIELDS,
   COMPLETE_FILL_LABELS,
   type CompleteFills,
+  isMissingBatchIdColumn,
   isMissingSpecLabelColumn,
   missingRequiredFields,
   receivingInputToRow,
@@ -63,24 +65,42 @@ function withCheckedSpec(entry: ReceivingInput): { ok: true; entry: ReceivingInp
 type DbErr = { code?: string; message: string };
 
 /**
- * spec_label 칸을 넣어 한 번 → SQL 전(칸 없음 — 42703/PGRST204 + 칸 이름)이면 그 칸만 빼고 한 번 더(G4).
- * lostSpec = 빼고 저장했는데 빈 글자가 아닌 사양이 있었음(화면 주황 안내용).
+ * SQL 을 아직 안 돌린 DB 에서도 나머지는 저장되게 — 칸이 없다는 오류(42703/PGRST204 + 칸 이름)가 나면
+ * **오류가 가리키는 그 칸만** 빼고 다시 합니다. 선택 칸이 둘(spec_label 블록 S · batch_id 블록 G)이라
+ * 둘 다 없는 DB 에서는 최대 2번까지 다시 합니다(한 번에 하나씩 — 오류가 말해 준 칸만 빼야 멀쩡한 칸이 안 빠짐).
+ *  - lostSpec = 빼고 저장했는데 빈 글자가 아닌 사양이 있었음(화면 주황 안내용)
+ *  - lostBatch = 묶음을 못 남김 — **사람에게 안 알림**(목록의 `같이 등록한 n건` 단추만 안 보일 뿐이라 할 일이 없음)
  */
-async function runWithSpecFallback<R extends { error: DbErr | null }>(
+const OPTIONAL_COLUMNS = [
+  { name: 'spec_label', isMissing: isMissingSpecLabelColumn },
+  { name: 'batch_id', isMissing: isMissingBatchIdColumn },
+] as const;
+
+async function runWithOptionalColumns<R extends { error: DbErr | null }>(
   rows: Record<string, unknown>[],
   run: (rows: Record<string, unknown>[]) => PromiseLike<R>,
-): Promise<{ res: R; lostSpec: boolean }> {
-  const res = await run(rows);
-  if (res.error && isMissingSpecLabelColumn(res.error) && rows.some((r) => 'spec_label' in r)) {
-    const lostSpec = rows.some((r) => typeof r.spec_label === 'string' && r.spec_label !== '');
-    const stripped = rows.map((r) => {
+): Promise<{ res: R; lostSpec: boolean; lostBatch: boolean }> {
+  let current = rows;
+  let res = await run(current);
+  const dropped: string[] = [];
+  while (dropped.length < OPTIONAL_COLUMNS.length) {
+    const err = res.error;
+    if (!err) break;
+    const hit = OPTIONAL_COLUMNS.find((c) => !dropped.includes(c.name) && c.isMissing(err) && current.some((r) => c.name in r));
+    if (!hit) break;
+    dropped.push(hit.name);
+    current = current.map((r) => {
       const copy = { ...r };
-      delete copy.spec_label;
+      delete copy[hit.name];
       return copy;
     });
-    return { res: await run(stripped), lostSpec };
+    res = await run(current);
   }
-  return { res, lostSpec: false };
+  return {
+    res,
+    lostSpec: dropped.includes('spec_label') && rows.some((r) => typeof r.spec_label === 'string' && r.spec_label !== ''),
+    lostBatch: dropped.includes('batch_id'),
+  };
 }
 
 function okWith(warnings: string[]): ActionResult {
@@ -125,6 +145,7 @@ function buildPurchaseMemo(entry: ReceivingEntry): string {
  * 수량만큼 행을 만듭니다. **기타주변기기는 예외**(소모성 재고 — 랜선/어댑터 등은 개별
  * 자산번호로 관리하지 않음) — 행을 늘리지 않고 1행에 quantity로 수량을 담습니다.
  * 나머지 품목은 기존대로 1행 = 1대 기준으로 수량만큼 행을 복제합니다.
+ * 2026-12-17: 이 한 번의 등록으로 생기는 줄에 같은 `batch_id`(같이 등록한 묶음) — 입고완료 때 한 번에 고르려고.
  */
 export async function createReceiving(input: ReceivingInput, quantity: number): Promise<ActionResult> {
   const invalid = validate(input);
@@ -132,12 +153,13 @@ export async function createReceiving(input: ReceivingInput, quantity: number): 
   const checked = withCheckedSpec(input);
   if (!checked.ok) return checked;
   const entry = checked.entry;
+  const batchId = randomUUID();
 
   const supabase = createAdminClient();
 
   if (entry.category === '기타주변기기') {
     const qty = Math.min(Math.max(Math.trunc(quantity) || 1, 1), 999999);
-    const { res, lostSpec } = await runWithSpecFallback([{ ...receivingInputToRow(entry), quantity: qty }], (rows) =>
+    const { res, lostSpec } = await runWithOptionalColumns([{ ...receivingInputToRow(entry), quantity: qty, batch_id: batchId }], (rows) =>
       supabase.from(RECEIVING_TABLE).insert(rows[0]).select('id').single(),
     );
     const { data, error } = res;
@@ -153,8 +175,8 @@ export async function createReceiving(input: ReceivingInput, quantity: number): 
   }
 
   const count = Math.min(Math.max(Math.trunc(quantity) || 1, 1), 50);
-  const { res, lostSpec } = await runWithSpecFallback(
-    Array.from({ length: count }, () => receivingInputToRow(entry)),
+  const { res, lostSpec } = await runWithOptionalColumns(
+    Array.from({ length: count }, () => ({ ...receivingInputToRow(entry), batch_id: batchId })),
     (rows) => supabase.from(RECEIVING_TABLE).insert(rows).select('id'),
   );
   const { data, error } = res;
@@ -175,15 +197,17 @@ export async function createReceiving(input: ReceivingInput, quantity: number): 
 /**
  * 붙여넣기 파싱(lib/receivingParser.ts) 미리보기에서 이미 펼쳐진 행들을 한 번에 등록합니다.
  * createReceiving과 달리 quantity 반복이 없고, 호출부가 넘긴 배열을 그대로 insert합니다.
+ * 2026-12-17: 이 한 번의 등록(붙여넣기·구매입력)으로 생기는 줄 전부에 같은 `batch_id`(같이 등록한 묶음).
  */
 export async function createReceivingBatch(entries: ReceivingInput[]): Promise<ActionResult> {
   if (entries.length === 0) return { ok: false, error: '등록할 내용이 없어요.' };
 
+  const batchId = randomUUID();
   const checkedRows: Record<string, unknown>[] = [];
   for (let i = 0; i < entries.length; i++) {
     const checked = withCheckedSpec(entries[i]);
     if (!checked.ok) return { ok: false, error: `${i + 1}번째 줄 — ${checked.error}` };
-    checkedRows.push(receivingInputToRow(checked.entry));
+    checkedRows.push({ ...receivingInputToRow(checked.entry), batch_id: batchId });
   }
   // 여러 줄 insert 는 칸이 줄마다 같아야 함(빠진 칸은 null 로 들어가 not null 칸이 실패) — 사양을 준 줄이 있으면 나머지는 ''(기본값과 같음)
   if (checkedRows.some((r) => 'spec_label' in r)) {
@@ -191,7 +215,7 @@ export async function createReceivingBatch(entries: ReceivingInput[]): Promise<A
   }
 
   const supabase = createAdminClient();
-  const { res, lostSpec } = await runWithSpecFallback(checkedRows, (rows) => supabase.from(RECEIVING_TABLE).insert(rows));
+  const { res, lostSpec } = await runWithOptionalColumns(checkedRows, (rows) => supabase.from(RECEIVING_TABLE).insert(rows));
   const { error } = res;
   if (error) {
     console.error('[receiving] createReceivingBatch 실패:', error.code ?? '', error.message);
@@ -222,6 +246,8 @@ export type BatchCompleteResult = {
 export async function createAndCompleteReceivingBatch(entries: ReceivingInput[]): Promise<BatchCompleteResult> {
   if (entries.length === 0) return { ok: false, error: '등록할 내용이 없어요.' };
 
+  // 사진 일괄도 한 번의 등록 — 줄 하나씩 insert 하지만 묶음은 **루프 밖에서 한 번**(전부 같은 값)
+  const batchId = randomUUID();
   const supabase = createAdminClient();
   let successCount = 0;
   const failures: string[] = [];
@@ -244,7 +270,7 @@ export async function createAndCompleteReceivingBatch(entries: ReceivingInput[])
       continue;
     }
     const entry = checked.entry;
-    const { res, lostSpec } = await runWithSpecFallback([receivingInputToRow(entry)], (rows) =>
+    const { res, lostSpec } = await runWithOptionalColumns([{ ...receivingInputToRow(entry), batch_id: batchId }], (rows) =>
       supabase.from(RECEIVING_TABLE).insert(rows[0]).select('id').single(),
     );
     const { data, error } = res;
@@ -302,7 +328,7 @@ export async function updateReceiving(id: string, input: ReceivingInput): Promis
       return { ok: false, error: BULK_COMPLETE_REFUSED };
     }
   }
-  const { res, lostSpec } = await runWithSpecFallback([receivingInputToRow(checked.entry)], (rows) =>
+  const { res, lostSpec } = await runWithOptionalColumns([receivingInputToRow(checked.entry)], (rows) =>
     supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id),
   );
   const { error } = res;
@@ -394,7 +420,7 @@ export async function completeReceivingWithDetails(
     ...fillPatch,
     ...(specLabel !== undefined ? { spec_label: specLabel } : {}),
   };
-  const { res, lostSpec } = await runWithSpecFallback([patch], (rows) => supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id));
+  const { res, lostSpec } = await runWithOptionalColumns([patch], (rows) => supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id));
   if (res.error) {
     console.error('[receiving] completeReceivingWithDetails 업데이트 실패:', res.error.code ?? '', res.error.message);
     return { ok: false, error: toMessage(res.error) };

@@ -177,3 +177,133 @@ create index if not exists it_receiving_log_completed_idx
 comment on index public.it_receiving_log_completed_idx is '블록 S(2026-12-03) — 입고완료 줄의 completed_at(입고완료한 시각). 📊 구매·나감 기간 읽기용';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 G (2026-12-17) — "같이 등록한 묶음"(batch_id) 한 칸
+--
+-- ※ 위를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(위쪽은 전부 if not exists · drop trigger if exists).
+--
+-- 왜(쉬운 말): 같은 업체에서 한 번에 여러 대가 들어올 때, 등록은 한 번에 하는데(수량 n · 붙여넣기 · 구매입력)
+--   입고완료 처리는 줄을 하나씩 다시 찾아 골라야 했습니다. 사용자 요청(2026-12-17):
+--   "입고대기등록 할때 한번에 여러개 같은업체에서 들어오는걸 등록하는건 입고완료 등록을 할때도 한번에 선택할수있게 해줘"
+--   사용자 답: 고르는 기준은 **"같이 등록한 묶음"** — 그 한 번의 등록으로 같이 생긴 줄끼리만.
+--   그런데 입고 대장에는 "어느 등록으로 생긴 줄인가"를 적어 둔 칸이 없어서, 그 칸 하나를 더합니다.
+--
+-- 무엇:
+--   칸 1개   batch_id uuid (null 허용 — 기본값 없음)
+--            한 번의 등록(사람이 [저장]을 한 번 누른 것)으로 같이 만든 줄에 **같은 값**을 넣습니다.
+--            값은 앱이 만듭니다(crypto.randomUUID()). 줄 하나짜리 등록에도 넣을 수 있습니다(묶음 크기 1).
+--            빈 값(null) = **묶음을 모름** — 이 칸이 생기기 전에 만든 줄, 그리고 한 줄씩 생기는 길
+--            (수리 발주 · 반출 보고 → 입고 대장 넘기기)은 null 입니다. 화면은 null 이면 "묶음으로 고르기"를 숨깁니다.
+--   색인 1개 it_receiving_log_batch_idx — (batch_id), batch_id 가 있는 줄만(부분 색인).
+--            서버가 "그 묶음의 줄"을 다시 읽어 확인할 때 씁니다. 옛 줄(null)은 색인에 안 들어가 거의 안 커집니다.
+--
+-- 안 만드는 것: 묶음 표(it_receiving_batches) · 묶음 크기 칸 · 등록한 사람 칸 · 외래키(FK) ·
+--   유일 제약(한 묶음에 줄이 여러 개여야 하므로 유일하면 안 됨).
+--   "같은 업체로 고르기"는 사용자가 안 고른 기준이라 이 블록과 무관합니다(칸도 안 만듦).
+--
+-- 기존 줄: batch_id 는 null 로 보입니다 — 기본값이 없어 표를 다시 쓰지 않고 바로 끝납니다(옛 줄을 되채우는 문장 없음).
+-- 데이터를 바꾸는 문장 없음(insert · update · delete 없음). 기존 칸 · 색인 · 트리거 · FK(calendar_event_id) ·
+--   블록 S 가 만든 spec_label · it_receiving_log_completed_idx 는 건드리지 않습니다.
+-- 색인을 만드는 동안 이 표 쓰기는 잠깐 기다립니다(1행 = 1대라 표가 작아 금방 — 실제 줄 수는 DB 를 못 봐서 모름).
+-- 여러 번 실행해도 안전: add column if not exists / create index if not exists / comment 는 덮어씀.
+-- 같은 이름의 칸 · 색인이 이미 다른 모양으로 있으면(이 파일 밖에서 만든 것) 아무것도 바꾸기 전에 멈춥니다(맨 앞 확인).
+-- 권한: 같은 표라 위의 RLS(켬 · 정책 없음)가 새 칸에도 그대로 — 서버(관리자 키)만 읽고 씁니다. 정책 · grant 를 만들지 않습니다.
+--
+-- 실행 순서: 앱 배포 전 · 후 아무 때나 — 다만 배포 **전에** 실행하길 권합니다.
+--   지금 돌고 있는 앱: 이 칸에 아무것도 안 넣으므로 그대로입니다(입고 대장 화면은 `select('*')` 라 칸이 생기면
+--   같이 읽히지만, 줄을 화면 값으로 옮겨 담는 rowToReceiving 이 모르는 칸이라 그냥 버려집니다).
+--   새 앱은 칸이 없어도 동작합니다 — 칸이 없다는 오류(42703/PGRST204 + 칸 이름 batch_id)일 때만 그 칸 없이 저장하고,
+--   그때 만든 줄은 묶음을 모르는 줄(null)이 되어 "묶음으로 고르기"가 안 보입니다.
+--
+-- 되돌리기(롤백):
+--   색인만 지우기(데이터 그대로, 묶음 다시 읽기만 조금 느려짐):
+--     drop index if exists public.it_receiving_log_batch_idx;
+--   칸까지 지우기:
+--   !! 지우면 영구히 사라집니다: 어느 줄이 같이 등록된 묶음이었는지. 입고 대장 줄 자체 · 재고 · 시트는 그대로입니다.
+--      데이터가 있으면 먼저 Table Editor 에서 it_receiving_log 를 CSV 로 내보내 두세요. 앱은 칸이 없어도 동작합니다. !!
+--     alter table public.it_receiving_log drop column if exists batch_id;
+--     notify pgrst, 'reload schema';
+--
+-- 옛 줄 되채우기 예시 — **실행 금지**(팀장이 확인하고 따로 결정한 뒤에만):
+--   이 칸이 생기기 전 줄은 묶음을 모릅니다. 다만 한 번의 등록은 INSERT 한 문장이라 created_at(= now())이
+--   줄마다 **똑같습니다** → 같은 created_at 끼리 한 묶음으로 볼 수 있습니다. 다만 ① 사진으로 일괄 등록처럼
+--   한 줄씩 넣은 길은 created_at 이 달라 묶이지 않고 ② 서로 다른 등록이 같은 순간이면(거의 없지만 0은 아님)
+--   잘못 묶입니다. 그래서 자동 실행하지 않습니다.
+--     update public.it_receiving_log t
+--        set batch_id = g.bid
+--       from (select created_at, gen_random_uuid() as bid
+--               from public.it_receiving_log
+--              where batch_id is null
+--              group by created_at
+--             having count(*) > 1) g
+--      where t.batch_id is null
+--        and t.created_at = g.created_at;
+-- ==================================================================
+
+-- 먼저 확인(아무것도 바꾸기 전에 — 쉬운 말로 멈춤)
+--   ① 표가 없으면(위쪽 SQL 전)
+--   ② batch_id 가 이미 있는데 모양(uuid · null 허용 · 기본값 없음)이 다르면
+--   ③ 같은 이름(it_receiving_log_batch_idx)이 이미 있는데 이 표 (batch_id) 부분 색인이 아니면
+--   (add column / create index if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뛰어서 — 그대로 두면 앱이 엉뚱하게 깨짐)
+do $$
+declare
+  tbl regclass := to_regclass('public.it_receiving_log');
+  idx regclass := to_regclass('public.it_receiving_log_batch_idx');
+  bad text;
+begin
+  if tbl is null then
+    raise exception '입고 대장 표(it_receiving_log)가 없어요 — supabase/receiving_schema.sql 파일 전체를 먼저 실행해 주세요.';
+  end if;
+
+  select a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+         || case when a.attnotnull then ' not null' else ' (null 허용)' end
+         || case when a.atthasdef then ' default 있음' else '' end
+    into bad
+    from pg_attribute a
+   where a.attrelid = tbl
+     and a.attname = 'batch_id'
+     and a.attnum > 0
+     and not a.attisdropped
+     and (format_type(a.atttypid, a.atttypmod) <> 'uuid' or a.attnotnull or a.atthasdef);
+
+  if bad is not null then
+    raise exception '입고 대장 표에 같은 이름의 칸(%)이 다른 모양으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  if idx is not null and not exists (
+    select 1
+      from pg_index i
+      join pg_class c on c.oid = i.indexrelid
+      join pg_am am on am.oid = c.relam
+      join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+     where i.indexrelid = idx
+       and i.indrelid = tbl
+       and am.amname = 'btree'
+       and i.indnatts = 1
+       and not i.indisunique
+       and i.indexprs is null
+       and a.attname = 'batch_id'
+       and lower(regexp_replace(coalesce(pg_get_expr(i.indpred, i.indrelid), ''), '[[:space:]()]', '', 'g')) = 'batch_idisnotnull'
+  ) then
+    raise exception '같은 이름(it_receiving_log_batch_idx)의 다른 색인·표가 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+end
+$$;
+
+-- 칸 1개. 기본값이 없어 기존 줄은 null(= 묶음 모름)로 보이고, 표를 다시 쓰지 않습니다.
+alter table public.it_receiving_log
+  add column if not exists batch_id uuid;
+
+comment on column public.it_receiving_log.batch_id is '블록 G(2026-12-17) — 같이 등록한 묶음. 한 번의 등록(수량 n·붙여넣기·구매입력·사진 일괄)으로 같이 만든 줄에 같은 값. null = 묶음 모름(이 칸 전 줄·한 줄씩 생기는 길). 입고완료 창에서 "같이 등록한 n건 고르기"에만 씀 — 재고·시트·카톡과 무관';
+
+-- 묶음으로 다시 읽기(서버가 화면 값을 안 믿고 batch_id 로 줄을 다시 확인). batch_id 가 있는 줄만 담는 부분 색인.
+create index if not exists it_receiving_log_batch_idx
+  on public.it_receiving_log (batch_id)
+  where batch_id is not null;
+
+comment on index public.it_receiving_log_batch_idx is '블록 G(2026-12-17) — 같이 등록한 묶음(batch_id)으로 줄 찾기. 묶음을 아는 줄만(옛 줄 null 은 안 들어감)';
+
+notify pgrst, 'reload schema';
