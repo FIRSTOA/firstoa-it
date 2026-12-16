@@ -61,8 +61,10 @@ function clip(v: unknown, max: number): string {
   return Array.from(s).slice(0, max).join('');
 }
 
+/** 사람 이름(20자) — 메일·전화 꼴이면 버림(AI 구독 결제 "쓰는 분 이름"과 같은 생각 — 이름 칸에 연락처가 남지 않게) */
 export function cleanName(v: unknown): string {
-  return clip(typeof v === 'string' ? v.replace(/\s+/g, ' ') : '', OPS_NAME_MAX);
+  const s = clip(typeof v === 'string' ? v.replace(/\s+/g, ' ') : '', OPS_NAME_MAX);
+  return /@|\d{3,4}[-\s.]?\d{4}/.test(s) ? '' : s;
 }
 
 /** 화면이 보낸 manual 을 정해 둔 칸만 다시 만듦(모르는 칸 버림, 글자 수 자름) */
