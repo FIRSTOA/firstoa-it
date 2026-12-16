@@ -1,10 +1,11 @@
 /**
- * IT 운영 보고서 종이 글자(순수 — 화면·인쇄·수정 칸 공용). 종이 모양 = 참고 이미지(2026-12-16 사용자).
- * 자동 = ITAS·임대리스트에서 바로 나오는 숫자만(관리 자산·기술지원·완료/진행·자산 변동·영역별 접수 건수).
- * 사람 판단 칸(결론·상태·확인 내용·다음 조치·절감·원격/방문 건수·관리 필요·다음 달 조치)은 담당자 입력 — 비면 빈칸.
+ * IT 운영 보고서 종이 글자(순수 — 화면·인쇄·수정 칸 공용). 종이 모양 = 사용자 견본(2026-12-16 2차).
+ * 저절로 나오는 것 = ① ITAS·임대리스트 숫자(관리 자산·변동·기술지원·완료/진행·영역별 접수 건수)
+ *   ② 고객 환경 파악 점검(영역 상태·확인 내용·다음 조치, 그걸로 만든 요약·관리 필요·다음 달 조치·제안 — env.ts).
+ * 담당자가 쓴 칸이 있으면 그 글이 대신함(빈 글자도 '일부러 비움'). 그 밖의 칸은 안 적으면 빈칸·'산정 전'·'미입력'·'확인 필요'.
  */
 import { isMonthPeriod } from './period';
-import type { OpsAreaKey, OpsAreaStatus, OpsAuto, OpsManual } from './types';
+import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
 
 /** 1234 → '1,234'(서버·브라우저 같은 글자 — toLocaleString 안 씀) */
 export function fmtNum(n: number): string {
@@ -22,6 +23,8 @@ export function dateDot(ymd: string | null | undefined): string {
   return m ? `${m[1]}. ${m[2]}. ${m[3]}.` : '';
 }
 
+// ───────── 관리 자산 ─────────
+
 export type AssetsNow = { total: number | null; pc: number | null; monitor: number | null; manual: boolean };
 
 /** 지금 관리 자산 — 임대리스트로 센 수 → 없으면 담당자가 적은 합계(종류는 모름) → 없으면 전부 null */
@@ -31,10 +34,18 @@ export function assetsNow(a: OpsAuto, m: OpsManual): AssetsNow {
   return { total: null, pc: null, monitor: null, manual: false };
 }
 
-/** 지난 보고서 대비 관리 자산 합계 변동(비교할 수 없으면 null) */
+/** 신규 등록·회수 대수 — 앞 보고서와 자산번호를 견준 수 → 없으면 담당자가 적은 수 → 없으면 null */
+export function assetMoveNow(a: OpsAuto, m: OpsManual): { added: number | null; removed: number | null } {
+  if (a.assetMove) return a.assetMove;
+  return { added: typeof m.assetNew === 'number' ? m.assetNew : null, removed: typeof m.assetOut === 'number' ? m.assetOut : null };
+}
+
+/** 앞 기간 대비 관리 자산 변동 — 앞 보고서의 합계와 비교 → 없으면 담당자가 적은 신규 − 회수 → 없으면 null */
 export function assetDiff(a: OpsAuto, m: OpsManual): number | null {
   const now = assetsNow(a, m).total;
-  return a.assetsPrev && now != null ? now - a.assetsPrev.total : null;
+  if (a.assetsPrev && now != null) return now - a.assetsPrev.total;
+  const mv = assetMoveNow(a, m);
+  return mv.added != null && mv.removed != null ? mv.added - mv.removed : null;
 }
 
 /** 변동 글자 — +1대 · -2대 · 변동 없음 */
@@ -42,24 +53,46 @@ export function diffText(d: number): string {
   return d === 0 ? '변동 없음' : `${d > 0 ? '+' : ''}${fmtNum(d)}대`;
 }
 
-/**
- * 영역 표 "확인 내용"의 자동 글자(사실만). PC·노트북 = 관리 대수, 자산·서비스 이력 = 자산 변동, 모든 영역 = 그 영역 ITAS 접수 건수.
- * 담당자가 쓴 확인 내용은 이 글자 뒤에 ', '로 붙음.
- */
+// ───────── 관리영역 표 ─────────
+
+/** 이 영역의 고객 환경 파악 점검(없으면 null) */
+export function envAreaOf(a: OpsAuto, key: OpsAreaKey): OpsEnvArea | null {
+  return a.env.state === 'ok' ? (a.env.areas.find((x) => x.key === key) ?? null) : null;
+}
+
+/** 영역 상태 — 담당자가 고른 것 → 점검 결과 → 미확인 */
+export function areaStatusOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): OpsAreaStatus {
+  return m.areas?.[key]?.status ?? envAreaOf(a, key)?.status ?? '미확인';
+}
+
+/** 상태 글자 — 자산관리는 점검 질문이 없어 '미점검' 대신 '확인 필요' */
+export function areaStatusText(key: OpsAreaKey, s: OpsAreaStatus): string {
+  return key === 'asset' && s === '미확인' ? '확인 필요' : OPS_AREA_STATUS_LABEL[s];
+}
+
+/** "확인 내용" 앞의 자동 숫자 — PC·노트북 = 관리 대수, 자산관리 = 등록·신규·회수 대수, 모든 영역 = 그 영역 ITAS 접수 건수 */
 export function areaAutoText(a: OpsAuto, key: OpsAreaKey, m: OpsManual): string {
   const bits: string[] = [];
-  if (key === 'pc') {
-    const now = assetsNow(a, m);
-    if (now.pc != null) bits.push(`${fmtNum(now.pc)}대 관리`);
-    else if (now.total != null) bits.push(`관리 자산 ${fmtNum(now.total)}대`);
-  }
+  const now = assetsNow(a, m);
+  if (key === 'pc' && now.pc != null) bits.push(`${fmtNum(now.pc)}대 관리`);
   if (key === 'asset') {
-    const d = assetDiff(a, m);
-    if (d != null) bits.push(d === 0 ? '자산 변동 없음' : `자산 ${diffText(d)} 변동`);
+    if (now.total != null) bits.push(`등록 자산 ${fmtNum(now.total)}대`);
+    const mv = assetMoveNow(a, m);
+    if (mv.added != null && mv.removed != null) bits.push(mv.added || mv.removed ? `신규 ${fmtNum(mv.added)}대·회수 ${fmtNum(mv.removed)}대` : '신규·회수 없음');
   }
   const row = a.areas.find((x) => x.key === key);
   if (row && row.received > 0) bits.push(`기술지원 ${row.received}건${row.open > 0 ? `(진행 ${row.open})` : ''}`);
   return bits.join(', ');
+}
+
+/** 확인 내용 글 — 담당자가 쓴 것 → 점검 내용 */
+export function areaNoteOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
+  return m.areas?.[key]?.note ?? envAreaOf(a, key)?.content ?? '';
+}
+
+/** 다음 조치 — 담당자가 쓴 것 → 점검에서 나온 조치(표에는 둘까지) */
+export function areaNextOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
+  return m.areas?.[key]?.next ?? (envAreaOf(a, key)?.nexts ?? []).slice(0, 2).join(', ');
 }
 
 export function areaContent(auto: string, note: string | undefined): string {
@@ -70,6 +103,90 @@ export function areaContent(auto: string, note: string | undefined): string {
 export type AreaTone = 'ok' | 'warn' | 'bad' | 'none';
 export const AREA_TONE: Record<OpsAreaStatus, AreaTone> = { 정상: 'ok', 주의: 'warn', '조치 필요': 'bad', 미확인: 'none' };
 
+/** 종이에 쓴 점검의 날짜('2026. 12. 10.' 또는 '2026. 12. 01. ~ 2026. 12. 10.') — 점검 결과를 그대로 쓴 영역이 없으면 '' */
+export function envDates(a: OpsAuto, m: OpsManual): string {
+  if (a.env.state !== 'ok') return '';
+  const days = a.env.areas.filter((x) => x.status !== '미확인' && !m.areas?.[x.key]?.status && x.on).map((x) => x.on).sort();
+  if (!days.length) return '';
+  const first = dateDot(days[0]);
+  const last = dateDot(days[days.length - 1]);
+  return first === last ? last : `${first} ~ ${last}`;
+}
+
+// ───────── 요약 · 관리 필요 · 다음 조치 · 제안 ─────────
+
+const ATTENTION: readonly OpsAreaStatus[] = ['조치 필요', '주의'];
+
+/** 조치 필요 → 주의 순의 영역들(담당자가 고친 상태 기준) */
+function attentionAreas(a: OpsAuto, m: OpsManual) {
+  return ATTENTION.flatMap((s) => OPS_AREAS.filter((x) => areaStatusOf(a, m, x.key) === s).map((x) => ({ ...x, status: s })));
+}
+
+/** 영역 상태로 만든 요약(본 영역이 하나도 없으면 '') */
+function autoSummary(a: OpsAuto, m: OpsManual): string {
+  const seen = OPS_AREAS.filter((x) => m.areas?.[x.key]?.status || x.key === 'asset' || envAreaOf(a, x.key)?.checked).filter((x) => areaStatusOf(a, m, x.key) !== '미확인');
+  if (!seen.length) return '';
+  const good = seen.filter((x) => areaStatusOf(a, m, x.key) === '정상').length;
+  const left = OPS_AREAS.filter((x) => x.key !== 'asset' && !seen.includes(x)).length;
+  const names = (s: OpsAreaStatus) => seen.filter((x) => areaStatusOf(a, m, x.key) === s).map((x) => x.label).join(', ');
+  const out = [good === seen.length ? `점검한 관리영역 ${good}개가 모두 양호합니다.` : good ? `점검한 관리영역 ${seen.length}개 중 ${good}개가 양호합니다.` : `관리영역 ${seen.length}개를 점검했습니다.`];
+  if (names('조치 필요')) out.push(`조치가 필요한 영역: ${names('조치 필요')}.`);
+  if (names('주의')) out.push(`추가 확인이 필요한 영역: ${names('주의')}.`);
+  if (left) out.push(`나머지 ${left}개 영역은 점검 전입니다.`);
+  return out.join(' ');
+}
+
+export type TextKey = 'conclusion' | 'issues' | 'plan';
+
+/** 점검 결과(와 담당자가 고른 상태)로 만든 글 — 담당자가 그 칸을 안 썼을 때 종이에 나옴 */
+export function autoTextOf(k: TextKey, a: OpsAuto, m: OpsManual): string {
+  if (k === 'conclusion') return autoSummary(a, m);
+  const list = attentionAreas(a, m);
+  if (k === 'issues') return list.map((x) => `${x.label} — ${areaNoteOf(a, m, x.key).trim() || '추가 확인 필요'}`).join('\n');
+  const nexts = list.flatMap((x) => {
+    const own = m.areas?.[x.key]?.next;
+    return own !== undefined ? [own.trim()] : (envAreaOf(a, x.key)?.nexts ?? []);
+  });
+  return [...new Set(nexts.filter(Boolean))].slice(0, 8).join('\n');
+}
+
+/** 종이에 나올 글 — 담당자가 쓴 것(빈 글자도) → 점검 결과로 만든 글 */
+export function textOf(k: TextKey, a: OpsAuto, m: OpsManual): string {
+  return m[k] ?? autoTextOf(k, a, m);
+}
+
+const PROPOSAL_TITLE: Record<OpsAreaKey, string> = {
+  pc: 'PC 예방점검',
+  network: '네트워크 점검',
+  backup: 'NAS 백업·복구 점검',
+  account: '계정·권한 정리',
+  security: '보안·업데이트 점검',
+  software: '소프트웨어·라이선스 점검',
+  asset: '자산 현황 점검',
+};
+
+/** 맞춤 IT 개선 제안 — 담당자가 쓴 것 → 주의·조치 필요 영역으로 만든 제안(금액은 안 지어냄 — '별도 견적') */
+export function proposalsOf(a: OpsAuto, m: OpsManual): OpsProposal[] {
+  if (m.proposals) return m.proposals;
+  return attentionAreas(a, m)
+    .slice(0, 6)
+    .map((x) => ({ title: PROPOSAL_TITLE[x.key], reason: Array.from(areaNoteOf(a, m, x.key).trim() || '추가 확인 필요').slice(0, 120).join(''), price: '별도 견적' }));
+}
+
+// ───────── 절감 추정 ─────────
+
+/**
+ * 확인된 건수 × 건당 절감시간(분) ÷ 60 = 절감시간, × 시간당 인건비 = 추정 절감금액(견본의 산식). 세 값 모두 담당자 입력 —
+ * 빠진 것이 있으면 null('산정 전'). 앱이 근거 값을 지어내지 않음.
+ */
+export function savingsOf(m: OpsManual): { hours: number | null; cost: number | null } {
+  if (typeof m.saveCases !== 'number' || typeof m.saveMinutes !== 'number') return { hours: null, cost: null };
+  const minutes = m.saveCases * m.saveMinutes;
+  return { hours: Math.round(minutes / 6) / 10, cost: typeof m.hourlyWage === 'number' ? Math.round((minutes * m.hourlyWage) / 60) : null };
+}
+
+// ───────── 줄글 → 항목 ─────────
+
 export type PaperItem = { title: string; details: string[] };
 
 const BULLET = /^\s*[-·•*‐–]\s*/;
@@ -77,7 +194,7 @@ const NUMBER = /^\s*(?:\d{1,2}\s*[.)]|\(\d{1,2}\)|[①-⑳])\s*/;
 
 /**
  * 관리 필요 사항·다음 달 조치 글 → 항목. 한 줄 = 한 항목, '-'(·•)로 시작하는 줄 = 바로 위 항목의 설명.
- * 줄이 전부 '-'로 시작하면(옛 버릇 "- 가\n- 나") 줄마다 항목. 앞 번호(1. · 1) · ①)는 뗌(종이가 다시 매김).
+ * 줄이 전부 '-'로 시작하면("- 가\n- 나") 줄마다 항목. 앞 번호(1. · 1) · ①)는 뗌.
  */
 export function parseItems(s: string | undefined): PaperItem[] {
   const lines = String(s ?? '')
@@ -98,15 +215,7 @@ export function parseItems(s: string | undefined): PaperItem[] {
   return out;
 }
 
-const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮';
-/** 0부터 → ①…⑮, 그 뒤는 '16.' */
-export function circled(i: number): string {
-  return i < CIRCLED.length ? CIRCLED[i] : `${i + 1}.`;
-}
-
-/** 결론 옆 "관리 필요 N건" — 관리 필요 사항 항목 수, 없으면 주의·조치 필요 영역 수(0 이면 안 보임) */
-export function needCount(m: OpsManual): number {
-  const n = parseItems(m.issues).length;
-  if (n > 0) return n;
-  return Object.values(m.areas ?? {}).filter((x) => x?.status === '주의' || x?.status === '조치 필요').length;
+/** 요약 옆 "관리 필요 N건" — 관리 필요 사항 항목 수, 없으면 주의·조치 필요 영역 수(0 이면 안 보임) */
+export function needCount(a: OpsAuto, m: OpsManual): number {
+  return parseItems(textOf('issues', a, m)).length || attentionAreas(a, m).length;
 }

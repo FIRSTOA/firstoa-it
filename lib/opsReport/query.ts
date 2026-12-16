@@ -2,11 +2,12 @@ import 'server-only';
 
 /**
  * IT 운영 보고서 — 목록·상세 읽기 + 사람이 하는 쓰기(초안 하나 만들기·담당자 칸 저장·상태 바꾸기·자동 집계 다시 하기).
- * 읽기는 ITAS(읽기만)·works(읽기만)·우리 표. 쓰기는 우리 표만(store.ts). 화면 액션은 app/ops-report/actions.ts.
+ * 읽기는 ITAS(읽기만)·works(읽기만)·고객 환경 파악(읽기만)·우리 표. 쓰기는 우리 표만(store.ts). 화면 액션은 app/ops-report/actions.ts.
  */
 import { groupByCompany } from './aggregate';
 import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
-import { autoFor } from './generate';
+import { latestOf } from './env';
+import { autoFor, envFor, readEnvs } from './generate';
 import { isValidPeriod, periodRange, prevPeriod } from './period';
 import { readOpsTickets } from './source';
 import { companyFlagOf, NO_NAME_KEY } from './company';
@@ -23,6 +24,7 @@ import {
   updateReportAuto,
   updateReportManual,
   updateReportStatus,
+  withoutCodes,
   type ReportBrief,
 } from './store';
 import type { OpsCompanyRow, OpsDetailResult, OpsListResult, OpsReportStatus, OpsWriteResult } from './types';
@@ -126,22 +128,25 @@ export async function loadOpsList(period: string, companyKey: string): Promise<O
   };
 }
 
+const NO_DATA = '이 기간에 이 업체의 ITAS 접수도, 저장된 고객 환경 파악 점검도 없어요';
 const WORKS_MISS = '임대리스트(works) 거래처명을 못 읽어 이 업체의 접수를 찾지 못했어요 — 잠시 뒤 다시 해 보세요';
 
-/** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기(저장된 보고서 · works 거래처명)로 업체를 찾음 */
+/** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기(저장된 보고서 · works 거래처명)로 업체를 찾음. 접수가 없어도 고객 환경 파악 점검이 있으면 보고서를 만들 수 있음(found) */
 async function computeLive(period: string, companyKey: string) {
-  const [src, b, idx, prevMap] = await Promise.all([
+  const [src, b, idx, prevMap, envs] = await Promise.all([
     readOpsTickets(period),
     briefsOf(period),
     loadOpsAssetIndex(),
     readPrevAssets(prevPeriod(period), [companyKey]).catch(() => null), // 표 없음 등 — 비교 없이
+    readEnvs([companyKey]),
   ]);
   if (!src.ok) return src;
   const index = idx.ok ? idx.index : null;
   const group = groupByCompany(src.tickets, knownOf(b.briefs, index)).find((g) => g.key === companyKey);
+  const checks = envs.state === 'ok' ? (envs.byKey.get(companyKey) ?? []) : [];
   const g = group ?? {
     key: companyKey,
-    name: companyKey === NO_NAME_KEY ? '(업체명 없음)' : companyKey,
+    name: companyKey === NO_NAME_KEY ? '(업체명 없음)' : (index?.companies.find((c) => c.key === companyKey)?.name ?? checks[0]?.companyName) || companyKey,
     names: [],
     flag: companyFlagOf(companyKey),
     link: 'text' as const,
@@ -156,9 +161,9 @@ async function computeLive(period: string, companyKey: string) {
   return {
     ok: true as const,
     group: g,
-    found: !!group,
+    found: !!group || checks.length > 0,
     worksOk: idx.ok,
-    auto: autoFor(period, g, g.tickets.length ? index : null, idx.ok ? 'no_tickets' : idx.code, prev),
+    auto: autoFor(period, g, g.tickets.length || index?.byCore.has(companyKey) ? index : null, idx.ok ? 'no_tickets' : idx.code, prev, envFor(envs, companyKey)),
   };
 }
 
@@ -175,11 +180,20 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
     reportsTable = isMissingTable(codeOfError(err)) ? 'no_table' : 'error';
     if (reportsTable === 'error') return dbFail(err, 'detail read');
   }
-  if (report?.auto) return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, reportsTable };
+  if (report?.auto) {
+    // 확정 전이면 그 뒤에 고객 환경 파악을 고쳤는지만 봄(고쳤으면 화면이 [자동 집계 다시 하기]를 안내)
+    let envNewer = false;
+    if (report.status !== 'final') {
+      const envs = await readEnvs([key]);
+      const now = envs.state === 'ok' ? latestOf(envs.byKey.get(key) ?? []) : '';
+      envNewer = now > (report.auto.env.state === 'ok' ? report.auto.env.updatedAt : '');
+    }
+    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, reportsTable };
+  }
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
-  if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? '이 기간에 이 업체의 ITAS 접수가 없어요' : WORKS_MISS };
-  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, reportsTable };
+  if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
+  return { ok: true, period, companyKey: key, report, auto: withoutCodes(live.auto), live: true, envNewer: false, reportsTable };
 }
 
 /** 초안 하나 만들기(상세 `초안 만들기`·`수정` 처음) — 이미 있으면 그 보고서 */
@@ -191,7 +205,7 @@ export async function createOpsReport(companyKey: string, period: string, by: st
     if (existing) return { ok: true, report: existing };
     const live = await computeLive(period, companyKey);
     if (!live.ok) return { ok: false, code: 'db_error', error: live.error };
-    if (!live.found) return { ok: false, code: 'not_found', error: live.worksOk ? '이 기간에 이 업체의 ITAS 접수가 없어요' : WORKS_MISS };
+    if (!live.found) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
     const made = await insertReport({ companyKey, companyName: live.group.name, period, auto: live.auto, via: 'manual', by });
     const r = made ?? (await readReport(companyKey, period));
     if (!r) return { ok: false, code: 'db_error', error: '보고서를 만들지 못했어요 — 다시 해 보세요' };

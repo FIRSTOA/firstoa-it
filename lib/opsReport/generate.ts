@@ -4,16 +4,18 @@ import 'server-only';
  * IT 운영 보고서 — 초안 만들기 한 길(사람 `보고서 초안 생성` 단추 · 매월 자동 깨움 둘 다 이 함수).
  * 순서: 기록 줄(running — 한 번에 하나) → ITAS 접수 · works 임대리스트(거래처명·관리 자산) · 그 기간 보고서 목록을 함께 읽기
  *       → works 를 못 읽으면 아무것도 안 만들고 끝(업체 묶기가 works 거래처명에 기댐 — company.ts ②)
- *       → 업체 묶기 → 앞 기간 관리 자산 → 업체마다: 없으면 새 초안 / 초안이면 자동 집계만 새로 / 검토 완료·확정은 그대로
+ *       → 업체 묶기 → 앞 기간 관리 자산 · 고객 환경 파악 점검(읽기만) → 업체마다: 없으면 새 초안 / 초안이면 자동 집계만 새로 / 검토 완료·확정은 그대로
  *       → 기록 줄 끝(숫자·실패 code).
  * - 같은 업체·같은 기간은 한 줄(DB 유일 열쇠) — 두 번 눌러도, 자동과 사람이 겹쳐도 중복 없음.
  * - 담당자가 쓴 칸(manual)은 이 길이 절대 안 씀(자동 집계 칸만). 확정은 안 건드림(DB 조건 status='draft').
  * - 업체명 없음·업체 확인 필요(company.ts companyFlagOf)는 자동으로 안 만듦 — 목록에 따로 보임(사람이 상세에서 직접 만들 수 있음, 업체명 없음 제외).
  * - ITAS·works 에 쓰지 않음.
  */
+import { codeOf, isMissingTable as envTableMissing, readBriefs, type CeAreaBrief } from '@/lib/customerEnv/store';
 import { buildAuto, groupByCompany, type OpsCompanyGroup } from './aggregate';
 import { assetsForCompany, assetsReadFailed, loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { OPS_GENERATE_MAX_COMPANIES } from './config';
+import { envOf } from './env';
 import { isValidPeriod, prevPeriod } from './period';
 import { readOpsTickets } from './source';
 import {
@@ -28,15 +30,30 @@ import {
   updateReportAuto,
   type PrevAssets,
 } from './store';
-import type { OpsAssets, OpsAuto, OpsGenerateCounts, OpsGenerateResult } from './types';
+import type { OpsAuto, OpsEnv, OpsGenerateCounts, OpsGenerateResult } from './types';
 
 function prevOf(period: string, p: PrevAssets | undefined): OpsAuto['assetsPrev'] {
-  return p ? { period: prevPeriod(period), ...p } : null;
+  return p ? { period: prevPeriod(period), totalOnly: p.totalOnly, total: p.total, desktop: p.desktop, laptop: p.laptop, monitor: p.monitor } : null;
 }
 
-export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined): OpsAuto {
-  const assets: OpsAssets = index ? assetsForCompany(index, group.key, group.tickets, group.names) : assetsReadFailed(indexCode);
-  return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), nowIso: new Date().toISOString() });
+/** 고객 환경 파악 점검(읽기만) — 표가 없거나 못 읽어도 보고서는 만듦(상태만 남김) */
+export type EnvRead = { state: 'ok'; byKey: Map<string, CeAreaBrief[]> } | { state: 'no_table' | 'error' };
+export async function readEnvs(keys: readonly string[]): Promise<EnvRead> {
+  try {
+    return { state: 'ok', byKey: await readBriefs(keys) };
+  } catch (err) {
+    if (envTableMissing(err)) return { state: 'no_table' };
+    console.warn(`[ops-report] env ${codeOf(err)}`);
+    return { state: 'error' };
+  }
+}
+export function envFor(read: EnvRead, key: string): OpsEnv {
+  return read.state === 'ok' ? envOf(read.byKey.get(key)) : { state: read.state };
+}
+
+export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined, env: OpsEnv): OpsAuto {
+  const { assets, codes } = index ? assetsForCompany(index, group.key, group.tickets, group.names) : assetsReadFailed(indexCode);
+  return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), assetCodes: codes, prevCodes: prev?.codes ?? null, env, nowIso: new Date().toISOString() });
 }
 
 export async function generateOpsDrafts(input: {
@@ -88,10 +105,9 @@ export async function generateOpsDrafts(input: {
     counts.companies = targets.length;
     if (usable.length > targets.length) errors.push('too_many_companies');
 
-    const prev = await readPrevAssets(
-      prevPeriod(period),
-      targets.map((g) => g.key),
-    );
+    const keys = targets.map((g) => g.key);
+    const [prev, envs] = await Promise.all([readPrevAssets(prevPeriod(period), keys), readEnvs(keys)]);
+    if (envs.state === 'error') errors.push('env_read');
     const byKey = new Map(briefs.map((b) => [b.companyKey, b]));
 
     for (const g of targets) {
@@ -105,7 +121,7 @@ export async function generateOpsDrafts(input: {
         continue;
       }
       try {
-        const auto = autoFor(period, g, index, '', prev.get(g.key));
+        const auto = autoFor(period, g, index, '', prev.get(g.key), envFor(envs, g.key));
         if (!cur) {
           const made = await insertReport({ companyKey: g.key, companyName: g.name, period, auto, via: trigger, by });
           if (made) counts.created += 1;

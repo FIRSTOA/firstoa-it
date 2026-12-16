@@ -1,6 +1,6 @@
 /**
  * IT 운영 보고서(/ops-report) 공용 타입·상수 — 순수(화면도 import). import 없음.
- * 원본 데이터 = ITAS 접수·처리(it_itas_tickets·it_itas_work — **읽기만**) + works 임대리스트(관리 자산 수 — 읽기만).
+ * 원본 데이터 = ITAS 접수·처리(it_itas_tickets·it_itas_work — **읽기만**) + works 임대리스트(관리 자산 — 읽기만) + 고객 환경 파악(it_customer_env — 읽기만).
  * 우리 표(SQL 순서표 49 — supabase/ops_report_schema.sql 블록 A):
  *   it_ops_reports      업체 하나 × 기간 하나 = 한 줄. auto = 자동 집계 사본(OpsAuto), manual = 담당자가 쓴 칸(OpsManual).
  *                       자동 집계를 다시 해도 manual 은 안 건드림(칸이 다름). 확정(final)은 자동 집계가 절대 안 덮음.
@@ -24,26 +24,29 @@ export const OPS_FLAG_LABEL: Record<Exclude<OpsCompanyFlag, ''>, string> = {
 /** 접수 결과(지금 기준) — 진행 중 · 처리 완료 · 취소·중복 */
 export type OpsOutcome = 'open' | 'done' | 'cancel';
 
-/** IT 관리영역 7개(사용자 요청 순서) — 열쇠를 바꾸면 저장된 보고서의 영역 의견이 끊김 */
+/**
+ * IT 관리영역 7개(사용자 견본 2026-12-16 2차 순서) — 앞 6개 열쇠 = 고객 환경 파악의 영역 열쇠(lib/customerEnv/types.ts CE_AREAS)와 같음,
+ * asset 만 임대리스트. 열쇠를 바꾸면 저장된 보고서의 영역 의견과 점검 연결이 끊김.
+ */
 export const OPS_AREAS = [
   { key: 'pc', label: 'PC·노트북' },
   { key: 'network', label: '네트워크' },
-  { key: 'nas', label: 'NAS·저장공간' },
-  { key: 'backup', label: '백업·복구' },
+  { key: 'backup', label: '저장·백업·복구' },
   { key: 'account', label: '계정·권한' },
   { key: 'security', label: '보안·업데이트' },
-  { key: 'asset', label: '자산·서비스 이력' },
+  { key: 'software', label: '소프트웨어' },
+  { key: 'asset', label: '자산관리' },
 ] as const;
 export type OpsAreaKey = (typeof OPS_AREAS)[number]['key'];
 export const OPS_AREA_KEYS: readonly OpsAreaKey[] = OPS_AREAS.map((a) => a.key);
 
 /**
- * 영역 상태(담당자가 고름 — 기본 '미확인'). **저장 값은 그대로** 두고 종이·고르기 글자만 OPS_AREA_STATUS_LABEL
- * (참고 이미지 2026-12-16: 양호·주의·조치필요·미점검). 고르기 순서 = OPS_AREA_STATUS_ORDER(이미지 범례 순).
+ * 영역 상태 — 담당자가 고른 것 → 없으면 고객 환경 파악 점검 결과 → 없으면 '미확인'(paperText.areaStatusOf).
+ * 저장 값은 이 글자들, 종이·고르기 글자는 OPS_AREA_STATUS_LABEL(자산관리의 '미확인'만 종이에 '확인 필요'). 고르기 순서 = OPS_AREA_STATUS_ORDER.
  */
 export const OPS_AREA_STATUSES = ['미확인', '정상', '주의', '조치 필요'] as const;
 export type OpsAreaStatus = (typeof OPS_AREA_STATUSES)[number];
-export const OPS_AREA_STATUS_LABEL: Record<OpsAreaStatus, string> = { 미확인: '미점검', 정상: '양호', 주의: '주의', '조치 필요': '조치필요' };
+export const OPS_AREA_STATUS_LABEL: Record<OpsAreaStatus, string> = { 미확인: '미점검', 정상: '양호', 주의: '주의', '조치 필요': '조치 필요' };
 export const OPS_AREA_STATUS_ORDER: readonly OpsAreaStatus[] = ['정상', '주의', '조치 필요', '미확인'];
 
 /** 목록 한 줄(업체 × 기간) */
@@ -102,6 +105,21 @@ export type OpsAssets =
   | ({ state: 'ok'; via: 'asset' | 'lease' | 'name'; readAt: string } & OpsAssetCounts)
   | { state: 'unlinked' | 'multi' | 'error'; readAt: string | null; code: string };
 
+/** 고객 환경 파악 점검에서 가져온 영역 하나(lib/opsReport/env.ts) — 상태·글은 그대로, 장비·사진·사유는 안 가져옴 */
+export type OpsEnvArea = {
+  key: Exclude<OpsAreaKey, 'asset'>;
+  status: OpsAreaStatus;
+  /** 실제로 확인한 답이 있는 영역인가(고객 환경 파악의 '점검 완료') */
+  checked: boolean;
+  content: string;
+  /** 다음 조치 거리(없으면 빈 목록) */
+  nexts: string[];
+  /** 점검일('YYYY-MM-DD' — 안 적었으면 마지막 저장일) */
+  on: string;
+};
+/** none = 이 업체 점검이 아직 없음 · no_table = 점검 표(SQL 52)가 아직 없음 · error = 못 읽음 */
+export type OpsEnv = { state: 'ok'; updatedAt: string; areas: OpsEnvArea[] } | { state: 'none' | 'no_table' | 'error' };
+
 export type OpsTicketLine = {
   date: string;
   item: string;
@@ -113,7 +131,7 @@ export type OpsTicketLine = {
 };
 
 export type OpsAuto = {
-  v: 1;
+  v: 2;
   computedAt: string;
   period: string;
   from: string;
@@ -126,6 +144,12 @@ export type OpsAuto = {
   assets: OpsAssets;
   /** 바로 앞 기간 보고서에 저장된 관리 자산 수(없으면 null — 비교 불가). totalOnly = 담당자가 적은 합계만 있음(종류별 비교 안 함) */
   assetsPrev: ({ period: string; totalOnly: boolean } & OpsAssetCounts) | null;
+  /** 앞 기간 보고서와 자산번호를 견줘 늘어난·줄어든 대수(앞 보고서가 없거나 못 세면 null) */
+  assetMove: { added: number; removed: number } | null;
+  /** 지금 관리 자산의 자산번호들 — 다음 기간 비교용. **DB 에만** — 화면으로는 안 보냄(store.parseAuto·query 가 뗌) */
+  assetCodes?: string[];
+  /** 고객 환경 파악 점검 사본 */
+  env: OpsEnv;
   tickets: OpsTicketLine[];
   ticketsMore: number;
   /** 같은 기기(자산번호) 두 번 이상 접수 */
@@ -138,43 +162,54 @@ export type OpsAuto = {
 
 // ───────── 담당자가 쓰는 칸(manual jsonb) ─────────
 
+/** 맞춤 IT 개선 제안 한 줄 */
+export type OpsProposal = { title: string; reason: string; price: string };
+
 /**
- * 종이 모양 = 참고 이미지(2026-12-16 사용자 — "자동 수집되는 것은 넣고 안 되는 것은 비워줘"). 비어 있으면 종이에서도 빈칸.
- * 숫자 칸은 정수만(null·없음 = 안 적음). 업무시간·비용 절감은 앱이 계산하지 않음 — 담당자가 내부 기준으로 환산해 적는 값.
+ * 종이 모양 = 견본(2026-12-16 2차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 고객 환경 파악 점검 내용**이 나오고,
+ * 담당자가 쓰면 그 글이 대신함 — 빈 글자('')도 "일부러 비움"으로 그대로 저장. 숫자 칸은 정수만(null·없음 = 안 적음).
  */
 export type OpsManual = {
-  /** 이번 달 결론(한두 문장) */
+  /** 이번 달 핵심 요약(한두 문장) */
   conclusion?: string;
-  /** note = 이번 달 확인 내용(자동 글자 뒤에 붙음) · next = 다음 조치 */
+  /** status 없음 = 점검 결과 따름 · note = 이번 달 확인 내용(자동 숫자 뒤에 붙음) · next = 다음 조치 */
   areas?: Partial<Record<OpsAreaKey, { status?: OpsAreaStatus; note?: string; next?: string }>>;
   /** 관리 필요 사항 — 한 줄 = 한 항목, '-'로 시작하는 줄 = 바로 위 항목의 설명(paperText.parseItems) */
   issues?: string;
-  /** 다음 달 조치 — 관리 필요 사항과 같은 꼴 */
+  /** 다음 달 조치 계획 — 관리 필요 사항과 같은 꼴 */
   plan?: string;
   /** 관리 자산 변동 메모 */
   assetNote?: string;
   /** 관리 자산 수를 임대리스트에서 못 찾았을 때 담당자가 적는 수 */
   assetTotal?: number | null;
+  /** 신규 등록·회수·폐기 대수 — 앞 기간 보고서와 견줄 수 없을 때 담당자가 적는 수 */
+  assetNew?: number | null;
+  assetOut?: number | null;
   /** 보고일('YYYY-MM-DD' — 없으면 마지막 저장일) */
   reportDate?: string;
-  /** 업무시간 절감(시간) · 예상 비용 절감(만원) — 담당자 입력 */
-  savedHours?: number | null;
-  savedCost?: number | null;
-  /** 원격처리·방문대체 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
+  /** 절감 추정의 근거 — 확인된 건수 · 건당 절감시간(분) · 시간당 인건비(원). 셋 다 담당자 입력, 계산은 paperText.savingsOf */
+  saveCases?: number | null;
+  saveMinutes?: number | null;
+  hourlyWage?: number | null;
+  /** 원격처리·방문처리 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
   remoteCount?: number | null;
   visitCount?: number | null;
-  /** 옛 칸(첫 종이 모양) — 저장은 받아 두지만 지금 종이엔 안 나옴 */
-  achievements?: string;
-  engineer?: string;
+  /** 맞춤 IT 개선 제안 — 없으면 점검 결과로 만든 제안(화면에만). proposalsOk(담당자 승인)일 때만 PDF 에 나옴 */
+  proposals?: OpsProposal[];
+  proposalsOk?: boolean;
 };
 
 export const OPS_TEXT_MAX = 2000;
 export const OPS_NOTE_MAX = 300;
 export const OPS_NAME_MAX = 20;
-/** 숫자 칸 상한(건수·대수·시간) · 비용 절감 상한(만원) */
+/** 숫자 칸 상한(건수·대수) · 건당 절감시간(분) · 시간당 인건비(원) */
 export const OPS_COUNT_MAX = 100_000;
-export const OPS_COST_MAX = 1_000_000;
-
+export const OPS_MINUTES_MAX = 1_440;
+export const OPS_WAGE_MAX = 1_000_000;
+export const OPS_PROPOSALS_MAX = 6;
+export const OPS_PROPOSAL_TITLE_MAX = 40;
+export const OPS_PROPOSAL_REASON_MAX = 120;
+export const OPS_PROPOSAL_PRICE_MAX = 20;
 export type OpsReportRecord = {
   id: string;
   companyKey: string;
@@ -205,6 +240,8 @@ export type OpsDetailResult =
       report: OpsReportRecord | null;
       auto: OpsAuto;
       live: boolean;
+      /** 저장된 보고서보다 나중에 고객 환경 파악을 고쳤나 — [자동 집계 다시 하기] 안내 */
+      envNewer: boolean;
       reportsTable: 'ok' | 'no_table' | 'error';
     }
   | { ok: false; code: 'bad_period' | 'not_found' | 'no_table' | 'db_error'; error: string };

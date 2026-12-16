@@ -1,8 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCustomerEnv, saveCustomerEnvArea } from '@/app/customer-env/actions';
 import { autoContentOf, autoStatusOf, isChecked, isCompanyKey } from '@/lib/customerEnv/rules';
+import { nameCore } from '@/lib/opsReport/company';
+import { periodPresets } from '@/lib/opsReport/period';
 import {
   CE_AREAS,
   CE_AREA_KEYS,
@@ -44,7 +47,7 @@ async function uploadPhoto(companyKey: string, area: CeAreaKey, base64: string):
   }
 }
 
-export default function CustomerEnvView({ companies, initialCompany, today }: { companies: CeCompanies; initialCompany: string; today: string }) {
+export default function CustomerEnvView({ companies, initialCompany, initialName, today }: { companies: CeCompanies; initialCompany: string; initialName: string; today: string }) {
   const [company, setCompany] = useState<CeCompany | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [base, setBase] = useState<Base>({});
@@ -84,7 +87,9 @@ export default function CustomerEnvView({ companies, initialCompany, today }: { 
     setOpen(null);
     setMsg(null);
     setBusy('load');
-    window.history.replaceState(null, '', `/customer-env?${new URLSearchParams({ c: c.key }).toString()}`);
+    // 목록에 없는 업체는 이름도 주소에 남겨야 새로 고쳐도 이름이 그대로
+    const listed = companies.list.some((x) => x.key === c.key);
+    window.history.replaceState(null, '', `/customer-env?${new URLSearchParams({ c: c.key, ...(listed ? {} : { n: c.name }) }).toString()}`);
     try {
       const r = await getCustomerEnv({ companyKey: c.key, companyName: c.name });
       if (no !== loadNo.current) return;
@@ -103,7 +108,7 @@ export default function CustomerEnvView({ companies, initialCompany, today }: { 
     } finally {
       if (no === loadNo.current) setBusy('');
     }
-  }, []);
+  }, [companies]);
 
   // 주소에 업체가 있으면(새로 고침) 그 업체를 다시 엶
   const started = useRef(false);
@@ -112,8 +117,8 @@ export default function CustomerEnvView({ companies, initialCompany, today }: { 
     started.current = true;
     const c = companies.list.find((x) => x.key === initialCompany);
     if (c) void load(c);
-    else if (isCompanyKey(initialCompany)) void load({ key: initialCompany, name: initialCompany, pc: null, checked: null, updatedAt: '' });
-  }, [companies, initialCompany, load]);
+    else if (isCompanyKey(initialCompany)) void load({ key: initialCompany, name: nameCore(initialName) === initialCompany ? initialName : initialCompany, pc: null, checked: null, updatedAt: '' });
+  }, [companies, initialCompany, initialName, load]);
 
   // 저장 안 한 내용이 있을 때 화면을 떠나면 물어봄(새로 고침·닫기 + 메뉴 누르기)
   useEffect(() => {
@@ -271,6 +276,15 @@ export default function CustomerEnvView({ companies, initialCompany, today }: { 
           쓰는 분
           <input className="ce-input" maxLength={CE_NAME_MAX} placeholder="이름" value={by} onChange={(e) => rememberBy(e.target.value)} />
         </label>
+        {company ? (
+          <Link
+            className="ce-btn"
+            href={`/ops-report/view?${new URLSearchParams({ c: company.key, p: periodPresets(today).lastMonth }).toString()}`}
+            title="저장한 점검 내용이 지난달 IT 운영 보고서의 관리영역 상태에 들어가요"
+          >
+            IT 운영 보고서
+          </Link>
+        ) : null}
       </div>
 
       {companies.table === 'no_table' || loaded?.table === 'no_table' ? (

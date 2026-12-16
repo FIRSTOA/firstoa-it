@@ -41,7 +41,11 @@ function seqKey(v: unknown): string {
   return /^[0-9A-Za-z-]{1,30}$/.test(s) ? s.toUpperCase() : '';
 }
 
-type Counts = { desktop: number; laptop: number; monitor: number };
+type Cat = 'desktop' | 'laptop' | 'monitor';
+/** codes = 자산번호(정리한 것, 없으면 '#' + works 줄 번호) — 앞 기간 보고서와 견주는 용도 */
+type Counts = Record<Cat, number> & { codes: string[] };
+/** 자산번호 목록을 저장하는 한도(보고서 한 줄 크기) */
+const CODES_MAX = 5_000;
 
 export type OpsAssetIndex = {
   readAt: string;
@@ -69,10 +73,10 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   }
   // 거래처 열쇠 = 코드(있으면) → 같은 이름에 코드가 하나뿐이면 그 코드 → 이름 정리(gapSource 와 같은 방식)
   const codesByName = new Map<string, Set<string>>();
-  const prepared: { row: Row; code: string; nk: string; cat: keyof Counts | null }[] = [];
+  const prepared: { row: Row; code: string; nk: string; cat: Cat | null }[] = [];
   for (const row of rows) {
     const c = rentalItemToCategory(clean(row.item_category), clean(row.model_name));
-    const cat: keyof Counts | null = c === '데스크탑' ? 'desktop' : c === '노트북' ? 'laptop' : c === '모니터' ? 'monitor' : null;
+    const cat: Cat | null = c === '데스크탑' ? 'desktop' : c === '노트북' ? 'laptop' : c === '모니터' ? 'monitor' : null;
     const code = vendorCodeKey(clean(row.ecount_code, 60));
     const nk = nameKey(clean(row.name));
     prepared.push({ row, code, nk, cat });
@@ -102,10 +106,11 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       index.byCore.set(core, s);
     }
     if (!cat) continue;
-    const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0 };
+    const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0, codes: [] };
     counts[cat] += 1;
-    index.customers.set(cid, counts);
     const ak = assetKey(clean(row.asset_code, 40));
+    counts.codes.push(ak || `#${row.id ?? ''}`);
+    index.customers.set(cid, counts);
     if (ak) index.byAsset.set(ak, cid);
     const sk = seqKey(row.classification_number);
     if (sk) index.bySeq.set(sk, cid);
@@ -120,20 +125,26 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   return { ok: true, index };
 }
 
-function sumOf(index: OpsAssetIndex, cids: Iterable<string>, via: 'asset' | 'lease' | 'name'): OpsAssets {
+/** 관리 자산 수 + 자산번호 목록(codes — 너무 많으면 null) */
+export type CompanyAssets = { assets: OpsAssets; codes: string[] | null };
+
+function sumOf(index: OpsAssetIndex, cids: Iterable<string>, via: 'asset' | 'lease' | 'name'): CompanyAssets {
   const c = { desktop: 0, laptop: 0, monitor: 0 };
+  const codes: string[] = [];
   for (const id of cids) {
     const x = index.customers.get(id);
     if (!x) continue;
     c.desktop += x.desktop;
     c.laptop += x.laptop;
     c.monitor += x.monitor;
+    for (const k of x.codes) codes.push(k);
   }
-  return { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c };
+  return { assets: { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c }, codes: codes.length <= CODES_MAX ? codes.sort() : null };
 }
 
-/** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 수 */
-export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): OpsAssets {
+/** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 */
+export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): CompanyAssets {
+  const miss = (state: 'multi' | 'unlinked', code: string): CompanyAssets => ({ assets: { state, readAt: index.readAt, code }, codes: null });
   // ⓪ 업체 열쇠 = works 거래처명 정리 이름(업체 묶기 ②) → 그 이름의 거래처 **전부** 합침(현장마다 거래처 코드가 따로인 업체가 있음)
   const byKey = index.byCore.get(key);
   if (byKey?.size) return sumOf(index, byKey, 'name');
@@ -157,7 +168,7 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
     cid = [...strong.keys()][0];
     via = byAssetHit ? 'asset' : 'lease';
   } else if (strong.size > 1) {
-    return { state: 'multi', readAt: index.readAt, code: 'multi_customer' };
+    return miss('multi', 'multi_customer');
   } else {
     const found = new Set<string>();
     for (const n of names) {
@@ -168,13 +179,13 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
       cid = [...found][0];
       via = 'name';
     } else if (found.size > 1) {
-      return { state: 'multi', readAt: index.readAt, code: 'multi_name' };
+      return miss('multi', 'multi_name');
     }
   }
-  if (!cid) return { state: 'unlinked', readAt: index.readAt, code: 'not_found' };
+  if (!cid) return miss('unlinked', 'not_found');
   return sumOf(index, [cid], via);
 }
 
-export function assetsReadFailed(code: string): OpsAssets {
-  return { state: 'error', readAt: null, code: code.slice(0, 40) };
+export function assetsReadFailed(code: string): CompanyAssets {
+  return { assets: { state: 'error', readAt: null, code: code.slice(0, 40) }, codes: null };
 }

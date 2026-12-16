@@ -11,15 +11,21 @@ import { createAdminClient, isSupabaseConfigured, OPS_REPORT_RUNS_TABLE, OPS_REP
 import {
   OPS_AREA_KEYS,
   OPS_AREA_STATUSES,
-  OPS_COST_MAX,
   OPS_COUNT_MAX,
+  OPS_MINUTES_MAX,
   OPS_NAME_MAX,
   OPS_NOTE_MAX,
+  OPS_PROPOSAL_PRICE_MAX,
+  OPS_PROPOSAL_REASON_MAX,
+  OPS_PROPOSAL_TITLE_MAX,
+  OPS_PROPOSALS_MAX,
   OPS_TEXT_MAX,
+  OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
   type OpsAuto,
   type OpsManual,
+  type OpsProposal,
   type OpsReportRecord,
   type OpsReportStatus,
   type OpsRunBrief,
@@ -69,20 +75,23 @@ export function cleanName(v: unknown): string {
   return /@|\d{3,4}[-\s.]?\d{4}/.test(s) ? '' : s;
 }
 
-/** 화면이 보낸 manual 을 정해 둔 칸만 다시 만듦(모르는 칸 버림, 글자 수 자름) */
+/**
+ * 화면이 보낸 manual 을 정해 둔 칸만 다시 만듦(모르는 칸 버림, 글자 수 자름).
+ * 요약·관리 필요·다음 달 조치·영역 글은 **빈 글자도 남김** — 칸이 없으면 점검 내용이 나오고, 빈 글자면 '일부러 비움'(types.ts OpsManual).
+ */
 export function cleanManual(v: unknown): OpsManual {
   const src = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const out: OpsManual = {};
-  for (const k of ['conclusion', 'achievements', 'issues', 'plan', 'assetNote'] as const) {
-    const s = clip(src[k], OPS_TEXT_MAX);
-    if (s) out[k] = s;
-  }
-  const eng = cleanName(src.engineer);
-  if (eng) out.engineer = eng;
+  for (const k of ['conclusion', 'issues', 'plan'] as const) if (typeof src[k] === 'string') out[k] = clip(src[k], OPS_TEXT_MAX);
+  const assetNote = clip(src.assetNote, OPS_TEXT_MAX);
+  if (assetNote) out.assetNote = assetNote;
   for (const [k, max] of [
     ['assetTotal', OPS_COUNT_MAX],
-    ['savedHours', OPS_COUNT_MAX],
-    ['savedCost', OPS_COST_MAX],
+    ['assetNew', OPS_COUNT_MAX],
+    ['assetOut', OPS_COUNT_MAX],
+    ['saveCases', OPS_COUNT_MAX],
+    ['saveMinutes', OPS_MINUTES_MAX],
+    ['hourlyWage', OPS_WAGE_MAX],
     ['remoteCount', OPS_COUNT_MAX],
     ['visitCount', OPS_COUNT_MAX],
   ] as const) {
@@ -90,31 +99,48 @@ export function cleanManual(v: unknown): OpsManual {
     if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max) out[k] = n;
   }
   const rd = typeof src.reportDate === 'string' ? src.reportDate : '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(rd) && new Date(`${rd}T00:00:00Z`).toISOString().slice(0, 10) === rd) out.reportDate = rd;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(rd) ? new Date(`${rd}T00:00:00Z`) : null;
+  if (day && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === rd) out.reportDate = rd;
   const areasIn = src.areas && typeof src.areas === 'object' && !Array.isArray(src.areas) ? (src.areas as Record<string, unknown>) : {};
   const areas: NonNullable<OpsManual['areas']> = {};
   for (const key of OPS_AREA_KEYS) {
     const a = areasIn[key];
     if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
     const aa = a as Record<string, unknown>;
-    const status = OPS_AREA_STATUSES.includes(aa.status as OpsAreaStatus) ? (aa.status as OpsAreaStatus) : undefined;
-    const note = clip(aa.note, OPS_NOTE_MAX);
-    const next = clip(aa.next, OPS_NOTE_MAX);
-    if ((status && status !== '미확인') || note || next)
-      areas[key as OpsAreaKey] = { ...(status && status !== '미확인' ? { status } : {}), ...(note ? { note } : {}), ...(next ? { next } : {}) };
+    const one: NonNullable<(typeof areas)[OpsAreaKey]> = {};
+    if (OPS_AREA_STATUSES.includes(aa.status as OpsAreaStatus)) one.status = aa.status as OpsAreaStatus;
+    if (typeof aa.note === 'string') one.note = clip(aa.note, OPS_NOTE_MAX);
+    if (typeof aa.next === 'string') one.next = clip(aa.next, OPS_NOTE_MAX);
+    if (Object.keys(one).length) areas[key] = one;
   }
   if (Object.keys(areas).length) out.areas = areas;
+  if (Array.isArray(src.proposals)) {
+    const list: OpsProposal[] = [];
+    for (const x of src.proposals.slice(0, OPS_PROPOSALS_MAX)) {
+      const p = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+      const one = { title: clip(p.title, OPS_PROPOSAL_TITLE_MAX), reason: clip(p.reason, OPS_PROPOSAL_REASON_MAX), price: clip(p.price, OPS_PROPOSAL_PRICE_MAX) };
+      if (one.title || one.reason) list.push(one);
+    }
+    out.proposals = list;
+    // 승인은 담당자가 본 제안이 저장될 때만(목록 없이 승인만 오면 버림 — 나중에 바뀐 점검 내용이 승인된 것처럼 나가지 않게)
+    if (src.proposalsOk === true && list.length) out.proposalsOk = true;
+  }
   return out;
 }
 
-/** DB 에서 읽은 auto 를 확인(모양이 다르면 null — 화면이 "다시 집계" 안내) */
+/** DB 에서 읽은 auto 를 확인(모양이 다르면 null — 화면이 "다시 집계" 안내). 자산번호 목록은 떼고 돌려줌(화면으로 안 보냄) */
 function parseAuto(v: unknown): OpsAuto | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const a = v as Partial<OpsAuto>;
-  if (a.v !== 1 || !a.counts || !Array.isArray(a.areas) || !Array.isArray(a.tickets) || !a.assets || !a.company) return null;
-  return a as OpsAuto;
+  if (a.v !== 2 || !a.counts || !Array.isArray(a.areas) || !Array.isArray(a.tickets) || !a.assets || !a.company || !a.env) return null;
+  return withoutCodes(a as OpsAuto);
 }
 
+export function withoutCodes(a: OpsAuto): OpsAuto {
+  const out = { ...a };
+  delete out.assetCodes;
+  return out;
+}
 // ───────── 보고서 ─────────
 
 type ReportRow = {
@@ -187,10 +213,10 @@ export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
   return out;
 }
 
-export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number };
+export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number; codes: string[] | null };
 
 /**
- * 앞 기간 보고서들의 관리 자산 수(auto->assets · manual->assetTotal 두 칸만 — ⑧ 변동 비교).
+ * 앞 기간 보고서들의 관리 자산(auto->assets · auto->assetCodes · manual->assetTotal 세 칸만 — 변동 비교).
  * 담당자가 적은 수(manual)가 있으면 그것이 우선(합계만 — totalOnly), 없으면 임대리스트로 센 수.
  */
 export async function readPrevAssets(period: string, keys: readonly string[]): Promise<Map<string, PrevAssets>> {
@@ -200,19 +226,19 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
     if (!part.length) continue;
     const { data, error } = await db()
       .from(OPS_REPORTS_TABLE)
-      .select('company_key, assets:auto->assets, manual_total:manual->assetTotal')
+      .select('company_key, assets:auto->assets, codes:auto->assetCodes, manual_total:manual->assetTotal')
       .eq('period', period)
       .in('company_key', part);
     check(error);
-    for (const r of (data ?? []) as unknown as { company_key: string; assets: unknown; manual_total: unknown }[]) {
+    for (const r of (data ?? []) as unknown as { company_key: string; assets: unknown; codes: unknown; manual_total: unknown }[]) {
       const mt = r.manual_total;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
-        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0 });
+        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, codes: null });
         continue;
       }
       const a = r.assets as OpsAuto['assets'] | null;
       if (a && typeof a === 'object' && a.state === 'ok') {
-        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor });
+        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, codes: Array.isArray(r.codes) ? r.codes.filter((x): x is string => typeof x === 'string') : null });
       }
     }
   }

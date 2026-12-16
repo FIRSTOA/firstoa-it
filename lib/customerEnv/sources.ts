@@ -30,7 +30,7 @@ export async function loadCompanies(): Promise<CeCompanies> {
   const byKey = new Map<string, CeCompany>();
   if (works.ok) {
     for (const c of works.index.companies) {
-      const a = assetsForCompany(works.index, c.key, [], []);
+      const a = assetsForCompany(works.index, c.key, [], []).assets;
       byKey.set(c.key, { key: c.key, name: c.name, pc: a.state === 'ok' ? a.desktop + a.laptop : null, checked: null, updatedAt: '' });
     }
   }

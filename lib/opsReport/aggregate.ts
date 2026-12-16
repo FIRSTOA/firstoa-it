@@ -23,6 +23,7 @@ import {
   type OpsAssets,
   type OpsAuto,
   type OpsCompanyFlag,
+  type OpsEnv,
   type OpsOutcome,
   type OpsTicketLine,
 } from './types';
@@ -133,7 +134,25 @@ function resultText(t: OpsTicket): string {
 }
 
 /**
- * 한 업체의 자동 집계 사본. assets = works 로 찾은 관리 자산 수(assets.ts), assetsPrev = 앞 기간 보고서에 저장된 값.
+ * 앞 기간과 지금의 자산번호 목록(겹친 번호도 개수대로)을 견줘 늘어난·줄어든 대수 — 늘어난 수 − 줄어든 수 = 대수 변동.
+ */
+export function assetMoveOf(prev: readonly string[], now: readonly string[]): { added: number; removed: number } {
+  const left = new Map<string, number>();
+  for (const c of prev) left.set(c, (left.get(c) ?? 0) + 1);
+  let added = 0;
+  for (const c of now) {
+    const n = left.get(c) ?? 0;
+    if (n > 0) left.set(c, n - 1);
+    else added += 1;
+  }
+  let removed = 0;
+  for (const n of left.values()) removed += n;
+  return { added, removed };
+}
+
+/**
+ * 한 업체의 자동 집계 사본. assets = works 로 찾은 관리 자산 수(assets.ts), assetsPrev·prevCodes = 앞 기간 보고서에 저장된 값,
+ * env = 고객 환경 파악 점검 사본(env.ts).
  * tickets 는 접수일 순(같으면 들어온 순) 앞 80줄 + 나머지 수.
  */
 export function buildAuto(input: {
@@ -141,9 +160,12 @@ export function buildAuto(input: {
   group: Pick<OpsCompanyGroup, 'key' | 'name' | 'names' | 'flag' | 'tickets'>;
   assets: OpsAssets;
   assetsPrev: OpsAuto['assetsPrev'];
+  assetCodes?: readonly string[] | null;
+  prevCodes?: readonly string[] | null;
+  env: OpsEnv;
   nowIso: string;
 }): OpsAuto {
-  const { period, group, assets, assetsPrev, nowIso } = input;
+  const { period, group, assets, assetsPrev, assetCodes, prevCodes, env, nowIso } = input;
   const { from, to } = periodRange(period);
   const list = [...group.tickets].sort((a, b) => a.receiptDate.localeCompare(b.receiptDate) || a.id.localeCompare(b.id));
 
@@ -212,7 +234,7 @@ export function buildAuto(input: {
   }
 
   return {
-    v: 1,
+    v: 2,
     computedAt: nowIso,
     period,
     from,
@@ -223,6 +245,9 @@ export function buildAuto(input: {
     unclassified,
     assets,
     assetsPrev,
+    assetMove: assetCodes && prevCodes ? assetMoveOf(prevCodes, assetCodes) : null,
+    ...(assetCodes ? { assetCodes: [...assetCodes] } : {}),
+    env,
     tickets: lines,
     ticketsMore: Math.max(0, list.length - lines.length),
     repeats,
@@ -232,8 +257,8 @@ export function buildAuto(input: {
 }
 
 /**
- * 아래 auto* 는 **수정 화면의 `자동 문장 넣기` 단추용**(사실만). 종이에는 저절로 안 나옴 — 결론·관리 필요·다음 달 조치는
- * 담당자 판단 칸이라 비면 빈칸(2026-12-16 사용자 "자동 수집되는 것은 넣고 안 되는 것은 비워줘").
+ * 아래 auto* 는 ITAS 숫자로 만든 문장 — **수정 화면의 `접수 문장 넣기` 단추용**(사실만). 종이에는 저절로 안 나옴
+ * (종이에 저절로 나오는 글은 고객 환경 파악 점검에서 온 것뿐 — env.ts).
  */
 export function autoConclusion(a: OpsAuto): string {
   const c = a.counts;

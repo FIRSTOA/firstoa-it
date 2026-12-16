@@ -1,8 +1,8 @@
 /**
  * 고객 환경 파악(/customer-env — 매출증대) — 관리영역·질문·상태·글자 수 한도와 화면↔서버 모양(순수, import 없음).
  * 저장 = it_customer_env(업체 × 영역 한 줄) + it_customer_env_history(수정 이력) — SQL 순서표 52.
- * 업체 열쇠(companyKey) = lib/opsReport/company.ts nameCore(works 거래처명) — IT 운영 보고서(it_ops_reports.company_key)와 같은 열쇠라 나중에 그대로 이어 씀.
- * **질문 id·상태 글자는 저장된 값** — 바꾸면 이미 저장한 점검과 끊김(문구만 바꿀 것).
+ * 업체 열쇠(companyKey) = lib/opsReport/company.ts nameCore(works 거래처명) — IT 운영 보고서(it_ops_reports.company_key)와 같은 열쇠 — 보고서가 이 점검을 읽어 감(lib/opsReport/env.ts).
+ * **질문 id·상태 글자는 저장된 값** — 바꾸면 이미 저장한 점검과 끊김(문구만 바꿀 것). 질문을 더하면 lib/opsReport/env.ts NEXT_TEXT 에도 '다음 조치' 글을 더할 것.
  */
 
 export const CE_AREAS = [

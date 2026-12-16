@@ -1,26 +1,33 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus } from '@/app/ops-report/actions';
 import { autoConclusion, autoIssues, autoPlan } from '@/lib/opsReport/aggregate';
+import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
-import { areaAutoText, dateDot } from '@/lib/opsReport/paperText';
+import { areaAutoText, areaNextOf, areaNoteOf, areaStatusText, autoTextOf, dateDot, envAreaOf, proposalsOf, textOf, type TextKey } from '@/lib/opsReport/paperText';
 import { periodLabel } from '@/lib/opsReport/period';
 import {
   OPS_AREA_STATUS_LABEL,
   OPS_AREA_STATUS_ORDER,
   OPS_AREAS,
-  OPS_COST_MAX,
   OPS_COUNT_MAX,
+  OPS_MINUTES_MAX,
   OPS_NAME_MAX,
   OPS_NOTE_MAX,
+  OPS_PROPOSAL_PRICE_MAX,
+  OPS_PROPOSAL_REASON_MAX,
+  OPS_PROPOSAL_TITLE_MAX,
+  OPS_PROPOSALS_MAX,
   OPS_STATUS_LABEL,
   OPS_TEXT_MAX,
+  OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
   type OpsAuto,
   type OpsManual,
+  type OpsProposal,
   type OpsReportRecord,
   type OpsReportStatus,
   type OpsWriteResult,
@@ -31,14 +38,14 @@ import './opsReport.css';
 /**
  * IT 운영 보고서 상세(/ops-report/view?c=&p=) — 종이 보기 · 수정(담당자 칸) · 상태(초안 → 검토 완료 → 확정) · 자동 집계 다시 하기 · PDF(새 탭 인쇄 페이지).
  * - 저장된 보고서가 없으면 지금 데이터로 계산한 미리보기 — [초안 만들기] 또는 [수정]을 누르면 그때 저장.
- * - 수정 = 종이(참고 이미지 모양)의 빈칸 자리에 입력칸. 자동 칸(ITAS·임대리스트 숫자)은 그대로 보임.
+ * - 수정 = 종이의 칸 자리에 입력칸. 고객 환경 파악에서 온 글은 입력칸에 미리 들어 있고, 고치면 담당자 글로 저장([점검 내용으로]로 되돌림).
+ *   자동 숫자(ITAS·임대리스트)는 그대로 보임.
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
  */
 
-type NumKey = 'assetTotal' | 'savedHours' | 'savedCost' | 'remoteCount' | 'visitCount';
-type TextKey = 'conclusion' | 'issues' | 'plan' | 'assetNote';
+type NumKey = 'assetTotal' | 'assetNew' | 'assetOut' | 'saveCases' | 'saveMinutes' | 'hourlyWage' | 'remoteCount' | 'visitCount';
 
 const BY_KEY = 'it_ops_report_by';
 
@@ -50,6 +57,7 @@ type Props = {
   initialReport: OpsReportRecord | null;
   initialAuto: OpsAuto;
   initialLive: boolean;
+  initialEnvNewer: boolean;
   reportsTable: 'ok' | 'no_table' | 'error';
   startEdit: boolean;
   today: string;
@@ -66,20 +74,32 @@ function kstWhen(iso: string | null | undefined): string {
   return `${d.slice(5, 10).replace('-', '/')} ${d.slice(11, 16)}`;
 }
 
+/** 비교용 글자 — 칸 순서와 안 적은 칸(null·없음·빈 영역)은 무시, 빈 글자('')는 '일부러 비움'이라 다름으로 봄 */
+function plain(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(plain);
+  if (!v || typeof v !== 'object') return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const y = plain(x);
+    if (y === null || y === undefined || (typeof y === 'object' && !Array.isArray(y) && !Object.keys(y as object).length)) continue;
+    out[k] = y;
+  }
+  return out;
+}
 function sameManual(a: OpsManual, b: OpsManual): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }
 
-/** 입력칸 값 → 보낼 모양(빈 칸 빼기는 서버 cleanManual 이 함 — 여기선 그대로) */
+/** 영역 칸 하나 고치기 — undefined 를 주면 그 칸을 빼서 점검 내용을 따름 */
 function withArea(m: OpsManual, key: OpsAreaKey, patch: { status?: OpsAreaStatus; note?: string; next?: string }): OpsManual {
-  const cur = m.areas?.[key] ?? {};
-  return { ...m, areas: { ...(m.areas ?? {}), [key]: { ...cur, ...patch } } };
+  return { ...m, areas: { ...(m.areas ?? {}), [key]: { ...(m.areas?.[key] ?? {}), ...patch } } };
 }
 
-export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, reportsTable, startEdit, today }: Props) {
+export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, reportsTable, startEdit, today }: Props) {
   const [report, setReport] = useState<OpsReportRecord | null>(initialReport);
   const [auto, setAuto] = useState<OpsAuto>(initialAuto);
   const [live, setLive] = useState(initialLive);
+  const [envNewer, setEnvNewer] = useState(initialEnvNewer);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<OpsManual>(initialReport?.manual ?? {});
   const [by, setBy] = useState('');
@@ -240,7 +260,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         return;
       }
       takeReport(r.report);
-      setMsg({ kind: 'ok', text: '지금 ITAS 데이터로 숫자를 다시 셌어요(담당자 글은 그대로)' });
+      setEnvNewer(false);
+      setMsg({ kind: 'ok', text: '지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채웠어요(담당자 글은 그대로)' });
     });
 
   const printHref = `/ops-report/print?c=${encodeURIComponent(companyKey)}&p=${encodeURIComponent(period)}&print=1`;
@@ -249,16 +270,19 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     window.open(printHref, '_blank', 'noopener');
   };
 
-  // ───────── 수정 칸(종이의 빈칸 자리에 끼움) ─────────
+  // ───────── 수정 칸(종이의 칸 자리에 끼움) ─────────
   const writtenOn = kstYmdOf(report?.updatedAt) || today;
   const slots: OpsPaperSlots | undefined = useMemo(() => {
     if (!editing) return undefined;
-    const setText = (k: TextKey, v: string) => setDraft((d) => ({ ...d, [k]: v }));
-    /** 자동 문장 넣기 — 비었으면 넣고, 글이 있으면 아래에 붙임 */
-    const addText = (k: TextKey, v: string) => setDraft((d) => ({ ...d, [k]: d[k]?.trim() ? `${d[k]!.replace(/\s+$/, '')}\n${v}` : v }));
-    const numInput = (k: NumKey, label: string, unit: string, max: number, pre = '') => (
-      <span className="opr-num-wrap">
-        {pre}
+    const put = (patch: Partial<OpsManual>) => setDraft((d) => ({ ...d, ...patch }));
+    /** ITAS 접수로 만든 문장 넣기 — 비었으면 넣고, 글이 있으면 아래에 붙임 */
+    const addText = (k: TextKey, v: string) =>
+      setDraft((d) => {
+        const cur = textOf(k, auto, d).replace(/\s+$/, '');
+        return { ...d, [k]: cur ? `${cur}\n${v}` : v };
+      });
+    const numInput = (k: NumKey, label: string, unit: string, max: number, wide = false) => (
+      <span className={`opr-num-wrap${wide ? ' wide' : ''}`}>
         <input
           className="opr-edit-num"
           type="number"
@@ -267,43 +291,66 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           max={max}
           step={1}
           aria-label={label}
+          placeholder="미입력"
           value={typeof draft[k] === 'number' ? String(draft[k]) : ''}
           onChange={(e) => {
             const v = e.target.value.trim();
             const n = Number(v);
-            setDraft((d) => ({ ...d, [k]: v === '' || !Number.isFinite(n) || n < 0 ? null : Math.min(Math.floor(n), max) }));
+            put({ [k]: v === '' || !Number.isFinite(n) || n < 0 ? null : Math.min(Math.floor(n), max) });
           }}
         />
         {unit}
       </span>
     );
-    const listBox = (k: 'issues' | 'plan', suggest: string[], placeholder: string) => (
-      <div className="opr-edit-list">
-        <textarea className="opr-textarea" maxLength={OPS_TEXT_MAX} placeholder={placeholder} value={draft[k] ?? ''} onChange={(e) => setText(k, e.target.value)} />
-        <div className="opr-ref-head">
-          <span className="opr-count">한 줄 = 한 항목 · 설명은 다음 줄을 &apos;-&apos;로 시작</span>
-          {suggest.length ? (
-            <button type="button" onClick={() => addText(k, suggest.join('\n'))} title={suggest.join('\n')}>
-              자동 문장 넣기
-            </button>
-          ) : null}
+    /** 글 칸 — 담당자가 안 썼으면 점검 내용으로 만든 글이 들어 있음 */
+    const textBox = (k: TextKey, opts: { label: string; placeholder: string; hint: string; suggest: string; short?: boolean }): ReactNode => {
+      const own = draft[k] !== undefined;
+      const fromCheck = autoTextOf(k, auto, draft);
+      return (
+        <div className="opr-edit-list">
+          <textarea
+            className={`opr-textarea${opts.short ? ' short' : ''}`}
+            aria-label={opts.label}
+            maxLength={OPS_TEXT_MAX}
+            placeholder={opts.placeholder}
+            value={own ? draft[k] : fromCheck}
+            onChange={(e) => put({ [k]: e.target.value })}
+          />
+          <div className="opr-ref-head">
+            <span className="opr-count">{!own && fromCheck ? '고객 환경 점검에서 온 글 — 고치면 담당자 글로 저장돼요' : opts.hint}</span>
+            <span className="opr-ref-btns">
+              {own && fromCheck ? (
+                <button type="button" onClick={() => put({ [k]: undefined })} title={fromCheck}>
+                  점검 내용으로
+                </button>
+              ) : null}
+              {opts.suggest ? (
+                <button type="button" onClick={() => addText(k, opts.suggest)} title={opts.suggest}>
+                  접수 문장 넣기
+                </button>
+              ) : null}
+            </span>
+          </div>
         </div>
-      </div>
-    );
-    const area = (k: OpsAreaKey) => draft.areas?.[k] ?? {};
+      );
+    };
     const areaStatus: OpsPaperSlots['areaStatus'] = {};
     const areaNote: OpsPaperSlots['areaNote'] = {};
     const areaNext: OpsPaperSlots['areaNext'] = {};
     for (const a of OPS_AREAS) {
+      const own = draft.areas?.[a.key] ?? {};
+      const env = envAreaOf(auto, a.key);
+      const checked = env && env.status !== '미확인';
       const autoText = areaAutoText(auto, a.key, draft);
       areaStatus[a.key] = (
         <select
           className="opr-edit-select"
           aria-label={`${a.label} 상태`}
-          value={area(a.key).status ?? '미확인'}
-          onChange={(e) => setDraft((d) => withArea(d, a.key, { status: e.target.value as OpsAreaStatus }))}
+          value={own.status ?? ''}
+          onChange={(e) => setDraft((d) => withArea(d, a.key, { status: (e.target.value || undefined) as OpsAreaStatus | undefined }))}
         >
-          {OPS_AREA_STATUS_ORDER.map((s) => (
+          <option value="">{checked ? `${OPS_AREA_STATUS_LABEL[env.status]}(점검)` : areaStatusText(a.key, '미확인')}</option>
+          {OPS_AREA_STATUS_ORDER.filter((s) => checked || s !== '미확인' || own.status === s).map((s) => (
             <option key={s} value={s}>
               {OPS_AREA_STATUS_LABEL[s]}
             </option>
@@ -312,13 +359,22 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       );
       areaNote[a.key] = (
         <>
-          {autoText ? <span className="opr-auto-line">자동: {autoText}</span> : null}
+          {autoText || env ? (
+            <span className="opr-auto-line">
+              {[autoText ? `자동: ${autoText}` : '', env ? `점검 ${dateDot(env.on) || '날짜 없음'}` : ''].filter(Boolean).join(' · ')}
+              {env && (own.note !== undefined || own.next !== undefined) ? (
+                <button type="button" onClick={() => setDraft((d) => withArea(d, a.key, { note: undefined, next: undefined }))}>
+                  점검 내용으로
+                </button>
+              ) : null}
+            </span>
+          ) : null}
           <input
             className="opr-edit-input"
             aria-label={`${a.label} 확인 내용`}
             maxLength={OPS_NOTE_MAX}
             placeholder="확인 내용"
-            value={area(a.key).note ?? ''}
+            value={areaNoteOf(auto, draft, a.key)}
             onChange={(e) => setDraft((d) => withArea(d, a.key, { note: e.target.value }))}
           />
         </>
@@ -329,11 +385,54 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           aria-label={`${a.label} 다음 조치`}
           maxLength={OPS_NOTE_MAX}
           placeholder="다음 조치"
-          value={area(a.key).next ?? ''}
+          value={areaNextOf(auto, draft, a.key)}
           onChange={(e) => setDraft((d) => withArea(d, a.key, { next: e.target.value }))}
         />
       );
     }
+
+    const proposals = proposalsOf(auto, draft);
+    const putProposal = (i: number, patch: Partial<OpsProposal>) => put({ proposals: proposals.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+    const proposalBox = (
+      <div className="opr-prop-edit">
+        {proposals.map((p, i) => (
+          <div key={i} className="row">
+            <input className="opr-edit-input" aria-label={`제안 ${i + 1} 이름`} maxLength={OPS_PROPOSAL_TITLE_MAX} placeholder="제안 이름" value={p.title} onChange={(e) => putProposal(i, { title: e.target.value })} />
+            <input className="opr-edit-input" aria-label={`제안 ${i + 1} 까닭`} maxLength={OPS_PROPOSAL_REASON_MAX} placeholder="왜 필요한지" value={p.reason} onChange={(e) => putProposal(i, { reason: e.target.value })} />
+            <input className="opr-edit-input" aria-label={`제안 ${i + 1} 금액`} maxLength={OPS_PROPOSAL_PRICE_MAX} placeholder="별도 견적" value={p.price} onChange={(e) => putProposal(i, { price: e.target.value })} />
+            <button type="button" aria-label={`제안 ${i + 1} 빼기`} onClick={() => put({ proposals: proposals.filter((_, j) => j !== i), ...(proposals.length === 1 ? { proposalsOk: undefined } : {}) })}>
+              빼기
+            </button>
+          </div>
+        ))}
+        <div className="opr-ref-head">
+          <label className="opr-approve">
+            <input
+              type="checkbox"
+              checked={draft.proposalsOk === true}
+              disabled={!proposals.length}
+              // 승인하면 지금 보이는 제안을 그대로 저장(나중에 점검이 바뀌어도 승인한 글만 나가게)
+              onChange={(e) => put(e.target.checked ? { proposals, proposalsOk: true } : { proposalsOk: undefined })}
+            />
+            담당자 승인 — 고객용 PDF에 표시
+          </label>
+          <span className="opr-ref-btns">
+            {draft.proposals ? (
+              <button type="button" onClick={() => put({ proposals: undefined, proposalsOk: undefined })}>
+                점검 내용으로
+              </button>
+            ) : null}
+            {proposals.length < OPS_PROPOSALS_MAX ? (
+              <button type="button" onClick={() => put({ proposals: [...proposals, { title: '', reason: '', price: '별도 견적' }] })}>
+                제안 추가
+              </button>
+            ) : null}
+          </span>
+        </div>
+      </div>
+    );
+
+    const oneItem = "한 줄 = 한 항목 · 설명은 다음 줄을 '-'로 시작";
     return {
       reportDate: (
         <input
@@ -341,49 +440,51 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           type="date"
           aria-label="보고일"
           value={draft.reportDate || writtenOn}
-          onChange={(e) => setDraft((d) => ({ ...d, reportDate: e.target.value }))}
+          onChange={(e) => put({ reportDate: e.target.value })}
           title={`비우면 마지막 저장일(${dateDot(writtenOn)})`}
         />
       ),
-      conclusion: (
-        <div className="opr-edit-list">
-          <textarea
-            className="opr-textarea short"
-            maxLength={OPS_TEXT_MAX}
-            placeholder="예: IT 운영은 안정적이며, 긴급 조치사항은 없습니다."
-            value={draft.conclusion ?? ''}
-            onChange={(e) => setText('conclusion', e.target.value)}
-          />
-          <div className="opr-ref-head">
-            <span className="opr-count">결론 옆 &lsquo;관리 필요 N건&rsquo;은 관리 필요 사항 항목 수(없으면 주의·조치필요 영역 수)</span>
-            <button type="button" onClick={() => addText('conclusion', autoConclusion(auto))} title={autoConclusion(auto)}>
-              자동 문장 넣기
-            </button>
-          </div>
-        </div>
-      ),
+      conclusion: textBox('conclusion', {
+        label: '핵심 요약',
+        placeholder: '예: IT 운영은 전반적으로 안정적입니다. SSD 상태와 백업 복구 시험에 추가 확인이 필요합니다.',
+        hint: '고객이 가장 먼저 읽는 한두 문장',
+        suggest: autoConclusion(auto),
+        short: true,
+      }),
       assetTotal: auto.assets.state === 'ok' ? undefined : numInput('assetTotal', '관리 자산 수', '대', OPS_COUNT_MAX),
-      savedHours: numInput('savedHours', '업무시간 절감(시간)', '시간', OPS_COUNT_MAX, '약'),
-      savedCost: numInput('savedCost', '예상 비용 절감(만원)', '만원', OPS_COST_MAX, '약'),
       areaStatus,
       areaNote,
       areaNext,
       remoteCount: numInput('remoteCount', '원격처리 건수', '건', OPS_COUNT_MAX),
-      visitCount: numInput('visitCount', '방문대체 건수', '건', OPS_COUNT_MAX),
-      issues: listBox('issues', autoIssues(auto), '예:\nPC-05 SSD 상태 추적\n- 상태 재점검 후 교체 여부 판단'),
-      plan: listBox('plan', autoPlan(auto), '예:\nSSD·백업 재점검\n필요 시 교체 시기·비용 제안'),
+      visitCount: numInput('visitCount', '방문처리 건수', '건', OPS_COUNT_MAX),
+      issues: textBox('issues', { label: '관리 필요 사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem, suggest: autoIssues(auto).join('\n') }),
+      plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem, suggest: autoPlan(auto).join('\n') }),
+      assetNew: auto.assetMove ? undefined : numInput('assetNew', '신규 등록 대수', '대', OPS_COUNT_MAX),
+      assetOut: auto.assetMove ? undefined : numInput('assetOut', '회수·폐기 대수', '대', OPS_COUNT_MAX),
       assetNote: (
         <textarea
           className="opr-textarea short"
+          aria-label="자산 변동 메모"
           maxLength={OPS_TEXT_MAX}
           placeholder="자산 변동 메모(예: 노트북 2대 신규 지급)"
           value={draft.assetNote ?? ''}
-          onChange={(e) => setText('assetNote', e.target.value)}
+          onChange={(e) => put({ assetNote: e.target.value || undefined })}
         />
       ),
+      saveCases: numInput('saveCases', '절감 근거가 확인된 건수', '건', OPS_COUNT_MAX, true),
+      saveMinutes: numInput('saveMinutes', '건당 절감시간(분)', '분', OPS_MINUTES_MAX, true),
+      hourlyWage: numInput('hourlyWage', '시간당 인건비(원)', '원', OPS_WAGE_MAX, true),
+      proposals: proposalBox,
     };
   }, [editing, draft, auto, writtenOn]);
 
+  const env = auto.env;
+  const envHref = isCompanyKey(companyKey) ? `/customer-env?${new URLSearchParams({ c: companyKey, n: companyName }).toString()}` : '';
+  const envLink = envHref ? (
+    <a href={envHref} target="_blank" rel="noopener">
+      고객 환경 파악 열기
+    </a>
+  ) : null;
   const manualShown = editing ? draft : (report?.manual ?? {});
   const canWrite = tableReady && !noName;
   const canEdit = !noName && status !== 'final';
@@ -448,7 +549,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
                 </button>
               ) : null}
               {report && status !== 'final' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 데이터로 숫자만 다시 셈 — 담당자 글은 그대로">
+                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채움 — 담당자 글은 그대로">
                   {busy === 'refresh' ? '세는 중…' : '자동 집계 다시 하기'}
                 </button>
               ) : null}
@@ -469,7 +570,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         <div className="opr-band warn">
           {editing
             ? '보고서 표가 아직 없어 지금 쓴 내용은 저장되지 않아요 — SQL 순서표 49번을 실행하면 [저장]이 켜져요. 칸 모양만 확인해 주세요.'
-            : '보고서 표가 아직 없어요 — SQL 순서표 49번을 실행하면 저장·상태를 쓸 수 있어요. 지금은 ITAS 데이터로 계산한 미리보기예요([수정]으로 칸 모양은 볼 수 있어요).'}
+            : '보고서 표가 아직 없어요 — SQL 순서표 49번을 실행하면 저장·상태를 쓸 수 있어요. 지금은 ITAS 접수와 고객 환경 점검으로 채운 미리보기예요([수정]으로 칸 모양은 볼 수 있어요).'}
         </div>
       ) : null}
       {reportsTable === 'error' && editing ? <div className="opr-band bad">보고서 표를 읽지 못해 지금은 저장할 수 없어요 — 잠시 뒤 새로 고쳐 주세요.</div> : null}
@@ -480,6 +581,23 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
       {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
       {status === 'final' ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
+      {envNewer && status !== 'final' ? (
+        <div className="opr-band info">
+          이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
+        </div>
+      ) : null}
+      {!noName ? (
+        <div className="opr-detail-meta">
+          {env.state === 'ok'
+            ? `고객 환경 점검에서 가져옴: ${OPS_AREA_STATUS_ORDER.map((s) => `${OPS_AREA_STATUS_LABEL[s]} ${s === '미확인' ? 6 - env.areas.filter((x) => x.status !== s).length : env.areas.filter((x) => x.status === s).length}`).join(' · ')} (마지막 저장 ${kstWhen(env.updatedAt)})`
+            : env.state === 'none'
+              ? '고객 환경 파악에 저장한 점검이 없어 관리영역이 미점검이에요 — 점검을 저장하면 상태·확인 내용·다음 조치가 여기에 들어와요'
+              : env.state === 'no_table'
+                ? '고객 환경 파악 표가 아직 없어요(SQL 순서표 52번) — 실행하고 점검을 저장하면 관리영역 상태가 여기에 들어와요'
+                : '고객 환경 파악을 못 읽어 관리영역이 비어 있어요 — 잠시 뒤 새로 고쳐 주세요'}{' '}
+          {envLink}
+        </div>
+      ) : null}
       {auto.company.names.length > 1 ? <div className="opr-detail-meta">같은 업체로 묶은 이름: {auto.company.names.join(' · ')}</div> : null}
       {report ? (
         <div className="opr-detail-meta">

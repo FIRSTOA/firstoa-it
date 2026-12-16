@@ -84,6 +84,36 @@ export async function readCompany(companyKey: string): Promise<CeAreaRecord[]> {
   return ((data ?? []) as unknown as Row[]).map(toRecord).filter((x): x is CeAreaRecord => x !== null);
 }
 
+/** IT 운영 보고서용 — 여러 업체의 판정·답·확인 내용·날짜만(장비·사진·사유는 안 읽음) */
+export type CeAreaBrief = Pick<CeAreaRecord, 'area' | 'answers' | 'content' | 'checkedOn' | 'status' | 'checked' | 'updatedAt'> & { companyName: string };
+export async function readBriefs(companyKeys: readonly string[]): Promise<Map<string, CeAreaBrief[]>> {
+  const out = new Map<string, CeAreaBrief[]>();
+  // 한 업체 = 최대 6줄 → 150곳씩이면 한 번 한도(1000줄) 안
+  for (let i = 0; i < companyKeys.length; i += 150) {
+    const { data, error } = await createAdminClient()
+      .from(CUSTOMER_ENV_TABLE)
+      .select('company_key, company_name, area, answers, content, checked_on, status, checked, updated_at')
+      .in('company_key', companyKeys.slice(i, i + 150));
+    check(error);
+    for (const r of (data ?? []) as unknown as Pick<Row, 'company_key' | 'company_name' | 'area' | 'answers' | 'content' | 'checked_on' | 'status' | 'checked' | 'updated_at'>[]) {
+      if (!isCeArea(r.area)) continue;
+      const list = out.get(r.company_key) ?? [];
+      list.push({
+        companyName: r.company_name ?? '',
+        area: r.area,
+        answers: parseAnswers(r.area, r.answers),
+        content: r.content ?? '',
+        checkedOn: r.checked_on ?? '',
+        status: statusOf(r.status) ?? 'none',
+        checked: r.checked === true,
+        updatedAt: r.updated_at,
+      });
+      out.set(r.company_key, list);
+    }
+  }
+  return out;
+}
+
 async function readArea(companyKey: string, area: CeAreaKey): Promise<CeAreaRecord | null> {
   const { data, error } = await createAdminClient().from(CUSTOMER_ENV_TABLE).select(COLS).eq('company_key', companyKey).eq('area', area).maybeSingle();
   check(error);
