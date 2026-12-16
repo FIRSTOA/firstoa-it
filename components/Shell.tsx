@@ -27,6 +27,7 @@ const SIDEBAR_SECTIONS = [
       { label: '재고 현황판', href: '/inventory-status' },
       { label: 'PC 세대·교체 검토', href: '/pc-lifecycle' },
       { label: '소모품 가격표', href: '/consumables' },
+      { label: '재고 DB 옮기기', href: '/inventory-migration' },
     ],
   },
   {
@@ -98,6 +99,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts') || p.startsWith('/ai-subscription')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';
+  if (p.startsWith('/inventory-migration')) return '재고관리';
   return '재고관리';
 }
 

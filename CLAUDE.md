@@ -884,6 +884,32 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **로그인 붙일 때 같이 막을 곳**: `app/inventoryScreenActions.ts` 전부(이미 `requireUser`).
 - 알고 감: `ScreenInchFix` 가 `InventoryPage`·`AssetModal` 둘 다에서 정적 import 라 **`/` 묶음이 302 → 311kB**(First Load). 줄이려면 띠와 창(`RegisterDialog`)을 나눠 창만 `next/dynamic` 으로 — 두 곳 다 바꿔야 효과가 남(`ScreenInchHint` 가 같은 파일).
 - 인치는 **소수 한 자리까지 허용**(13.3·15.6 노트북, 23.5 모니터) — 두 자리 이상은 `decimals` 로 거절.
+## IT 재고를 앱 DB 로 옮기기 (/inventory-migration — 재고관리 › 재고 DB 옮기기) — 2026-12-17, ①단계(담기만 · 스위치 꺼짐)
+
+설계 `docs/tasks/2026-12-16-inventory-leave-sheets.md`(§6 단계 쪼개기 → §7 작업 분해 → §9 손대면 안 되는 파일 → §10 안 하는 것이 본문보다 우선). 사용자 요청(2026-12-16 "웹앱 열때 시트읽는중 여전히 나오는데 시트랑 연동 끊은거 맞아?" → 답 **"시트를 진짜로 끊기 시작"**, 2026-12-17 "둘다해").
+**지금은 ①단계 = 시트를 읽어 앱 DB 에 담아 두기만** — 시트가 그대로 원본이고 화면·숫자는 하나도 안 바뀝니다. 새 화면 하나만 늘었습니다.
+- **스위치 `lib/inventory/config.ts`**(순수 상수, import 0줄 — 오버홀 `config.ts` 와 같은 방식): `INVENTORY_IMPORT_ENABLED`(① 담기 — **지금 false**) · `INVENTORY_READ_SOURCE`(②) · `INVENTORY_WRITE_SOURCE`(③) · `INVENTORY_SHEET_MIRROR`(③~④). **②③④ 세 줄은 아직 어느 코드도 읽지 않습니다**(자리만 잡아 둠 — `config.ts` 밖에서 읽는 곳 0).
+  켜는 커밋은 **사용자 승인 뒤**. 비상 끄기 = `INVENTORY_IMPORT_ENABLED = false` 한 줄(담긴 줄은 아무 데서도 안 읽으므로 그대로 둬도 무해).
+- **표 = SQL 순서표 57**(`supabase/stock_assets_schema.sql` 전체 — 사용자 실행함 2026-12-17): `it_stock_assets`(시트 줄 하나 = 한 줄, 열쇠 `unique (category, sheet_row)`) · `it_stock_model_screen`('품목항목' 사본) · `it_stock_sync_state`(`id='main'` 한 줄).
+  **`asset_id` 에 unique 를 걸지 않았습니다** — 겹친 번호를 찾아내는 게 이 표의 쓸모입니다. **`status` 칸이 없습니다**(위치로 매번 계산 — 저장하지 않음). **진짜 삭제 없음**(service_role 에 delete 권한 없음 → 사라진 줄은 `removed_at`, 다시 나타나면 null).
+- **읽고 쓰는 곳**: 앱 DB 세 표 = `lib/inventory/assetStore.ts` **한 곳**(server-only) · 담기 = `importFromSheets.ts runInventoryImport({trigger})` · 순수 비교 = `compare.ts`(**import 는 `import type` 만** — `node --experimental-strip-types` 로 바로 시험) · 액션 넷 = `app/inventory-migration/actions.ts`(전부 첫 줄 `requireUser()` + 같은 사이트 확인, **throw 0 · `revalidatePath` 0**) · 화면 `components/inventoryMigration/*` + **CSS 따로 파일** `migration.css`(접두 `.mg-*` — `app/globals.css` 는 늘 겹치는 파일이라 안 건드림).
+- **`lib/inventory/sheets.ts` 는 ①단계에서 한 글자도 안 바뀝니다**(읽기도 쓰기도 — `listAllAssets` 를 **감싸지 않고 부르기만**). '품목항목' 읽기는 `itemCatalogSheet.ts` 에 **읽기 전용 export `readItemCatalogAllRows`** 하나를 더한 것뿐(쓰기 스위치 `assertSwitchOn` 을 안 부름 → 쓰기가 꺼져 있어도 읽힘).
+- **못 읽은 탭은 그 품목을 통째로 건너뜁니다** — 빈 목록으로 지우지 않음(`tabRead.ts` 규칙 그대로). `markRemoved…` 도 **이번에 읽는 데 성공한 품목만** 돕니다. 대조도 못 읽은 탭(`tabFailed`)은 **견주지 않고** 화면에 "못 읽음 · 숫자를 믿지 마세요"만(시트를 못 읽었는데 "앱 DB 에만 있음"으로 수백 줄을 세지 않게).
+- **`sheet_row` 는 진짜 시트 줄 번호가 아님** — 품목 목록 안 차례(`STOCK_SHEET_FIRST_DATA_ROW`=2 부터). 자산번호가 빈 줄을 시트 읽기가 건너뛰어 실제 줄보다 작을 수 있고, 시트 가운데에 줄이 끼면 그 뒤가 전부 `diff`(자산번호 다름)로 보입니다 — 값이 틀린 게 아니라 **줄이 밀린 것**이고 담기를 한 번 더 돌리면 맞습니다. ②단계에서 진짜 줄 번호가 필요하면 그때 바꿉니다.
+- **지문(`sheet_fingerprint`)이 같은 줄은 DB 를 안 건드립니다** → 그 줄의 `import_run`·`imported_at` 은 "마지막으로 **값이 바뀐** 담기"라는 뜻(매번 갱신하면 3,000줄을 매일 다시 씀). 그래서 "사라진 줄" 판정도 `import_run` 이 아니라 **`seenKeys` 대조**.
+- **겹침 막기는 `last_attempt_at` 조건부 차지 하나뿐**(표에 '도는 중' 칸이 없음). 담기가 중간에 끊기면 다음 차지는 간격이 지난 뒤(사람 `[지금 담기]` 1분 · 자동 20시간). `INVENTORY_IMPORT_STALE_MS`(15분)는 "이보다 오래 걸리면 사고"라는 뜻의 상수일 뿐 — 진짜 회수가 필요하면 ②에서 칸을 늘려야 합니다.
+- **브라우저로 나가는 값**(`compare.ts FieldView` 한 곳): 비고(`history`)는 **길이 + 앞 40자만** 견주고 보여 줄 때도 40자 + `(총 n자)` · **구입처·매입가·담당자는 값이 아예 안 나감**(`(비어 있음)`/`(값 있음 · n자)` 로만) · 업체명·종료일 40자 · 그 밖 120자. 칸 이름을 적어 옮겨 담음(**펼치기 금지**). 로그는 `[inventory-import]`·`[inventory-migration]` + code·건수·ms 만.
+  알고 감: 비고는 **길이가 같은 채로 뒤 글자만 바뀌면 "같음"**으로 보입니다(일부러).
+- **전체 보기는 자산번호만 견줍니다**(`valueCompared:false`) — 품목을 하나 고르면 칸 값까지(`readStockAssets`). 전부를 값까지 읽으면 비고까지 3,000줄이 서버로 와서 전송량 규칙에 걸립니다.
+- 첫 화면 숫자 카드: 앱 DB 줄 · **겹친 자산번호**(`overview` 가 `readStockAssetKeys()` 한 번 + `countDupAssetIds` — 구글시트는 안 읽음) · `시트 줄`·`다른 줄` 은 **[대조]를 누른 뒤에만**(화면을 열 때마다 시트를 읽지 않게). 겹침 묶는 규칙은 `loseAssetKey` 한 곳 — `findStockIssues` 의 `dup_asset_id` 와 **숫자가 같아야** 합니다.
+- **빈 사양·빈 모델은 그 품목에서 한 줄이라도 채워진 적이 있을 때만** 셉니다(사양 칸이 아예 없는 탭을 통째로 "빈 칸"으로 걸지 않게 — 기타주변기기는 목록에 안 나옴).
+- 화면은 **열 때 1번 + 🔄 + 단추 누를 때만** — 폴링 0. 핸드폰(≤640)은 `m-cards` 카드 + **`[지금 담기]` 숨김**. 메뉴 = `Shell.tsx` `SIDEBAR_SECTIONS` 재고관리 묶음 + `tabForPath` 두 줄(위 메뉴에는 안 넣음 — 1280 자리 없음).
+- **표 이름 상수가 `lib/supabase/server.ts` 가 아니라 `lib/inventory/config.ts` 에** 있습니다(①에서 다른 파일을 안 고치려고). ②에서 옮겨도 됩니다.
+- 스위치 꺼짐일 때 **DB 에 적는 code 는 `'switch_off'`**(SQL 머리 주석의 허용 목록), **함수가 돌려주는 code 는 `'import_off'`** — 두 글자가 다릅니다.
+- **로그인 붙일 때 같이 막을 곳**: `app/inventory-migration/actions.ts` 전부(이미 `requireUser`) · `/inventory-migration` 화면(자산번호·업체명이 나감).
+- 다음 단계(설계 §6): ② 화면이 앱 DB 를 읽게(**빨라짐 + 구글시트 분당 60회 한도에서 풀림**, 영업웹 창구 숫자가 바뀌므로 integration-rules 추천) → ③ 쓰기를 앱 DB 로·시트는 거울(integration-rules 필수) → ④ 시트 끄기.
+  ②단계 전에 사용자에게 받아야 할 것: 시트에서 직접 고치기를 앱으로 옮길지 · **시트 K2·L2(업체명·종료일) 수식 글자 그대로**(종료일이 works 어느 칸인지 기록이 없음) · 영업웹에 미리 알릴지.
+
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
 설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.

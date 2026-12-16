@@ -1,0 +1,637 @@
+import 'server-only';
+/**
+ * IT 재고 앱 DB 세 표(it_stock_assets · it_stock_model_screen · it_stock_sync_state)를
+ * **읽고 쓰는 유일한 곳**. SQL = supabase/stock_assets_schema.sql(순서표 57번).
+ * 설계 docs/tasks/2026-12-16-inventory-leave-sheets.md §5·§6 ①단계.
+ *
+ * 지킬 것(SQL 파일 머리 주석과 우리 관례)
+ *  - **진짜 삭제 없음** — service_role 에 delete 권한이 없습니다. 시트에서 사라진 줄은 removed_at 에 때를 적습니다.
+ *  - **못 읽은 탭 줄은 한 줄도 건드리지 않습니다** — markRemovedStockAssets 에 "읽기 성공한 품목"만 넘기세요.
+ *  - `select('*')` 금지 — 필요한 칸만 이름을 적어 읽습니다. 1,000줄 잘림을 피하려고 읽기는 전부 range 페이지.
+ *  - 넣기는 묶음 upsert(onConflict '(category,sheet_row)' / '(sheet_row)'), 한 번에 INVENTORY_IMPORT_CHUNK 줄.
+ *  - 표 없음 = **42P01/PGRST205 만**(권한 오류를 "없음"으로 보지 않음) → code 'no_table'.
+ *    칸 없음 = 42703/PGRST204 + 칸 이름.
+ *  - 오류는 **code 만** 로그·응답에(Supabase 오류의 details 에는 줄 값이 통째로 들어 있음).
+ *    로그는 `[inventory-import]` + code·건수·ms 만 — 자산번호·업체명·비고 값은 절대 찍지 않습니다.
+ *  - 상태(상품화완료·임대중 …)는 **저장하지 않습니다** — 위치 글자로 매번 계산(lib/inventory/status.ts).
+ *
+ * 이 파일은 바깥(구글시트·네이버·카톡·works·영업웹)을 **부르지 않습니다**. Supabase 만 씁니다.
+ */
+import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import { CATEGORIES } from '@/lib/types';
+import {
+  INVENTORY_IMPORT_CHUNK,
+  INVENTORY_LOG_TAG,
+  INVENTORY_MISSING_TABLE_MESSAGE,
+  INVENTORY_READ_PAGE,
+  STOCK_ASSETS_TABLE,
+  STOCK_ASSET_ID_MIN,
+  STOCK_FIELD_MAX,
+  STOCK_IMPORT_BY,
+  STOCK_MODEL_FIELD_MAX,
+  STOCK_MODEL_ROW_MIN,
+  STOCK_MODEL_SCREEN_TABLE,
+  STOCK_ROW_MAX,
+  STOCK_ROW_MIN,
+  STOCK_SOURCE_SHEET,
+  STOCK_SYNC_STATE_ID,
+  STOCK_SYNC_STATE_TABLE,
+} from './config';
+
+// ───────── 칸 ─────────
+
+/**
+ * 시트 한 줄에서 담는 값 칸(이 차례가 곧 지문(sheet_fingerprint) 차례 — **순서를 바꾸면 모든 줄이 "바뀜"으로 보입니다**).
+ * 여기 없는 칸(status·spec·isNew·malicious·cpuType·storage)은 **읽을 때 계산하는 값**이라 표에 칸이 없습니다.
+ */
+export const STOCK_VALUE_FIELDS = [
+  'asset_id',
+  'spec_label',
+  'model',
+  'brand',
+  'location',
+  'serial_no',
+  'history',
+  'screen',
+  'sub_item',
+  'gubun_code',
+  'vga',
+  'client_name',
+  'end_date',
+  'overhaul_date',
+  'vendor',
+  'purchase_price',
+  'usage_class',
+  'reserved_by',
+  'reserved_at',
+  'manager',
+  'os',
+  'cpu',
+  'motherboard',
+  'memory',
+  'gpu',
+  'ssd',
+  'hdd',
+  'power',
+  'case_name',
+] as const satisfies readonly (keyof typeof STOCK_FIELD_MAX)[];
+export type StockValueField = (typeof STOCK_VALUE_FIELDS)[number];
+export type StockAssetValues = Record<StockValueField, string>;
+
+/** '품목항목' 사본의 값 칸(지문 차례도 이것) */
+export const STOCK_MODEL_FIELDS = [
+  'model_raw',
+  'model_key',
+  'screen',
+  'item',
+  'maker',
+  'gubun',
+  'origin',
+  'note',
+] as const satisfies readonly (keyof typeof STOCK_MODEL_FIELD_MAX)[];
+export type StockModelField = (typeof STOCK_MODEL_FIELDS)[number];
+export type StockModelValues = Record<StockModelField, string>;
+
+/** 담기가 넣는 기기 한 줄(id·시각은 DB 가) */
+export type NewStockAsset = StockAssetValues & {
+  category: string;
+  /** 시트 줄 번호 — importFromSheets 의 sheet_row 주석을 꼭 읽을 것(지금은 품목 목록 안 차례) */
+  sheet_row: number;
+  sheet_fingerprint: string;
+};
+
+/** 담기가 넣는 모델 사전 한 줄 */
+export type NewModelScreenRow = StockModelValues & {
+  sheet_row: number;
+  sheet_fingerprint: string;
+};
+
+/** 가벼운 읽기(담기 대조·지우기 판정용 — 비고·사양 같은 큰 칸을 안 읽음) */
+export type StockAssetKeyRow = {
+  id: string;
+  category: string;
+  sheet_row: number;
+  asset_id: string;
+  sheet_fingerprint: string;
+  removed_at: string | null;
+  import_run: string | null;
+  imported_at: string | null;
+  updated_at: string;
+};
+
+/** 화면 대조용 전체 읽기 — **비고(history)에 업체명이 섞여 있습니다**(밖으로 내보내지 말 것) */
+export type StockAssetRow = StockAssetKeyRow &
+  StockAssetValues & {
+    source: string;
+    updated_by: string;
+    created_at: string;
+  };
+
+export type ModelScreenRow = StockModelValues & {
+  id: string;
+  sheet_row: number;
+  sheet_fingerprint: string;
+  removed_at: string | null;
+  import_run: string | null;
+  imported_at: string | null;
+  updated_at: string;
+};
+
+export type StockSyncState = {
+  id: string;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_run_id: string | null;
+  last_error_code: string | null;
+  last_error: string;
+  last_counts: Record<string, unknown>;
+  last_tabs: Record<string, unknown>;
+  updated_at: string;
+};
+
+const KEY_COL_NAMES = [
+  'id',
+  'category',
+  'sheet_row',
+  'asset_id',
+  'sheet_fingerprint',
+  'removed_at',
+  'import_run',
+  'imported_at',
+  'updated_at',
+];
+const KEY_COLS = KEY_COL_NAMES.join(',');
+/** 전체 읽기 = 가벼운 칸 + 값 칸(asset_id 겹침 빼고) + 기록 칸 */
+const FULL_COLS = [...new Set([...KEY_COL_NAMES, ...STOCK_VALUE_FIELDS, 'source', 'updated_by', 'created_at'])].join(',');
+
+const MODEL_COLS = [
+  'id',
+  'sheet_row',
+  ...STOCK_MODEL_FIELDS,
+  'sheet_fingerprint',
+  'removed_at',
+  'import_run',
+  'imported_at',
+  'updated_at',
+].join(',');
+
+const STATE_COLS =
+  'id,last_attempt_at,last_success_at,last_run_id,last_error_code,last_error,last_counts,last_tabs,updated_at';
+
+/** 자산번호 묶음 조회를 한 번에 보낼 개수(주소 길이·질의 크기) */
+const KEY_CHUNK = 100;
+
+// ───────── 오류 ─────────
+
+type PgErr = { code?: string | null; message?: string | null } | null | undefined;
+
+/** 표 오류 — message 는 쉬운 말(값 없음), code 는 DB code 만 */
+export class StockStoreError extends Error {
+  readonly code: string;
+  readonly missingTable: boolean;
+  constructor(code: string, message: string, missingTable = false) {
+    super(message);
+    this.name = 'StockStoreError';
+    this.code = code;
+    this.missingTable = missingTable;
+  }
+}
+
+export function isStockStoreError(err: unknown): err is StockStoreError {
+  return err instanceof StockStoreError || (err instanceof Error && err.name === 'StockStoreError' && 'code' in err);
+}
+
+/** 표가 아직 없음(SQL 57번 전) — 42P01·PGRST205 만. 권한 오류 등은 그냥 오류로 */
+export function isMissingStockTable(err: PgErr): boolean {
+  return err?.code === '42P01' || err?.code === 'PGRST205';
+}
+
+/** 칸이 아직 없음 — 42703/PGRST204 + 낱말 경계 칸 이름일 때만(②③에서 칸이 늘 때 씀) */
+export function isMissingStockColumn(err: PgErr, column: string): boolean {
+  if (err?.code !== '42703' && err?.code !== 'PGRST204') return false;
+  return new RegExp(`\\b${column}\\b`).test(String(err?.message ?? ''));
+}
+
+function storeFail(step: string, err: PgErr): StockStoreError {
+  const code = String(err?.code ?? 'unknown');
+  if (isMissingStockTable(err)) return new StockStoreError(code, INVENTORY_MISSING_TABLE_MESSAGE, true);
+  console.warn(`${INVENTORY_LOG_TAG} code=db_error step=${step} pg=${code}`);
+  return new StockStoreError(
+    code,
+    `IT 재고 담기 표를 ${step.startsWith('read') ? '읽지' : '저장하지'} 못했어요(${code}) — 잠시 뒤 다시 해 주세요.`,
+  );
+}
+
+/** 한 줄 값 때문에 묶음이 거절된 오류(그 묶음만 한 줄씩 다시) — 유일·검사·길이·not null */
+const ROW_LEVEL_CODES = new Set(['23505', '23514', '22001', '23502', '22007', '22008', '22P02']);
+
+function admin() {
+  if (!isSupabaseConfigured()) {
+    throw new StockStoreError('no_config', 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+  }
+  return createAdminClient();
+}
+
+// ───────── 작은 도구 ─────────
+
+async function readPages<R>(
+  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: PgErr }>,
+  step: string,
+): Promise<R[]> {
+  const out: R[] = [];
+  for (let from = 0; ; from += INVENTORY_READ_PAGE) {
+    const { data, error } = await page(from, from + INVENTORY_READ_PAGE - 1);
+    if (error) throw storeFail(step, error);
+    const rows = (Array.isArray(data) ? data : []) as R[];
+    out.push(...rows);
+    if (rows.length < INVENTORY_READ_PAGE) return out;
+  }
+}
+
+function chunks<V>(list: readonly V[], size: number): V[][] {
+  const out: V[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/** 기기 줄 열쇠 = (품목, 시트 줄 번호) — 담기·지우기 판정이 같이 쓰는 글자 */
+export function stockRowKey(category: string, sheetRow: number): string {
+  return `${category}\u0000${sheetRow}`;
+}
+
+const nowIso = () => new Date().toISOString();
+
+// ───────── 넣기 전 값 검사(DB 검사와 같은 기준 — 넘는 줄은 그 줄만 건너뜀) ─────────
+
+/** 담지 못하는 줄이면 까닭(칸 이름만 — **값은 담지 않음**), 괜찮으면 null */
+export function checkStockAssetRow(row: NewStockAsset): { field: string; why: 'too_long' | 'empty' | 'range' } | null {
+  if (!CATEGORIES.includes(row.category as (typeof CATEGORIES)[number])) return { field: 'category', why: 'range' };
+  if (!Number.isInteger(row.sheet_row) || row.sheet_row < STOCK_ROW_MIN || row.sheet_row > STOCK_ROW_MAX) {
+    return { field: 'sheet_row', why: 'range' };
+  }
+  if (row.asset_id.length < STOCK_ASSET_ID_MIN) return { field: 'asset_id', why: 'empty' };
+  for (const f of STOCK_VALUE_FIELDS) {
+    if (row[f].length > STOCK_FIELD_MAX[f]) return { field: f, why: 'too_long' };
+  }
+  if (row.sheet_fingerprint.length > STOCK_FIELD_MAX.sheet_fingerprint) {
+    return { field: 'sheet_fingerprint', why: 'too_long' };
+  }
+  return null;
+}
+
+export function checkModelScreenRow(row: NewModelScreenRow): { field: string; why: 'too_long' | 'range' } | null {
+  if (!Number.isInteger(row.sheet_row) || row.sheet_row < STOCK_MODEL_ROW_MIN || row.sheet_row > STOCK_ROW_MAX) {
+    return { field: 'sheet_row', why: 'range' };
+  }
+  for (const f of STOCK_MODEL_FIELDS) {
+    if (row[f].length > STOCK_MODEL_FIELD_MAX[f]) return { field: f, why: 'too_long' };
+  }
+  if (row.sheet_fingerprint.length > STOCK_MODEL_FIELD_MAX.sheet_fingerprint) {
+    return { field: 'sheet_fingerprint', why: 'too_long' };
+  }
+  return null;
+}
+
+// ───────── 읽기 ─────────
+
+/** 품목별 담긴 줄 수(시트에서 사라진 줄 removed_at 은 빼고) — 건수는 count head 로만 셉니다 */
+export async function readStockAssetCount(): Promise<Record<string, number>> {
+  const sb = admin();
+  const out: Record<string, number> = {};
+  for (const category of CATEGORIES) {
+    const { count, error } = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .select('id', { count: 'exact', head: true })
+      .eq('category', category)
+      .is('removed_at', null);
+    if (error) throw storeFail('readStockAssetCount', error);
+    out[category] = count ?? 0;
+  }
+  return out;
+}
+
+/** 모델 사전에 담긴 줄 수(사라진 줄 빼고) */
+export async function readModelScreenCount(): Promise<number> {
+  const sb = admin();
+  const { count, error } = await sb
+    .from(STOCK_MODEL_SCREEN_TABLE)
+    .select('id', { count: 'exact', head: true })
+    .is('removed_at', null);
+  if (error) throw storeFail('readModelScreenCount', error);
+  return count ?? 0;
+}
+
+export type StockReadOpts = {
+  /** 이 품목만(안 주면 전부) */
+  categories?: readonly string[];
+  /** 시트에서 사라진 줄(removed_at 있는 줄)도 같이 */
+  includeRemoved?: boolean;
+};
+
+/**
+ * 가벼운 칸만 끝까지(담기 대조·지우기 판정) — 비고·사양 같은 큰 칸을 안 읽어 전송량이 작습니다.
+ */
+export async function readStockAssetKeys(opts: StockReadOpts = {}): Promise<StockAssetKeyRow[]> {
+  const sb = admin();
+  const cats = opts.categories;
+  return readPages<StockAssetKeyRow>((from, to) => {
+    let q = sb.from(STOCK_ASSETS_TABLE).select(KEY_COLS);
+    if (cats && cats.length) q = q.in('category', [...cats]);
+    if (!opts.includeRemoved) q = q.is('removed_at', null);
+    return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+  }, 'readStockAssetKeys');
+}
+
+/**
+ * 담긴 기기 줄 전부(대조 화면) — 칸 이름을 적어 읽고, 1,000줄 잘림 없이 페이지로 끝까지.
+ * `assetIds` 를 주면 그 번호만(겹친 번호 확인 — 같은 번호가 여러 줄 나올 수 있음).
+ */
+export async function readStockAssets(opts: StockReadOpts & { assetIds?: readonly string[] } = {}): Promise<StockAssetRow[]> {
+  const sb = admin();
+  const cats = opts.categories;
+  if (opts.assetIds) {
+    const ids = [...new Set(opts.assetIds.filter(Boolean))];
+    if (!ids.length) return [];
+    const out: StockAssetRow[] = [];
+    for (const part of chunks(ids, KEY_CHUNK)) {
+      out.push(
+        ...(await readPages<StockAssetRow>((from, to) => {
+          let q = sb.from(STOCK_ASSETS_TABLE).select(FULL_COLS).in('asset_id', part);
+          if (cats && cats.length) q = q.in('category', [...cats]);
+          if (!opts.includeRemoved) q = q.is('removed_at', null);
+          return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+        }, 'readStockAssets')),
+      );
+    }
+    return out;
+  }
+  return readPages<StockAssetRow>((from, to) => {
+    let q = sb.from(STOCK_ASSETS_TABLE).select(FULL_COLS);
+    if (cats && cats.length) q = q.in('category', [...cats]);
+    if (!opts.includeRemoved) q = q.is('removed_at', null);
+    return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+  }, 'readStockAssets');
+}
+
+/** 모델 사전 전부(작은 표 — 담기 대조와 ③ 인치 찾기가 같이 씀). 사라진 줄도 같이 주려면 includeRemoved */
+export async function readModelScreenRows(opts: { includeRemoved?: boolean } = {}): Promise<ModelScreenRow[]> {
+  const sb = admin();
+  return readPages<ModelScreenRow>((from, to) => {
+    const q = sb.from(STOCK_MODEL_SCREEN_TABLE).select(MODEL_COLS);
+    return (opts.includeRemoved ? q : q.is('removed_at', null))
+      .order('sheet_row', { ascending: true })
+      .range(from, to);
+  }, 'readModelScreenRows');
+}
+
+// ───────── 담기 상태 한 줄 ─────────
+
+/** 담기 상태 한 줄('main') — 줄이 없으면 null(SQL 은 했는데 줄이 지워진 경우) */
+export async function readSyncState(): Promise<StockSyncState | null> {
+  const sb = admin();
+  const { data, error } = await sb
+    .from(STOCK_SYNC_STATE_TABLE)
+    .select(STATE_COLS)
+    .eq('id', STOCK_SYNC_STATE_ID)
+    .maybeSingle();
+  if (error) throw storeFail('readSyncState', error);
+  return (data as StockSyncState | null) ?? null;
+}
+
+export type SyncStatePatch = Partial<Omit<StockSyncState, 'id' | 'updated_at'>>;
+
+/** 상태 줄 갱신(줄이 없으면 만들어 넣음) — 보낸 칸만 바꿉니다 */
+export async function writeSyncState(patch: SyncStatePatch): Promise<void> {
+  const sb = admin();
+  const { error } = await sb
+    .from(STOCK_SYNC_STATE_TABLE)
+    .upsert({ id: STOCK_SYNC_STATE_ID, ...patch }, { onConflict: 'id' });
+  if (error) throw storeFail('writeSyncState', error);
+}
+
+export type ClaimResult = { kind: 'claimed'; row: StockSyncState } | { kind: 'skipped'; row: StockSyncState | null };
+
+/**
+ * 담기 겹침 막기 — 상태 줄의 last_attempt_at 을 **조건부 update** 로 한 명만 차지합니다
+ * (공지·ITAS 가져오기와 같은 방식). gapMs 안에 이미 누가 차지했으면 skipped(오류 아님).
+ *
+ * 표에 '지금 도는 중' 칸이 없어서, 담기가 끝나기 전에 끊기면 **다음 차지는 gapMs 가 지난 뒤**에 됩니다
+ * (사람이 누르는 길은 INVENTORY_IMPORT_FORCE_GAP_MS 라 금방 풀립니다).
+ */
+export async function claimStockImportRun(gapMs: number): Promise<ClaimResult> {
+  const sb = admin();
+  const now = Date.now();
+  const cutoff = new Date(now - gapMs).toISOString();
+  const claim = await sb
+    .from(STOCK_SYNC_STATE_TABLE)
+    .update({ last_attempt_at: new Date(now).toISOString() })
+    .eq('id', STOCK_SYNC_STATE_ID)
+    .or(`last_attempt_at.is.null,last_attempt_at.lt."${cutoff}"`)
+    .select(STATE_COLS);
+  if (claim.error) throw storeFail('claimStockImportRun', claim.error);
+  const got = ((claim.data ?? []) as StockSyncState[])[0];
+  if (got) return { kind: 'claimed', row: got };
+
+  // 못 차지함 — 줄이 있어서(다른 담기가 방금 돌았음)인지, 줄 자체가 없어서인지 가립니다
+  const { data, error } = await sb
+    .from(STOCK_SYNC_STATE_TABLE)
+    .select(STATE_COLS)
+    .eq('id', STOCK_SYNC_STATE_ID)
+    .maybeSingle();
+  if (error) throw storeFail('claimStockImportRun', error);
+  if (data) return { kind: 'skipped', row: data as StockSyncState };
+
+  // SQL 은 했는데 상태 줄이 없음 → 만들고 진행(동시에 만들면 한쪽만 — id 가 기본키)
+  const ins = await sb
+    .from(STOCK_SYNC_STATE_TABLE)
+    .upsert({ id: STOCK_SYNC_STATE_ID, last_attempt_at: new Date(now).toISOString() }, { onConflict: 'id', ignoreDuplicates: true })
+    .select(STATE_COLS);
+  if (ins.error) throw storeFail('claimStockImportRun', ins.error);
+  const made = ((ins.data ?? []) as StockSyncState[])[0];
+  return made ? { kind: 'claimed', row: made } : { kind: 'skipped', row: null };
+}
+
+// ───────── 쓰기(담기) ─────────
+
+export type StockWriteFail = { category: string; sheet_row: number; code: string; field: string };
+export type StockWriteOutcome = {
+  /** 실제로 DB 에 넣거나 고친 줄 수 */
+  written: number;
+  /** 담지 못한 줄(값·길이 때문) — **자산번호·값은 담지 않고 칸 이름만** */
+  failed: StockWriteFail[];
+};
+
+function assetPayload(row: NewStockAsset, runId: string, at: string): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const f of STOCK_VALUE_FIELDS) values[f] = row[f];
+  return {
+    ...values,
+    category: row.category,
+    sheet_row: row.sheet_row,
+    sheet_fingerprint: row.sheet_fingerprint,
+    // ③ 전에는 전부 'sheet' 입니다. 앱이 만든 줄('app')이 생기면 담기가 그 줄을 덮지 않게 이 자리부터 다시 볼 것.
+    source: STOCK_SOURCE_SHEET,
+    import_run: runId,
+    imported_at: at,
+    // 시트에 다시 나타난 줄은 "사라짐" 표시를 지웁니다
+    removed_at: null,
+    updated_by: STOCK_IMPORT_BY,
+  };
+}
+
+/**
+ * 기기 줄 묶음 넣기(있으면 고침) — 열쇠 (category, sheet_row).
+ * **보내는 줄마다 칸 이름이 똑같아야** PostgREST 묶음 upsert 가 칸을 섞지 않습니다(assetPayload 한 곳에서 만듦).
+ */
+export async function upsertStockAssets(rows: readonly NewStockAsset[], runId: string): Promise<StockWriteOutcome> {
+  const out: StockWriteOutcome = { written: 0, failed: [] };
+  const ok: NewStockAsset[] = [];
+  for (const row of rows) {
+    const bad = checkStockAssetRow(row);
+    if (bad) out.failed.push({ category: row.category, sheet_row: row.sheet_row, code: bad.why, field: bad.field });
+    else ok.push(row);
+  }
+  if (!ok.length) return out;
+
+  const sb = admin();
+  const at = nowIso();
+  for (const part of chunks(ok, INVENTORY_IMPORT_CHUNK)) {
+    const { error } = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .upsert(part.map((r) => assetPayload(r, runId, at)), { onConflict: 'category,sheet_row' });
+    if (!error) {
+      out.written += part.length;
+      continue;
+    }
+    if (!ROW_LEVEL_CODES.has(String(error.code ?? ''))) throw storeFail('upsertStockAssets', error);
+    // 한 줄 값 때문에 묶음이 거절됨 → 그 묶음만 한 줄씩(어느 줄인지 가려내기)
+    for (const r of part) {
+      const one = await sb.from(STOCK_ASSETS_TABLE).upsert([assetPayload(r, runId, at)], { onConflict: 'category,sheet_row' });
+      if (!one.error) out.written += 1;
+      else if (ROW_LEVEL_CODES.has(String(one.error.code ?? ''))) {
+        out.failed.push({ category: r.category, sheet_row: r.sheet_row, code: String(one.error.code ?? 'unknown'), field: '' });
+      } else throw storeFail('upsertStockAssets', one.error);
+    }
+  }
+  return out;
+}
+
+export type RemovedOutcome = { removed: number; byCategory: Record<string, number> };
+
+/**
+ * 이번 담기에서 **안 보인 줄**에 removed_at 을 찍습니다(진짜 삭제 없음).
+ *
+ * `categories` 에는 **이번에 읽기에 성공한 품목만** 넘기세요 — 못 읽은 탭 줄은 한 줄도 건드리면 안 됩니다
+ * (빈 목록으로 지우면 대수가 조용히 모자랍니다 — SQL 머리 주석 1번).
+ * `seenKeys` 는 stockRowKey(품목, 줄 번호) 모음입니다.
+ */
+export async function markRemovedStockAssets(
+  runId: string,
+  seenKeys: ReadonlySet<string>,
+  categories: readonly string[],
+): Promise<RemovedOutcome> {
+  const out: RemovedOutcome = { removed: 0, byCategory: {} };
+  if (!categories.length) return out;
+  const sb = admin();
+  const alive = await readPages<{ id: string; category: string; sheet_row: number }>(
+    (from, to) =>
+      sb
+        .from(STOCK_ASSETS_TABLE)
+        .select('id,category,sheet_row')
+        .in('category', [...categories])
+        .is('removed_at', null)
+        .order('category', { ascending: true })
+        .order('sheet_row', { ascending: true })
+        .range(from, to),
+    'readStockAssetKeys',
+  );
+  const gone = alive.filter((r) => !seenKeys.has(stockRowKey(r.category, r.sheet_row)));
+  if (!gone.length) return out;
+
+  const at = nowIso();
+  for (const part of chunks(gone, INVENTORY_IMPORT_CHUNK)) {
+    const { error } = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .update({ removed_at: at, import_run: runId, imported_at: at, updated_by: STOCK_IMPORT_BY })
+      .in('id', part.map((r) => r.id));
+    if (error) throw storeFail('markRemovedStockAssets', error);
+    out.removed += part.length;
+    for (const r of part) out.byCategory[r.category] = (out.byCategory[r.category] ?? 0) + 1;
+  }
+  return out;
+}
+
+function modelPayload(row: NewModelScreenRow, runId: string, at: string): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const f of STOCK_MODEL_FIELDS) values[f] = row[f];
+  return {
+    ...values,
+    sheet_row: row.sheet_row,
+    sheet_fingerprint: row.sheet_fingerprint,
+    import_run: runId,
+    imported_at: at,
+    removed_at: null,
+  };
+}
+
+/** 모델 사전 묶음 넣기(있으면 고침) — 열쇠 (sheet_row) */
+export async function upsertModelScreenRows(rows: readonly NewModelScreenRow[], runId: string): Promise<StockWriteOutcome> {
+  const out: StockWriteOutcome = { written: 0, failed: [] };
+  const ok: NewModelScreenRow[] = [];
+  for (const row of rows) {
+    const bad = checkModelScreenRow(row);
+    if (bad) out.failed.push({ category: '', sheet_row: row.sheet_row, code: bad.why, field: bad.field });
+    else ok.push(row);
+  }
+  if (!ok.length) return out;
+
+  const sb = admin();
+  const at = nowIso();
+  for (const part of chunks(ok, INVENTORY_IMPORT_CHUNK)) {
+    const { error } = await sb
+      .from(STOCK_MODEL_SCREEN_TABLE)
+      .upsert(part.map((r) => modelPayload(r, runId, at)), { onConflict: 'sheet_row' });
+    if (!error) {
+      out.written += part.length;
+      continue;
+    }
+    if (!ROW_LEVEL_CODES.has(String(error.code ?? ''))) throw storeFail('upsertModelScreenRows', error);
+    for (const r of part) {
+      const one = await sb.from(STOCK_MODEL_SCREEN_TABLE).upsert([modelPayload(r, runId, at)], { onConflict: 'sheet_row' });
+      if (!one.error) out.written += 1;
+      else if (ROW_LEVEL_CODES.has(String(one.error.code ?? ''))) {
+        out.failed.push({ category: '', sheet_row: r.sheet_row, code: String(one.error.code ?? 'unknown'), field: '' });
+      } else throw storeFail('upsertModelScreenRows', one.error);
+    }
+  }
+  return out;
+}
+
+/** 모델 사전에서 이번에 안 보인 줄에 removed_at(진짜 삭제 없음). 탭을 못 읽었으면 **부르지 마세요** */
+export async function markRemovedModelScreenRows(runId: string, seenRows: ReadonlySet<number>): Promise<number> {
+  const sb = admin();
+  const alive = await readPages<{ id: string; sheet_row: number }>(
+    (from, to) =>
+      sb
+        .from(STOCK_MODEL_SCREEN_TABLE)
+        .select('id,sheet_row')
+        .is('removed_at', null)
+        .order('sheet_row', { ascending: true })
+        .range(from, to),
+    'readModelScreenRows',
+  );
+  const gone = alive.filter((r) => !seenRows.has(r.sheet_row));
+  if (!gone.length) return 0;
+
+  const at = nowIso();
+  let removed = 0;
+  for (const part of chunks(gone, INVENTORY_IMPORT_CHUNK)) {
+    const { error } = await sb
+      .from(STOCK_MODEL_SCREEN_TABLE)
+      .update({ removed_at: at, import_run: runId, imported_at: at })
+      .in('id', part.map((r) => r.id));
+    if (error) throw storeFail('markRemovedModelScreenRows', error);
+    removed += part.length;
+  }
+  return removed;
+}

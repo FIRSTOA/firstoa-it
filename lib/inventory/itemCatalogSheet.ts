@@ -323,6 +323,31 @@ export async function readItemCatalogView(input: { model: string; category: Item
   };
 }
 
+/** '품목항목' 탭을 통째로 읽은 결과(①단계 담기용) — 줄은 머리줄 아래 전부, 칸은 CatalogRowView 일곱 칸만 */
+export type ItemCatalogAllRows = {
+  tab: string;
+  headerRow: number;
+  /** 그리드 줄 수(담기 기록용 — 쓰기 판단에는 안 씀) */
+  rowCount: number;
+  rows: CatalogRowView[];
+};
+
+/**
+ * '품목항목' 탭 **전부 읽기 — 쓰기 0**. 시트 → 앱 DB 담기(①단계, lib/inventory/importFromSheets.ts)가 부르는 길입니다.
+ *
+ * - 위 readItemCatalogView 와 **같은 readTab() 한 번**(spreadsheets.get 1회)·같은 머리줄 찾기를 그대로 씁니다. 캐시 0.
+ * - 머리줄이 달라졌으면 assertHeader 가 던집니다(그 탭은 담지 않음 — 칸 자리가 밀린 값을 담으면 대조가 통째로 틀어짐).
+ * - **쓰기 스위치(ITEM_CATALOG_WRITE_ENABLED)와 상관없습니다** — 읽기만이라 꺼져 있어도 읽힙니다(assertSwitchOn 안 부름).
+ */
+export async function readItemCatalogAllRows(): Promise<ItemCatalogAllRows> {
+  const started = Date.now();
+  const snap = await readTab();
+  assertHeader(snap);
+  const rows = snap.rows.map(viewOf);
+  console.log(`[item-catalog] code=read_all rows=${rows.length} ms=${Date.now() - started}`);
+  return { tab: ITEM_CATALOG_TAB, headerRow: snap.headerRow, rowCount: snap.rowCount, rows };
+}
+
 // ───────── 쓰기 공통 ─────────
 
 function refuse(kind: ItemCatalogRefusalKind, message: string): never {
