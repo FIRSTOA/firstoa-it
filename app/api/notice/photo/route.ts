@@ -4,7 +4,7 @@ import { NOTICE_PHOTO_MAX, NOTICE_PHOTO_MAX_BYTES } from '@/lib/notice/config';
 import { isNoticeMissingTable, readNoticeForSend } from '@/lib/notice/store';
 import { isNoticePhotoPath, listNoticePhotos, removeNoticePhotos, storeNoticePhoto } from '@/lib/notice/photoStore';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
-import { loginRequiredResponse, requireApiUser } from '@/lib/auth/session';
+import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -15,7 +15,7 @@ export const maxDuration = 30;
  *   POST   { noticeId, base64, mediaType? }       → { ok, photo }   (한 장 — 화면이 한 장씩)
  *   DELETE { noticeId, paths: string[] }          → { ok, removed }
  *   실패 = { ok:false, code, error }.
- * - 셋 다 로그인한 사람만(시험 모드여도 사람 없으면 거절 — 공지는 회사 카톡방 글) + 같은 사이트 요청만.
+ * - 로그인 없이도 씀(2026-12-16 사용자 — 로그인 보류). AUTH_MODE 가 'on' 이면 requireApiUser 가 저절로 401. 셋 다 같은 사이트 요청만.
  * - **앨범 id 는 늘 서버가 noticeId 로 찾음**(화면 값 안 받음). 경로·이름도 서버가 정함. JPEG(머리 FF D8 FF)만, 한 장 128B~2MB, 공지당 10장
  *   (올리기 직전 폴더를 다시 셈 — 동시에 올리면 드물게 넘을 수 있음). 보관된 공지는 올리기·지우기 거절.
  * - 카톡 스위치와 상관없이 됨(복사한 글의 앨범 링크가 열려야 해서). 로그·응답엔 code 만. revalidatePath 없음.
@@ -58,7 +58,6 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 export async function GET(req: Request) {
   const g = await requireApiUser();
   if (!g.ok) return g.response;
-  if (!g.user) return loginRequiredResponse();
   if (!isSameSiteRequest(req.headers, { allowNoHeaders: true })) return fail('denied', '이 앱 화면에서만 볼 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const nid = parseUuid(new URL(req.url).searchParams.get('noticeId'));
@@ -75,7 +74,6 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const g = await requireApiUser();
   if (!g.ok) return g.response;
-  if (!g.user) return loginRequiredResponse();
   if (!isSameSiteRequest(req.headers)) return fail('denied', '이 앱 화면에서만 올릴 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const body = await readBody(req);
@@ -106,7 +104,6 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   const g = await requireApiUser();
   if (!g.ok) return g.response;
-  if (!g.user) return loginRequiredResponse();
   if (!isSameSiteRequest(req.headers)) return fail('denied', '이 앱 화면에서만 지울 수 있어요.', 403);
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.', 503);
   const body = await readBody(req);

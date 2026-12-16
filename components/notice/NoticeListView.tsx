@@ -11,10 +11,11 @@ import { noticeDeletable } from '@/lib/notice/message';
 import { kstDateWithWeekday, nextOccurrence } from '@/lib/notice/schedule';
 import type { NoticeListRow } from '@/lib/notice/types';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
-import { charLen, failKind, fmtKst, kstHm, LOGIN_TEXT, NO_TABLE_TEXT, noticeApi, STATE_CLASS, STATE_LABEL } from './noticeShared';
+import NoticeByField from './NoticeByField';
+import { charLen, failKind, fmtKst, kstHm, NO_TABLE_TEXT, noticeApi, STATE_CLASS, STATE_LABEL } from './noticeShared';
 
 type Counts = { rulesOn: number; sentToday: number; problems: number };
-type Phase = 'loading' | 'ready' | 'no_table' | 'login' | 'error';
+type Phase = 'loading' | 'ready' | 'no_table' | 'error';
 const POLL_MS = 5 * 60_000;
 
 function fullTime(ms: number): string {
@@ -170,9 +171,7 @@ export default function NoticeListView() {
       setError('');
       return;
     }
-    const k = failKind(r.code);
-    if (k === 'no_table') setPhase('no_table');
-    else if (k === 'login') setPhase('login');
+    if (failKind(r.code) === 'no_table') setPhase('no_table');
     else {
       setError(r.error);
       setPhase((p) => (p === 'ready' ? p : 'error'));
@@ -244,11 +243,6 @@ export default function NoticeListView() {
       {phase === 'no_table' && (
         <div className="ct-band warn">
           <span>{NO_TABLE_TEXT}</span>
-        </div>
-      )}
-      {phase === 'login' && (
-        <div className="ct-band warn">
-          <span>{LOGIN_TEXT}</span>
         </div>
       )}
       {phase === 'error' && (
@@ -408,6 +402,7 @@ function NewNoticeDialog({ onClose, onCreated }: { onClose: () => void; onCreate
           </select>
           <span className="nt-hint">정해 둔 방만 고를 수 있어요. 본문·사진은 만든 뒤에 적어요.</span>
         </div>
+        <NoticeByField />
         {error && (
           <div className="nt-note tone-bad" role="alert">
             {error}

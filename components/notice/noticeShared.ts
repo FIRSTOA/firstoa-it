@@ -18,6 +18,7 @@ import {
   updateNotice,
 } from '@/app/notice/actions';
 import { confirmNoticeSend, getNoticeSendMessage, listNoticeSends, previewNotice, retryNoticeSend, sendNoticeNow } from '@/app/notice/sendActions';
+import { readNoticeBy } from './noticeBy';
 import type { NoticeDetail, NoticeListRow, NoticeRuleSpec, NoticeRuleView, NoticeSendRow, NoticeSendState } from '@/lib/notice/types';
 
 export type Fail = { ok: false; code: string; error: string; message?: string; notice?: NoticeDetail };
@@ -40,40 +41,40 @@ const f = (fn: unknown): AnyFn => fn as AnyFn;
 export type PreviewOk = { message: string; photoCount: number; roomLabel: string; room: string; kakaoEnabled: boolean };
 export type SendNowOk = { state: NoticeSendState; sendId: string };
 
+// 이름(by)은 여기서만 붙임 — 화면마다 따로 넘기지 않음(서버가 로그인 이름을 먼저 씀)
 export const noticeApi = {
   list: (archived: boolean) =>
     run<{ rows: NoticeListRow[]; counts: { rulesOn: number; sentToday: number; problems: number } }>(() => f(listNotices)({ archived })),
   get: (id: string) => run<{ notice: NoticeDetail }>(() => f(getNotice)(id)),
-  create: (a: { title: string; body: string; roomKey: string }) => run<{ id: string }>(() => f(createNotice)(a)),
+  create: (a: { title: string; body: string; roomKey: string }) => run<{ id: string }>(() => f(createNotice)({ ...a, by: readNoticeBy() })),
   update: (a: { id: string; expectedUpdatedAt: string; title: string; body: string; roomKey: string }) =>
-    run<{ notice: NoticeDetail }>(() => f(updateNotice)(a)),
-  copy: (id: string) => run<{ id: string }>(() => f(copyNotice)(id)),
-  archive: (id: string) => run<{ notice: NoticeDetail }>(() => f(archiveNotice)(id)),
-  restore: (id: string) => run<{ notice: NoticeDetail }>(() => f(restoreNotice)(id)),
+    run<{ notice: NoticeDetail }>(() => f(updateNotice)({ ...a, by: readNoticeBy() })),
+  copy: (id: string) => run<{ id: string }>(() => f(copyNotice)(id, readNoticeBy())),
+  archive: (id: string) => run<{ notice: NoticeDetail }>(() => f(archiveNotice)(id, readNoticeBy())),
+  restore: (id: string) => run<{ notice: NoticeDetail }>(() => f(restoreNotice)(id, readNoticeBy())),
   remove: (a: { id: string; expectedUpdatedAt: string }) => run<{ photoWarning: string }>(() => f(deleteNotice)(a)),
   saveRule: (a: { noticeId: string; expectedRev: number; enabled: boolean; spec: NoticeRuleSpec }) =>
-    run<{ rule: NoticeRuleView }>(() => f(saveNoticeRule)(a)),
+    run<{ rule: NoticeRuleView }>(() => f(saveNoticeRule)({ ...a, by: readNoticeBy() })),
   setRuleEnabled: (a: { noticeId: string; expectedRev: number; enabled: boolean }) =>
-    run<{ rule: NoticeRuleView }>(() => f(setNoticeRuleEnabled)(a)),
+    run<{ rule: NoticeRuleView }>(() => f(setNoticeRuleEnabled)({ ...a, by: readNoticeBy() })),
   skipNext: (a: { noticeId: string; expectedNext: string }) => run<{ rule: NoticeRuleView }>(() => f(skipNextNotice)(a)),
   unskip: (noticeId: string) => run<{ rule: NoticeRuleView }>(() => f(unskipNotice)(noticeId)),
   preview: (id: string) => run<PreviewOk>(() => f(previewNotice)(id)),
-  sendNow: (a: { noticeId: string; seenMessage: string; nonce: string; again?: boolean }) => run<SendNowOk>(() => f(sendNoticeNow)(a)),
+  sendNow: (a: { noticeId: string; seenMessage: string; nonce: string; again?: boolean }) => 
+    run<SendNowOk>(() => f(sendNoticeNow)({ ...a, by: readNoticeBy() })),
   sends: (noticeId: string) => run<{ rows: NoticeSendRow[] }>(() => f(listNoticeSends)(noticeId)),
   sendMessage: (sendId: string) => run<{ message: string }>(() => f(getNoticeSendMessage)(sendId)),
   retry: (sendId: string) => run<{ state: NoticeSendState }>(() => f(retryNoticeSend)({ sendId })),
-  confirm: (a: { sendId: string; expectedSentAt: string | null }) => run<{ state: NoticeSendState }>(() => f(confirmNoticeSend)(a)),
+  confirm: (a: { sendId: string; expectedSentAt: string | null }) => 
+    run<{ state: NoticeSendState }>(() => f(confirmNoticeSend)({ ...a, by: readNoticeBy() })),
 };
 
 /** 목록·상세 맨 위 띠에 쓸 실패 분류 */
-export function failKind(code: string): 'no_table' | 'login' | 'other' {
-  if (code === 'no_table') return 'no_table';
-  if (code === 'login_needed') return 'login';
-  return 'other';
+export function failKind(code: string): 'no_table' | 'other' {
+  return code === 'no_table' ? 'no_table' : 'other';
 }
 
 export const NO_TABLE_TEXT = '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저';
-export const LOGIN_TEXT = '로그인한 사람만 쓸 수 있어요 — 로그인한 뒤 다시 열어 주세요';
 
 // ── 한국 시각 글(UTC+9 고정, 로컬 Date 안 씀) ──
 const KST_MS = 9 * 3600_000;

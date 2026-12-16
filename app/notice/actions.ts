@@ -2,18 +2,19 @@
 
 /**
  * 공지 화면 액션 — async 함수만 export('use server'). 설계 docs/tasks/2026-12-11-notice-kakao.md §6-4 · §17 · 검사실 N1.
- * - 전부 첫 줄 requireUser() — 사람이 없으면(null) login_needed(시험 모드여도, NT3). 'on' 의 throw 는 잡지 않고 그대로.
+ * - 전부 첫 줄 requireUser() — **로그인 없이도 씀**(2026-12-16 사용자, 로그인 보류라 처음의 NT3 을 바꿈). AUTH_MODE 가 'on' 이면 저절로 다시 로그인한 사람만(throw 는 잡지 않고 그대로).
  * - 같은 사이트 요청만(isSameSiteRequest), 화면 값을 믿지 않음(길이·방 열쇠·uuid·예약 값 서버가 다시 검사).
- * - 이름 칸 = 로그인 이름(NOTICE_BY_MAX 로 자름). 보내기·다시 보내기·확인함·미리 보기는 sendActions.ts(다른 파일).
+ * - 이름 칸 = 로그인 이름 → 화면에 적은 '쓰는 분 이름'(lib/notice/by.ts). 만들기·고치기·복사·예약 켜기는 이름이 있어야 함(name_needed), 끄기·보관·지우기는 없어도 됨.
+ *   보내기·다시 보내기·확인함·미리 보기는 sendActions.ts(다른 파일).
  * - revalidatePath 없음, 로그·오류엔 code 만(글·방·이름 없음). 카톡·시트·네이버 호출 0 — 공지 표만 씀(지우기만 그 공지 사진 폴더도 정리).
- * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(이미 막음).
+ * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(첫 줄 requireUser — 'on' 이면 저절로).
  */
 import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
+import { noticeByOf } from '@/lib/notice/by';
 import {
   NOTICE_BODY_MAX,
-  NOTICE_BY_MAX,
   NOTICE_RULES_ACTIVE_MAX,
   NOTICE_SCHEDULE_ENABLED,
   NOTICE_TITLE_MAX,
@@ -47,7 +48,7 @@ import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdra
 type Fail = NoticeActionFail;
 
 const TEXT: Record<string, string> = {
-  login_needed: '로그인한 뒤 쓸 수 있어요 — 화면을 새로 고쳐 주세요.',
+  name_needed: '쓰는 분 이름을 먼저 적어 주세요 — 누가 쓰고 보냈는지 기록에 남겨요(전화번호·메일 주소는 안 돼요).',
   denied: '이 앱 화면에서만 할 수 있어요.',
   no_table: '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저 실행해 주세요.',
   invalid: '번호나 입력 모양이 이상해요 — 화면을 새로 고쳐 주세요.',
@@ -81,13 +82,16 @@ function failFrom(err: unknown, what: string): Fail {
   return fail('error');
 }
 
-/** 로그인 사람 + 같은 사이트 + Supabase 설정 확인 — 통과하면 이름(20자), 아니면 실패 값 */
-async function gate(): Promise<{ ok: true; by: string } | Fail> {
+/**
+ * 로그인('on' 일 때만 막음) + 같은 사이트 + Supabase 설정 확인 — 통과하면 이름(로그인 이름 → 적은 이름 → ''), 아니면 실패 값.
+ * needName = 이름이 비면 거절 — 글을 만들거나 고치거나 예약을 켤 때(카톡방에 나갈 글이라 누가 했는지 남김).
+ */
+async function gate(typed?: unknown, needName = false): Promise<{ ok: true; by: string } | Fail> {
   const u = await requireUser(); // 'on' 의 throw 는 잡지 않음
-  if (!u) return fail('login_needed');
   if (!isSameSiteRequest(await headers())) return fail('denied');
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.');
-  return { ok: true, by: [...String(u.name ?? '')].slice(0, NOTICE_BY_MAX).join('') };
+  const by = noticeByOf(u, typed);
+  return needName && !by ? fail('name_needed') : { ok: true, by };
 }
 
 const isFail = (g: { ok: true; by: string } | Fail): g is Fail => g.ok === false;
@@ -165,8 +169,8 @@ export async function getNotice(id: string): Promise<{ ok: true; notice: NoticeD
 
 // ───────── 공지 만들기·고치기·복사·보관 ─────────
 
-export async function createNotice(input: { title: string; body: string; roomKey: string }): Promise<{ ok: true; id: string } | Fail> {
-  const g = await gate();
+export async function createNotice(input: { title: string; body: string; roomKey: string; by?: string }): Promise<{ ok: true; id: string } | Fail> {
+  const g = await gate(input?.by, true);
   if (isFail(g)) return g;
   const t = checkText(input ?? {});
   if (!t.ok) return t;
@@ -183,8 +187,9 @@ export async function updateNotice(input: {
   title: string;
   body: string;
   roomKey: string;
+  by?: string;
 }): Promise<{ ok: true; notice: NoticeDetail } | (Fail & { notice?: NoticeDetail })> {
-  const g = await gate();
+  const g = await gate(input?.by, true);
   if (isFail(g)) return g;
   const nid = parseUuid(input?.id);
   if (!nid || typeof input.expectedUpdatedAt !== 'string' || !input.expectedUpdatedAt) return fail('invalid');
@@ -201,8 +206,8 @@ export async function updateNotice(input: {
 }
 
 /** 글·방만 복사(사진·예약은 안 옮김) */
-export async function copyNotice(id: string): Promise<{ ok: true; id: string } | Fail> {
-  const g = await gate();
+export async function copyNotice(id: string, by?: string): Promise<{ ok: true; id: string } | Fail> {
+  const g = await gate(by, true);
   if (isFail(g)) return g;
   const nid = parseUuid(id);
   if (!nid) return fail('invalid');
@@ -215,8 +220,8 @@ export async function copyNotice(id: string): Promise<{ ok: true; id: string } |
   }
 }
 
-export async function archiveNotice(id: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
-  const g = await gate();
+export async function archiveNotice(id: string, by?: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
+  const g = await gate(by);
   if (isFail(g)) return g;
   const nid = parseUuid(id);
   if (!nid) return fail('invalid');
@@ -259,8 +264,8 @@ export async function deleteNotice(input: { id: string; expectedUpdatedAt: strin
   }
 }
 
-export async function restoreNotice(id: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
-  const g = await gate();
+export async function restoreNotice(id: string, by?: string): Promise<{ ok: true; notice: NoticeDetail } | Fail> {
+  const g = await gate(by);
   if (isFail(g)) return g;
   const nid = parseUuid(id);
   if (!nid) return fail('invalid');
@@ -300,8 +305,9 @@ export async function saveNoticeRule(input: {
   expectedRev: number | null;
   enabled: boolean;
   spec: NoticeRuleSpec;
+  by?: string;
 }): Promise<RuleOk | Fail> {
-  const g = await gate();
+  const g = await gate(input?.by, input?.enabled === true);
   if (isFail(g)) return g;
   const nid = parseUuid(input?.noticeId);
   if (!nid) return fail('invalid');
@@ -329,8 +335,13 @@ export async function saveNoticeRule(input: {
   }
 }
 
-export async function setNoticeRuleEnabled(input: { noticeId: string; expectedRev: number; enabled: boolean }): Promise<RuleOk | Fail> {
-  const g = await gate();
+export async function setNoticeRuleEnabled(input: {
+  noticeId: string;
+  expectedRev: number;
+  enabled: boolean;
+  by?: string;
+}): Promise<RuleOk | Fail> {
+  const g = await gate(input?.by, input?.enabled === true); // 끄기는 이름 없이도(급할 때 막히지 않게)
   if (isFail(g)) return g;
   const nid = parseUuid(input?.noticeId);
   if (!nid || typeof input.expectedRev !== 'number' || !Number.isInteger(input.expectedRev)) return fail('invalid');

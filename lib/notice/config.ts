@@ -64,5 +64,5 @@ export const NOTICE_GRACE_MINUTES = 30;
 /** 깨움 한 번 최대 건수·동시 처리 수 */
 export const NOTICE_TICK_MAX = 6;
 export const NOTICE_TICK_PARALLEL = 3;
-/** 로그인 이름 최대 글자 */
+/** 쓰는 분 이름(로그인 이름 또는 화면에 적은 이름) 최대 글자 */
 export const NOTICE_BY_MAX = 20;

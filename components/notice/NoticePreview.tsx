@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { NOTICE_KAKAO_ENABLED, noticeRoomByKey } from '@/lib/notice/config';
 import { buildNoticeMessage } from '@/lib/notice/message';
 import type { NoticeSendState } from '@/lib/notice/types';
+import NoticeByField from './NoticeByField';
 import type { NoticeDraft } from './NoticeEditor';
 import { charLen, copyText, noticeApi, type PreviewOk } from './noticeShared';
 
@@ -260,6 +261,7 @@ export default function NoticePreview({ noticeId, albumId, archived, dirty, draf
                 </div>
               )}
               <ChatBubble room={dlg.room} message={dlg.message} />
+              <NoticeByField hint="보낸 기록에 남아요(카톡 글에는 안 들어가요)" />
               <p className="nt-confirm-ask">보낼까요?</p>
               <p className="nt-confirm-sub">카톡방 사람 모두가 봐요 · 보내면 되돌릴 수 없어요</p>
               {dlgError && (

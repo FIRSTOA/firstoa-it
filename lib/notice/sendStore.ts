@@ -306,7 +306,7 @@ export type NoticeSendInsert = {
   room?: string;
   message?: string;
   photoCount?: number;
-  /** 바로 = 로그인 이름(20자), 예약 = '예약' */
+  /** 바로 = 누른 사람(로그인 이름 또는 적은 이름, 20자), 예약 = '예약' */
   sentBy: string;
 };
 

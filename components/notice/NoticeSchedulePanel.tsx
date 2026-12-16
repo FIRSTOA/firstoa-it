@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { NOTICE_SCHEDULE_ENABLED, NOTICE_TIME_MAX, NOTICE_TIME_MIN } from '@/lib/notice/config';
 import { kstDateWithWeekday, upcoming, validateRuleSpec, type RuleSpecErrorCode } from '@/lib/notice/schedule';
 import type { NoticeRuleSpec, NoticeRuleView } from '@/lib/notice/types';
+import NoticeByField from './NoticeByField';
 import { dayBitOfYmd, kstHm, kstYmd, noticeApi } from './noticeShared';
 
 type Mode = 'daily' | 'weekday' | 'custom' | 'once';
@@ -51,6 +52,8 @@ export default function NoticeSchedulePanel({ noticeId, archived, rule, onRule, 
   const [enabled, setEnabled] = useState(rule?.enabled ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** 예약을 켜려는데 이름이 비었음 — 이 상자 안에 이름 칸을 보여 줌(핸드폰에선 맨 위 칸이 멂) */
+  const [needName, setNeedName] = useState(false);
 
   // 서버 쪽 규칙이 바뀌면(저장·새로 읽기) 입력 칸을 맞춤
   useEffect(() => {
@@ -94,7 +97,11 @@ export default function NoticeSchedulePanel({ noticeId, archived, rule, onRule, 
       if (r.ok) {
         onRule(r.rule);
         setEnabled(r.rule.enabled);
-      } else setError(r.error);
+        setNeedName(false);
+      } else {
+        setError(r.error);
+        setNeedName(r.code === 'name_needed');
+      }
       return;
     }
     setEnabled(next);
@@ -113,6 +120,7 @@ export default function NoticeSchedulePanel({ noticeId, archived, rule, onRule, 
     setBusy(false);
     if (r.ok) onRule(r.rule);
     else setError(r.error);
+    setNeedName(!r.ok && r.code === 'name_needed');
   }
 
   async function skip() {
@@ -224,11 +232,14 @@ export default function NoticeSchedulePanel({ noticeId, archived, rule, onRule, 
         {error && (
           <div className="nt-note tone-bad" role="alert">
             {error}{' '}
-            <button type="button" className="btn btn-ghost" onClick={onReload}>
-              새로 읽기
-            </button>
+            {!needName && (
+              <button type="button" className="btn btn-ghost" onClick={onReload}>
+                새로 읽기
+              </button>
+            )}
           </div>
         )}
+        {needName && <NoticeByField />}
 
         {rule && rule.enabled && times.length > 0 ? (
           <div className="nt-next-box">

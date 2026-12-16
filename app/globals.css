@@ -2740,6 +2740,12 @@ textarea.nt-input{min-height:200px; line-height:1.6; resize:vertical;}
 .nt-confirm-ask{margin:10px 0 0; font-size:15px; font-weight:800; color:var(--ink-900); text-align:center;}
 .nt-confirm-sub{margin:2px 0 0; font-size:12px; color:var(--ink-500); text-align:center;}
 .modal.nt-new{width:440px;}
+/* 쓰는 분 이름(로그인 안 했을 때만) — 상세 맨 위 · 새 공지 · 보내기 확인 창 · 예약 상자 */
+.nt-by{display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin-bottom:12px;}
+.nt-by > label{flex:0 0 auto; font-size:12px; font-weight:700; color:var(--ink-700);}
+.nt-by > .nt-input{flex:0 1 160px;}
+.nt-by > .nt-hint{flex:1 1 180px; min-width:0;}
+.nt-sched-head ~ .nt-by{margin-top:10px;}
 /* 위 메뉴가 8개가 된 뒤 1280 폭 한 줄 유지(공지 추가) — 1366px 이하에서만 탭 여백을 조금 줄이고 인사관리 단추는 👥 만(글자는 title).
    2026-12-14 배포 화면에 탭·로그인 이름 칸을 덧붙여 잰 값: 1280 에서 줄이기 전 탭 줄 63px 넘침 → 줄인 뒤 71px 남음. 핸드폰(≤640)은 아래 핸드폰 블록이 그대로 */
 @media (max-width:1366px) and (min-width:641px){
@@ -5122,7 +5128,9 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   /* 확인 창: 아래 시트(공용), 방 이름 크게, 단추 줄은 창 바닥에 붙음 */
   .modal.nt-confirm, .modal.nt-new{width:100% !important;}
   .nt-confirm-room b{font-size:22px;}
-  .nt-confirm .nt-chat{max-height:calc(92dvh - 330px);}
+  .nt-confirm .nt-chat{max-height:calc(92dvh - 410px); min-height:120px;}
+  .nt-by > .nt-input{flex:1 1 140px;}
+  .nt-by > .nt-hint{flex:1 1 100%;}
   .modal-footer.nt-foot{
     position:sticky; bottom:calc(-14px - env(safe-area-inset-bottom)); margin:14px -16px 0; padding:10px 16px calc(10px + env(safe-area-inset-bottom));
     background:#fff; border-top:1px solid var(--ink-200); box-shadow:0 -6px 16px -12px rgba(15,23,42,.35); z-index:2;

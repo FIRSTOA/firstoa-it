@@ -7,15 +7,16 @@ import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import { noticeDeletable } from '@/lib/notice/message';
 import type { NoticeDetail, NoticeRuleView, NoticeSendRow } from '@/lib/notice/types';
+import NoticeByField from './NoticeByField';
 import NoticeEditor, { type NoticeDraft } from './NoticeEditor';
 import NoticePhotoBox from './NoticePhotoBox';
 import NoticePreview, { type NoticeResultTone } from './NoticePreview';
 import NoticeSchedulePanel from './NoticeSchedulePanel';
 import NoticeSendHistory from './NoticeSendHistory';
-import { failKind, LOGIN_TEXT, NO_TABLE_TEXT, noticeApi } from './noticeShared';
+import { failKind, NO_TABLE_TEXT, noticeApi } from './noticeShared';
 import { useNoticePhotos } from './useNoticePhotos';
 
-type Phase = 'loading' | 'ready' | 'notfound' | 'no_table' | 'login' | 'error';
+type Phase = 'loading' | 'ready' | 'notfound' | 'no_table' | 'error';
 const SENDS_POLL_MS = 2 * 60_000;
 
 export default function NoticeDetailView({ id }: { id: string }) {
@@ -52,9 +53,7 @@ export default function NoticeDetailView({ id }: { id: string }) {
       setLoadError('');
       return;
     }
-    const k = failKind(r.code);
-    if (k === 'no_table') setPhase('no_table');
-    else if (k === 'login') setPhase('login');
+    if (failKind(r.code) === 'no_table') setPhase('no_table');
     else if (r.code === 'not_found') setPhase('notfound');
     else {
       setLoadError(r.error);
@@ -178,15 +177,6 @@ export default function NoticeDetailView({ id }: { id: string }) {
       </div>
     );
   }
-  if (phase === 'login') {
-    return (
-      <div className="app">
-        <div className="ct-band warn">
-          <span>{LOGIN_TEXT}</span>
-        </div>
-      </div>
-    );
-  }
   if (phase === 'notfound') {
     return (
       <div className="app">
@@ -293,6 +283,8 @@ export default function NoticeDetailView({ id }: { id: string }) {
           </div>
         </div>
       </div>
+
+      <NoticeByField />
 
       <div className="nt-detail">
         <div className="nt-col">
