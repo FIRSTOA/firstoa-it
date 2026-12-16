@@ -12,7 +12,13 @@ import {
 import { cancelReservation, reserveAssets, type ReserveBatchResult } from '@/app/inventoryReserveActions';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import type { DataSource } from '@/lib/dataSource';
-import { filterAssets, INTERNAL_STOCK_STATUSES, toggleInternalStock, toggleMultiValue } from '@/lib/filters';
+import {
+  filterAssets,
+  INTERNAL_STOCK_STATUSES,
+  INVENTORY_DEFAULT_FILTERS,
+  toggleInternalStock,
+  toggleMultiValue,
+} from '@/lib/filters';
 import type { InquiryResult } from '@/lib/inventoryInquiry';
 import type { StocktakeConfirmation } from '@/lib/stocktake';
 import { useFilterState } from '@/lib/useFilterState';
@@ -74,8 +80,10 @@ function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): {
  * 목록을 별도 state 로 복제하지 않습니다.
  */
 export default function InventoryPage({ items, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId, failedCategories = NO_FAILED }: Props) {
+  // 주소 없이 메뉴로 들어오면 **내부재고**부터 보여 줍니다(2026-12-17 사용자 "기본화면이 내부재고로").
+  // `?asset=`·`?q=`·`?status=` 링크로 들어오면 그 링크를 그대로 따릅니다.
   const { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, resetAll } =
-    useFilterState();
+    useFilterState(INVENTORY_DEFAULT_FILTERS);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
   const [inquiryOpen, setInquiryOpen] = useState(false);

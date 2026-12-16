@@ -926,6 +926,14 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 다음 단계(설계 §6): ② 화면이 앱 DB 를 읽게(**빨라짐 + 구글시트 분당 60회 한도에서 풀림**, 영업웹 창구 숫자가 바뀌므로 integration-rules 추천) → ③ 쓰기를 앱 DB 로·시트는 거울(integration-rules 필수) → ④ 시트 끄기.
   ②단계 전에 사용자에게 받아야 할 것: 시트에서 직접 고치기를 앱으로 옮길지 · **시트 K2·L2(업체명·종료일) 수식 글자 그대로**(종료일이 works 어느 칸인지 기록이 없음) · 영업웹에 미리 알릴지.
 
+### IT 재고 리스트 기본 필터 = 내부재고 — 2026-12-17
+
+사용자 "IT 재고 리스트 눌르면 기본화면이 내부재고로 선택되어야해". 상수 `lib/filters.ts INVENTORY_DEFAULT_FILTERS`(= `INTERNAL_STOCK_STATUSES`) 한 곳 → `useFilterState(defaults)` 가 받음.
+- **주소가 통째로 빈 문자열일 때만** 기본을 걸음 — `?asset=`·`?q=`·`?status=` 로 들어오면 그 링크 그대로(임대중 기기 링크를 눌렀는데 목록에서 사라지지 않게). 판정은 `window.location.search === ''` 하나.
+- 칩을 꺼 전체로 만들면 주소에 **`status=all`**(`STATUS_ALL_MARK`) 를 남김 → 새로 고쳐도 전체 유지(안 그러면 주소가 비어 다시 내부재고). `parseFromSearch` 가 그 값을 빈 배열로 읽음.
+- `필터 초기화`(resetAll) = 기본값으로 복귀(= 내부재고).
+- `useFilterState` 는 IT 재고 리스트만 씀. 다른 화면에서 부르면 **기본값을 안 넘기면 예전 그대로**(defaults = null).
+
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
 설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.

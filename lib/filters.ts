@@ -59,11 +59,25 @@ export function hasActiveFilters(filters: Filters, searchTerm: string): boolean 
 /** "내부재고" 상태 프리셋 — 실제 상태값이 아니라 이 두 상태를 한번에 켜는 단축 칩입니다. */
 export const INTERNAL_STOCK_STATUSES = ['상품화준비중', '상품화완료'];
 
+/**
+ * 주소에 `status=all` — "사람이 일부러 전체로 두었다"는 표시.
+ * 기본값이 내부재고인 화면에서 칩을 꺼 전체로 만들었을 때 주소에 남겨,
+ * 새로 고쳐도 기본값(내부재고)으로 되돌아가지 않게 합니다.
+ */
+export const STATUS_ALL_MARK = 'all';
+
 /** 상태 필터가 정확히 "내부재고" 프리셋(순서 무관, 이 두 값만) 상태인지 확인합니다. */
 export function isInternalStockActive(status: string[]): boolean {
   if (status.length !== INTERNAL_STOCK_STATUSES.length) return false;
   return INTERNAL_STOCK_STATUSES.every((s) => normalizedMembership(status, s));
 }
+
+/**
+ * IT 재고 리스트를 주소 없이 열었을 때 처음 걸리는 필터 — **내부재고**
+ * (2026-12-17 사용자 "IT 재고 리스트 눌르면 기본화면이 내부재고로 선택되어야해").
+ * 링크(`?asset=`·`?q=`·`?status=`)로 들어오면 안 걸립니다.
+ */
+export const INVENTORY_DEFAULT_FILTERS = { status: INTERNAL_STOCK_STATUSES } as const;
 
 /** "내부재고" 칩 클릭: 이미 그 프리셋이면 전체 해제, 아니면 프리셋 두 값으로 교체합니다. */
 export function toggleInternalStock(status: string[]): string[] {
