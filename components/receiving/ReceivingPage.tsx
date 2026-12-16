@@ -24,6 +24,7 @@ import {
   countReceivingExcluding,
   DETAIL_FROM_LABEL,
   filterReceiving,
+  pendingReceivingFirst,
   receivingDetailOf,
   UNKNOWN_BUCKET,
   unitsOf,
@@ -186,7 +187,9 @@ export default function ReceivingPage({
     () => ({ kind: filters.kind, status: filters.status, categories, details, term: searchTerm }),
     [filters.kind, filters.status, categories, details, searchTerm],
   );
-  const visible = useMemo(() => filterReceiving(entries, view, detailOf), [entries, view, detailOf]);
+  // 거른 뒤 **아직 입고 안 된 줄(입고대기)을 맨 위로** — 사용자 2026-12-17.
+  // 같은 상태끼리 차례는 서버가 준 등록 최신순 그대로입니다(pendingReceivingFirst 가 안정 정렬).
+  const visible = useMemo(() => pendingReceivingFirst(filterReceiving(entries, view, detailOf)), [entries, view, detailOf]);
 
   // K1 품목 카드 — 다른 필터는 그대로 두고 품목만 바꿨을 때 대수(기타주변기기는 수량 합)
   const categoryCards = useMemo(

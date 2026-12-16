@@ -2386,6 +2386,7 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .oh-find-clear{position:absolute; top:50%; right:4px; transform:translateY(-50%); width:22px; height:22px; display:flex; align-items:center; justify-content:center; border:0; border-radius:6px; background:none; color:var(--ink-500); font-size:15px; line-height:1; cursor:pointer;}
 .oh-find-clear:hover{background:var(--ink-100); color:var(--ink-700);}
 .oh-find-state{font-size:12.5px;}
+.oh-find-state.is-warn{color:#92400e; font-weight:600;}
 .oh-recent{margin-top:10px;}
 .oh-recent > summary{cursor:pointer; font-size:13px; font-weight:800; color:var(--ink-700); padding:6px 0;}
 .oh-recent > .oh-band, .oh-recent > .oh-hint{margin-top:6px;}

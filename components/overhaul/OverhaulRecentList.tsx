@@ -255,8 +255,12 @@ export default function OverhaulRecentList({
             </button>
           ) : null}
         </div>
-        <span className="oh-dim oh-find-state">
-          {searchMode ? (finding ? '찾는 중…' : findMsg ? '' : `${rows.length}건${capped ? '+' : ''}`) : '전 기간에서 찾아요(두 글자 이상).'}
+        <span className={`oh-dim oh-find-state${searchMode && findMsg && !finding ? ' is-warn' : ''}`}>
+          {searchMode
+            ? finding
+              ? '찾는 중…'
+              : findMsg || `${rows.length}건${capped ? '+' : ''}`
+            : '전 기간에서 찾아요(두 글자 이상).'}
         </span>
       </div>
 

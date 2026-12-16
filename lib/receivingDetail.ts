@@ -148,6 +148,22 @@ export function filterReceiving<T extends FilterEntry>(entries: readonly T[], vi
   return entries.filter((e) => matches(e, view, detailOf));
 }
 
+/** 아직 입고 안 된 줄(입고대기) — 목록 맨 위에 둘 것(사용자 2026-12-17 "입고 아직안된 리스트는 항상 제일 위에") */
+export const RECEIVING_PENDING_STATUS = '입고대기';
+
+/**
+ * **아직 입고 안 된 줄을 맨 위로.** 그 안의 차례와 아래쪽 차례는 **그대로**(서버가 준 등록 최신순) —
+ * 두 덩이로 나눠 붙이기만 하므로 같은 상태끼리는 순서가 안 바뀝니다(안정).
+ * 거르기·검색을 걸어도 늘 위에 오게 `filterReceiving` **뒤**에 한 번 적용합니다.
+ * 숫자(표시 n건·상태별 대수)는 차례와 상관없으므로 영향 없음.
+ */
+export function pendingReceivingFirst<T extends Pick<FilterEntry, 'status'>>(rows: readonly T[]): T[] {
+  const pending: T[] = [];
+  const rest: T[] = [];
+  for (const r of rows) (r.status === RECEIVING_PENDING_STATUS ? pending : rest).push(r);
+  return pending.length === 0 || rest.length === 0 ? [...rows] : [...pending, ...rest];
+}
+
 /**
  * dim(품목 또는 세부) 필터만 빼고 나머지는 그대로 둔 채, 그 dim 이 value 인 줄의 **대수** —
  * 카드·칩 숫자("다른 걸 그대로 두고 이것만 바꾸면 몇 대"). lib/filters.ts countExcluding 방식.
