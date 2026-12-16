@@ -262,7 +262,10 @@
   긴 글은 `ReceivingTable` `useFlowingText`(표에 한 번 다는 위임 — 마우스 올리면 그 칸 scrollLeft 만 왕복, 포커스·움직임 줄이기면 안 함). 핸드폰(≤640)은 @media 로 빠짐(m-cards 그대로). **칸을 더하면 1920(표 1578px)·1280(938px)에서 폭 합계를 다시 잴 것.**
 - 그대로 남은 위험(안 고침): page `select('*')` 1000줄 잘림(넘으면 안내 띠만 — 카드·칩은 최근 1000건, 📊 통계는 전부 셈) · 사진으로 일괄 등록의 OCR 실패 사진이 조용히 사라짐.
 - **입고완료 창 빈 칸 채우기**(2026-12-11 신고 "다음 항목을 먼저 입력해주세요: 브랜드"): 구매입력은 브랜드를 늘 빈 칸으로 만듦(직접 등록·붙여넣기·사진 일괄도 선택) → 창이 그 줄의 빈 품목·브랜드·모델명을 주황 상자에서 받고, 서버가 `checkFillValue` 로 다시 검사해 **방금 읽은 줄의 빈 칸에만** 넣은 뒤 예전 입고완료 그대로. 판정은 `lib/receiving.ts blankFillFields`(missingRequiredFields 와 같은 기준) 한 곳 — 필수값을 늘리면 둘 다 볼 것. 브랜드를 필수에서 빼지 말 것(IT재고 제조사 칸이 빔).
-  남은 것(안 고침): 구매입력에 브랜드 칸 자체가 없음 · 일괄 수정으로 상태만 '입고완료'로 바꾼 줄은 IT재고 반영 없음(12-11 실측 — 브랜드 빈 입고완료 21줄 전부 완료 시각 없음, 사람이 시트 확인) · completeReceivingWithDetails 는 상태 확인 전에 위치·번호를 먼저 씀(예전부터).
+  남은 것(안 고침): 구매입력에 브랜드 칸 자체가 없음 · completeReceivingWithDetails 는 상태 확인 전에 위치·번호를 먼저 씀(예전부터).
+- **일괄 수정으로 '입고완료' 못 바꿈**(2026-12-16 신고 "입고완료라고 되어있는데 재고에 왜 안 나와, 2시간 넘었어"): `일괄 수정`·`입고 건 수정` 은 `updateReceiving` 만 불러 **입고 대장 줄만** 고침 → 거기서 상태를 '입고완료'로 바꾸면 IT재고에 줄이 없는 채로 완료 표시만 되고 `completed_at` 도 빔(📊 구매 통계에도 안 셈).
+  막은 곳 둘: 화면 `BulkEditModal.BULK_STATUSES`(목록에서 '입고완료' 뺌 + 상태를 켜고 안 고르면 저장 거절 — 예전엔 빈 글자가 저장됐음) · 서버 `updateReceiving`(status 가 '입고완료'면 그 줄을 다시 읽어 **이미 '입고완료'가 아니면 거절** `BULK_COMPLETE_REFUSED` — 이미 완료인 줄을 그대로 다시 저장하는 것은 막지 않음).
+  재고에 넣는 길은 `입고완료 처리` 단추 하나뿐(`completeReceivingCore` — 시트 쓰기가 **먼저**, 성공해야 상태를 바꿈). 12-11 실측 21줄처럼 이미 그렇게 바뀐 줄은 '입고대기'로 되돌린 뒤 다시 `입고완료 처리`.
 - **품목 카드·세부 칩·📊 구매·나감**(2026-12-03 ①, 설계 `docs/tasks/2026-12-03-receiving-gubun-stats.md` — 맨 위 사용자 답 Q1~Q4 우선): **page 는 Supabase 입고 대장만**(IT재고 5탭 읽기를 page 에서 뺌 — 입고 액션 7곳이 revalidatePath 를 불러 입고완료마다 5탭을 다시 읽던 것).
   IT재고는 화면이 `app/receiving/inventoryActions.ts loadReceivingInventory` 를 열 때 1번 + 다시 읽기 때만(입고 대장이 바뀌어도 다시 안 부름). **이 page 에 시트 읽기를 다시 넣지 말 것.**
   세부 구분 = 순수 `lib/receivingDetail.ts receivingDetailOf`(PC = IT재고 같은 자산번호 구분 → 모델명, 모니터 = 줄 screen → 모델 글 인치 → IT재고 화면크기 → 같은 모델 inchByModel), 인치 글자 `NN인치`. 카드·칩 숫자 = countReceivingExcluding(기타 수량 합).
@@ -277,9 +280,12 @@
   - **① 구입처·구매금액** = 앱 DB `it_asset_purchase_info` 한 곳(**구글시트엔 안 씀** — 시트 매입가·구입처 칸은 `assertWritable` 금지 칸 그대로). 읽고 쓰기 `lib/inventory/purchaseInfo.ts`(server-only, 서버 액션 아님): `writeReceivedPurchaseInfo` 는 **구매입고예정 + 새 자산(귀환자산 아님)** 일 때만, **빈 칸만** 채우고(`updated_by='입고완료'`) 사람이 적은 값은 안 덮음. insert 23505 면 다시 읽어 빈 칸 채우기로. 실패해도 **입고완료는 성공**(주황 경고만, 값은 로그에 안 찍음).
     `listAssetPurchaseInfoMap` 의 `select('*')` 1000줄 잘림도 같이 고침(`readPurchaseInfoMap` — 필요한 칸만 + range 페이지). 소급(옛 기기에 구입처·금액 채우기)은 **SQL 로 따로**(번호는 만들 때 — 46번은 2026-12-15 내부 출고가 씀) — 사용자 답 Q3 "구입처·금액만 예, '새기기'는 아니요".
   - **② `새기기` 표시** = 새 줄 비고가 `구매입고` → **`새기기 / 구매입고`**(렌탈입고는 그대로). `deriveIsNew` 는 비고 **첫 토막이 정확히 `새기기`** 일 때만 참이라 **이 순서를 뒤집지 말 것**. 자산 이력 메모 `buildPurchaseMemo`(`구매입고 / 발주처 … / 매입가 …`)와 그걸 읽는 `fillReceivedFormulas` 의 `/^(구매입고|렌탈입고)/` 는 **안 바뀜**(둘은 다른 글자 — 섞지 말 것).
-  - **③ 출고될 때 지우기 — 스위치 `lib/inventory/outboundClear.ts`**: `OUTBOUND_CLEAR_NEW_TAG`(비고 `새기기` 떼기) · `OUTBOUND_CLEAR_RESERVATION`(시트 예약 풀기). **2026-12-15 둘 다 `false` 로 배포 — 켜는 커밋은 사용자 승인 뒤 + 그때 다시 integration-rules, 1대로 시험**(시트 비고는 되돌릴 수 없음). 비상 끄기 = 그 두 줄 false.
+  - **③ 출고될 때 지우기 — 스위치 `lib/inventory/outboundClear.ts`**: `OUTBOUND_CLEAR_NEW_TAG`(비고 `새기기` 떼기) · `OUTBOUND_CLEAR_RESERVATION`(시트 예약 풀기). **2026-12-16 `OUTBOUND_CLEAR_NEW_TAG` 켬**(사용자 "임대중으로 바뀌면 새기기 표시가 사라져야 한다고 / 임대나갔는데 어떻게 새기기가 되" = 12-15 승인 대기분의 승인, integration-rules 통과). `OUTBOUND_CLEAR_RESERVATION` 은 **false 그대로** — 켜면 영업웹 화면의 예약도 같이 사라지므로 영업웹에 먼저 알린 뒤. 비상 끄기 = 그 줄 false(시트에 이미 뗀 비고는 안 되돌아감 — 사람이 다시 적음).
+    알고 감(연동희): 스위치가 꺼져 있던 때 반영돼 비고에 `새기기` 가 남은 줄을 🔁 재반영하면 `already=true` 라도 `stripped.removed` 때문에 **쓰기가 한 번 생김**(기기당 최대 1번 — 설계대로).
     비고 떼기 = 순수 `lib/inventory/history.ts stripNewTag`(**slice 두 번만 — 재조립·정규식 치환 금지**, `replaceTailInHistory` 와 같은 방식). 뒤 토막이 `*` 로 시작하면 안 뗌(`deriveMalicious` 의 `/*` 가 사라지지 않게). 쓰기는 `applyStockUnit` 의 **기존 `updateAssetInSheet` 호출 하나에 묻어감 — 새 시트 호출 0**, 뗐을 때만 자산 이력 흔적 1줄(`OUTBOUND_NEW_TAG_MEMO`, 위치 칸 null 이라 나감 집계에 안 셈).
     예약 풀기 = `lib/stockReserve/apply.ts applyReservation`(action 'release', `expectBy` = 방금 읽은 예약자) **한 길만** — `writeReservation` 직접 호출 금지. 실패해도 **재고 반영 결과는 'applied' 그대로**(완료 보고 창 "반영 안 됨"에 안 넣음), 로그·자산 이력에 code 만. `after()` 안이라 `requireUser` 안 넣음. 켤 때 영업웹에 "출고되면 IT 가 그 기기 예약을 자동으로 풉니다" 알릴 것.
+  - **③-d `새기기` 배지·거르기 숨김은 스위치 없음**(2026-12-16 — 화면·거르기만, 시트 비고·`deriveIsNew` 안 건드림): 순수 `outboundClear.showNewTag` — isNew 아님 / 위치 `임대중` / 비고에 **회수 아닌 날짜 토막**(출고 기록)이 하나라도 있음 = 한 번이라도 나갔던 기기 → 숨김. ③(비고 떼기)은 **앞으로** 나가는 기기만 고치므로 이미 나가 있던 기기는 이 판정으로 가려짐.
+    부르는 곳 = `components/InventoryTable.tsx` 배지 · `lib/filters.ts` `새기기만` 거르기(둘이 같아야 함). 날짜 토막은 `judge.historySegments` **import**(사본 금지). `lib/excel.ts` 내려받기와 영업웹 창구 `stockExport/build.ts isNew` 는 **비고 원문 기준 그대로**(it-stock/1 뜻 안 바뀜) — 거기에 showNewTag 를 쓰지 말 것.
   - **③-c `✅ 실재고체크완료` 배지 숨김은 스위치 없음**(화면만 — 시트·Supabase 조사 기록 안 건드림): 순수 `outboundClear.showStocktakeCheck` — 조사 기록 없음 / 위치 `임대중` / 비고의 **회수 아닌 마지막 날짜 ≥ 조사 날짜(한국)** 면 숨김. 날짜 토막은 `lib/overhaulSpec/judge.ts historySegments`·`kstDateOf` 를 **import**(사본 금지). 재고 현황판 `buildLocationCheckTables` 는 안 바꿈.
   - `outboundClear` 가 `judge.ts` 를 끌어와 `/`(IT 재고 리스트) 묶음이 **+2kB**(실측 300→302kB First Load) — 사본을 만드는 대신 import 를 택함.
 
@@ -759,6 +765,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   `OverhaulSaveEdit.location` → `stockWanted` 가 `spec`·`location` 을 따로 들고 `applyOverhaulStock` task 의 `location` 으로(위치 적기 ④ `placeOverhaulDevices` 와 **같은 길** — 새 시트 쓰기 길 0). 결과는 `OverhaulSaveRow.stockPlace`.
   위치 적기 대상 판정·선반 꼴 검사는 `judge.ts` 한 곳(`checkPlace`·`checkPlaceLocation`) — 화면은 `isStockShelfLocation`(= checkPlaceLocation 을 그대로 부름, **규칙 사본 만들지 말 것**). `PasteBlockView.place`·`shelfHints` 는 미리보기가 채움.
 - **기기 상세에 MAC**(2026-12-15 사용자 "기기 상세사양에서 맥주소도 표기"): `AssetDetailModal` 이 `getAssetOverhaulMac(assetId)`(app/overhaul/actions.ts — 앱 DB 최근 기록 한 줄, 시트 읽기 0)로 읽어 `MAC 주소 (오버홀 기록)` 칸에. 시트 O~Y 펼침엔 MAC 이 없음(IMPORTRANGE 가 A2:M·P2:P 만). 영업웹 기기 상세 창구(`EXPORT_COLS`)엔 **안 보냄 — 더하지 말 것**.
+- **기기 목록에서 줄 치우기**(2026-12-16 사용자 "오버홀 기기 목록 들도 지울수있는 버튼 만들어줘", 답: 까닭이 달라지면 다시 · 되돌릴 수 있게 · 까닭 안 적어도 바로): 세 목록(`위치 적기`·`사양 다름`·`확인 필요`) 줄마다 `치우기` + 줄 앞 체크 + `선택한 것 치우기`(한 번에 40대), 치운 줄은 `숨긴 것` 칸에서 `다시 보이기`.
+  **목록에서만 숨김 — 진짜 삭제 없음**(오버홀 기록·IT재고·시트 그대로). 저장 자리 = `it_overhaul_specs.list_hidden` jsonb(**SQL 순서표 56번** = `overhaul_specs_schema.sql` 블록 F — 칸 1 + 검사 2, 색인 없음). 칩 열쇠 `place`·`specDiff`·`check` 마다 쪽지 `at`·`by`·`why`·`key`(지문 60자) — **`key` 가 지금 까닭과 다르면 저절로 다시 보임**(사양이 또 바뀜·위치가 바뀜·확인할 것이 늘어남).
+  순수 판정 `lib/overhaulSpec/hide.ts` 한 곳(`hiddenKeyOf`·`isHiddenNow`·`withHideNote` — 지운 열쇠는 `{place:null}` 을 안 만들고 통째로 뺌), 읽고 쓰기 `store.ts`(`setOverhaulListHidden` — updated_at 조건부·남의 기기·취소된 기록 거절), 액션 `app/overhaul/actions.ts`(`requireUser`·revalidatePath 없음), 화면 `OverhaulHiddenList.tsx`.
+  `list_hidden` 을 `OVERHAUL_VALUE_FIELDS`·`SHEET_DB_MAP`·`VALUE_COLS`·`mirror_written`·`EXPORT_COLS` 에 **넣지 말 것**(시트·영업웹에 안 나감). 블록 F 전 판정 = `OPTIONAL_COLUMN_GROUPS.hide`(42703/PGRST204 + 칸 이름) → 단추 자리에 "SQL 56번 먼저" 안내만, 목록·저장·위치 적기는 그대로.
 - **소요시간**(2026-12-10 사용자 "얼마나 걸렸는지 쓰는 란이 없네"): `work_minutes`(분, SQL 블록 B — 1~4320) = 사람이 적음(미리보기 줄 ⏱ · 최근 기록 `setOverhaulWorkTime`). 글 읽기 = 순수 `workTime.ts` 한 곳(화면·서버 공용).
   **`LIST_COLS` 에 넣지 말 것** — store 의 `readOverhaulWorkMinutes`·`setOverhaulWorkMinutes` 만 읽고 씀(블록 B 전이면 그 둘만 no_column → 칸 숨김, 나머지 읽기는 그대로). 시트 O 거울·들여오기는 아직 안 함(거울 켤 때 integration-rules 와 같이 정할 것).
 
@@ -828,7 +838,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **사양 바꾸기 화면**(1·2단계): IT 재고 수정 창(`AssetModal` — 노트북·데스크탑은 `SpecSlotsEditor` 여섯 칸, 저장 `updateAsset(원래, 새, 열 때 값)` — **before 를 꼭 넘길 것**, 없으면 사양을 안 씀·동시 수정 검사 없음),
   자산 상세 `✎ 사양 바꾸기` → `SpecChangeDialog`(열 때 `getAssetSpec` 로 시트 새로 읽기 → `updateAssetSpec`), 확인서 표 줄(`SlotTableRows` DeviceRow — 이 화면에서 IT재고를 읽은 뒤
   출고 RAM·SSD·HDD·그래픽이 IT재고와 다를 때만 "IT재고도 바꾸기", 누를 때만). `SpecChangeDialog` 는 `createPortal(document.body)` — `.modal` 의 열림 transform 안에서 fixed 가 갇히므로 빼지 말 것.
-  사양 글자 규칙은 `specLabel.ts` 한 곳(화면은 조각마다 normalizeSlot 결과로 after 를 만들어야 서버가 안 거절). 종이 사양표 인쇄는 4단계(사용자에게 지금 사양표 모양을 받는 중).
+  사양 글자 규칙은 `specLabel.ts` 한 곳(화면은 조각마다 normalizeSlot 결과로 after 를 만들어야 서버가 안 거절).
+  **소문자·빗금 한 번에**(2026-12-16 사용자 "사양은 소문자로 입력해도 대문자로 들어갈수 있게 / i5/12/32/500/2/1660 처럼 / 로 구분해서 한번에"): `specLabel.ts` 에 **더하기만** — `upperSpecInput`(영문 a~z 만 대문자, 한글·숫자 그대로) · `upperSpecLabel` · `parseSpecPaste`(전각 `／` 정리, 6조각 아니면 오류 글, **빈 조각은 '' 로 두어 그 칸을 안 건드림**).
+  `normalizeSlot`·`checkSpecLabel`·`specLabelOf`·`planSpecEdit` 은 한 글자도 안 바꿈. 화면은 `SpecSlotsEditor` 한 곳에 `📋 빗금으로 한 번에` → AssetModal·SpecChangeDialog·ReceivingModal·ReceivingCompleteModal 네 곳에 저절로. **소문자가 왜 문제였나** = `gubunFromLabel` 이 라벨 앞 두 글자를 그대로 씀(시트 `LEFT(B,2)` 사본) → `i5…` 와 `I5…` 가 다른 구분으로 갈라졌음. 종이 사양표 인쇄는 4단계(사용자에게 지금 사양표 모양을 받는 중).
 
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 

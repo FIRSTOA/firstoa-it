@@ -83,7 +83,7 @@
 
 ### 4-1. 쓸 표·칸 — 새 표 없음, **기록 표에 칸 하나**
 
-`it_overhaul_specs` 에 칸 하나 더하기 → `supabase/overhaul_specs_schema.sql` **맨 끝 블록 F**, **SQL 순서표 52번**.
+`it_overhaul_specs` 에 칸 하나 더하기 → `supabase/overhaul_specs_schema.sql` **맨 끝 블록 F**, **SQL 순서표 56번**.
 
 ```
 list_hidden  jsonb not null default '{}'::jsonb
@@ -115,7 +115,7 @@ DB 검사(check — 값이 아니라 **모양만**)
 
 ### 4-2. 블록 F 전(=SQL 실행 전)에도 앱이 돌아야 함
 
-`store.ts` 의 `OPTIONAL_COLUMN_GROUPS` 에 `hide: ['list_hidden']` 한 줄을 더해, 42703/PGRST204 + 칸 이름일 때 **그 칸만 빼고 한 번 더** 읽고 쓴다(블록 C·E 와 똑같은 방식). 그때 화면은 목록·판정은 그대로, 치우기 단추 자리에 `SQL 52번 먼저` 안내만.
+`store.ts` 의 `OPTIONAL_COLUMN_GROUPS` 에 `hide: ['list_hidden']` 한 줄을 더해, 42703/PGRST204 + 칸 이름일 때 **그 칸만 빼고 한 번 더** 읽고 쓴다(블록 C·E 와 똑같은 방식). 그때 화면은 목록·판정은 그대로, 치우기 단추 자리에 `SQL 56번 먼저` 안내만.
 
 ### 4-3. 이 칸을 **넣으면 안 되는 곳**(새는 길 막기)
 
@@ -156,7 +156,7 @@ DB 검사(check — 값이 아니라 **모양만**)
 
 | 담당 | 할 일 | 건드릴 파일 |
 |---|---|---|
-| **db-schema 🗄️** | 블록 F — `list_hidden jsonb` + check(모양만) + 머리 주석(실행 전에도 앱이 도는지·되돌리기 예시). 순서표 **52번** 한 줄, `check_applied.sql` `steps`·`want` 에 같은 번호(칸 하나 + 검사 이름) | `supabase/overhaul_specs_schema.sql`(맨 끝에만 — 앞 블록 A~E 는 **한 줄도 고치지 말 것**) · `supabase/README.md` · `supabase/check_applied.sql` |
+| **db-schema 🗄️** | 블록 F — `list_hidden jsonb` + check(모양만) + 머리 주석(실행 전에도 앱이 도는지·되돌리기 예시). 순서표 **56번** 한 줄, `check_applied.sql` `steps`·`want` 에 같은 번호(칸 하나 + 검사 이름) | `supabase/overhaul_specs_schema.sql`(맨 끝에만 — 앞 블록 A~E 는 **한 줄도 고치지 말 것**) · `supabase/README.md` · `supabase/check_applied.sql` |
 | **sql-review 🔐** | 블록 F 검사(기존 색인·검사·트리거를 안 건드리는지, 두 번 실행해도 되는지, 데이터 바꾸는 문장 0) | 읽기만 |
 | **developer 🧑‍💻 (A — 서버)** | ① 순수 `hide.ts`: 칩 열쇠 3개·`hiddenKeyOf`·`isHiddenNow(hidden, kind, nowKey)`·글자 길이 상수 ② `store.ts`: `LIST_COL_NAMES` 에 `list_hidden`, `OPTIONAL_COLUMN_GROUPS.hide`, `setOverhaulListHidden(id, kind, patch|null, expectUpdatedAt)` ③ `loadOverhaulBoard`: 기기마다 `lists` 에서 숨긴 칩을 빼고 `hidden` 칸을 채움, `counts` 에 `hidden` 더함, 줄 거르기(749줄)에 "숨긴 것만 있어도 남김" ④ 액션 `hideOverhaulDevice` / `unhideOverhaulDevice`(둘 다 `requireUser()` + 같은 사이트 확인, `revalidatePath` 없음) ⑤ `replaceOverhaulRecord` 가 덮어 쓸 때 `list_hidden` 비움(R2) | `lib/overhaulSpec/hide.ts`(새 파일) · `lib/overhaulSpec/store.ts` · `lib/overhaulSpec/types.ts` · `app/overhaul/actions.ts` |
 | **developer 🧑‍💻 (B — 화면)** | 칩 하나 더(`숨긴 것`), 줄마다 치우기 단추(칩별 글자), 체크칸을 세 칩에 확장, `선택한 것 치우기 (n)`, 초록 띠 + 되돌리기, 숨긴 목록 표, 실패 되돌림 | `components/overhaul/OverhaulPage.tsx` · `components/overhaul/OverhaulPlaceList.tsx` · `components/overhaul/ohTypes.ts` |
@@ -166,7 +166,7 @@ DB 검사(check — 값이 아니라 **모양만**)
 
 **integration-rules 🔗 는 안 끼움** — 구글시트·네이버·카톡에 쓰는 코드가 **0줄** 바뀌기 때문. 단서: 구현 중에 `apply.ts`·`sheetMirror.ts`·`inventory/sheets.ts`·outbox 파일이 diff 에 한 줄이라도 들어오면 **그 자리에서 멈추고 integration-rules 를 끼울 것**.
 
-작업 순서: db-schema → sql-review → (사용자가 52번 실행) ∥ developer A → developer B → ui-designer → qa-checker. 블록 F 전에도 배포는 안전하다(§4-2).
+작업 순서: db-schema → sql-review → (사용자가 56번 실행) ∥ developer A → developer B → ui-designer → qa-checker. 블록 F 전에도 배포는 안전하다(§4-2).
 
 ---
 
