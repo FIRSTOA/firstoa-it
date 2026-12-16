@@ -3,6 +3,25 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "1c0dafd0f6",
+    "date": "2026-12-16",
+    "time": "14:38",
+    "subject": "오버홀 사양 — 구글 시트 '오버홀사양' 연결 끊기(들여오기·거울 off)",
+    "crew": [
+      "integration-rules",
+      "developer",
+      "feature-planner",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "3ee7244d29",
+    "date": "2026-12-16",
+    "time": "14:26",
+    "subject": "매출증대 › 고객 환경 파악 — 업체별 관리영역 6개 점검·장비·비공개 현장 사진(SQL 52)",
+    "crew": []
+  },
+  {
     "hash": "a1815c6252",
     "date": "2026-12-16",
     "time": "14:10",
