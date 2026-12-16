@@ -18,6 +18,13 @@ export type GapCategory = (typeof GAP_CATEGORIES)[number];
 /** 자산번호 꼴 — lib/works/client.ts 가 쓰는 꼴과 같게(대문자로 바꾼 뒤) */
 const ASSET_ID_RE = /^[A-Z0-9._-]{1,30}$/;
 
+/**
+ * 글자·숫자가 하나도 없는 열쇠(`-` · `.` · `_--` 류)는 자산번호로 보지 않습니다.
+ * works 자산번호 칸에 `-` 만 적힌 줄이 있으면 ASSET_ID_RE 는 통과해 **자산번호가 `-` 인 줄**을 IT재고에 만들 뻔했습니다
+ * (2026-12-17 등록 범위를 셋으로 넓히며 Node 시험에서 잡음). `미부착`·`위탁` 은 한글이라 ASSET_ID_RE 가 이미 막습니다.
+ */
+const HAS_ALNUM_RE = /[A-Z0-9]/;
+
 /** 임대중 판정 — lib/pcLifecycle/load.ts 와 같은 규칙(글자 사본을 새로 만들지 말 것) */
 export function isRenting(rentalStatus: string): boolean {
   return /임대\s*중/.test(String(rentalStatus ?? ''));
@@ -119,7 +126,7 @@ function ymd(v: unknown): string {
 
 /** 번호 꼴이 쓸 만한지 — 대문자로 바꾼 열쇠 기준 */
 export function looksLikeAssetId(key: string): boolean {
-  return ASSET_ID_RE.test(key);
+  return ASSET_ID_RE.test(key) && HAS_ALNUM_RE.test(key);
 }
 
 /** IT재고 쪽 한 줄(필요한 칸만 — 서버가 Asset 에서 옮겨 담음) */
@@ -252,10 +259,21 @@ function sortLines(lines: GapRentalLine[]): GapRentalLine[] {
 // 여기(순수)에는 화면·서버가 같이 쓰는 **글자·숫자·모양**만 둡니다 — 시트·DB·works 를 부르지 않습니다.
 
 /**
- * 이번 ②단계에서 **등록할 수 있는 품목 — 데스크탑만**(사용자 결정).
- * 노트북·모니터는 목록에 보이더라도 서버가 거절합니다(실측 데스크탑 373 · 노트북 564 · 모니터 516).
+ * 등록할 수 있는 품목 — **데스크탑 · 노트북 · 모니터 셋**(2026-12-17 사용자 "임대리스트 기기 등록 시작해").
+ * 처음(2026-12-16)엔 데스크탑만이었고, 데스크탑 묶음을 확인한 뒤 셋으로 넓혔습니다.
+ * 셋은 `formulaFill.AUTO_ROLES` 의 FormulaCategory 와 **같은 목록**이어야 합니다 — 그 밖의 탭은 자동 수식 칸이 없어
+ * 새 줄의 구분·품목·업체명·종료일이 영영 빕니다(빔프로젝트·기타주변기기는 지금도 ①에서 아예 안 셉니다).
+ * **한 번에 한 품목씩** 만듭니다(화면이 품목 칩을 고르게 함) — 서버는 섞여 와도 품목마다 따로 처리합니다.
  */
-export const REGISTER_CATEGORY: GapCategory = '데스크탑';
+export const REGISTER_CATEGORIES = ['데스크탑', '노트북', '모니터'] as const satisfies readonly GapCategory[];
+
+/** 그 품목을 등록할 수 있는지 — 화면·서버가 같이 보는 한 곳 */
+export function canRegisterCategory(c: string): c is GapCategory {
+  return (REGISTER_CATEGORIES as readonly string[]).includes(c);
+}
+
+/** 안내 글에 쓰는 품목 이름(예: `데스크탑·노트북·모니터`) */
+export const REGISTER_CATEGORY_TEXT = REGISTER_CATEGORIES.join('·');
 
 /** 한 요청에서 새로 만드는 최대 대수 — 구글시트 쓰기 분당 60회를 앱 전체가 같이 씀(반출 12대·일괄 예약 10대와 같은 감각) */
 export const REGISTER_BATCH_MAX = 20;

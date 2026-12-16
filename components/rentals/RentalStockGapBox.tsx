@@ -9,7 +9,8 @@ import {
   GAP_LIST_MAX,
   GAP_REGISTER_STATUS_LABEL,
   REGISTER_BATCH_MAX,
-  REGISTER_CATEGORY,
+  canRegisterCategory,
+  REGISTER_CATEGORY_TEXT,
   REGISTER_CONFIRM_TEXT,
   REGISTER_REMARK,
   type GapCategory,
@@ -306,6 +307,10 @@ export default function RentalStockGapBox() {
   function changeFilter(c: GapCategory | '') {
     setFilter(c);
     setSelected(new Set());
+    // 지난 등록 결과도 닫음 — 남겨 두면 [🔁 못 한 것만 다시] 가 **다른 품목** 열쇠를 담은 채로 보임
+    // (서버는 품목을 works 로 다시 정해 잘못 만들지는 않지만, 지금 보는 품목과 다른 기기가 같이 가서 놀람)
+    setRegRes(null);
+    setRegError('');
   }
 
   function toggleKey(key: string) {
@@ -364,13 +369,14 @@ export default function RentalStockGapBox() {
   const unsureTotal = result ? result.unsureByCategory.reduce((s, g) => s + g.n, 0) : 0;
   const missingTotal = result ? GAP_CATEGORIES.reduce((s, c) => s + result.missingByCategory[c], 0) : 0;
 
-  const canRegister = filter === REGISTER_CATEGORY;
+  // 등록은 **한 번에 한 품목씩** — 품목 칩을 골랐고 그 품목이 등록할 수 있는 품목일 때만(전체 칩에서는 안내만)
+  const canRegister = canRegisterCategory(filter);
   const shownKeys = useMemo(
     () =>
-      result
-        ? result.missing.filter((l) => l.category === REGISTER_CATEGORY && l.key).map((l) => l.key)
+      result && canRegisterCategory(filter)
+        ? result.missing.filter((l) => l.category === filter && l.key).map((l) => l.key)
         : [],
-    [result],
+    [result, filter],
   );
   const selCount = selected.size;
   const tooMany = selCount > REGISTER_BATCH_MAX;
@@ -442,7 +448,7 @@ export default function RentalStockGapBox() {
               </div>
 
               {result.missing.length > 0 && !canRegister && (
-                <div className="rg-note rg-pc-only">지금은 데스크탑만 등록할 수 있어요 — 위에서 &apos;데스크탑&apos; 을 눌러 주세요.</div>
+                <div className="rg-note rg-pc-only">등록은 한 번에 한 품목씩이에요 — 위에서 {REGISTER_CATEGORY_TEXT} 가운데 하나를 눌러 주세요.</div>
               )}
               {result.missing.length > 0 && (
                 <div className="rg-note rg-mobile-note">등록은 PC 에서 해 주세요.</div>
@@ -471,7 +477,7 @@ export default function RentalStockGapBox() {
                       setConfirmKeys(Array.from(selected));
                     }}
                   >
-                    선택한 {n(selCount)}대 IT재고에 등록
+                    선택한 {n(selCount)}대 {filter} IT재고에 등록
                   </button>
                 </div>
               )}
@@ -569,8 +575,8 @@ export default function RentalStockGapBox() {
           )}
 
           <div className="rg-foot">
-            점검은 <strong>세어 보기만</strong> 해요. 등록은 <strong>데스크탑만</strong>, 한 번에 {REGISTER_BATCH_MAX}대까지, PC 에서만 할 수
-            있어요.
+            점검은 <strong>세어 보기만</strong> 해요. 등록은 <strong>한 번에 한 품목씩</strong>({REGISTER_CATEGORY_TEXT}),
+            한 번에 {REGISTER_BATCH_MAX}대까지, PC 에서만 할 수 있어요.
           </div>
         </div>
       )}

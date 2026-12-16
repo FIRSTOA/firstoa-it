@@ -36,13 +36,15 @@ import {
   lineFromWorks,
   looksLikeAssetId,
   registerMovementMemo,
+  canRegisterCategory,
   REGISTER_BATCH_MAX,
-  REGISTER_CATEGORY,
+  REGISTER_CATEGORY_TEXT,
   REGISTER_CONFIRM_TEXT,
   REGISTER_INPUT_MAX,
   REGISTER_MEMO_HEAD,
   REGISTER_REMARK,
   REGISTER_REST_MS,
+  type GapCategory,
   type GapRegisterRow,
   type GapRegisterStatus,
   type GapRegisterStop,
@@ -121,12 +123,14 @@ function registerFailure(err: unknown): { status: GapRegisterStatus; message: st
 
 /**
  * 시트에 넣을 값 — **자산번호·모델명·제조사·위치·시리얼·비고 여섯 칸만**(buildRowArray 가 쓰는 칸).
- * 사양(B)은 비우고(§9 Q4), 화면크기는 '-'(데스크탑은 쓰지도 않음), `isNew` 는 false(비고 첫 토막이 `새기기` 가 아니어야 함).
+ * 사양(B)은 비우고(§9 Q4), `isNew` 는 false(비고 첫 토막이 `새기기` 가 아니어야 함).
+ * 화면크기는 '-' 로 두는데 buildRowArray 가 그것을 '' 로 바꿔 쓰고, 노트북·모니터는 그 칸이 수식 자리라
+ * (SCREEN_FORMULA_CATEGORIES) **아예 쓰지 않습니다** — 셋 다 수식을 값으로 굳히지 않습니다.
  */
-function assetOf(key: string, line: GapRentalLine): Asset {
+function assetOf(key: string, line: GapRentalLine, category: GapCategory): Asset {
   return {
     assetId: key,
-    category: REGISTER_CATEGORY,
+    category,
     brand: line.maker.slice(0, 60),
     model: line.model.slice(0, 60) || '확인필요',
     cpu: '',
@@ -236,7 +240,7 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
 
   const head = keys.slice(0, REGISTER_BATCH_MAX);
   const over = keys.slice(REGISTER_BATCH_MAX);
-  const targets: { key: string; line: GapRentalLine }[] = [];
+  const targets: { key: string; line: GapRentalLine; category: GapCategory }[] = [];
   for (const key of head) {
     const line = candidate.get(key) ?? null;
     if (!line) {
@@ -248,15 +252,15 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
       );
       continue;
     }
-    if (line.category !== REGISTER_CATEGORY) {
-      put(key, line, 'failed', `이번에는 ${REGISTER_CATEGORY}만 만들어요 — ${line.category} 은(는) 아직 만들지 않아요.`);
+    if (!canRegisterCategory(line.category)) {
+      put(key, line, 'failed', `${REGISTER_CATEGORY_TEXT} 만 만들어요 — ${line.category || '품목을 모르는 줄'} 은(는) 만들지 않아요.`);
       continue;
     }
     if (stockKeys.has(key)) {
       put(key, line, 'exists', 'IT재고에 이미 줄이 있어요 — 만들지 않았어요.');
       continue;
     }
-    targets.push({ key, line });
+    targets.push({ key, line, category: line.category });
   }
   for (const key of over) {
     put(key, candidate.get(key) ?? null, 'left', `한 번에 ${REGISTER_BATCH_MAX}대까지만 만들어요 — 남은 것은 [🔁 다시] 로 이어서 해 주세요.`);
@@ -265,11 +269,12 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
   // 6) 차례로 만들기 — 기기 사이 쉼, 429 면 남은 기기는 시트를 부르지 않음, 시간이 모자라면 남김
   const warnings: string[] = [];
   const createdIds: string[] = [];
-  const fillTargets: { assetId: string; rowHint?: number }[] = [];
+  /** 자동 수식 붙이기 대상 — **품목(탭)마다 따로** 모읍니다(fillAutoFormulas 는 탭 하나를 받음) */
+  const fillByCategory = new Map<GapCategory, { assetId: string; rowHint?: number }[]>();
   let stopped: GapRegisterStop = over.length > 0 ? 'batch' : '';
 
   for (let i = 0; i < targets.length; i++) {
-    const { key, line } = targets[i];
+    const { key, line, category } = targets[i];
     if (Date.now() >= deadline) {
       for (const t of targets.slice(i)) put(t.key, t.line, 'left', '시간이 모자라 아직 만들지 않았어요 — [🔁 다시] 를 눌러 주세요.');
       stopped = 'time';
@@ -279,7 +284,7 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
 
     try {
       const out = await createAssetInSheet(
-        assetOf(key, line),
+        assetOf(key, line, category),
         {
           fromLocation: null,
           fromStatus: null,
@@ -292,7 +297,10 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
       );
       put(key, line, 'created', '', out.rowNumber);
       createdIds.push(key);
-      fillTargets.push({ assetId: key, rowHint: out.rowNumber ?? undefined });
+      const bucket = fillByCategory.get(category);
+      const one = { assetId: key, rowHint: out.rowNumber ?? undefined };
+      if (bucket) bucket.push(one);
+      else fillByCategory.set(category, [one]);
       warnings.push(...out.warnings);
     } catch (err) {
       const f = registerFailure(err);
@@ -308,13 +316,16 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
     }
   }
 
-  // 7) 자동 계산 칸(구분·VGA·품목·업체명·종료일·오버홀) — 묶음이 끝나고 **탭 하나에 1번**. 던지지 않음
-  if (fillTargets.length > 0) {
+  // 7) 자동 계산 칸(구분·VGA·품목·업체명·종료일·오버홀 / 모니터는 화면크기·사양·품목·업체명·종료일) —
+  //    묶음이 끝나고 **탭 하나에 1번**. 던지지 않음(줄은 이미 생겼으니 성공).
+  for (const [category, list] of fillByCategory) {
     try {
-      const fill = await fillAutoFormulas(REGISTER_CATEGORY, fillTargets);
+      const fill = await fillAutoFormulas(category, list);
       warnings.push(...fill.warnings);
     } catch {
-      warnings.push('새 줄의 자동 계산 칸(구분·품목·업체명·종료일·오버홀)을 못 붙였어요 — 시트에서 위 줄 수식을 끌어 내려 주세요.');
+      warnings.push(
+        `${category} 새 줄의 자동 계산 칸(구분·품목·업체명·종료일 …)을 못 붙였어요 — 시트에서 위 줄 수식을 끌어 내려 주세요.`,
+      );
     }
   }
 

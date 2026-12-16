@@ -466,7 +466,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 
 설계 `docs/tasks/2026-12-16-rental-to-stock-register.md`(맨 위 §0 → §4 점검 → §6 등록 안전장치 → §8 위험 → §9 사용자에게 물을 것). 사용자 요청 "임대리스트에서 임대중인것들은 다 재고로 등록해야해 / 임대중으로 처리하고".
 **2026-12-16 실측**(배포 화면 [점검하기]): 임대 중인 IT 기기 3,630대 중 **재고에 줄 없음 1,453대**(데스크탑 373 · 노트북 564 · 모니터 516) · 등록 못 하는 줄 468(자산번호 칸이 `미부착` 361 · `위탁` 17 · works 에 같은 번호 여러 줄 89 · 한 칸에 여러 개 1) · IT재고엔 있는데 위치가 임대중 아님 35 · 입고 대장 `입고완료` 인데 재고에 없음 55. 표본 8대를 시트에서 직접 찾아 **정말 없음** 확인(IT재고 전체 자산번호 2,877 · 그중 위치 `임대중` 1,967 — 임대 나간 기기의 절반쯤이 시트에 없음).
-**②는 사용자 결정(2026-12-16 "데스크탑 373대부터 시험")으로 데스크탑만** — 노트북·모니터는 **서버가 거절**(`REGISTER_CATEGORY`). 범위를 넓힐 때 그 상수와 화면 안내를 같이 고치고 integration-rules 를 다시 받을 것. `미부착` 361대는 사용자가 "지금은 그냥 둠"(목록도 안 만듦).
+**②는 2026-12-16 데스크탑만으로 시작했다가 2026-12-17 사용자 "임대리스트 기기 등록 시작해 미부착은 빼고 임대중인것 중에 자산등록 안된것만" 으로 데스크탑·노트북·모니터 셋**(`REGISTER_CATEGORIES`·`canRegisterCategory` 한 곳 — `formulaFill.AUTO_ROLES` 의 FormulaCategory 와 **같은 목록이어야 함**, 그 밖 탭은 자동 수식 칸이 없어 구분·품목·업체명·종료일이 영영 빔). 더 넓힐 때 그 상수와 화면 안내를 같이 고치고 integration-rules 를 다시 받을 것. `미부착` 361대는 사용자가 "지금은 그냥 둠"(목록도 안 만듦).
 - **읽기만** — works·구글시트·Supabase 어디에도 한 글자도 안 씀. 캐시 0·`revalidatePath` 0·폴링 0(사람이 `점검하기`·🔄 를 누를 때만). 한 번 = works 1회 + `listAllAssets` 1회 + 입고 대장 페이지 읽기.
 - 파일: 순수 `lib/inventory/rentalGapRules.ts`(판정·집계 — 실행 import 는 `pcLifecycle/rules`·`rentals/spec`·`overhaulSpec/config` 순수 셋만) · server-only `lib/inventory/rentalGapSource.ts`(읽기 한 곳) · 액션 `app/rentals/stockGapActions.ts`(`requireUser` + 같은 사이트 확인) · 화면 `components/rentals/RentalStockGapBox.tsx` + **CSS 따로 파일** `components/rentals/rentalGap.css`(접두 `.rg-*` — `app/globals.css` 는 늘 겹치는 파일이라 안 건드림).
 - 맞추기 열쇠 = `overhaulAssetKey`(NFKC·공백 제거·대문자) — **`findAssetsInSheets` 를 쓰지 말 것**(글자가 똑같아야 찾음). 임대중 판정 `/임대\s*중/`·번호 하나 판정 `singleAssetKey` 는 **import**(사본 금지).
@@ -477,7 +477,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **②(등록) — 쓰는 길은 `lib/inventory/rentalGapRegister.ts` 한 곳**(server-only, 액션 `registerRentalGapAssets`): 화면은 **자산번호 열쇠와 확인 글자 `등록` 만** 보내고, 서버가 works 를 **다시 읽어** 모델·제조사·시리얼을 만듦(화면 값을 안 믿음). integration-rules 전후 통과 · qa-checker 통과.
   - **`createAssetInSheet` 를 직접 부름**(`app/actions.ts createAsset` 금지 — 부를 때마다 `revalidatePath(/)` 라 20번이면 5탭을 20번 다시 읽음). `formulaFill:defer` 로 모아 두고 묶음 끝에 `fillAutoFormulas(데스크탑, …)` **1번**(묶음당 구글 호출 = 쓰기 21·읽기 2~6, `inline` 이면 +40).
   - **거절 조건(하나라도 걸리면 한 대도 안 만듦)**: works 읽기 실패(사본으로 대신 안 함) · `listAllAssets().failed` 에 탭이 **하나라도** 있음(품목별 부분 허용 금지 — works 품목과 실제 탭이 다를 수 있어 중복 줄이 생김) · 확인 글자 다름 · `DATA_SOURCE!==sheets`.
-  - 대상 = 지금도 임대중 + 데스크탑 + `singleAssetKey`+번호 꼴 + works 안 열쇠 하나. 같은 열쇠는 앞 하나만, **한 요청 20대**(`REGISTER_BATCH_MAX`), 기기 사이 **1.2초**, 429면 남은 건 멈춤, 240초 마감(`/rentals` maxDuration 300).
+  - 대상 = 지금도 임대중 + `canRegisterCategory` 통과 품목 + `singleAssetKey`+번호 꼴 + works 안 열쇠 하나. 같은 열쇠는 앞 하나만, **한 요청 20대**(`REGISTER_BATCH_MAX`), 기기 사이 **1.2초**, 429면 남은 건 멈춤, 240초 마감(`/rentals` maxDuration 300).
+  - **한 번에 한 품목씩**: 화면이 품목 칩을 골랐을 때만 체크 칸을 보임(전체 칩은 안내만). 서버는 품목이 섞여 와도 **품목마다 `fillAutoFormulas` 를 따로 1번**(`fillByCategory` — 그 함수는 탭 하나를 받음).
+  - **`미부착`·`위탁` 은 한글이라 `ASSET_ID_RE` 가 이미 막고**, `-` 처럼 글자·숫자가 하나도 없는 칸은 `HAS_ALNUM_RE` 가 막음(2026-12-17 — 그 전엔 자산번호가 `-` 인 줄을 만들 뻔했음). 이 판정은 ① 목록·숫자에도 같이 쓰임.
+  - 새 줄에 **사양(B)·화면크기는 안 씀**: `buildRowArray` 가 `PC_CATEGORIES`(노트북·데스크탑)에서 `specLabel` 이 있을 때만 B 를 쓰고(우리는 `specLabel=''`), `SCREEN_FORMULA_CATEGORIES`(노트북·모니터)면 화면크기 칸을 아예 안 씀 → 모니터 A(화면크기)·B(사양) 수식이 안 굳음.
   - 새 줄에 쓰는 칸 = 자산번호·모델명(비면 `확인필요`)·제조사·시리얼·위치 `임대중`·비고 **`임대리스트 등록`**(`buildRowArray` 가 쓰는 여섯 칸 — 수식 칸은 `fillAutoFormulas` 가 붙임). `specLabel=`·`screen=-`·`isNew=false`.
   - **자산 이력은 `toLocation:null`** — `sheets.ts createAssetInSheet` 의 `movementContext` 에 `toLocation?`·`toStatus?` 를 더하고 **이 길만 null**(diff 3줄). `undefined` 와 `null` 을 구분할 것(`??` 로 쓰면 null 이 무시됨) — 안 그러면 나간 기기 집계가 등록 대수만큼 "오늘 나감"으로 셈. 메모 `임대리스트 등록 — 임대중 · <거래처> · 순번 n · 납품 YYYY-MM-DD`(`신규 등록`·`구매입고`·`렌탈입고`·`출고 준비 완료 보고 — ` 를 `memoSafe` 가 지움).
   - `logAssetMovement` 는 실패해도 false 만 돌려주고 `createAssetInSheet` 가 그 값을 버림 → 등록 길이 묶음 뒤 `asset_movements` 를 **한 번 읽어** 메모 머리로 확인하고 빠진 것만 경고(확인 자체가 실패하면 **거짓 경고 안 냄**).
