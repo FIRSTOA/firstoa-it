@@ -6,10 +6,12 @@ import {
   SPEC_SLOTS,
   SPEC_TEXT_MAX,
   normalizeSlot,
+  parseSpecPaste,
   planSpecEdit,
   splitSpecLabel,
   type SpecPatch,
   type SpecSlot,
+  upperSpecInput,
 } from '@/lib/inventory/specLabel';
 
 /**
@@ -149,7 +151,26 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, catego
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result.label, result.error, result.changed]);
 
-  const setSlot = (i: number, v: string) => setRaw((prev) => prev.map((p, k) => (k === i ? v : p)));
+  const setSlot = (i: number, v: string) => setRaw((prev) => prev.map((p, k) => (k === i ? upperSpecInput(v) : p)));
+
+  // 빗금 한 줄 붙여넣기 — 미리 보여 주고 [넣기] 를 눌러야 여섯 칸에 값만 채움(저장 아님)
+  const [pasteText, setPasteText] = useState('');
+  const paste = useMemo(() => (pasteText.trim() ? parseSpecPaste(pasteText) : null), [pasteText]);
+  const pastePreview = useMemo(() => {
+    if (!paste || !paste.ok) return null;
+    const pieces = upperSpecInput(pasteText.replace(/[／⁄]/g, '/')).trim().split('/');
+    return SPEC_SLOTS.map((slot, i) => {
+      const part = paste.parts[i];
+      if (part === '') return `${slot} (안 건드림)`;
+      const typed = (pieces[i] ?? '').replace(/\s+/g, '');
+      return typed !== part ? `${slot} ${typed}→${part}` : `${slot} ${part}`;
+    }).join(' · ');
+  }, [paste, pasteText]);
+  const applyPaste = () => {
+    if (!paste || !paste.ok) return;
+    setRaw((prev) => prev.map((p, i) => (paste.parts[i] === '' ? p : paste.parts[i])));
+    setPasteText('');
+  };
 
   const previewAfter = (() => {
     if (!result.changed) return null;
@@ -173,6 +194,39 @@ export default function SpecSlotsEditor({ before, initialPatch, disabled, catego
 
   return (
     <div className="spec-editor">
+      {slotMode && (
+        <div className="spec-paste">
+          <label className="spec-paste-label" htmlFor={`${listId}-paste`}>
+            📋 빗금으로 한 번에
+          </label>
+          <div className="spec-paste-row">
+            <input
+              id={`${listId}-paste`}
+              value={pasteText}
+              disabled={disabled}
+              placeholder="i5/12/16/256/x/내장"
+              autoComplete="off"
+              autoCapitalize="off"
+              onChange={(e) => setPasteText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  applyPaste();
+                }
+              }}
+            />
+            <button type="button" className="chip" disabled={disabled || !paste || !paste.ok} onClick={applyPaste}>
+              넣기
+            </button>
+          </div>
+          {paste && !paste.ok && (
+            <div className="spec-paste-error" style={{ color: 'var(--red-600)' }}>
+              {paste.error}
+            </div>
+          )}
+          {pastePreview && <div className="spec-paste-preview">{pastePreview}</div>}
+        </div>
+      )}
       {slotMode ? (
         <div className="spec-slots">
           {SPEC_SLOTS.map((slot, i) => {

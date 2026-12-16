@@ -4715,6 +4715,13 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
 }
 .spec-text input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
 .spec-text .spec-text-note{font-size:12px; color:var(--ink-500);}
+.spec-paste{display:flex; flex-direction:column; gap:5px; margin-bottom:10px; padding:8px 10px; border:1px dashed var(--ink-300, #cbd5e1); border-radius:8px; background:var(--ink-50, #f8fafc);}
+.spec-paste-label{font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.spec-paste-row{display:flex; gap:6px; align-items:stretch;}
+.spec-paste-row input{flex:1; min-width:0; padding:6px 8px; border:1px solid var(--ink-200); border-radius:6px; font-size:13px;}
+.spec-paste-row input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100); outline:none;}
+.spec-paste-error{font-size:12px;}
+.spec-paste-preview{font-size:12px; color:var(--ink-700, #334155); word-break:break-all;}
 /* 오버홀 때 잰 값 — 접힘, 흐린 글씨 */
 .spec-overhaul{font-size:12px; color:var(--ink-500); border-top:1px dashed var(--ink-200); padding-top:8px;}
 .spec-overhaul summary{cursor:pointer; font-weight:700; padding:4px 0; list-style-position:inside;}
@@ -4749,6 +4756,9 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .spec-slot-x{right:6px; bottom:7px; min-height:30px; padding:2px 10px; font-size:13px;}
   .spec-slot.has-x input{padding-right:52px;}
   .spec-preview{font-size:13px;}
+  .spec-paste-row input{font-size:16px; min-height:44px; padding:9px 10px;}
+  .spec-paste-row .chip{min-height:44px; padding:0 16px; font-size:14px;}
+  .spec-paste-preview, .spec-paste-error{font-size:13px;}
   .spec-overhaul summary{min-height:44px; display:flex; align-items:center;}
   .spec-edit-link{min-height:36px; padding:4px 12px; font-size:13px;}
   .spec-stock-hint{font-size:12.5px;}

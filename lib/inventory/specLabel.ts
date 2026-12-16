@@ -329,3 +329,54 @@ export function stockLabelPatchFromSpec(spec: SalesSpec): Partial<Record<'RAM' |
   if (gpu) out['그래픽'] = gpu;
   return out;
 }
+
+// ── 입력 지점 전용(2026-12-16) — 사람이 치는 글만 대문자로 / 빗금 한 줄을 여섯 칸으로 ──
+// normalizeSlot·checkSpecLabel·planSpecEdit 은 그대로 둠(오버홀·확인서·시트 되읽기가 같이 씀).
+// 아래 함수는 화면 입력 칸(SpecSlotsEditor 등)에서만 부름 → 앞으로 넣는 값만 대문자, 시트에 이미 든 값은 안 건드림.
+
+/** 영문(a-z)만 대문자로 — 한글·숫자·기호 그대로(i5 → I5, x → X, 1660s → 1660S, 내장 → 내장) */
+export function upperSpecInput(text: string): string {
+  return String(text ?? '').replace(/[a-z]/g, (c) => c.toUpperCase());
+}
+
+/** 빗금으로 이어 쓴 사양 글자의 영문을 대문자로(빗금·빈 조각 그대로) */
+export function upperSpecLabel(label: string): string {
+  return upperSpecInput(label);
+}
+
+export type SpecPasteResult =
+  | {
+      ok: true;
+      /** 칸마다 정리된 값(normalizeSlot 결과). 사람이 비워 둔 조각('')은 '' — 그 칸은 안 건드림 */
+      parts: string[];
+    }
+  | { ok: false; error: string; count: number };
+
+/**
+ * 빗금 한 줄(`i5/12/16/256/x/내장`)을 여섯 칸으로. 전각 빗금(／)·앞뒤 공백 정리 → 영문 대문자 → 딱 6조각이 아니면 error.
+ * 빈 조각(`//`)은 X 가 아니라 빈 칸 그대로(그 칸은 안 건드림). 칸 하나가 규칙에 안 맞으면 normalizeSlot 의 쉬운 말 error.
+ */
+export function parseSpecPaste(text: string): SpecPasteResult {
+  const t = upperSpecInput(String(text ?? '').replace(/[／⁄]/g, '/')).trim();
+  if (t === '') return { ok: false, error: '6조각이어야 해요 — 지금 0조각이에요(CPU/세대/RAM/SSD/HDD/그래픽, 없으면 X)', count: 0 };
+  const pieces = t.split('/');
+  if (pieces.length !== SPEC_SLOTS.length) {
+    return {
+      ok: false,
+      error: `6조각이어야 해요 — 지금 ${pieces.length}조각이에요(CPU/세대/RAM/SSD/HDD/그래픽, 없으면 X)`,
+      count: pieces.length,
+    };
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < SPEC_SLOTS.length; i++) {
+    const piece = pieces[i].trim();
+    if (piece === '') {
+      parts.push('');
+      continue;
+    }
+    const r = normalizeSlot(SPEC_SLOTS[i], piece);
+    if ('error' in r) return { ok: false, error: r.error, count: pieces.length };
+    parts.push(r.value);
+  }
+  return { ok: true, parts };
+}
