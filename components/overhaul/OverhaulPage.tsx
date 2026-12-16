@@ -585,7 +585,8 @@ export default function OverhaulPage() {
           <OhBadge tone={importOn ? 'good' : 'muted'}>시트 들여오기 {sheet ? (importOn ? '켜짐' : '꺼짐') : '…'}</OhBadge>
           <OhBadge tone={mirrorOn ? 'good' : 'muted'}>시트 거울 {mirrorOn ? '켜짐' : '꺼짐'}</OhBadge>
           <OhBadge tone={stockWriteOn ? 'good' : 'muted'}>IT재고 쓰기 {stockWriteOn ? '켜짐' : '꺼짐'}</OhBadge>
-          {board && board.mirrorPending > 0 ? <OhBadge tone="warn">시트에 아직 못 적은 기록 {board.mirrorPending}</OhBadge> : null}
+          {/* 거울이 꺼져 있으면 다시 적을 길이 없어 숨김 — 켜면 다시 보임 */}
+          {board && board.mirrorPending > 0 && mirrorOn ? <OhBadge tone="warn">시트에 아직 못 적은 기록 {board.mirrorPending}</OhBadge> : null}
           {board && board.mirrorPending > 0 && mirrorOn ? (
             <button type="button" className="btn btn-ghost oh-btn" onClick={runRetryAll} disabled={retryBusy || tableMissing}>
               {retryBusy ? '적는 중…' : '🔁 시트에 다시 적기'}
