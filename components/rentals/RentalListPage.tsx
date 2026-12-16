@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getRentalFilterOptions, searchRentals, type RentalRow } from '@/app/rentals/actions';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import RentalSyncModal from './RentalSyncModal';
+import RentalStockGapBox from './RentalStockGapBox';
 
 const PAGE_SIZE = 50;
 
@@ -274,6 +275,8 @@ export default function RentalListPage({ sheetUrl }: { sheetUrl: string | null }
           </button>
         </div>
       )}
+
+      <RentalStockGapBox />
 
       <RentalSyncModal
         open={syncOpen}

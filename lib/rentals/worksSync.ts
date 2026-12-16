@@ -4,7 +4,7 @@ import { WORKS_APP_ORIGIN } from '@/lib/works/appUrl';
 
 /**
  * 임대리스트(/rentals)의 로컬 사본(it_rental_list)을 firstoa-works(별도 ERP, Supabase
- * 프로젝트 ajpcadmhfumcdwjseqez)의 assets 테이블에서 읽어 채웁니다. 예전엔 구글시트
+ * 프로젝트 — 주소는 환경값)의 assets 테이블에서 읽어 채웁니다. 예전엔 구글시트
  * "임대리스트" 탭을 읽었지만(lib/rentals/sync.ts, 삭제됨), 회사가 그 데이터를 이미
  * firstoa-works로 구조화해서 운영 중이라 그쪽을 원천으로 완전히 교체했습니다.
  *

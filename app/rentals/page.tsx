@@ -23,7 +23,7 @@ export default async function Page() {
     <Shell
       activeMenu="임대리스트"
       title="📋 임대리스트"
-      note="firstoa-works(ajpcadmhfumcdwjseqez)의 로컬 사본 — firstoa-works 대조로 동기화해요"
+      note="firstoa-works 의 로컬 사본 — firstoa-works 대조로 동기화해요"
     >
       <RentalListPage sheetUrl={WORKS_ASSETS_URL} />
     </Shell>

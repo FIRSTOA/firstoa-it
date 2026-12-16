@@ -1,0 +1,46 @@
+/* 임대중인데 IT재고에 없는 기기 점검 상자 — 접두 .rg-* (globals.css 안 건드림) */
+.rg-box{margin-top:16px; padding:0; min-width:0;}
+.rg-head{display:flex; align-items:flex-start; gap:10px; width:100%; padding:14px 16px; background:none; border:0; text-align:left; cursor:pointer; color:var(--ink-900);}
+.rg-caret{color:var(--ink-500); line-height:1.5; flex:none;}
+.rg-head-text{display:flex; flex-direction:column; gap:3px; min-width:0;}
+.rg-head-text strong{font-size:14.5px;}
+.rg-head-text small{font-size:12.5px; color:var(--ink-500); line-height:1.5;}
+.rg-body{padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; min-width:0;}
+.rg-actions{display:flex; align-items:center; gap:12px; flex-wrap:wrap;}
+.rg-busy{font-size:12.5px; color:var(--ink-600);}
+.rg-time{font-size:12px; color:var(--ink-500);}
+.rg-band{padding:10px 12px; border-radius:8px; font-size:13px; line-height:1.55;}
+.rg-band-red{background:var(--red-50); color:var(--red-600); border:1px solid var(--red-100, var(--red-50));}
+.rg-band-amber{background:var(--amber-50); color:var(--amber-700, var(--amber-600)); border:1px solid var(--amber-100, var(--amber-50));}
+.rg-gray{font-size:12.5px; color:var(--ink-500);}
+.rg-cards{display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;}
+.rg-card{border:1px solid var(--ink-200); border-radius:10px; padding:10px 12px; background:#fff; min-width:0;}
+.rg-card.is-hot{border-color:var(--red-600);}
+.rg-card.is-warn{border-color:var(--amber-600);}
+.rg-card-l{font-size:12px; color:var(--ink-500);}
+.rg-card-n{font-size:22px; font-weight:700; color:var(--ink-900);}
+.rg-card.is-hot .rg-card-n{color:var(--red-600);}
+.rg-card.is-warn .rg-card-n{color:var(--amber-600);}
+.rg-sub,.rg-note{font-size:12.5px; color:var(--ink-500); line-height:1.55;}
+.rg-none{font-size:13px; color:var(--ink-500); padding:10px 0;}
+.rg-table-wrap{overflow-x:auto; max-width:100%;}
+.rg-table{width:100%; border-collapse:collapse; font-size:13px;}
+.rg-table th{text-align:left; font-size:12px; color:var(--ink-500); font-weight:600; padding:6px 8px; border-bottom:1px solid var(--ink-200); white-space:nowrap;}
+.rg-table td{padding:7px 8px; border-bottom:1px solid var(--ink-100); word-break:break-all;}
+.rg-details{border:1px solid var(--ink-200); border-radius:10px; padding:8px 12px; min-width:0;}
+.rg-details > summary{cursor:pointer; font-size:13.5px; font-weight:600; color:var(--ink-800, var(--ink-700)); padding:4px 0;}
+.rg-details[open] > summary{margin-bottom:6px;}
+.rg-issue{margin-top:10px;}
+.rg-issue-t{font-size:13px; font-weight:600; margin-bottom:4px;}
+.rg-issue-t span{color:var(--ink-500); font-weight:400;}
+.rg-status{margin-top:4px;}
+.rg-pill{background:var(--ink-100); border-radius:999px; padding:3px 10px; font-size:12.5px; color:var(--ink-700);}
+.rg-foot{font-size:12.5px; color:var(--ink-500); background:var(--ink-100); border-radius:8px; padding:9px 12px; line-height:1.55;}
+
+@media (max-width:640px){
+  .rg-head{padding:12px;}
+  .rg-body{padding:0 12px 12px;}
+  .rg-cards{grid-template-columns:repeat(2, minmax(0,1fr));}
+  .rg-actions .btn{min-height:44px;}
+  .rg-table-wrap{overflow-x:visible;}
+}

@@ -1,7 +1,7 @@
 import 'server-only';
 
 /**
- * firstoa-works(별도 ERP, Supabase 프로젝트 ajpcadmhfumcdwjseqez)의 assets/billings
+ * firstoa-works(별도 ERP, Supabase — 주소·열쇠는 환경값)의 assets/billings
  * 테이블을 읽기 전용으로 조회하는 클라이언트입니다. 같은 Supabase JS 클라이언트 대신 REST
  * (PostgREST)를 직접 호출합니다 — firstoa-it은 이미 자기 Supabase 프로젝트용
  * @supabase/supabase-js 클라이언트(lib/supabase/server.ts)를 쓰고 있어서, 두 번째 프로젝트도

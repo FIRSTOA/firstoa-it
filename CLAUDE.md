@@ -448,6 +448,19 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   시·도 줄을 누르면 그 아래 시·군별 줄(`gap.ts buildCityRows` — 거래처 수·기기 수, 못 읽은 기기는 `UNKNOWN_CITY` '시·군 모름' 맨 아래) → 시·군 줄을 누르면 목록이 그 시·군 기기가 있는 거래처만(`customersOf` 의 city). 브라우저로 가는 칸 `GapCustomer.cityCounts` = 시·군 이름·데·노·모 대수만(주소 원문 아님, 합 = 거래처 대수). 업체 셈은 여전히 시·도 단위(G6 — 시·군 업체 셈은 업체 목록 ② 뒤).
 - **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함. `app/external-as/gapActions.ts`(IT 거래처 이름·지역) 도.
 
+## 임대중인데 IT재고에 없는 기기 — 점검 (/rentals 맨 아래 상자) — 2026-12-16, ①단계(읽기만)
+
+설계 `docs/tasks/2026-12-16-rental-to-stock-register.md`(맨 위 §0 → §4 점검 → §6 등록 안전장치 → §8 위험 → §9 사용자에게 물을 것). 사용자 요청 "임대리스트에서 임대중인것들은 다 재고로 등록해야해 / 임대중으로 처리하고".
+**①(점검·읽기만)만 만들었고 ②(IT재고 시트에 새 줄 만들기)는 아직 없음** — 시트는 되돌리기가 없고 몇 대인지 몰라서, 숫자를 먼저 보고 사용자가 정하기로(설계 §9 Q2·§11).
+- **읽기만** — works·구글시트·Supabase 어디에도 한 글자도 안 씀. 캐시 0·`revalidatePath` 0·폴링 0(사람이 `점검하기`·🔄 를 누를 때만). 한 번 = works 1회 + `listAllAssets` 1회 + 입고 대장 페이지 읽기.
+- 파일: 순수 `lib/inventory/rentalGapRules.ts`(판정·집계 — 실행 import 는 `pcLifecycle/rules`·`rentals/spec`·`overhaulSpec/config` 순수 셋만) · server-only `lib/inventory/rentalGapSource.ts`(읽기 한 곳) · 액션 `app/rentals/stockGapActions.ts`(`requireUser` + 같은 사이트 확인) · 화면 `components/rentals/RentalStockGapBox.tsx` + **CSS 따로 파일** `components/rentals/rentalGap.css`(접두 `.rg-*` — `app/globals.css` 는 늘 겹치는 파일이라 안 건드림).
+- 맞추기 열쇠 = `overhaulAssetKey`(NFKC·공백 제거·대문자) — **`findAssetsInSheets` 를 쓰지 말 것**(글자가 똑같아야 찾음). 임대중 판정 `/임대\s*중/`·번호 하나 판정 `singleAssetKey` 는 **import**(사본 금지).
+- **못 읽은 탭은 "없음"이 아니라 "모름"** — 그 품목 기기는 `missing` 이 아니라 `unsureByCategory` 로 빠지고 띠로 알림. works 읽기가 실패하면 `it_rental_list` 사본으로 **대신하지 않고** 점검 전체를 멈춤(사본은 마지막 반영 때 값이라 끝난 임대를 임대중으로 봄).
+- 브라우저로 가는 칸은 이름을 적어 옮겨 담음(`GapRentalLine`·`GapElsewhere`·`GapReceivingRow` — **펼치기 금지**). works select 에 `contact_person`·`contact_phone`·`base_amount` 없음. 목록은 500줄까지(`GAP_LIST_MAX`), 숫자는 전부 셈. 로그 `[rental-gap]` code·건수·ms 만.
+- 같이 보여 주는 것: IT재고에는 있는데 위치가 `임대중` 이 아닌 기기(**이번엔 안 바꿈** — 진짜 창고 재고일 수 있어 숫자가 조용히 줄면 가장 위험) · 자산번호가 비었거나 여러 개이거나 꼴이 이상하거나 works 안에서 겹치는 줄(사람이 works 를 고침) · 입고 대장에 `입고완료` 인데 재고에 줄이 없는 건(고치는 길 = `입고대기` 로 되돌린 뒤 `입고완료 처리`).
+- **②(등록)를 만들 때 꼭 볼 것**(설계 §6-3·§8): ⓐ `createAssetInSheet` 가 `logAssetMovement({toLocation})` 을 불러 위치가 `임대중` 이면 **나간 기기 집계가 "오늘 나감"으로 셈** → `movementContext` 에 `toLocation` 덮어쓰기를 더해 이 길만 null ⓑ 비고에 `yy.mm.dd` 꼴 토막을 넣으면 `stockRules.SEG_DATE_RE` 가 "다시 나감"으로 보고 **반출 회수 입고를 막음** → 비고는 `임대리스트 등록` 여섯 글자만(`새기기` 금지) ⓒ 사양(B)은 비움 ⓓ 한 번에 20대·1.2초 쉼·429면 멈춤 ⓔ integration-rules 전후 필수 ⓕ `lib/inventory/sheets.ts` 를 들고 있는 다른 작업(시트 → 앱 DB 이사)과 **같은 날 하지 말 것**.
+- **로그인 붙일 때 같이 막을 곳**: `app/rentals/stockGapActions.ts`(거래처 이름·자산번호가 나감) · `/rentals` 화면.
+
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20
 
 설계 `docs/tasks/2026-11-19-billing-allocation.md`(§8 팀장 결정이 우선). 사용자 결정: 지정표 새로 만듦, works 번호 우선, 옛 줄 단위 입력 옮기기 없음, 일괄 확정은 체크한 것만.
