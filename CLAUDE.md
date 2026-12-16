@@ -448,10 +448,11 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   시·도 줄을 누르면 그 아래 시·군별 줄(`gap.ts buildCityRows` — 거래처 수·기기 수, 못 읽은 기기는 `UNKNOWN_CITY` '시·군 모름' 맨 아래) → 시·군 줄을 누르면 목록이 그 시·군 기기가 있는 거래처만(`customersOf` 의 city). 브라우저로 가는 칸 `GapCustomer.cityCounts` = 시·군 이름·데·노·모 대수만(주소 원문 아님, 합 = 거래처 대수). 업체 셈은 여전히 시·도 단위(G6 — 시·군 업체 셈은 업체 목록 ② 뒤).
 - **로그인 붙일 때 같이 막을 곳**: `/external-as` 화면·`app/external-as/actions.ts` 전부(연락처가 나감) — 쓰기 액션(`createExternalAs`·`updateExternalAs`·`setExternalAsStatus`·`toggleExternalAsCheck`·`deleteExternalAs`)·`lookupExternalAsDevice` 포함. `app/external-as/gapActions.ts`(IT 거래처 이름·지역) 도.
 
-## 임대중인데 IT재고에 없는 기기 — 점검 (/rentals 맨 아래 상자) — 2026-12-16, ①단계(읽기만)
+## 임대중인데 IT재고에 없는 기기 — 점검·등록 (/rentals 맨 아래 상자) — 2026-12-16, ①(점검) + ②(데스크탑 등록)
 
 설계 `docs/tasks/2026-12-16-rental-to-stock-register.md`(맨 위 §0 → §4 점검 → §6 등록 안전장치 → §8 위험 → §9 사용자에게 물을 것). 사용자 요청 "임대리스트에서 임대중인것들은 다 재고로 등록해야해 / 임대중으로 처리하고".
-**①(점검·읽기만)만 만들었고 ②(IT재고 시트에 새 줄 만들기)는 아직 없음** — 시트는 되돌리기가 없고 몇 대인지 몰라서, 숫자를 먼저 보고 사용자가 정하기로(설계 §9 Q2·§11).
+**2026-12-16 실측**(배포 화면 [점검하기]): 임대 중인 IT 기기 3,630대 중 **재고에 줄 없음 1,453대**(데스크탑 373 · 노트북 564 · 모니터 516) · 등록 못 하는 줄 468(자산번호 칸이 `미부착` 361 · `위탁` 17 · works 에 같은 번호 여러 줄 89 · 한 칸에 여러 개 1) · IT재고엔 있는데 위치가 임대중 아님 35 · 입고 대장 `입고완료` 인데 재고에 없음 55. 표본 8대를 시트에서 직접 찾아 **정말 없음** 확인(IT재고 전체 자산번호 2,877 · 그중 위치 `임대중` 1,967 — 임대 나간 기기의 절반쯤이 시트에 없음).
+**②는 사용자 결정(2026-12-16 "데스크탑 373대부터 시험")으로 데스크탑만** — 노트북·모니터는 **서버가 거절**(`REGISTER_CATEGORY`). 범위를 넓힐 때 그 상수와 화면 안내를 같이 고치고 integration-rules 를 다시 받을 것. `미부착` 361대는 사용자가 "지금은 그냥 둠"(목록도 안 만듦).
 - **읽기만** — works·구글시트·Supabase 어디에도 한 글자도 안 씀. 캐시 0·`revalidatePath` 0·폴링 0(사람이 `점검하기`·🔄 를 누를 때만). 한 번 = works 1회 + `listAllAssets` 1회 + 입고 대장 페이지 읽기.
 - 파일: 순수 `lib/inventory/rentalGapRules.ts`(판정·집계 — 실행 import 는 `pcLifecycle/rules`·`rentals/spec`·`overhaulSpec/config` 순수 셋만) · server-only `lib/inventory/rentalGapSource.ts`(읽기 한 곳) · 액션 `app/rentals/stockGapActions.ts`(`requireUser` + 같은 사이트 확인) · 화면 `components/rentals/RentalStockGapBox.tsx` + **CSS 따로 파일** `components/rentals/rentalGap.css`(접두 `.rg-*` — `app/globals.css` 는 늘 겹치는 파일이라 안 건드림).
 - 맞추기 열쇠 = `overhaulAssetKey`(NFKC·공백 제거·대문자) — **`findAssetsInSheets` 를 쓰지 말 것**(글자가 똑같아야 찾음). 임대중 판정 `/임대\s*중/`·번호 하나 판정 `singleAssetKey` 는 **import**(사본 금지).
@@ -459,6 +460,17 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 브라우저로 가는 칸은 이름을 적어 옮겨 담음(`GapRentalLine`·`GapElsewhere`·`GapReceivingRow` — **펼치기 금지**). works select 에 `contact_person`·`contact_phone`·`base_amount` 없음. 목록은 500줄까지(`GAP_LIST_MAX`), 숫자는 전부 셈. 로그 `[rental-gap]` code·건수·ms 만.
 - 같이 보여 주는 것: IT재고에는 있는데 위치가 `임대중` 이 아닌 기기(**이번엔 안 바꿈** — 진짜 창고 재고일 수 있어 숫자가 조용히 줄면 가장 위험) · 자산번호가 비었거나 여러 개이거나 꼴이 이상하거나 works 안에서 겹치는 줄(사람이 works 를 고침) · 입고 대장에 `입고완료` 인데 재고에 줄이 없는 건(고치는 길 = `입고대기` 로 되돌린 뒤 `입고완료 처리`).
 - **②(등록)를 만들 때 꼭 볼 것**(설계 §6-3·§8): ⓐ `createAssetInSheet` 가 `logAssetMovement({toLocation})` 을 불러 위치가 `임대중` 이면 **나간 기기 집계가 "오늘 나감"으로 셈** → `movementContext` 에 `toLocation` 덮어쓰기를 더해 이 길만 null ⓑ 비고에 `yy.mm.dd` 꼴 토막을 넣으면 `stockRules.SEG_DATE_RE` 가 "다시 나감"으로 보고 **반출 회수 입고를 막음** → 비고는 `임대리스트 등록` 여섯 글자만(`새기기` 금지) ⓒ 사양(B)은 비움 ⓓ 한 번에 20대·1.2초 쉼·429면 멈춤 ⓔ integration-rules 전후 필수 ⓕ `lib/inventory/sheets.ts` 를 들고 있는 다른 작업(시트 → 앱 DB 이사)과 **같은 날 하지 말 것**.
+- **②(등록) — 쓰는 길은 `lib/inventory/rentalGapRegister.ts` 한 곳**(server-only, 액션 `registerRentalGapAssets`): 화면은 **자산번호 열쇠와 확인 글자 `등록` 만** 보내고, 서버가 works 를 **다시 읽어** 모델·제조사·시리얼을 만듦(화면 값을 안 믿음). integration-rules 전후 통과 · qa-checker 통과.
+  - **`createAssetInSheet` 를 직접 부름**(`app/actions.ts createAsset` 금지 — 부를 때마다 `revalidatePath(/)` 라 20번이면 5탭을 20번 다시 읽음). `formulaFill:defer` 로 모아 두고 묶음 끝에 `fillAutoFormulas(데스크탑, …)` **1번**(묶음당 구글 호출 = 쓰기 21·읽기 2~6, `inline` 이면 +40).
+  - **거절 조건(하나라도 걸리면 한 대도 안 만듦)**: works 읽기 실패(사본으로 대신 안 함) · `listAllAssets().failed` 에 탭이 **하나라도** 있음(품목별 부분 허용 금지 — works 품목과 실제 탭이 다를 수 있어 중복 줄이 생김) · 확인 글자 다름 · `DATA_SOURCE!==sheets`.
+  - 대상 = 지금도 임대중 + 데스크탑 + `singleAssetKey`+번호 꼴 + works 안 열쇠 하나. 같은 열쇠는 앞 하나만, **한 요청 20대**(`REGISTER_BATCH_MAX`), 기기 사이 **1.2초**, 429면 남은 건 멈춤, 240초 마감(`/rentals` maxDuration 300).
+  - 새 줄에 쓰는 칸 = 자산번호·모델명(비면 `확인필요`)·제조사·시리얼·위치 `임대중`·비고 **`임대리스트 등록`**(`buildRowArray` 가 쓰는 여섯 칸 — 수식 칸은 `fillAutoFormulas` 가 붙임). `specLabel=`·`screen=-`·`isNew=false`.
+  - **자산 이력은 `toLocation:null`** — `sheets.ts createAssetInSheet` 의 `movementContext` 에 `toLocation?`·`toStatus?` 를 더하고 **이 길만 null**(diff 3줄). `undefined` 와 `null` 을 구분할 것(`??` 로 쓰면 null 이 무시됨) — 안 그러면 나간 기기 집계가 등록 대수만큼 "오늘 나감"으로 셈. 메모 `임대리스트 등록 — 임대중 · <거래처> · 순번 n · 납품 YYYY-MM-DD`(`신규 등록`·`구매입고`·`렌탈입고`·`출고 준비 완료 보고 — ` 를 `memoSafe` 가 지움).
+  - `logAssetMovement` 는 실패해도 false 만 돌려주고 `createAssetInSheet` 가 그 값을 버림 → 등록 길이 묶음 뒤 `asset_movements` 를 **한 번 읽어** 메모 머리로 확인하고 빠진 것만 경고(확인 자체가 실패하면 **거짓 경고 안 냄**).
+  - 결과 = `created`(줄 번호)·`exists`(⏭)·`failed`(⚠ 확실히 안 씀)·**`unknown`(❓ 모름 — 429·끊김·시간 초과, 시트에서 확인)**·`left`(남음) + `createdIds` + 수식 경고. **`unknown` 을 바로 다시 누르면 중복 줄**이 생길 수 있어 화면이 안내함.
+  - 화면(`RentalStockGapBox`): 데스크탑 칩일 때만 체크 칸 · 확인 창에 `등록` 직접 입력 · 실행 중 점검·칩 잠금 · **끝나고 60초 쿨다운**(`setInterval` 은 이 초읽기 하나뿐) · `🔁 못 한 것만 다시`(자동 재시도 아님 — 처음부터 다시 읽음) · **핸드폰(≤640)은 등록 숨김**.
+  - 알고 감: ⓐ `exists` 판정이 `createAssetInSheet` 가 던지는 **글자 그대로**(`이미 존재하는 자산번호예요.`)에 기댐 — 그 문구를 바꾸면 여기가 `unknown` 으로 떨어짐(덜 위험한 쪽) ⓑ 두 서버 인스턴스가 **동시에 같은 번호를 append** 하는 경합은 못 막음(화면 잠금·쿨다운으로 완화) ⓒ `fillAutoFormulas` 의 본보기 줄은 "첫 새 줄 위 10줄 안" 이라 **묶음마다 사람이 결과를 보고 다음**으로 가야 함(자동 연속 금지).
+  - `lib/inventory/sheets.ts` 를 들고 있는 다른 작업(시트 → 앱 DB 이사 `2026-12-16-inventory-leave-sheets.md` · 입고 `2026-12-16-receiving-batch-and-spec-input.md`)과 **같은 날 하지 말 것**.
 - **로그인 붙일 때 같이 막을 곳**: `app/rentals/stockGapActions.ts`(거래처 이름·자산번호가 나감) · `/rentals` 화면.
 
 ## 청구 배분 — 임대 건 단위 자산번호 지정 (/billing?view=review) — 2026-11-20

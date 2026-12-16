@@ -246,6 +246,127 @@ function sortLines(lines: GapRentalLine[]): GapRentalLine[] {
   );
 }
 
+// ───────── ② 등록(IT재고 시트에 새 줄 만들기) — 순수 타입·상수 ─────────
+// 설계 §6. 실제 쓰기는 lib/inventory/rentalGapRegister.ts 한 곳(server-only),
+// 서버 액션은 app/rentals/stockGapActions.ts registerRentalGapAssets, 화면은 components/rentals/RentalStockGapBox.tsx.
+// 여기(순수)에는 화면·서버가 같이 쓰는 **글자·숫자·모양**만 둡니다 — 시트·DB·works 를 부르지 않습니다.
+
+/**
+ * 이번 ②단계에서 **등록할 수 있는 품목 — 데스크탑만**(사용자 결정).
+ * 노트북·모니터는 목록에 보이더라도 서버가 거절합니다(실측 데스크탑 373 · 노트북 564 · 모니터 516).
+ */
+export const REGISTER_CATEGORY: GapCategory = '데스크탑';
+
+/** 한 요청에서 새로 만드는 최대 대수 — 구글시트 쓰기 분당 60회를 앱 전체가 같이 씀(반출 12대·일괄 예약 10대와 같은 감각) */
+export const REGISTER_BATCH_MAX = 20;
+
+/** 화면이 보낸 열쇠를 몇 개까지 볼지(그 뒤는 아예 안 봄 — 응답이 커지지 않게) */
+export const REGISTER_INPUT_MAX = 200;
+
+/** 기기 사이 쉼(ms) — 다른 사람 화면이 시트를 못 읽는 일이 없게 */
+export const REGISTER_REST_MS = 1200;
+
+/** 확인 창에 사람이 직접 치는 글자 — 서버가 이것과 같을 때만 만듦 */
+export const REGISTER_CONFIRM_TEXT = '등록';
+
+/**
+ * 새 줄 비고(시트) — **이 여섯 글자만**.
+ * `새기기`(구매입고 표시 — deriveIsNew) · `yy.mm.dd` 꼴 날짜(반출 '다시 나감' 판정 SEG_DATE_RE) · 업체명 · '/' 를 넣지 말 것(설계 §8 ②③).
+ */
+export const REGISTER_REMARK = '임대리스트 등록';
+
+/** 자산 이력(asset_movements) 메모 머리 — `신규 등록`·`구매입고`·`렌탈입고`·`출고 준비 완료 보고 — ` 와 안 겹침(설계 §6-3) */
+export const REGISTER_MEMO_HEAD = '임대리스트 등록 — 임대중';
+
+/** 메모에 섞이면 안 되는 말(works 거래처명에 우연히 들어 있어도 집계가 오해하지 않게) */
+const MEMO_BAN_RE = /신규\s*등록|구매입고|렌탈입고|출고 준비 완료 보고/g;
+
+function memoSafe(s: string): string {
+  return String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(MEMO_BAN_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 자산 이력 메모 — `임대리스트 등록 — 임대중 · OO상사 · 순번 12 · 납품 2024-05-01`.
+ * 거래처명·순번·납품일은 **앱 안 기록에만** 들어갑니다(시트 비고에는 안 들어감). 날짜는 `YYYY-MM-DD` 로만(§8 ③).
+ */
+export function registerMovementMemo(line: Pick<GapRentalLine, 'name' | 'seq' | 'delivery'>): string {
+  const parts = [REGISTER_MEMO_HEAD];
+  const name = memoSafe(line.name).slice(0, 40);
+  if (name) parts.push(name);
+  const seq = memoSafe(line.seq).slice(0, 20);
+  if (seq) parts.push(`순번 ${seq}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(line.delivery ?? ''))) parts.push(`납품 ${line.delivery}`);
+  return parts.join(' · ');
+}
+
+/**
+ * 화면 → 서버로 보내는 것은 **자산번호 열쇠 목록과 확인 문구뿐**.
+ * 모델·제조사·시리얼·품목·위치는 서버가 등록 직전에 works 에서 다시 읽은 값으로 만듭니다(화면 값을 안 믿음).
+ */
+export type RentalGapRegisterInput = {
+  /** overhaulAssetKey 로 만든 열쇠(대문자·공백 없음). 같은 열쇠는 서버가 앞 하나만 봄 */
+  keys: string[];
+  /** 사람이 확인 창에 직접 친 글자 — REGISTER_CONFIRM_TEXT 와 같아야 함 */
+  confirm: string;
+};
+
+/** 기기 하나의 결과 — ✅만듦 / ⏭이미 있음 / ⚠안 만들어짐 / ❓모름(시트 확인) / 남음 */
+export type GapRegisterStatus = 'created' | 'exists' | 'failed' | 'unknown' | 'left';
+
+export const GAP_REGISTER_STATUS_LABEL: Record<GapRegisterStatus, string> = {
+  created: '✅ 만듦',
+  exists: '⏭ 이미 있음',
+  failed: '⚠ 안 만들어짐',
+  unknown: '❓ 모름 — 시트에서 확인',
+  left: '남음',
+};
+
+export type GapRegisterRow = {
+  /** 맞추기 열쇠 = 시트에 적은 자산번호(대문자) */
+  key: string;
+  /** works 에 적힌 자산번호 원문(못 찾았으면 열쇠 그대로) */
+  assetId: string;
+  /** works 품목(못 찾았으면 '') */
+  category: GapCategory | '';
+  /** 거래처명(못 찾았으면 '') */
+  name: string;
+  status: GapRegisterStatus;
+  /** 만든 시트 줄 번호(created 이고 응답으로 알아낸 때만 — 모르면 null) */
+  rowNumber: number | null;
+  /** 쉬운 말 한 줄('' = 할 말 없음) */
+  message: string;
+};
+
+/** 왜 남았나 — '' 없음 / batch 20대 넘음 / quota 구글시트 한도 / time 시간 모자람 */
+export type GapRegisterStop = '' | 'batch' | 'quota' | 'time';
+
+export type RentalGapRegisterOk = {
+  ok: true;
+  /** 등록을 시작한 때(ISO) */
+  readAt: string;
+  /** 화면이 보낸 열쇠 수(같은 열쇠 합친 뒤) */
+  asked: number;
+  /** 이번에 만들어 보기로 한 수(최대 REGISTER_BATCH_MAX) */
+  taken: number;
+  /** 보낸 열쇠 차례 그대로 — 기기마다 한 줄 */
+  rows: GapRegisterRow[];
+  counts: Record<GapRegisterStatus, number>;
+  /** 이번에 만든 자산번호 — 잘못 만들었으면 사람이 이 목록으로 시트에서 지움 */
+  createdIds: string[];
+  /** 줄은 만들었는데 사람이 알아야 하는 것(자동 계산 칸 수식·자산 이력) */
+  warnings: string[];
+  stopped: GapRegisterStop;
+};
+
+export type RentalGapRegisterResult = RentalGapRegisterOk | { ok: false; code: string; message: string };
+
+/** 결과 줄 → 상태별 수(화면·서버 공용) */
+export function countRegisterRows(rows: readonly GapRegisterRow[]): Record<GapRegisterStatus, number> {
+  const counts: Record<GapRegisterStatus, number> = { created: 0, exists: 0, failed: 0, unknown: 0, left: 0 };
+  for (const r of rows) counts[r.status] += 1;
+  return counts;
+}
+
 /** IT재고 Asset → 맞추기용 열쇠 줄(서버에서만 씀 — 칸 이름을 적어 옮겨 담음) */
 export function stockRowOf(a: { assetId: string; location: string; status: string; category: string }): StockKeyRow {
   return {

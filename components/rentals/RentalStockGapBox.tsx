@@ -1,18 +1,27 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { checkRentalStockGap } from '@/app/rentals/stockGapActions';
+import { useEffect, useMemo, useState } from 'react';
+import { checkRentalStockGap, registerRentalGapAssets } from '@/app/rentals/stockGapActions';
 import type { RentalGapRead } from '@/lib/inventory/rentalGapSource';
 import {
   GAP_CATEGORIES,
   GAP_ISSUE_LABEL,
   GAP_LIST_MAX,
+  GAP_REGISTER_STATUS_LABEL,
+  REGISTER_BATCH_MAX,
+  REGISTER_CATEGORY,
+  REGISTER_CONFIRM_TEXT,
+  REGISTER_REMARK,
   type GapCategory,
   type GapElsewhere,
   type GapReceivingRow,
+  type GapRegisterRow,
   type GapRentalLine,
+  type RentalGapRegisterOk,
   type RentalGapResult,
 } from '@/lib/inventory/rentalGapRules';
+
+const COOLDOWN_SEC = 60;
 import './rentalGap.css';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
@@ -31,7 +40,17 @@ function readAtText(iso: string): string {
   return `${parts} 기준`;
 }
 
-function LineTable({ lines, filter }: { lines: GapRentalLine[]; filter: GapCategory | '' }) {
+type Pick = { selected: Set<string>; onToggle: (key: string) => void; disabled: boolean };
+
+function LineTable({
+  lines,
+  filter,
+  pick,
+}: {
+  lines: GapRentalLine[];
+  filter: GapCategory | '';
+  pick?: Pick;
+}) {
   const shown = filter ? lines.filter((l) => l.category === filter) : lines;
   if (shown.length === 0) return <div className="rg-none">해당하는 기기가 없어요.</div>;
   return (
@@ -39,6 +58,7 @@ function LineTable({ lines, filter }: { lines: GapRentalLine[]; filter: GapCateg
       <table className="rg-table m-cards">
         <thead>
           <tr>
+            {pick && <th data-m="check" className="rg-check" aria-label="고르기" />}
             <th data-m="title">자산번호</th>
             <th data-m="badge">품목</th>
             <th data-m="inline">거래처</th>
@@ -51,6 +71,17 @@ function LineTable({ lines, filter }: { lines: GapRentalLine[]; filter: GapCateg
         <tbody>
           {shown.map((l, i) => (
             <tr key={`${l.assetId}-${l.seq}-${i}`}>
+              {pick && (
+                <td className="rg-check">
+                  <input
+                    type="checkbox"
+                    aria-label={`${l.assetId} 고르기`}
+                    disabled={pick.disabled || !l.key}
+                    checked={!!l.key && pick.selected.has(l.key)}
+                    onChange={() => l.key && pick.onToggle(l.key)}
+                  />
+                </td>
+              )}
               <td>{l.assetId || '-'}</td>
               <td>{l.category || '-'}</td>
               <td>{l.name || '-'}</td>
@@ -128,14 +159,196 @@ function ReceivingTable({ rows }: { rows: GapReceivingRow[] }) {
   );
 }
 
+const STOP_NOTE: Record<'batch' | 'quota' | 'time', { cls: string; text: string }> = {
+  quota: {
+    cls: 'rg-band-amber',
+    text: '시트가 바빠요 — 1분쯤 뒤 [🔁 못 한 것만 다시] 를 눌러 주세요.',
+  },
+  time: {
+    cls: 'rg-band-amber',
+    text: '시간이 다 돼서 멈췄어요 — 남은 기기는 [🔁 못 한 것만 다시] 로 이어서 만들어요.',
+  },
+  batch: {
+    cls: 'rg-band-amber',
+    text: `한 번에 ${REGISTER_BATCH_MAX}대까지만 만들어요 — 넘친 기기는 '남음' 이에요. [🔁 못 한 것만 다시] 로 이어서 만들어요.`,
+  },
+};
+
+function statusClass(r: GapRegisterRow): string {
+  if (r.status === 'created') return 'is-ok';
+  if (r.status === 'failed') return 'is-bad';
+  if (r.status === 'unknown') return 'is-warn';
+  return 'is-gray';
+}
+
+function RegisterResult({
+  res,
+  retryCount,
+  canRetry,
+  onRetry,
+  retryHint,
+}: {
+  res: RentalGapRegisterOk;
+  retryCount: number;
+  canRetry: boolean;
+  onRetry: () => void;
+  retryHint: string;
+}) {
+  const [copied, setCopied] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(res.createdIds.join('\n'));
+      setCopied('복사했어요');
+    } catch {
+      setCopied('복사가 안 돼요 — 아래 번호를 직접 선택해 주세요');
+    }
+  }
+  const c = res.counts;
+  return (
+    <div className="rg-result rg-pc-only">
+      <div className="rg-result-sum">
+        <strong>이번에 만든 {n(c.created)}대</strong>
+        {res.createdIds.length > 0 && (
+          <button type="button" className="btn btn-ghost" onClick={copy}>
+            📋 만든 번호 복사
+          </button>
+        )}
+        {copied && <span className="rg-time">{copied}</span>}
+      </div>
+      <div className="rg-note">
+        ⏭ 이미 있음 {n(c.exists)} · ⚠ 안 만들어짐 {n(c.failed)} · ❓ 모름 {n(c.unknown)} · 남음 {n(c.left)}
+      </div>
+      {res.stopped && (
+        <div className={`rg-band ${STOP_NOTE[res.stopped].cls}`}>{STOP_NOTE[res.stopped].text}</div>
+      )}
+      {c.unknown > 0 && (
+        <div className="rg-band rg-band-amber">
+          ❓ 모름은 시트에 줄이 만들어졌는지 확실하지 않다는 뜻이에요. <strong>IT재고 시트를 열어 그 번호가 있는지 봐 주세요.</strong>{' '}
+          있으면 그대로 두고, 없으면 그때 다시 만들어 주세요(바로 다시 누르면 두 줄이 될 수 있어요).
+        </div>
+      )}
+      {res.warnings.length > 0 && (
+        <details className="rg-details">
+          <summary>알아 둘 것 {n(res.warnings.length)}건</summary>
+          <ul className="rg-warn-list">
+            {res.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <div className="rg-table-wrap">
+        <table className="rg-table">
+          <thead>
+            <tr>
+              <th>결과</th>
+              <th>자산번호</th>
+              <th>거래처</th>
+              <th>줄 번호 · 이유</th>
+            </tr>
+          </thead>
+          <tbody>
+            {res.rows.map((r, i) => (
+              <tr key={`${r.key}-${i}`} className={`rg-res-row ${statusClass(r)}`}>
+                <td>{GAP_REGISTER_STATUS_LABEL[r.status]}</td>
+                <td>{r.assetId || r.key}</td>
+                <td>{r.name || '-'}</td>
+                <td>
+                  {r.status === 'created' && r.rowNumber ? `${n(r.rowNumber)}번째 줄` : ''}
+                  {r.message}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {retryCount > 0 && (
+        <div className="rg-actions">
+          <button type="button" className="btn" disabled={!canRetry} onClick={onRetry}>
+            🔁 못 한 것만 다시 ({n(retryCount)}대)
+          </button>
+          {retryHint && <span className="rg-busy">{retryHint}</span>}
+        </div>
+      )}
+      <div className="rg-note">숫자를 맞추려면 위의 <strong>🔄 다시 점검</strong> 을 눌러 새로 점검해 주세요.</div>
+    </div>
+  );
+}
+
 export default function RentalStockGapBox() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [read, setRead] = useState<RentalGapRead | null>(null);
   const [filter, setFilter] = useState<GapCategory | ''>('');
 
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmKeys, setConfirmKeys] = useState<string[] | null>(null);
+  const [confirmText, setConfirmText] = useState('');
+  const [registering, setRegistering] = useState(false);
+  const [regRes, setRegRes] = useState<RentalGapRegisterOk | null>(null);
+  const [regError, setRegError] = useState('');
+  const [coolUntil, setCoolUntil] = useState(0);
+  const [now, setNow] = useState(0);
+
+  // 쿨다운 초읽기 — 이 상자를 접어도 상태는 그대로(컴포넌트가 살아 있는 동안)
+  useEffect(() => {
+    if (coolUntil <= 0) return;
+    setNow(Date.now());
+    const t = setInterval(() => {
+      const cur = Date.now();
+      setNow(cur);
+      if (cur >= coolUntil) clearInterval(t);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [coolUntil]);
+  const coolLeft = coolUntil > now ? Math.ceil((coolUntil - now) / 1000) : 0;
+
+  function changeFilter(c: GapCategory | '') {
+    setFilter(c);
+    setSelected(new Set());
+  }
+
+  function toggleKey(key: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  async function doRegister(keys: string[]) {
+    if (registering) return;
+    setRegistering(true);
+    setRegError('');
+    try {
+      const r = await registerRentalGapAssets({ keys, confirm: confirmText });
+      if (r.ok) {
+        setRegRes(r);
+        setSelected(new Set());
+        setConfirmKeys(null);
+        setConfirmText('');
+        startCooldown();
+      } else {
+        setRegError(r.message);
+      }
+    } catch {
+      setConfirmKeys(null);
+      setConfirmText('');
+      setRegError('등록 결과를 못 받았어요. 시트에 줄이 만들어졌는지 IT재고 시트에서 먼저 확인해 주세요.');
+      startCooldown();
+    } finally {
+      setRegistering(false);
+    }
+  }
+
+  function startCooldown() {
+    setCoolUntil(Date.now() + COOLDOWN_SEC * 1000);
+    setNow(Date.now());
+  }
+
   async function run() {
-    if (busy) return;
+    if (busy || registering) return;
     setBusy(true);
     try {
       setRead(await checkRentalStockGap());
@@ -151,6 +364,22 @@ export default function RentalStockGapBox() {
   const unsureTotal = result ? result.unsureByCategory.reduce((s, g) => s + g.n, 0) : 0;
   const missingTotal = result ? GAP_CATEGORIES.reduce((s, c) => s + result.missingByCategory[c], 0) : 0;
 
+  const canRegister = filter === REGISTER_CATEGORY;
+  const shownKeys = useMemo(
+    () =>
+      result
+        ? result.missing.filter((l) => l.category === REGISTER_CATEGORY && l.key).map((l) => l.key)
+        : [],
+    [result],
+  );
+  const selCount = selected.size;
+  const tooMany = selCount > REGISTER_BATCH_MAX;
+  const retryKeys = regRes
+    ? regRes.rows.filter((r) => r.status === 'failed' || r.status === 'unknown' || r.status === 'left').map((r) => r.key)
+    : [];
+  const locked = busy || registering;
+  const confirmOk = confirmText.trim() === REGISTER_CONFIRM_TEXT;
+
   return (
     <div className="panel rg-box">
       <button type="button" className="rg-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -158,7 +387,7 @@ export default function RentalStockGapBox() {
         <span className="rg-head-text">
           <strong>📦 IT재고에 없는 임대중 기기</strong>
           <small>
-            임대리스트에 임대 중인데 IT재고 시트에 줄이 없는 기기를 세어 봐요 — 보기만 하고 아무것도 바꾸지 않아요
+            임대리스트에 임대 중인데 IT재고 시트에 줄이 없는 기기를 세어 봐요 — 점검은 보기만 하고 아무것도 바꾸지 않아요
           </small>
         </span>
       </button>
@@ -166,7 +395,7 @@ export default function RentalStockGapBox() {
       {open && (
         <div className="rg-body">
           <div className="rg-actions">
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
+            <button type="button" className="btn btn-primary" disabled={locked} onClick={run}>
               {result || (read && !read.ok) ? '🔄 다시 점검' : '점검하기'}
             </button>
             {busy && <span className="rg-busy">임대리스트와 IT재고를 읽고 있어요 — 20초쯤 걸려요</span>}
@@ -204,17 +433,79 @@ export default function RentalStockGapBox() {
                     type="button"
                     key={c || 'all'}
                     className={`chip${filter === c ? ' active' : ''}`}
-                    onClick={() => setFilter(c)}
+                    disabled={registering}
+                    onClick={() => changeFilter(c)}
                   >
                     {c || '전체'}
                   </button>
                 ))}
               </div>
 
+              {result.missing.length > 0 && !canRegister && (
+                <div className="rg-note rg-pc-only">지금은 데스크탑만 등록할 수 있어요 — 위에서 &apos;데스크탑&apos; 을 눌러 주세요.</div>
+              )}
+              {result.missing.length > 0 && (
+                <div className="rg-note rg-mobile-note">등록은 PC 에서 해 주세요.</div>
+              )}
+              {canRegister && shownKeys.length > 0 && (
+                <div className="rg-pick-bar rg-pc-only">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={locked}
+                    onClick={() => setSelected(new Set(shownKeys.slice(0, REGISTER_BATCH_MAX)))}
+                  >
+                    전체 선택 (앞 {REGISTER_BATCH_MAX}대까지)
+                  </button>
+                  <button type="button" className="btn btn-ghost" disabled={locked || selCount === 0} onClick={() => setSelected(new Set())}>
+                    선택 해제
+                  </button>
+                  <span className="rg-pick-n">{n(selCount)}대 골랐어요</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={locked || selCount === 0 || tooMany || coolLeft > 0}
+                    onClick={() => {
+                      setConfirmText('');
+                      setRegError('');
+                      setConfirmKeys(Array.from(selected));
+                    }}
+                  >
+                    선택한 {n(selCount)}대 IT재고에 등록
+                  </button>
+                </div>
+              )}
+              {canRegister && tooMany && <div className="rg-band rg-band-amber rg-pc-only">한 번에 {REGISTER_BATCH_MAX}대까지예요. 몇 대를 빼 주세요.</div>}
+              {coolLeft > 0 && (
+                <div className="rg-note rg-pc-only">시트를 쉬게 하는 중이에요 — {coolLeft}초 뒤에 다시 등록할 수 있어요.</div>
+              )}
+              {registering && (
+                <div className="rg-band rg-band-amber rg-pc-only">
+                  만드는 중… 한 대에 1.2초씩 쉬어요({REGISTER_BATCH_MAX}대면 40초쯤). <strong>창을 닫거나 새로 고침하지 마세요.</strong>
+                </div>
+              )}
+              {regError && <div className="rg-band rg-band-red rg-pc-only">{regError}</div>}
               {result.missing.length === 0 ? (
                 <div className="rg-none">IT재고에 줄이 없는 임대중 기기는 없어요.</div>
               ) : (
-                <LineTable lines={result.missing} filter={filter} />
+                <LineTable
+                  lines={result.missing}
+                  filter={filter}
+                  pick={canRegister ? { selected, onToggle: toggleKey, disabled: locked } : undefined}
+                />
+              )}
+              {regRes && (
+                <RegisterResult
+                  res={regRes}
+                  retryCount={retryKeys.length}
+                  canRetry={!locked && coolLeft === 0}
+                  retryHint={coolLeft > 0 ? `${coolLeft}초 뒤에 누를 수 있어요` : ''}
+                  onRetry={() => {
+                    setConfirmText('');
+                    setRegError('');
+                    setConfirmKeys(retryKeys.slice(0, REGISTER_BATCH_MAX));
+                  }}
+                />
               )}
               {missingTotal > result.missing.length && (
                 <div className="rg-note">목록은 {n(GAP_LIST_MAX)}줄까지만 보여 줘요</div>
@@ -278,7 +569,55 @@ export default function RentalStockGapBox() {
           )}
 
           <div className="rg-foot">
-            지금은 <strong>세어 보기만</strong> 합니다. IT재고에 줄을 만드는 일(등록)은 아직 없어요 — 숫자를 보고 정할 거예요.
+            점검은 <strong>세어 보기만</strong> 해요. 등록은 <strong>데스크탑만</strong>, 한 번에 {REGISTER_BATCH_MAX}대까지, PC 에서만 할 수
+            있어요.
+          </div>
+        </div>
+      )}
+
+      {confirmKeys && (
+        <div className="modal-overlay open rg-pc-only" onClick={(e) => e.target === e.currentTarget && !registering && setConfirmKeys(null)}>
+          <div className="modal" style={{ width: '520px', maxWidth: '95%' }}>
+            <h2>{n(confirmKeys.length)}대를 IT재고에 등록할까요?</h2>
+            <div className="rg-confirm-text">
+              <p>
+                <strong>되돌리기가 없어요.</strong>
+              </p>
+              <p>
+                {n(confirmKeys.length)}대에 IT재고 새 줄을 만들고 위치를 <code>임대중</code> 으로 적어요. 비고에는{' '}
+                <code>{REGISTER_REMARK}</code> 만 적어요.
+              </p>
+              <p>잘못 만든 줄은 IT 재고 리스트에서 한 줄씩 지워야 해요.</p>
+              <label className="rg-confirm-label">
+                계속하려면 <strong>{REGISTER_CONFIRM_TEXT}</strong> 을(를) 아래에 직접 쳐 주세요
+                <input
+                  type="text"
+                  className="rg-confirm-input"
+                  value={confirmText}
+                  disabled={registering}
+                  autoComplete="off"
+                  onChange={(e) => setConfirmText(e.target.value)}
+                />
+              </label>
+              {registering && (
+                <div className="rg-band rg-band-amber">
+                  만드는 중… 한 대에 1.2초씩 쉬어요. <strong>창을 닫지 말고 기다려 주세요.</strong>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-ghost" disabled={registering} onClick={() => setConfirmKeys(null)}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={registering || !confirmOk || confirmKeys.length === 0 || confirmKeys.length > REGISTER_BATCH_MAX}
+                onClick={() => doRegister(confirmKeys)}
+              >
+                {registering ? '만드는 중…' : `${n(confirmKeys.length)}대 등록`}
+              </button>
+            </div>
           </div>
         </div>
       )}

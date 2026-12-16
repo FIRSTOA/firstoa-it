@@ -37,7 +37,28 @@
 .rg-pill{background:var(--ink-100); border-radius:999px; padding:3px 10px; font-size:12.5px; color:var(--ink-700);}
 .rg-foot{font-size:12.5px; color:var(--ink-500); background:var(--ink-100); border-radius:8px; padding:9px 12px; line-height:1.55;}
 
+/* 등록(②) — PC 만. 핸드폰은 아래 블록에서 숨김 */
+.rg-mobile-note{display:none;}
+.rg-check{width:34px; text-align:center;}
+.rg-check input{width:16px; height:16px; cursor:pointer;}
+.rg-pick-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+.rg-pick-n{font-size:13px; color:var(--ink-700); font-weight:600;}
+.rg-confirm-text{font-size:13.5px; line-height:1.6; color:var(--ink-800, var(--ink-700));}
+.rg-confirm-text p{margin:0 0 8px;}
+.rg-confirm-text code{background:var(--ink-100); padding:1px 6px; border-radius:4px;}
+.rg-confirm-label{display:flex; flex-direction:column; gap:6px; margin-top:10px;}
+.rg-confirm-input{padding:8px 10px; border:1px solid var(--ink-200); border-radius:8px; font-size:16px;}
+.rg-result{display:flex; flex-direction:column; gap:10px; border-top:1px solid var(--ink-200); padding-top:12px; min-width:0;}
+.rg-result-sum{display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px;}
+.rg-warn-list{margin:0; padding-left:18px; font-size:12.5px; line-height:1.6; color:var(--ink-700);}
+.rg-res-row.is-ok td:first-child{color:var(--green-600, #15803d); font-weight:600;}
+.rg-res-row.is-bad td:first-child{color:var(--red-600); font-weight:600;}
+.rg-res-row.is-warn td:first-child{color:var(--amber-600); font-weight:600;}
+.rg-res-row.is-gray td:first-child{color:var(--ink-500);}
+
 @media (max-width:640px){
+  .rg-pc-only,.rg-check{display:none !important;}
+  .rg-mobile-note{display:block;}
   .rg-head{padding:12px;}
   .rg-body{padding:0 12px 12px;}
   .rg-cards{grid-template-columns:repeat(2, minmax(0,1fr));}

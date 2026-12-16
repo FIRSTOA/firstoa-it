@@ -465,7 +465,7 @@ function parseRowNumberFromRange(range?: string | null): number | null {
  */
 export async function createAssetInSheet(
   asset: Asset,
-  movementContext?: { fromLocation: string | null; fromStatus: string | null; memo?: string },
+  movementContext?: { fromLocation: string | null; fromStatus: string | null; memo?: string; toLocation?: string | null; toStatus?: string | null },
   opts?: { formulaFill?: 'inline' | 'defer' },
 ): Promise<{ rowNumber: number | null; warnings: string[] }> {
   const tab = requireTab(asset.category);
@@ -507,9 +507,9 @@ export async function createAssetInSheet(
     assetNumber: asset.assetId,
     category: asset.category,
     fromLocation: movementContext?.fromLocation ?? null,
-    toLocation: asset.location || null,
+    toLocation: movementContext && movementContext.toLocation !== undefined ? movementContext.toLocation : asset.location || null,
     fromStatus: movementContext?.fromStatus ?? null,
-    toStatus,
+    toStatus: movementContext && movementContext.toStatus !== undefined ? movementContext.toStatus : toStatus,
     memo: movementContext?.memo ?? (movementContext ? '품목 변경(다른 시트로 이동)' : '신규 등록'),
     what: whatOf(gubunCalc ? { ...asset, gubunCode: gubunCalc } : asset),
   });

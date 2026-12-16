@@ -31,6 +31,15 @@ const WORKS_COLS_BASE = [
   'rental_status',
 ] as const;
 
+/**
+ * works select 칸 — 점검(①)과 등록(②)이 **같은 칸**을 읽게 한 곳에서(글자 사본 금지).
+ * 납품/교체일 칸은 정해졌을 때만 더함(lib/pcLifecycle/config.ts — 계약일·첫계약일로 대신하지 말 것).
+ */
+export function worksGapSelectCols(): string {
+  const deliveryCol = worksDeliveryColumn();
+  return deliveryCol ? [...WORKS_COLS_BASE, deliveryCol].join(',') : WORKS_COLS_BASE.join(',');
+}
+
 /** 쉬운 말 실패 이유(code 만 — 값·주소 없음) */
 export const RENTAL_GAP_FAIL_TEXT: Record<string, string> = {
   works_config: '임대리스트(works) 접속 설정이 없어요',
@@ -47,8 +56,7 @@ export type RentalGapRead = { ok: true; result: RentalGapResult } | { ok: false;
 
 export async function readRentalStockGap(): Promise<RentalGapRead> {
   const t0 = Date.now();
-  const deliveryCol = worksDeliveryColumn();
-  const cols = deliveryCol ? [...WORKS_COLS_BASE, deliveryCol].join(',') : WORKS_COLS_BASE.join(',');
+  const cols = worksGapSelectCols();
 
   // ① works — 실패하면 점검 전체를 멈춤(사본 it_rental_list 로 대신하지 않음: 낡은 값이면 끝난 임대를 임대중으로 봄)
   let worksRows: Record<string, unknown>[];
