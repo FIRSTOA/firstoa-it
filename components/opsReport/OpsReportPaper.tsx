@@ -27,13 +27,13 @@ import {
 import { OPS_AREA_STATUS_LABEL, OPS_AREA_STATUS_ORDER, OPS_AREAS, type OpsAreaKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
 
 /**
- * IT 운영 보고서 종이 — 사용자 견본(2026-12-16 2차 이미지 2장) 모양. A4 세로 두 장 + 부록. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
- * 첫 장: 크림색 머리((주)퍼스트전산 · 보고서 이름 · 기간) → 고객사·보고일 → 이번 달 핵심 요약(관리 필요 N건) → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과
- * 둘째 장: 관리 필요 사항 | 다음 달 조치 계획 → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 맞춤 IT 개선 제안 → 회사 띠(토끼)
+ * IT 운영 보고서 종이 — 사용자 견본(2026-12-16 3차 — 남색 머리 FIRST TECH, 이미지 2장) 모양. A4 세로 두 장 + 부록. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
+ * 첫 장: 남색 머리(FIRST TECH · 보고서 이름 · 기간) → 고객사·보고일 → 이번 달 운영 결론(관리 필요 N건) → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과
+ * 둘째 장: 관리 필요 사항 | 다음 달 조치 계획 → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 환경 기반 추천 서비스 → 회사 띠(토끼)
  * 그다음 쪽 = 부록(기술지원 내역 · 연간은 달마다 건수).
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
- * - 맞춤 제안은 담당자 승인(proposalsOk) 전에는 forPrint(고객에게 나가는 PDF)에서 통째로 빠짐.
+ * - 추천 서비스(제안)는 담당자 승인(proposalsOk) 전에는 forPrint(고객에게 나가는 PDF)에서 통째로 빠짐.
  */
 
 export type OpsPaperSlots = {
@@ -90,20 +90,7 @@ function Dot({ tone }: { tone: string }) {
 }
 
 /** 그림 글자(선 그림 — 글꼴에 기대지 않음) */
-function Icon({ kind }: { kind: 'spark' | 'hub' | 'heart' | 'shield' | 'monitor' | 'person' }) {
-  if (kind === 'spark' || kind === 'hub' || kind === 'heart') {
-    return (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-        {kind === 'spark' ? (
-          <path d="M12 2c.9 5.6 4.4 9.1 10 10-5.6.9-9.1 4.4-10 10-.9-5.6-4.4-9.1-10-10 5.6-.9 9.1-4.4 10-10z" />
-        ) : kind === 'hub' ? (
-          <circle cx="12" cy="12" r="8" />
-        ) : (
-          <path d="M12 21C5.5 16.5 2.5 13 2.5 8.8 2.5 5.9 4.7 4 7.2 4c2 0 3.7 1.1 4.8 3 1.1-1.9 2.8-3 4.8-3 2.5 0 4.7 1.9 4.7 4.8 0 4.2-3 7.7-9.5 12.2z" />
-        )}
-      </svg>
-    );
-  }
+function Icon({ kind }: { kind: 'shield' | 'monitor' | 'person' }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       {kind === 'shield' ? (
@@ -156,34 +143,12 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
       <div className="opr-sheet first">
         <header className="opr-hd">
           <div className="opr-hd-l">
-            <div className="opr-hd-brand">
-              <span className="logo" aria-hidden>
-                F
-              </span>
-              <b>(주)퍼스트전산</b>
-              <small>FIRST OA</small>
-            </div>
-            <h1 className="opr-hd-title">
-              {month ? '월간' : '연간'} <em>IT 운영</em> 상태 보고서
-            </h1>
-            <p className="opr-hd-sub">기업 전산실의 든든한 IT 파트너 · 한눈에 보는 {month ? '월간' : '연간'} 관리 현황</p>
-            <ul className="opr-hd-points">
-              <li>
-                <Icon kind="spark" />
-                IT 토탈 케어
-              </li>
-              <li>
-                <Icon kind="hub" />
-                원스톱 통합 창구
-              </li>
-              <li>
-                <Icon kind="heart" />
-                선한 영향력
-              </li>
-            </ul>
+            <div className="opr-hd-brand">FIRST TECH</div>
+            <h1 className="opr-hd-title">{month ? '월간' : '연간'} IT 운영 상태 보고서</h1>
+            <p className="opr-hd-sub">사후 대응을 넘어 사전점검으로 업무효율을 높입니다.</p>
           </div>
           <div className="opr-hd-r">
-            <div className="opr-hd-tag">ONE CLICK · ONE STOP IT CARE</div>
+            <div className="opr-hd-tag">SMART BUSINESS IT CARE</div>
             <div className="opr-hd-period">{periodDot(period)}</div>
           </div>
         </header>
@@ -198,7 +163,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
 
           <section className="opr-concl">
             <div className="opr-concl-main">
-              <div className="opr-concl-label">{thisWord} 핵심 요약</div>
+              <div className="opr-concl-label">{thisWord} 운영 결론</div>
               {slots?.conclusion ?? <p className="opr-concl-text">{textOf('conclusion', auto, manual)}</p>}
             </div>
             {need > 0 ? <div className="opr-concl-need">관리 필요 {need}건</div> : null}
@@ -213,7 +178,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
               <div className="l">기술지원</div>
               <div className="v">{fmtNum(c.received)}건</div>
             </div>
-            <div className="opr-kpi sky">
+            <div className="opr-kpi sage">
               <div className="l">업무시간 절감</div>
               <div className="v">{hours ?? <Unknown>산정 전</Unknown>}</div>
             </div>
@@ -317,7 +282,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
             </section>
           </div>
 
-          <section className="opr-box">
+          <section className="opr-box tint">
             <h3>관리 자산 변동 현황</h3>
             <div className="opr-asset4">
               <div>
@@ -370,12 +335,12 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
             <p className="opr-hint">
               산식: 확인된 건수 × 건당 절감시간 ÷ 60 = 절감시간, 절감시간 × 시간당 인건비 = 추정 절감금액. 실제 현금 절약액이 아닌 업무시간 환산 추정치입니다.
             </p>
-            {slots ? <p className="opr-hint">예시: 10건 × 30분 = 5시간, 5시간 × 30,000원 = 150,000원. 예시 값은 보고서에 자동 입력하지 않습니다.</p> : null}
+            {forPrint ? null : <p className="opr-hint">예시: 10건 × 30분 = 5시간, 5시간 × 30,000원 = 150,000원. 예시 값은 보고서에 자동 입력하지 않습니다.</p>}
           </section>
 
           {showProposals ? (
             <section className="opr-box">
-              <h3>맞춤 IT 개선 제안{approved ? null : <small> · 담당자 승인 후 표시</small>}</h3>
+              <h3>고객 환경 기반 추천 서비스{approved ? null : <small> · 담당자 승인 후 표시</small>}</h3>
               {slots?.proposals ?? (
                 <div className="opr-prop">
                   {proposals.map((p, i) => (
@@ -426,7 +391,6 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
             </div>
           </div>
         </footer>
-        <div className="opr-bn-band">퍼스트전산 · IT SOLUTION PARTNER</div>
       </div>
 
       {/* ───── 부록 — 다음 쪽 ───── */}

@@ -445,7 +445,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         />
       ),
       conclusion: textBox('conclusion', {
-        label: '핵심 요약',
+        label: '운영 결론',
         placeholder: '예: IT 운영은 전반적으로 안정적입니다. SSD 상태와 백업 복구 시험에 추가 확인이 필요합니다.',
         hint: '고객이 가장 먼저 읽는 한두 문장',
         suggest: autoConclusion(auto),

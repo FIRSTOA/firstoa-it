@@ -165,7 +165,7 @@ const PROPOSAL_TITLE: Record<OpsAreaKey, string> = {
   asset: '자산 현황 점검',
 };
 
-/** 맞춤 IT 개선 제안 — 담당자가 쓴 것 → 주의·조치 필요 영역으로 만든 제안(금액은 안 지어냄 — '별도 견적') */
+/** 고객 환경 기반 추천 서비스(제안) — 담당자가 쓴 것 → 주의·조치 필요 영역으로 만든 제안(금액은 안 지어냄 — '별도 견적') */
 export function proposalsOf(a: OpsAuto, m: OpsManual): OpsProposal[] {
   if (m.proposals) return m.proposals;
   return attentionAreas(a, m)

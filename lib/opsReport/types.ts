@@ -162,7 +162,7 @@ export type OpsAuto = {
 
 // ───────── 담당자가 쓰는 칸(manual jsonb) ─────────
 
-/** 맞춤 IT 개선 제안 한 줄 */
+/** 고객 환경 기반 추천 서비스(제안) 한 줄 */
 export type OpsProposal = { title: string; reason: string; price: string };
 
 /**
@@ -170,7 +170,7 @@ export type OpsProposal = { title: string; reason: string; price: string };
  * 담당자가 쓰면 그 글이 대신함 — 빈 글자('')도 "일부러 비움"으로 그대로 저장. 숫자 칸은 정수만(null·없음 = 안 적음).
  */
 export type OpsManual = {
-  /** 이번 달 핵심 요약(한두 문장) */
+  /** 이번 달 운영 결론(한두 문장) */
   conclusion?: string;
   /** status 없음 = 점검 결과 따름 · note = 이번 달 확인 내용(자동 숫자 뒤에 붙음) · next = 다음 조치 */
   areas?: Partial<Record<OpsAreaKey, { status?: OpsAreaStatus; note?: string; next?: string }>>;
@@ -194,7 +194,7 @@ export type OpsManual = {
   /** 원격처리·방문처리 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
   remoteCount?: number | null;
   visitCount?: number | null;
-  /** 맞춤 IT 개선 제안 — 없으면 점검 결과로 만든 제안(화면에만). proposalsOk(담당자 승인)일 때만 PDF 에 나옴 */
+  /** 고객 환경 기반 추천 서비스(제안) — 없으면 점검 결과로 만든 제안(화면에만). proposalsOk(담당자 승인)일 때만 PDF 에 나옴 */
   proposals?: OpsProposal[];
   proposalsOk?: boolean;
 };
