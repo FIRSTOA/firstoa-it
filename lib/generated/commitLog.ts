@@ -3,6 +3,63 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "5874641699",
+    "date": "2026-12-16",
+    "time": "18:36",
+    "subject": "메모·업데이트 기록 — 12-16 네 가지 + 설계 문서 둘",
+    "crew": [
+      "feature-planner"
+    ]
+  },
+  {
+    "hash": "54c33a5ab8",
+    "date": "2026-12-16",
+    "time": "18:34",
+    "subject": "오버홀 사양 — 기기 목록에서 다 본 줄 치우기(숨기기)",
+    "crew": [
+      "feature-planner",
+      "sql-review",
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "5506e15717",
+    "date": "2026-12-16",
+    "time": "18:32",
+    "subject": "입고 — `일괄 수정` 으로 상태를 `입고완료` 로 못 바꾸게",
+    "crew": [
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "6a10739b7b",
+    "date": "2026-12-16",
+    "time": "18:32",
+    "subject": "IT 재고 — 임대 나간 기기는 `새기기` 표시가 사라지게",
+    "crew": [
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "174357b70e",
+    "date": "2026-12-16",
+    "time": "18:32",
+    "subject": "IT 재고 사양 — 소문자도 대문자로 · `/` 로 여섯 칸 한 번에",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "de44d77a96",
+    "date": "2026-12-16",
+    "time": "18:20",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "ba0b01f23b",
     "date": "2026-12-16",
     "time": "18:13",
