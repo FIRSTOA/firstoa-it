@@ -39,6 +39,11 @@ const SIDEBAR_SECTIONS = [
     ],
   },
   {
+    // 2026-12-16 사용자 요청 — 이번엔 고객 환경 파악 하나만(역피라미드 분석·상품 가격표·제안관리는 만들지 않음). 위 메뉴 탭은 더하지 않음
+    label: '매출증대',
+    items: [{ label: '고객 환경 파악', href: '/customer-env' }],
+  },
+  {
     // 2026-12-15: 스위치(lib/worklog/config.ts WORKLOG_EMBED_ENABLED) 꺼짐 = works 업무일지 새 창(①),
     // 켜짐 = 우리 화면 /worklog?p=… 안에 그룹웨어 화면(②) — lib/worklog/links.ts, 설계 docs/tasks/2026-12-15-it-worklog-embed.md
     label: '업무일지',
@@ -79,7 +84,8 @@ const TOP_TABS = [
   { label: '사용설명서', href: '/manual' },
 ] as const;
 
-type TopTabLabel = (typeof TOP_TABS)[number]['label'];
+/** 위 메뉴에 없는 묶음(매출증대)은 왼쪽 메뉴 묶음 이름만 강조 */
+type TopTabLabel = (typeof TOP_TABS)[number]['label'] | '매출증대';
 
 /** 주소로 위 메뉴 고르기 — 목록에 없는 화면은 전부 재고관리 */
 function tabForPath(pathname: string | null): TopTabLabel {
@@ -87,6 +93,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   if (p.startsWith('/home') || p.startsWith('/worklog')) return '홈'; // 업무일지(②)는 위 메뉴에 없음 — 홈 쪽으로
   if (p.startsWith('/calendar')) return '통합 캘린더';
   if (p.startsWith('/itas') || p.startsWith('/ops-report') || p.startsWith('/external-as')) return 'ITAS';
+  if (p.startsWith('/customer-env')) return '매출증대';
   if (p.startsWith('/notice')) return '공지';
   if (p.startsWith('/rentals') || p.startsWith('/billing')) return '임대·청구';
   if (p.startsWith('/contracts') || p.startsWith('/ai-subscription')) return '계약관리';

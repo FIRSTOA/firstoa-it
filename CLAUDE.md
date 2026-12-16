@@ -99,6 +99,7 @@
   새 화면을 만들면 `SIDEBAR_SECTIONS`·`tabForPath` 둘 다 볼 것(목록에 없는 주소는 전부 '재고관리'로 칠해짐).
 - 계약관리 묶음에는 세 번째로 'AI 구독 결제'(/ai-subscription — 따로 된 화면)도 있음(2026-12-15).
 - ITAS 묶음 = 'ITAS 접수·처리' → **'IT 운영 보고서'**(/ops-report — 사용자 2026-12-16 "ITAS 접수·처리 바로 아래") → '외부AS이관'. `tabForPath` 도 `/ops-report` → 'ITAS'.
+- **매출증대 묶음**(ITAS 다음, 2026-12-16) = '고객 환경 파악'(/customer-env) **하나만** — 역피라미드 분석·상품 가격표·고객별 제안관리는 사용자가 이번에 만들지 말라고 함. 위 메뉴 탭은 더하지 않음(`tabForPath` → '매출증대' = 위 탭은 아무것도 안 칠해지고 왼쪽 묶음 이름만 강조).
 - **계약관리 두 메뉴** = 같은 화면 `/contracts?tab=sw|pcm`. page.tsx 가 탭별로 Shell 의 activeMenu·제목을 바꾸고, 화면 위 칩도 `Link`(예전 replaceState 아님).
   `<Suspense key={tab}>` 라 탭이 바뀌면 ContractsPage 가 새로 만들어짐 → `tab` 은 state 아님.
   주의: Next 는 주소 ?뒤만 바뀌면 page 를 새로 만들지 않고 pathname 도 그대로 → Shell 의 진행 표시(pendingHref)는 실제 주소(경로+?뒤)가 바뀌었을 때 끔.
@@ -383,6 +384,18 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **CSS 는 따로 파일** `components/opsReport/opsReport.css`(접두 `.opr-*`, 컴포넌트·인쇄 페이지가 import — globals.css 를 다른 PC 와 같이 고치다 겹치지 않게). 인쇄 = Shell 없는 `/ops-report/print`(`@page opr` A4 세로·여백 10mm, 종이 794px 를 `zoom:.88` 로 줄여 첫 쪽 한 장(`.opr-page1` 최소 1180px — 회사 띠가 첫 쪽 아래), 부록은 다음 쪽, 표 머리 페이지마다 반복). globals.css 의 옛 인쇄 규칙 `body *{visibility:hidden}`(라벨·확인서용)을 `body:has(.opr-print-page) *{visibility:visible!important}` 로 덮음. 파일 이름 = 탭 제목(`reportFileName` — 업체명_월간IT운영보고서_YYYY-MM, 연간은 _연간…_YYYY)을 `OpsPrintOnOpen` 이 넣음.
 - 영역 7개 분류(`areas.ts`)는 접수 글자 낱말로 **어림** — 한 접수 = 한 영역, 못 정하면 '영역 못 정함'(전체 건수엔 들어감). 영역 **상태**는 자동으로 안 정함(담당자). 결론 옆 '관리 필요 N건' = 관리 필요 사항 항목 수(없으면 주의·조치필요 영역 수, 0 이면 안 보임).
 - **로그인 붙일 때 같이 막을 곳**: `app/ops-report/actions.ts` 전부 · `/ops-report` · `/ops-report/view` · `/ops-report/print`(업체명·접수 요약·자산번호가 나감). 지금 이름 = 로그인 이름 → 없으면 화면 "쓰는 분"(localStorage `it_ops_report_by`).
+
+## 고객 환경 파악 (/customer-env — 매출증대, 업체별 관리영역 6개 점검·장비·현장 사진) — 2026-12-16, 1차
+
+사용자 요청(2026-12-16 "firstoa-it 고객 환경 파악 페이지 개발", 참고 이미지 4장): 왼쪽 메뉴 '매출증대 → 고객 환경 파악'. 비전공자도 답할 수 있는 질문으로 업체 환경을 점검하고 장비·사진을 남김. 화면 = 흰 바탕 + 보라 강조, 왼쪽 관리영역 표(확인 내용·상태·수정) + 오른쪽 상세(좁은 화면 ≤1100px 은 상세가 화면 전체).
+- **사용자 결정(바꾸지 말 것)**: 확인하지 않은 항목을 **자동으로 정상 처리하지 않음** · 정품 여부를 자동으로 판단하지 않음 · 라이선스 키·시리얼 번호를 저장하지 않음 · 소프트웨어 계약 데이터는 **읽기만** · 사진은 고객사별로 나누고 **비공개** · 상태를 손으로 바꾸면 수정자·때·사유를 남김 · 점검 완료 수는 실제 확인한 영역만 · 운영 DB 변경과 배포는 별도 승인.
+- **업체** = works 임대리스트 거래처(`lib/opsReport/assets.ts loadOpsAssetIndex` 재사용) + 저장한 적 있는 업체 + 직접 적은 이름. 열쇠 `company_key` = `nameCore` — **IT 운영 보고서(`it_ops_reports.company_key`)와 같은 열쇠**라 보고서·역피라미드에서 그대로 이어 쓸 수 있음(아직 잇지 않음). 별도 업체 표 없음. 'PC·노트북 n대' = 임대 중 데스크탑 + 노트북(모니터 뺌), 못 이으면 '확인 못함'.
+- **판정**(순수 `lib/customerEnv/rules.ts`, 질문·무게는 `types.ts CE_QUESTIONS`): 문제 있음(action) → 조치 필요 · (watch) → 주의 · 답 없음/확인 못함이 남음 → 미점검 · 모두 정상 → 양호. 예외: 나머지가 모두 정상이고 `unknownText` 질문(복구 시험·백업 기록)만 확인 못함이면 주의(참고 이미지 "복구 시험 필요 = 주의"). 무게는 개발 때 정한 기본값 — 바꿀 땐 `severity` 만. **질문 id·상태 글자는 저장된 값이라 바꾸지 말 것**(문구만).
+- **표 = SQL 순서표 52**(`supabase/customer_env_schema.sql` 전체): `it_customer_env`(업체 × 영역 한 줄 — 답·장비·사진 목록은 jsonb, 상태·checked 는 칸이라 집계하기 쉬움) · `it_customer_env_history`(저장 한 번 = 한 줄, 더하기만). 저장은 영역마다 `rev` 조건 — 충돌이면 덮지 않고 최신 내용을 돌려줌. 실행 전엔 화면이 "SQL 52번" 띠 + 저장 막힘.
+- **사진** = 새 **비공개** 저장소 `customer-env-photos`(첫 사진 때 앱이 만듦, 공개로 바뀌어 있으면 올리지 않음 — 기존 `prep-photos` 는 공개라 안 씀). 경로 = 업체 열쇠 지문 32자/영역/시각-무작위.jpg. 보기·올리기는 `app/api/customer-env/photo` 만(같은 사이트 요청만, 저장소 주소를 내보내지 않음). [저장] 때 올리고, 빠진 사진 파일은 저장이 끝난 뒤 서버가 지움.
+- 비밀 글자: `secretIn` 이 제품 키 꼴·'시리얼 번호 …'·'비밀번호: …' 를 저장 전에 돌려보냄(어림 — 사진 속 글자는 못 거름).
+- 코드: 순수 `lib/customerEnv/{types,rules}.ts` · 서버 `store.ts`(우리 표 한 곳)·`photos.ts`·`sources.ts`(works·계약 읽기만 — 계약은 상품·매입처·이용 형태·수량·날짜·상태만, 비밀 칸·관리자 주소·메모 안 읽음) · 액션 `app/customer-env/actions.ts` · 화면 `components/customerEnv/*`(CSS 는 `customerEnv.css`, 접두 `.ce-`) · 설명서 `customer-env`.
+- **로그인 붙일 때 같이 막을 곳**: `app/customer-env/actions.ts` 전부 · `/customer-env` · `/api/customer-env/photo`. 지금은 로그인 시험 모드라 주소를 아는 사람은 이 화면에서 사진을 볼 수 있음(저장소 자체는 비공개). 이름 = 로그인 이름 → 없으면 '쓰는 분'(localStorage `it_customer_env_by`).
 
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 

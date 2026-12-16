@@ -16,11 +16,13 @@ import { OVERHAUL_DOCS } from './docs/overhaul';
 import { NOTICE_DOCS } from './docs/notice';
 import { PC_LIFECYCLE_DOCS } from './docs/pcLifecycle';
 import { AI_SUBSCRIPTION_DOCS } from './docs/aiSubscription';
+import { CUSTOMER_ENV_DOCS } from './docs/customerEnv';
 import type { ManualDoc, ManualGroupKey } from './types';
 
 export const MANUAL_GROUPS: { key: ManualGroupKey; label: string }[] = [
   { key: 'start', label: '기본' },
   { key: 'itas', label: 'ITAS' },
+  { key: 'sales', label: '매출증대' },
   { key: 'inventory', label: '재고관리' },
   { key: 'rental', label: '임대·청구' },
   { key: 'contract', label: '계약관리' },
@@ -35,6 +37,7 @@ const ORDER = [
   'itas',
   'ops-report',
   'external-as',
+  'customer-env',
   'inventory',
   'receiving',
   'dispatch',
@@ -55,7 +58,7 @@ const ORDER = [
   'ai-subscription',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...OPS_REPORT_DOCS, ...EXTERNAL_AS_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...OPS_REPORT_DOCS, ...EXTERNAL_AS_DOCS, ...CUSTOMER_ENV_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();

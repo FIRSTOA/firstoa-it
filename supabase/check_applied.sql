@@ -82,7 +82,8 @@ steps (no, label) as (
     (48, 'ai_subscription_schema.sql'),
     (49, 'ops_report_schema.sql 블록 A'),
     (50, 'ops_report_schema.sql 블록 B (예약 켤 때만 — 확장만 봄, 일 등록은 블록 B 끝 확인 표로)'),
-    (51, 'overhaul_specs_schema.sql 블록 E')
+    (51, 'overhaul_specs_schema.sql 블록 E'),
+    (52, 'customer_env_schema.sql')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -677,7 +678,20 @@ want (no, kind, tbl, item, needle) as (
     (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_device_owner_values',   null),
     (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_vendor_owner_match',    null),
     (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_foreign_key_shape',     null),
-    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_owner_lengths',         null)
+    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_owner_lengths',         null),
+    -- 52 customer_env_schema.sql (고객 환경 파악 표 둘 — 검사는 DO 블록으로 더해서 하나씩)
+    (52, 'table', 'it_customer_env',         null,                                    null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_company_area_key',      null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_company_len',           null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_area_values',           null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_status_values',         null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_override_full',         null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_shapes',                null),
+    (52, 'con',   'it_customer_env',         'it_customer_env_lengths',               null),
+    (52, 'trg',   'it_customer_env',         'it_customer_env_set_updated_at',        null),
+    (52, 'table', 'it_customer_env_history', null,                                    null),
+    (52, 'con',   'it_customer_env_history', 'it_customer_env_history_shapes',        null),
+    (52, 'idx',   'it_customer_env_history', 'it_customer_env_history_company_idx',   null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

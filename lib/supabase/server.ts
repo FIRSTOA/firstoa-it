@@ -118,3 +118,6 @@ export const AI_FX_TABLE = 'it_ai_fx';
 /** IT 운영 보고서 — 업체 × 기간 보고서·초안 만들기 기록(SQL 49 — supabase/ops_report_schema.sql 블록 A) — lib/opsReport/store.ts 만 읽고 씀 */
 export const OPS_REPORTS_TABLE = 'it_ops_reports';
 export const OPS_REPORT_RUNS_TABLE = 'it_ops_report_runs';
+/** 고객 환경 파악 — 업체 × 관리영역 점검·장비·사진 목록 + 수정 이력(SQL 52 — supabase/customer_env_schema.sql) — lib/customerEnv/store.ts 만 읽고 씀 */
+export const CUSTOMER_ENV_TABLE = 'it_customer_env';
+export const CUSTOMER_ENV_HISTORY_TABLE = 'it_customer_env_history';
