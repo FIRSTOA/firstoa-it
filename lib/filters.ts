@@ -1,6 +1,7 @@
 import { MONITOR_FEATURES, monitorFeaturesOf, bucketOf, whatOf } from './inventory/assetWhat';
 import { showNewTag } from './inventory/outboundClear';
-import type { Asset } from './types';
+import { isRepairPending, REPAIR_STATUS } from './inventory/repairPendingRules';
+import type { Asset, RepairPendingMark } from './types';
 
 /** 다중 선택(OR 안에서, 필터끼리는 AND)이 적용되는 필드 7개 */
 export const MULTI_FILTER_KEYS = ['status', 'category', 'spec', 'cpuType', 'gubunCode', 'subItem', 'feature'] as const;
@@ -149,6 +150,24 @@ function normalizedMembership(list: string[], value: string): boolean {
 }
 
 /**
+ * ★ 상태 칸 판정 한 곳 — 숫자(StatsRow·홈 카드·현황판)와 목록(filterAssets)이 **반드시 이 함수 하나**를 봅니다.
+ *
+ * 시트 위치로 계산한 `status`(lib/inventory/status.ts parseLocationStatus_)가 그 상태이면 당연히 맞고,
+ * **'수리중' 만 합집합** — 입고 대장에 `수리입고예정 · 입고대기` 줄이 있는 기기(= 수리 보냈는데 아직 안 돌아옴)도 같이 셉니다
+ * (2026-12-17 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해").
+ *  - 🔧 로 보낸 기기(위치가 `수리발주(…)` → status '수리중')는 두 조건에 다 걸리지만 **한 번만** 셉니다(기기 하나 = 한 줄).
+ *  - `/receiving` 에서 직접 등록한 수리 건(시트 위치는 임대중·선반 그대로)은 **임대중 칸에도 그대로 남고** 수리중에 덧붙습니다
+ *    (사용자 답 ① — 상태를 바꿔치기하지 않음. 그래서 상태 카드를 전부 더하면 '전체'보다 커질 수 있음).
+ */
+export function assetHasStatus(
+  it: { status: string; repairPending?: RepairPendingMark | boolean | null },
+  status: string,
+): boolean {
+  if (normalizedEquals(it.status, status)) return true;
+  return normalizedEquals(status, REPAIR_STATUS) && isRepairPending(it);
+}
+
+/**
  * 필터 매칭용: 빈 배열은 "전체"(=조건 없음)라서 무엇이든 통과시킵니다.
  * normalizedMembership과 반드시 구분해서 써야 합니다 — 토글(있으면 빼고 없으면 더하기)에
  * 이 함수를 쓰면 빈 배열에서 "이미 있다"고 잘못 판단해서 첫 클릭이 항상 무시됩니다.
@@ -192,7 +211,8 @@ export function filterAssets(items: Asset[], filters: Filters, searchTerm: strin
   const term = normalizeForCompare(searchTerm);
   return items.filter((it) => {
     if (filters.malicious && !it.malicious) return false;
-    if (!normalizedIncludes(filters.status, it.status)) return false;
+    // 상태만 assetHasStatus — '수리중' 은 "수리 보냄"까지 합집합(빈 배열은 '전체'라 통과)
+    if (filters.status.length > 0 && !filters.status.some((s) => assetHasStatus(it, s))) return false;
     if (!normalizedIncludes(filters.category, it.category)) return false;
     if (!normalizedIncludes(filters.spec, it.spec)) return false;
     if (!normalizedIncludes(filters.cpuType, it.cpuType)) return false;
@@ -229,8 +249,12 @@ export function countExcluding(
   value: string,
 ): number {
   const relaxed: Filters = { ...filters, [dimension]: [] };
-  return filterAssets(items, relaxed, searchTerm).filter((it) => normalizedEquals(it[dimension], value))
-    .length;
+  // 상태 카드 숫자는 filterAssets 와 **같은 assetHasStatus** 로 — 카드를 눌렀을 때 나오는 표 줄 수와 늘 같아야 함
+  const match =
+    dimension === 'status'
+      ? (it: Asset) => assetHasStatus(it, value)
+      : (it: Asset) => normalizedEquals(it[dimension], value);
+  return filterAssets(items, relaxed, searchTerm).filter(match).length;
 }
 
 /**

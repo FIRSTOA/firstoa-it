@@ -9,6 +9,23 @@ export const SPECS = ['사무용', '설계용', '저사양', '확인필요'] as 
 
 export type Status = (typeof STATUSES)[number];
 
+/**
+ * "수리 보냄" 표시 — 입고 대장(`it_receiving_log`)에 `수리입고예정 · 입고대기` 줄이 있는 기기
+ * (= 수리 보냈는데 아직 `입고완료 처리` 를 안 누름). 2026-12-17 사용자 요청.
+ * 시트 위치(status)는 **그대로 두고** '수리중'에 덧붙여 셉니다 — 판정·붙이기는 lib/inventory/repairPendingRules.ts,
+ * 읽기는 lib/inventory/repairPendingSource.ts 한 곳.
+ */
+export type RepairPendingMark = {
+  /** 입고 대장 줄이 생긴 때(ISO) = 수리 보낸 때 */
+  sentAt: string;
+  /** 수리처(입고 대장 vendor) — 배지 툴팁에만 */
+  vendor: string;
+  /** 수리 보낸 지 며칠(한국 날짜, 보낸 날 0). 날짜를 못 읽으면 null */
+  days: number | null;
+  /** REPAIR_STALE_DAYS(30일) 넘게 안 돌아옴 */
+  stale: boolean;
+};
+
 /** 앱 안에서 쓰는 자산 형태 (camelCase) */
 export type Asset = {
   assetId: string;
@@ -58,6 +75,12 @@ export type Asset = {
   power?: string; // POWER
   caseName?: string; // 케이스
   usageClass?: string; // 용도구분 원문(예: "2.사무용") — spec(분류값)과는 다른 시트 원문
+  /**
+   * "수리 보냄"(입고 대장 `수리입고예정 · 입고대기`) — 서버(page·홈 카드·현황판)가 attachRepairPending 으로 채웁니다.
+   * 시트에 없는 칸이라 옵셔널 — 안 채운 곳(서버 액션·시트 쓰기·영업웹 창구)은 예전과 똑같이 돕니다.
+   * **영업웹 창구(lib/stockExport/*)·앱 DB 담기(importFromSheets)·엑셀은 칸 이름을 적어 옮겨 담으므로 저절로 안 나갑니다.**
+   */
+  repairPending?: RepairPendingMark;
 };
 
 /** Supabase `it_assets` 테이블 행 (snake_case) */

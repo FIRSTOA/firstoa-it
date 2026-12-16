@@ -5,6 +5,7 @@ import { DATA_SOURCE } from '@/lib/dataSource';
 import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { whatOf } from '@/lib/inventory/assetWhat';
+import { RENTED_STATUS } from '@/lib/inventory/repairPendingRules';
 import {
   createAssetInSheet,
   deleteAssetFromSheet,
@@ -215,13 +216,25 @@ export async function bulkUpsertAssets(assets: Asset[]): Promise<BulkResult> {
  *    빠집니다 — 자산 자체를 지우지 않아서 돌아왔을 때 같은 행에 이력이 이어집니다).
  * 2) 입고 대장에 수리입고예정 건을 만들어서, 수리 끝나고 돌아오면 입고완료 처리로
  *    (귀환자산 로직 그대로 재사용) 위치만 원래대로 돌려놓을 수 있게 합니다.
+ *
+ * ★ **임대중인 기기는 위치를 바꾸지 않습니다**(2026-12-17 사용자 답 — "임대중 그대로 두기").
+ *   고객 현장에서 가져와 고치는 것이라 임대가 끝난 게 아니므로, 임대중 칸에 그대로 남아야
+ *   합니다. 대신 입고 대장 줄이 생기므로 `lib/filters.ts assetHasStatus` 가 그 기기를
+ *   '수리중' 에도 같이 셉니다(= 임대중·수리중 둘 다에 보임). 구글시트 쓰기는 **0번**이고,
+ *   돌아올 때 `입고완료 처리` 가 입고 줄 위치(= 원래 임대중)로 되돌립니다.
  */
 export async function requestRepair(asset: Asset, repairVendor: string): Promise<ActionResult> {
   const vendor = repairVendor.trim();
   const newLocation = vendor ? `수리발주(${vendor})` : '수리발주';
+  // 지금 임대중이면 시트를 건드리지 않음(위 주석 ★)
+  const keepLocation = asset.status === RENTED_STATUS;
 
-  const updateResult = await updateAsset(asset.assetId, { ...asset, location: newLocation }, asset);
-  if (!updateResult.ok) return updateResult;
+  let sheetWarnings: string[] | undefined;
+  if (!keepLocation) {
+    const updateResult = await updateAsset(asset.assetId, { ...asset, location: newLocation }, asset);
+    if (!updateResult.ok) return updateResult;
+    sheetWarnings = updateResult.warnings;
+  }
 
   const supabase = createAdminClient();
   const notes = `수리 발주 — 기존 위치: ${asset.location || '-'}`;
@@ -245,7 +258,8 @@ export async function requestRepair(asset: Asset, repairVendor: string): Promise
       notes,
       asset_id: asset.assetId,
       serial_number: asset.serialNo,
-      location: '',
+      // 돌아왔을 때 `입고완료 처리` 가 되돌릴 자리 — 임대중 기기는 원래 위치를 적어 둠
+      location: keepLocation ? asset.location : '',
       quantity: 1,
     })
     .select('id')
@@ -265,7 +279,7 @@ export async function requestRepair(asset: Asset, repairVendor: string): Promise
   });
 
   revalidatePath('/receiving');
-  return updateResult.warnings ? { ok: true, warnings: updateResult.warnings } : { ok: true };
+  return sheetWarnings ? { ok: true, warnings: sheetWarnings } : { ok: true };
 }
 
 // ───────── 사양(PC라벨) 바꾸기 — 노트북·데스크탑 IT재고 시트 B칸(설계 docs/tasks/2026-11-27-pc-spec-edit.md §3-3) ─────────

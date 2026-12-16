@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { setSafetyStock } from '@/app/inventoryStatus/actions';
 import { copyElementAsImage } from '@/lib/captureImage';
+import { assetHasStatus } from '@/lib/filters';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
 import {
   AVAILABLE_BREAKDOWN_STATUSES,
@@ -62,12 +63,26 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
     if (!result.ok) showToast(result.error);
   }
 
-  function availableCount(byStatus: Record<string, number>): number {
-    return AVAILABLE_BREAKDOWN_STATUSES.reduce((s, st) => s + (byStatus[st] ?? 0), 0);
+  /**
+   * 가용재고 목록 — 상품화준비중·상품화완료·수리중. '수리중' 은 "수리 보냄"(입고 대장 수리입고예정·입고대기)까지
+   * 합집합이라 IT 재고 리스트 '수리중' 카드와 같은 기준(판정은 lib/filters.ts assetHasStatus 한 곳).
+   */
+  function availableAssets(assetList: CategoryBreakdownAssetRef[]): CategoryBreakdownAssetRef[] {
+    return assetList.filter((a) => AVAILABLE_BREAKDOWN_STATUSES.some((s) => assetHasStatus(a, s)));
   }
 
-  function availableAssets(assetList: CategoryBreakdownAssetRef[]): CategoryBreakdownAssetRef[] {
-    return assetList.filter((a) => (AVAILABLE_BREAKDOWN_STATUSES as readonly string[]).includes(a.status));
+  /**
+   * 가용재고 숫자 = 위 목록 길이(**기기당 한 번**). 예전처럼 byStatus 세 칸을 더하면,
+   * 선반에 있는데(상품화완료) 수리 보냄 줄도 남아 있는 기기가 두 칸에 걸려 두 번 세어집니다.
+   * 숫자와 목록이 늘 같아야 해서 합계 대신 목록을 셉니다.
+   */
+  function availableCount(assetList: CategoryBreakdownAssetRef[]): number {
+    return availableAssets(assetList).length;
+  }
+
+  /** 상태 칸 하나의 목록 — 그 칸 숫자(byStatus)와 같은 기준 */
+  function statusAssets(assetList: CategoryBreakdownAssetRef[], status: string): CategoryBreakdownAssetRef[] {
+    return assetList.filter((a) => assetHasStatus(a, status));
   }
 
   async function handleCopyImage(key: string, ref: React.RefObject<HTMLDivElement | null>, name: string) {
@@ -92,8 +107,10 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
           </div>
           <div className="sub" style={{ marginBottom: '14px' }}>
             품목별로 구분코드(또는 모델명)별 대수와 재고상태를 보여줘요(임대중 포함). 가용재고는
-            상품화준비중·상품화완료·수리중 합계예요. 안전재고를 입력하면 부족재고가 자동으로
-            계산돼요. 숫자를 누르면 해당 자산번호/스펙을 볼 수 있어요.
+            상품화준비중·상품화완료·수리중 합계예요. 수리 보냈는데 아직 「입고완료 처리」를 안 누른
+            기기(입고 대장 수리입고예정·입고대기)도 수리중에 같이 세어요 — 그 기기가 임대중이면
+            임대중에도 남아서 상태별 합이 총재고보다 클 수 있어요. 안전재고를 입력하면 부족재고가
+            자동으로 계산돼요. 숫자를 누르면 해당 자산번호/스펙을 볼 수 있어요.
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', marginBottom: '10px' }}>
@@ -139,13 +156,13 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px' }}>
           {breakdown.map(({ category, rows, total, totalByStatus }) => {
             const categoryAssets = rows.flatMap((r) => r.assets);
-            const totalAvailable = availableCount(totalByStatus);
+            const totalAvailable = availableCount(categoryAssets);
             let totalSafety = 0;
             let totalShortage = 0;
             for (const r of rows) {
               const s = safetyByKey.get(safetyKey(category, r.detailCode)) ?? 0;
               totalSafety += s;
-              totalShortage += Math.max(0, s - availableCount(r.byStatus));
+              totalShortage += Math.max(0, s - availableCount(r.assets));
             }
 
             return (
@@ -170,7 +187,7 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
                     </thead>
                     <tbody>
                       {rows.map((r) => {
-                        const available = availableCount(r.byStatus);
+                        const available = availableCount(r.assets);
                         const safetyCount = safetyByKey.get(safetyKey(category, r.detailCode)) ?? 0;
                         const shortage = Math.max(0, safetyCount - available);
                         return (
@@ -189,7 +206,7 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
                                     <button
                                       type="button"
                                       className="chip"
-                                      onClick={() => openDrilldown(`${category} · ${r.detailCode} · ${s}`, r.assets.filter((a) => a.status === s))}
+                                      onClick={() => openDrilldown(`${category} · ${r.detailCode} · ${s}`, statusAssets(r.assets, s))}
                                     >
                                       {count}
                                     </button>
@@ -235,7 +252,7 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
                                 <button
                                   type="button"
                                   className="chip"
-                                  onClick={() => openDrilldown(`${category} · ${s}`, categoryAssets.filter((a) => a.status === s))}
+                                  onClick={() => openDrilldown(`${category} · ${s}`, statusAssets(categoryAssets, s))}
                                 >
                                   {count}
                                 </button>

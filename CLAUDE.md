@@ -926,6 +926,25 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 다음 단계(설계 §6): ② 화면이 앱 DB 를 읽게(**빨라짐 + 구글시트 분당 60회 한도에서 풀림**, 영업웹 창구 숫자가 바뀌므로 integration-rules 추천) → ③ 쓰기를 앱 DB 로·시트는 거울(integration-rules 필수) → ④ 시트 끄기.
   ②단계 전에 사용자에게 받아야 할 것: 시트에서 직접 고치기를 앱으로 옮길지 · **시트 K2·L2(업체명·종료일) 수식 글자 그대로**(종료일이 works 어느 칸인지 기록이 없음) · 영업웹에 미리 알릴지.
 
+### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
+
+사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:
+ⓐ 재고 리스트 `🔧`(`app/actions.ts requestRepair`) = 시트 위치를 `수리발주(업체)` 로 바꿔 **이미 세어짐** · ⓑ `/receiving` 에서 `수리입고예정` 직접 등록 = 시트에 안 써 **안 세어졌음**. 단순 덧셈은 ⓐ 를 두 번 셈 → **자산번호 합집합**.
+- **판정은 `lib/filters.ts assetHasStatus` 한 곳** — `status` 가 같거나, `수리중` 을 물을 때 `isRepairPending`. **숫자와 목록이 이 함수 하나를 봄**(카드 숫자 = 그 카드를 눌렀을 때 표 줄 수). 상태를 세는 새 화면을 만들면 `asset.status === …` 대신 이 함수를 쓸 것.
+- 읽기 `lib/inventory/repairPendingSource.ts` 한 곳(server-only, `it_receiving_log` 에서 `입고대기`+`수리입고예정` 의 `id,asset_id,created_at,vendor` 네 칸만, 1000줄 페이지로 끝까지, 실패면 **빈 객체**). **새 SQL 없음**(색인 `it_receiving_log_status_idx`·`_kind_idx` 가 이미 있음). 순수 `repairPendingRules.ts`(`REPAIR_STALE_DAYS=30`·`RENTED_STATUS` — 열쇠는 `overhaulAssetKey`, 날짜는 `judge.kstDateOf` **import**, 사본 금지).
+- 고친 화면 셋 = `/`(카드·표 `🔧 수리 보냄` 배지·30일 넘은 건 띠) · 홈 IT 재고 카드 · 재고 현황판. **`/pc-lifecycle` 수리중 칩은 안 바꿈**(사용자가 세 곳만 지정).
+- **안 바뀜**: 영업웹 창구 `it-stock/1`·`it-device/1`(`build.ts` 가 칸 이름을 적어 옮겨 담아 새 칸 `Asset.repairPending` 이 안 새어 나감) · 출고 예정 `buildStockForecast` · `INTERNAL_STOCK_STATUSES`·`AVAILABLE_BREAKDOWN_STATUSES` 구성 글자 · `parseLocationStatus_` · `asset.status` 값 자체.
+- **현황판 가용재고 두 번 세기 고침**: 예전 `availableCount(byStatus)` 는 칸 합계라 선반에 있으면서 수리 보냄 줄도 있는 기기를 두 번 셌음 → `availableAssets(assetList).length`(기기당 한 번). 상태 칸 드릴다운도 `statusAssets`(= `assetHasStatus`). **배포 뒤 가용재고가 줄어드는 게 정상.**
+- 알고 감: 상태 카드 합 > 전체(사용자 답 ① — 한 기기가 두 칸) · 묵은 `입고대기` 줄이 숫자를 부풀림(30일 띠가 알림) · 자산번호 빈 수리 줄은 조용히 안 세어짐 · IT재고에 줄이 없는 기기도 안 세어짐.
+
+### `🔧 수리요청` — 임대중 기기는 시트를 안 건드림 — 2026-12-17
+
+사용자 답 "임대중 그대로 두기"(위 합집합과 짝 — 그래야 임대중·수리중 둘 다에 보임). `requestRepair` 의 `keepLocation = asset.status === RENTED_STATUS` 가 true 면 **`updateAsset` 을 아예 안 부름**(구글시트 호출 0) + 입고 줄 `location` 에 원래 위치를 적어 둠(돌아올 때 `completeReceivingCore` 귀환자산 갈래가 그 값으로 되돌림 → 값이 같아 사실상 쓰기 0).
+- 판정은 `parseLocationStatus_` 결과라 **시트 위치가 정확히 `임대중`** 일 때만 보호됨 — `임대중 (3층)` 처럼 꼬리가 붙으면 예전처럼 `수리발주` 로 바뀜(시트를 쓰는 쪽, 예전 동작).
+- 창고 기기(상품화완료·선반 등)는 **예전과 글자까지 같음** — 위치 `수리발주(업체)`, before 인자, 경고 전달, `revalidatePath(/receiving)`.
+- 알고 감: 임대중 기기에 `🔧` 를 두 번 누르면 시트를 안 써서 막는 장치가 없어 입고 대장 줄이 둘 생길 수 있음(집계는 한 대로 셈, 정리는 `입고완료 처리` 두 번).
+- integration-rules 통과(2026-12-17).
+
 ### IT 재고 리스트 기본 필터 = 내부재고 — 2026-12-17
 
 사용자 "IT 재고 리스트 눌르면 기본화면이 내부재고로 선택되어야해". 상수 `lib/filters.ts INVENTORY_DEFAULT_FILTERS`(= `INTERNAL_STOCK_STATUSES`) 한 곳 → `useFilterState(defaults)` 가 받음.

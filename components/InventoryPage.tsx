@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   createAsset,
@@ -19,6 +20,7 @@ import {
   toggleInternalStock,
   toggleMultiValue,
 } from '@/lib/filters';
+import { countStaleRepair, RENTED_STATUS, REPAIR_STALE_DAYS } from '@/lib/inventory/repairPendingRules';
 import type { InquiryResult } from '@/lib/inventoryInquiry';
 import type { StocktakeConfirmation } from '@/lib/stocktake';
 import { useFilterState } from '@/lib/useFilterState';
@@ -140,6 +142,9 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     [items, filters, debouncedSearchTerm],
   );
 
+  // 수리 보낸 지 30일 넘은 기기 수 — 거르기와 상관없이 **전체** 기준(할 일 안내라 필터에 가려지면 안 됨)
+  const staleRepairCount = useMemo(() => countStaleRepair(items), [items]);
+
   // 자산 수정 창 브랜드 추천 — 지금 IT재고에 있는 브랜드(많은 순, 빈칸·'-' 빼고)
   const knownBrands = useMemo(() => {
     const count = new Map<string, number>();
@@ -225,14 +230,21 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
   function handleRequestRepair(item: Asset) {
     const vendor = prompt(`"${item.assetId}"를 수리 보낼 업체명을 입력해주세요(모르면 빈 칸으로 확인).`);
     if (vendor === null) return; // 취소
-    if (!confirm(`"${item.assetId}"를 수리입고예정으로 등록하고 재고 상태를 수리중으로 바꿀까요?`)) return;
+    // 임대중 기기는 시트 위치를 안 바꿈(2026-12-17 사용자 답) — 무엇이 달라지는지 그대로 알려 줌
+    const keep = item.status === RENTED_STATUS;
+    const ask = keep
+      ? `"${item.assetId}"를 수리입고예정으로 등록할까요?\n\n이 기기는 임대중이라 재고 위치는 그대로 둡니다 — 임대중과 수리중 두 칸에 같이 보여요.`
+      : `"${item.assetId}"를 수리입고예정으로 등록하고 재고 상태를 수리중으로 바꿀까요?`;
+    if (!confirm(ask)) return;
     startTransition(async () => {
       const result = await requestRepair(item, vendor);
       if (!result.ok) {
         showToast(failureMessage(result), result.conflict ? 'error' : 'default');
         return;
       }
-      const done = '수리 요청으로 등록했어요 — 입고 대장(수리입고예정)에서 확인할 수 있어요.';
+      const done = keep
+        ? '수리 요청으로 등록했어요 — 임대중은 그대로 두고 수리중에도 같이 보여요(입고 대장에서 확인).'
+        : '수리 요청으로 등록했어요 — 입고 대장(수리입고예정)에서 확인할 수 있어요.';
       if (result.warnings && result.warnings.length > 0) {
         showToast(`${done} 다만: ${result.warnings.join(' / ')}`, 'warn');
       } else {
@@ -406,6 +418,32 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         onToggleMalicious={() => setFilter('malicious', !filters.malicious)}
         onSelectConsumable={() => showToast('소모품가격표는 별도 화면에서 관리돼요.')}
       />
+
+      {/* 수리 보낸 지 오래된 기기 안내(2026-12-17 사용자 답 ②) — '수리중' 카드 바로 아래라 그 숫자를 설명해요.
+          새 CSS 없이 기존 .panel·.chip 만 씁니다. */}
+      {staleRepairCount > 0 && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+            background: 'var(--red-50)',
+          }}
+        >
+          <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--red-600)' }}>
+            🔧 수리 보낸 지 {REPAIR_STALE_DAYS}일 넘은 기기 {staleRepairCount}대
+          </span>
+          <span style={{ fontSize: '12.5px', color: 'var(--ink-500)' }}>
+            돌아왔으면 입고 대장에서 「입고완료 처리」를 눌러 주세요 — 안 누르면 계속 수리중으로 세어요.
+          </span>
+          <Link className="chip" href="/receiving">
+            입고 대장 열기
+          </Link>
+        </div>
+      )}
 
       <CategoryCards
         items={items}

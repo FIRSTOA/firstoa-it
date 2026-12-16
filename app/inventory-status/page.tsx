@@ -6,6 +6,7 @@ import InventoryReadWarning from '@/components/InventoryReadWarning';
 import PageLoading from '@/components/PageLoading';
 import SetupGuide from '@/components/SetupGuide';
 import Shell from '@/components/Shell';
+import { withRepairPending } from '@/lib/inventory/repairPendingSource';
 import { loadStocktakeConfirmations } from '@/lib/inventory/stocktakeConfirmations';
 import { failAllTabs } from '@/lib/inventory/tabRead';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
@@ -45,10 +46,13 @@ async function InventoryStatusContent() {
     loadStocktakeConfirmations(),
     listSafetyStock(),
   ]);
+  // 수리 보냄(입고 대장 수리입고예정·입고대기) 표시를 붙여 '가용재고'가 IT 재고 리스트 '수리중' 카드와 같은 합집합이 되게 —
+  // 읽기 1번(Supabase), 구글시트 읽기는 늘지 않음.
+  const assets = await withRepairPending(read.assets);
   return (
     <>
       <InventoryReadWarning failed={read.failed} consequence="현황판의 대수가 모자랄 수 있어요." />
-      <InventoryStatusPage assets={read.assets} stocktakeConfirmations={stocktakeConfirmations} safetyStock={safetyStock} />
+      <InventoryStatusPage assets={assets} stocktakeConfirmations={stocktakeConfirmations} safetyStock={safetyStock} />
     </>
   );
 }

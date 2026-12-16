@@ -3,9 +3,11 @@
  * 'use server'라 상수/타입만 내보내는 파일을 못 써서(같은 이유로 상수·타입만 따로 둔 파일이 여럿 있음)
  * 분리합니다. 구글시트 원장과 무관한 Supabase 전용 오버레이 데이터입니다.
  */
+import { assetHasStatus } from './filters';
 import type { StocktakeConfirmation } from './stocktake';
 import { STATUSES, type Asset } from './types';
 import { bucketOf, whatOf } from './inventory/assetWhat';
+import { isRepairPending, REPAIR_STATUS } from './inventory/repairPendingRules';
 import { isNonStockShelf } from './inventory/status';
 
 export const CONDITION_STATUSES = ['수리대기', '수리완료', '단순오버홀', '가용'] as const;
@@ -389,6 +391,8 @@ export type CategoryBreakdownAssetRef = {
   model: string;
   specLabel: string;
   status: string;
+  /** 수리 보냄(입고 대장 `수리입고예정 · 입고대기`) — '가용재고' 합집합 판정에만(assetHasStatus 가 읽음) */
+  repairPending?: boolean;
 };
 
 export type CategoryBreakdownRow = {
@@ -432,11 +436,18 @@ export function buildCategoryBreakdown(assets: Asset[]): CategoryBreakdownGroup[
     const bucket = byDetail.get(detailCode) ?? { total: 0, byStatus: {}, assets: [] };
     bucket.total += 1;
     bucket.byStatus[asset.status] = (bucket.byStatus[asset.status] ?? 0) + 1;
+    // '수리중' 칸은 합집합 — 시트 위치가 수리중이 아닌데 입고 대장에 `수리입고예정 · 입고대기` 줄이 있으면 덧붙여 셈
+    // (2026-12-17 사용자 ①: 상태를 바꿔치기하지 않으므로 임대중 칸에도 그대로 남음 → 상태별 합이 total 보다 클 수 있음).
+    // 판정은 lib/filters.ts assetHasStatus 한 곳 — IT 재고 리스트 '수리중' 카드와 같은 함수라 숫자가 갈라지지 않습니다.
+    if (asset.status !== REPAIR_STATUS && assetHasStatus(asset, REPAIR_STATUS)) {
+      bucket.byStatus[REPAIR_STATUS] = (bucket.byStatus[REPAIR_STATUS] ?? 0) + 1;
+    }
     bucket.assets.push({
       assetId: asset.assetId,
       model: asset.model,
       specLabel: asset.specLabel || asset.spec,
       status: asset.status,
+      repairPending: isRepairPending(asset),
     });
     byDetail.set(detailCode, bucket);
   }

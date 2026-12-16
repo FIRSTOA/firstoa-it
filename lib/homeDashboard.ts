@@ -25,7 +25,9 @@ import { nextBusinessDay } from '@/lib/businessDay';
 import { whoGoes } from '@/lib/salesConfirms/deliveryMode';
 import { readDeliveryHints } from '@/lib/salesConfirms/listQuery';
 import { readConfirmPrepBadges } from '@/lib/salesConfirms/prepLink';
+import { assetHasStatus } from '@/lib/filters';
 import { getSheetsClient } from '@/lib/googleAuth';
+import { withRepairPending } from '@/lib/inventory/repairPendingSource';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
 import { failedEveryTab, inventoryReadShortWarning } from '@/lib/inventory/tabRead';
 import {
@@ -370,8 +372,11 @@ export async function loadInventoryCard(): Promise<WorkCard> {
     if (failedEveryTab(read.failed)) {
       return errorCard('inventory', 'IT 재고', '🖥️', href, inventoryReadShortWarning(read.failed));
     }
-    const items = read.assets;
-    const count = (s: string) => items.filter((a) => a.status === s).length;
+    // 수리 보냄(입고 대장 수리입고예정·입고대기) 표시를 붙여 '수리중'을 IT 재고 리스트와 같은 합집합으로(2026-12-17).
+    // 못 읽어도 빈 표라 숫자는 예전 그대로 — 카드가 죽지 않음.
+    const items = await withRepairPending(read.assets);
+    // 상태 판정은 lib/filters.ts assetHasStatus 한 곳 — IT 재고 리스트 상태 카드와 같은 함수
+    const count = (s: string) => items.filter((a) => assetHasStatus(a, s)).length;
     const ready = count('상품화완료');
     const prepping = count('상품화준비중');
     const repair = count('수리중');

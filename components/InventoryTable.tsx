@@ -4,7 +4,7 @@ import { startTransition, useEffect, useState } from 'react';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import { showNewTag, showStocktakeCheck } from '@/lib/inventory/outboundClear';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
-import type { Asset } from '@/lib/types';
+import type { Asset, RepairPendingMark } from '@/lib/types';
 
 // 2,800줄 가까이를 한 번에 그리면 화면이 1초쯤 멈춰서, 처음엔 앞부분만 그려 바로 보여 주고
 // 나머지는 이어서(startTransition — 그리는 동안에도 스크롤·클릭이 막히지 않게) 그립니다.
@@ -65,6 +65,13 @@ function HistoryCell({ history }: { history: string }) {
       ))}
     </div>
   );
+}
+
+/** 🔧 배지 툴팁 — 수리처(업체명)까지만 보여 줍니다(매입가·담당자·비고는 애초에 안 읽음) */
+function repairBadgeTitle(mark: RepairPendingMark): string {
+  const days = mark.days !== null ? `${mark.days}일째` : '날짜 모름';
+  const vendor = mark.vendor ? ` · ${mark.vendor}` : '';
+  return `수리 보냄(입고 대장 수리입고예정·입고대기) — ${days}${vendor}. 돌아왔으면 입고 대장에서 '입고완료 처리' 를 눌러 주세요.`;
 }
 
 type Props = {
@@ -162,6 +169,21 @@ export default function InventoryTable({
               <td>
                 <span className={`badge badge-${item.status}`}>{item.status}</span>
                 {item.malicious && <span className="badge badge-악성">악성</span>}
+                {/* 수리 보냄 — 입고 대장 `수리입고예정 · 입고대기`(2026-12-17). 상태 칸은 그대로 두고 덧붙인 표시라
+                    임대중 기기에도 붙음. 30일 넘으면 진한 빨강. */}
+                {item.repairPending && (
+                  <span
+                    className="badge badge-수리중"
+                    style={
+                      item.repairPending.stale
+                        ? { marginLeft: '4px', background: 'var(--red-600)', color: '#fff' }
+                        : { marginLeft: '4px' }
+                    }
+                    title={repairBadgeTitle(item.repairPending)}
+                  >
+                    🔧 수리 보냄{item.repairPending.days !== null ? ` ${item.repairPending.days}일` : ''}
+                  </span>
+                )}
                 {/* 나간 기기(임대중·출고 뒤)는 ✅ 를 안 보여 줌 — 화면에서만, 조사 기록은 그대로(outboundClear §3-5·§6-3) */}
                 {showStocktakeCheck({ location: item.location, history: item.history, scannedAt: stocktakeConfirmations[item.assetId]?.scannedAt }) && (
                   <button

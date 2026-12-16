@@ -8,6 +8,8 @@ import { listAssetPurchaseInfoMap } from '@/app/billing/actions';
 import type { AssetPurchaseInfo } from '@/lib/billing';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { attachRepairPending } from '@/lib/inventory/repairPendingRules';
+import { loadRepairPendingMap } from '@/lib/inventory/repairPendingSource';
 import { loadStocktakeConfirmations } from '@/lib/inventory/stocktakeConfirmations';
 import type { TabReadFailure } from '@/lib/stocktake';
 import { getInventorySpreadsheetUrl } from '@/lib/spreadsheetLink';
@@ -81,11 +83,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
 }
 
 async function InventoryContent({ initialAssetId }: { initialAssetId: string | null }) {
-  // 시트 읽기와 Supabase 두 가지(구매정보·실재고 확인)를 동시에 — 예전엔 하나씩 차례로 기다렸음.
-  const [loaded, overlay, stocktakeConfirmations] = await Promise.all([
+  // 시트 읽기와 Supabase 세 가지(구매정보·실재고 확인·수리 보냄)를 동시에 — 예전엔 하나씩 차례로 기다렸음.
+  // 수리 보냄 = 입고 대장 `수리입고예정 · 입고대기`(2026-12-17) — Supabase 읽기 1번만 늘고 **구글시트 읽기는 안 늘어남**.
+  const [loaded, overlay, stocktakeConfirmations, repairPending] = await Promise.all([
     loadItems(),
     listAssetPurchaseInfoMap(),
     loadStocktakeConfirmations(),
+    loadRepairPendingMap(),
   ]);
 
   if ('error' in loaded) {
@@ -96,7 +100,7 @@ async function InventoryContent({ initialAssetId }: { initialAssetId: string | n
     <>
       <InventoryReadWarning failed={loaded.failed} consequence="이 화면의 목록·대수가 모자랄 수 있어요." />
       <InventoryPage
-        items={applyPurchaseInfoOverlay(loaded.items, overlay)}
+        items={attachRepairPending(applyPurchaseInfoOverlay(loaded.items, overlay), repairPending, Date.now())}
         dataSource={DATA_SOURCE}
         spreadsheetUrl={getInventorySpreadsheetUrl()}
         stocktakeConfirmations={stocktakeConfirmations}
