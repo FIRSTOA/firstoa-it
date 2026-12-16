@@ -23,13 +23,17 @@ function SpecCell({ item }: { item: Asset }) {
   // 문구보다 간략해서 읽기 쉽습니다. 새로 등록해서 아직 그 칸이 비어있는 자산만 예전 방식으로
   // 대체 표시합니다.
   const detail = item.specLabel || [item.cpu, item.ram, item.storage].filter(Boolean).join('/');
+  // 모니터 사양(B)은 시트에서 "제조사 + 화면크기" 수식으로 만들어져 인치가 이미 들어 있어요(예 `삼성 27인치`).
+  // 같은 값이 화면크기 꼬리표로 또 붙지 않게, 사양 글 조각 하나와 정확히 같으면 꼬리표를 숨깁니다.
+  // (노트북 사양은 'I5/11/8/256/X/내장' 꼴이라 인치가 없어 꼬리표가 그대로 보여요.)
+  const showScreen = Boolean(item.screen) && item.screen !== '-' && !detail.split(/\s+/).includes(item.screen);
   return (
     <div className="spec-cell">
       {detail && <span className="spec-code">{detail}</span>}
       {item.spec && (
         <span className={`tag ${SPEC_TAG_CLASS[item.spec] ?? 'tag-spec-office'}`}>{item.spec}</span>
       )}
-      {item.screen && item.screen !== '-' && <span className="tag tag-screen">{item.screen}</span>}
+      {showScreen && <span className="tag tag-screen">{item.screen}</span>}
       {showNewTag(item) && <span className="tag tag-new">새기기</span>}
     </div>
   );

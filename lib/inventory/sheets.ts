@@ -241,7 +241,9 @@ function mapRowToAsset(row: unknown[], header: HeaderMap, category: string): Ass
   // 카테고리 구분 없이 그대로 읽어서 보여줍니다.
   const specLabel = cell(row, header.specCodeCol);
 
-  let spec = '확인필요';
+  // 사양 분류(사무용·설계용·저사양)는 PC 전용 — 모니터·빔·기타는 '' 로 둬서 화면에 '확인필요' 꼬리표가 안 뜨게 합니다
+  // (영업웹 창구 lib/stockExport/build.ts 도 PC 가 아니면 specTier 를 '' 로 보냄 — 같은 기준).
+  let spec = SPEC_CLASSIFIED_CATEGORIES.has(category) ? '확인필요' : '';
   let cpuType = '';
   let gubunCode = '';
   if (SPEC_CLASSIFIED_CATEGORIES.has(category)) {
