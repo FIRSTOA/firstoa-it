@@ -18,7 +18,7 @@ import { RESERVE_CATEGORIES, RESERVE_NO_COLUMN_CATEGORIES } from '@/lib/stockRes
  * 켜는 커밋은 사용자 승인 뒤 따로(1대 시험과 같이). 비상 끄기 = 이 두 줄을 false 로.
  */
 /** 비고에서 `새기기` 토막 지우기(되돌릴 수 없음 — 사람이 다시 적어야 함) */
-export const OUTBOUND_CLEAR_NEW_TAG = false;
+export const OUTBOUND_CLEAR_NEW_TAG = true;
 /** 시트 예약자·예약일 비우기(영업웹 화면의 그 예약도 같이 사라짐 — 사용자 답 Q2) */
 export const OUTBOUND_CLEAR_RESERVATION = false;
 
@@ -52,6 +52,23 @@ export function showStocktakeCheck(x: { location?: string | null; history?: stri
   }
   if (!lastShip) return true;
   return lastShip < scanned;
+}
+
+/**
+ * ⓓ `새기기` 표시를 보일지 — 사용자 2026-12-16 "임대중으로 바뀌면 새기기 표시가 사라져야 한다고 / 임대나갔는데 어떻게 새기기가 되".
+ * **화면·거르기에서만** 가립니다 — 시트 비고·`deriveIsNew`(status.ts)는 안 건드립니다(위 ⓐ 와 달리 되돌릴 수 있음).
+ * ⓐ(OUTBOUND_CLEAR_NEW_TAG)는 **앞으로** 출고되는 기기의 비고만 떼므로, 이미 나가 있던 기기는 이 판정으로 가려집니다.
+ *  - 비고 첫 토막이 `새기기` 가 아님(isNew=false) → 안 보임(지금과 같음)
+ *  - 위치가 `임대중`(나가 있음) → 안 보임
+ *  - 비고에 **회수가 아닌 날짜 토막**(출고 기록)이 하나라도 있음 = 한 번이라도 나갔던 기기 → 안 보임
+ *  - 그 밖(한 번도 안 나간 기기) → 보임
+ * 날짜 토막 읽기는 lib/overhaulSpec/judge.ts historySegments 한 곳(사본 금지 — CLAUDE.md).
+ */
+export function showNewTag(x: { isNew?: boolean | null; location?: string | null; history?: string | null }): boolean {
+  if (!x.isNew) return false;
+  if (String(x.location ?? '').trim() === OUT_LOCATION) return false;
+  for (const seg of historySegments(String(x.history ?? ''))) if (!seg.recovery) return false;
+  return true;
 }
 
 /**

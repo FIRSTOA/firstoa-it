@@ -1,4 +1,5 @@
 import { MONITOR_FEATURES, monitorFeaturesOf, bucketOf, whatOf } from './inventory/assetWhat';
+import { showNewTag } from './inventory/outboundClear';
 import type { Asset } from './types';
 
 /** 다중 선택(OR 안에서, 필터끼리는 AND)이 적용되는 필드 7개 */
@@ -191,7 +192,7 @@ export function filterAssets(items: Asset[], filters: Filters, searchTerm: strin
       if (!want.some((f) => normalizedMembership(filters.feature, f))) return false;
     }
     if (filters.brand && !normalizedEquals(it.brand, filters.brand)) return false;
-    if (filters.newDevice === 'new' && !it.isNew) return false;
+    if (filters.newDevice === 'new' && !showNewTag(it)) return false; // 배지와 같은 판정(나간 기기는 빠짐)
     if (filters.screenGroup && !normalizedEquals(screenFilterValue(it), filters.screenGroup)) return false;
     if (term) {
       const hay = normalizeForCompare(`${it.assetId} ${it.model} ${it.brand} ${it.screen}`);

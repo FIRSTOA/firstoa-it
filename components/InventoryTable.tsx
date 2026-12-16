@@ -2,7 +2,7 @@
 
 import { startTransition, useEffect, useState } from 'react';
 import { parseHistoryEntries } from '@/lib/inventory/history';
-import { showStocktakeCheck } from '@/lib/inventory/outboundClear';
+import { showNewTag, showStocktakeCheck } from '@/lib/inventory/outboundClear';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
 import type { Asset } from '@/lib/types';
 
@@ -30,7 +30,7 @@ function SpecCell({ item }: { item: Asset }) {
         <span className={`tag ${SPEC_TAG_CLASS[item.spec] ?? 'tag-spec-office'}`}>{item.spec}</span>
       )}
       {item.screen && item.screen !== '-' && <span className="tag tag-screen">{item.screen}</span>}
-      {item.isNew && <span className="tag tag-new">새기기</span>}
+      {showNewTag(item) && <span className="tag tag-new">새기기</span>}
     </div>
   );
 }
