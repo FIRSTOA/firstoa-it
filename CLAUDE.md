@@ -888,7 +888,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 
 설계 `docs/tasks/2026-12-16-inventory-leave-sheets.md`(§6 단계 쪼개기 → §7 작업 분해 → §9 손대면 안 되는 파일 → §10 안 하는 것이 본문보다 우선). 사용자 요청(2026-12-16 "웹앱 열때 시트읽는중 여전히 나오는데 시트랑 연동 끊은거 맞아?" → 답 **"시트를 진짜로 끊기 시작"**, 2026-12-17 "둘다해").
 **지금은 ①단계 = 시트를 읽어 앱 DB 에 담아 두기만** — 시트가 그대로 원본이고 화면·숫자는 하나도 안 바뀝니다. 새 화면 하나만 늘었습니다.
-- **스위치 `lib/inventory/config.ts`**(순수 상수, import 0줄 — 오버홀 `config.ts` 와 같은 방식): `INVENTORY_IMPORT_ENABLED`(① 담기 — **지금 false**) · `INVENTORY_READ_SOURCE`(②) · `INVENTORY_WRITE_SOURCE`(③) · `INVENTORY_SHEET_MIRROR`(③~④). **②③④ 세 줄은 아직 어느 코드도 읽지 않습니다**(자리만 잡아 둠 — `config.ts` 밖에서 읽는 곳 0).
+- **스위치 `lib/inventory/config.ts`**(순수 상수, import 0줄 — 오버홀 `config.ts` 와 같은 방식): `INVENTORY_IMPORT_ENABLED`(① 담기 — **2026-12-17 켬**, 사용자 "둘다해") · `INVENTORY_READ_SOURCE`(②) · `INVENTORY_WRITE_SOURCE`(③) · `INVENTORY_SHEET_MIRROR`(③~④). **②③④ 세 줄은 아직 어느 코드도 읽지 않습니다**(자리만 잡아 둠 — `config.ts` 밖에서 읽는 곳 0).
   켜는 커밋은 **사용자 승인 뒤**. 비상 끄기 = `INVENTORY_IMPORT_ENABLED = false` 한 줄(담긴 줄은 아무 데서도 안 읽으므로 그대로 둬도 무해).
 - **표 = SQL 순서표 57**(`supabase/stock_assets_schema.sql` 전체 — 사용자 실행함 2026-12-17): `it_stock_assets`(시트 줄 하나 = 한 줄, 열쇠 `unique (category, sheet_row)`) · `it_stock_model_screen`('품목항목' 사본) · `it_stock_sync_state`(`id='main'` 한 줄).
   **`asset_id` 에 unique 를 걸지 않았습니다** — 겹친 번호를 찾아내는 게 이 표의 쓸모입니다. **`status` 칸이 없습니다**(위치로 매번 계산 — 저장하지 않음). **진짜 삭제 없음**(service_role 에 delete 권한 없음 → 사라진 줄은 `removed_at`, 다시 나타나면 null).

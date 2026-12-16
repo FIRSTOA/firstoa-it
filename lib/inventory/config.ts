@@ -22,7 +22,7 @@
  *
  * 비상 끄기 = **이 줄을 false 로** 한 줄 커밋. 담긴 줄은 ②단계 전까지 아무 화면도 읽지 않으므로 그대로 둬도 무해합니다.
  */
-export const INVENTORY_IMPORT_ENABLED = false;
+export const INVENTORY_IMPORT_ENABLED = true; // 2026-12-17 켬 — 사용자 승인("둘다해")
 
 /**
  * ② 화면·창구가 재고를 어디서 읽나. **아직 아무 코드도 읽지 않는 값**(②단계에서 lib/inventory/sheets.ts 읽기 함수가 봅니다).
