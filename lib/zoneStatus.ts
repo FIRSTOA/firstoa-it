@@ -6,6 +6,7 @@
 import type { StocktakeConfirmation } from './stocktake';
 import { STATUSES, type Asset } from './types';
 import { bucketOf, whatOf } from './inventory/assetWhat';
+import { isNonStockShelf } from './inventory/status';
 
 export const CONDITION_STATUSES = ['수리대기', '수리완료', '단순오버홀', '가용'] as const;
 export type ConditionStatus = (typeof CONDITION_STATUSES)[number];
@@ -106,8 +107,9 @@ export function extractLocationCode(rawLocation: string): string {
 /**
  * 진짜 선반 위치 코드처럼 생겼는지("A1"/"B2"/"G3 오버홀"처럼 영문+숫자로 시작) 확인합니다.
  * "반출"/"분실"/"수리중"/"폐기"/"판매"/"김정식프로문의" 같은 값은 선반 위치가 아니라
- * 상태·메모성 텍스트라 걸러냅니다. "N층"으로 시작하는 값("2층 A1" 등)과 "K"로 시작하는
- * 코드(K1/K2 등)는 실제로 재고파악(실재고조사)을 하지 않는 위치라 둘 다 제외합니다.
+ * 상태·메모성 텍스트라 걸러냅니다. "N층"으로 시작하는 값("2층 A1" 등)과 "K"·"I"로 시작하는
+ * 코드(K1/K2·I1/I2 등)는 실제로 재고파악(실재고조사)을 하지 않는 위치라 둘 다 제외합니다.
+ * (I 는 2026-12-16 사용자 "재고 조사할때 I열은 아예 빼줘" — 뺄 글자는 isNonStockShelf 한 곳에만 둡니다.)
  */
 export function looksLikeShelfLocation(raw: string): boolean {
   const trimmed = raw.trim();
@@ -115,7 +117,7 @@ export function looksLikeShelfLocation(raw: string): boolean {
   if (/^\d+층/.test(trimmed)) return false;
   const match = trimmed.match(/^([A-Za-z]{1,2})\d+/);
   if (!match) return false;
-  return !match[1].toUpperCase().startsWith('K');
+  return !isNonStockShelf(match[1]);
 }
 
 export type StockCheckOverride = {

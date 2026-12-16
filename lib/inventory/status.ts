@@ -11,6 +11,19 @@ export function isMonitorLike_(category: string): boolean {
   return category === '모니터' || category === '빔프로젝트';
 }
 
+/**
+ * 재고로 안 세는 선반 — K(파손·스크래치 자리, 2026-12-09) · I(2026-12-16 사용자 "재고 조사할때 I열은 아예 빼줘 재고에서도 빼주고").
+ * **품목을 가리지 않음**(2026-12-16 사용자 결정) — 예전엔 모니터만 빠져서 I·K 에 놓인 노트북·데스크탑은 재고로 셌음.
+ * 받는 값은 위치 전체('K1') 또는 앞 글자만('K'·'IT') 둘 다.
+ *
+ * **선반 글자를 더하거나 뺄 때는 이 함수만 고칠 것** — 정규식 사본을 다른 파일에 만들지 말 것.
+ * 부르는 곳: 아래 parseLocationStatus_(재고 판정) · lib/zoneStatus.ts looksLikeShelfLocation(실재고 조사·1차 수량 체크)
+ * · lib/withdrawal/stock.ts readZoneLocationNames(반출 위치 제안). lib/withdrawal/stockRules.ts isShelfLikeLocation 의 글자 목록도 같이 볼 것.
+ */
+export function isNonStockShelf(raw: string | null | undefined): boolean {
+  return /^[IK]/i.test(String(raw ?? '').trim());
+}
+
 export type LocationStatus = {
   status: string;
   statusRaw?: string;
@@ -39,13 +52,14 @@ export function parseLocationStatus_(
     if (bigoRaw && /파손|스크래치|스크레치|기스/.test(String(bigoRaw))) {
       return { status: '기타', statusRaw: v };
     }
-    // K 선반 = 파손·스크래치 모니터 자리(사용자 2026-12-09) — 재고로 안 셈
-    if (/^K/i.test(v) || /IT/i.test(v)) {
+    // K 선반 = 파손·스크래치 모니터 자리(사용자 2026-12-09) · I 선반(2026-12-16 사용자) — 재고로 안 셈. 글자 목록은 isNonStockShelf 한 곳
+    if (isNonStockShelf(v) || /IT/i.test(v)) {
       return { status: '기타', statusRaw: v };
     }
-    // 모니터 재고 선반 = A~F·I·L + M·N(2026-12-09 사용자 결정 — 반출로 회수한 모니터를 두는 M·N 선반이 '기타'로 빠지던 것.
-    // 원본 앱스크립트는 A~F·I·L 만). 선반 꼴 정규식을 다른 파일에 따로 만들지 말 것 — 이 함수를 부를 것.
-    if (/^[A-FILMN]\d+$/i.test(v)) {
+    // 모니터 재고 선반 = A~F·L + M·N(2026-12-09 사용자 결정 — 반출로 회수한 모니터를 두는 M·N 선반이 '기타'로 빠지던 것.
+    // 원본 앱스크립트는 A~F·I·L 만. I 는 2026-12-16 사용자 결정으로 뺌 — 위 isNonStockShelf 가 먼저 걸러 냄).
+    // 선반 꼴 정규식을 다른 파일에 따로 만들지 말 것 — 이 함수를 부를 것.
+    if (/^[A-FLMN]\d+$/i.test(v)) {
       return { status: '상품화완료', locationCode: v.toUpperCase() };
     }
     if (/수리/i.test(v)) {
@@ -62,6 +76,11 @@ export function parseLocationStatus_(
   }
   if (/폐기/i.test(v)) {
     return { status: '폐기' };
+  }
+  // I·K 선반은 품목을 가리지 않고 재고로 안 셈(2026-12-16 사용자) — 예전엔 모니터만 빠져서 여기 놓인 노트북·데스크탑이 재고로 셌음.
+  // 선반 코드 꼴('I1'·'K2')일 때만 — 'K1 수리중' 같은 글은 아래 '수리중' 판정 그대로.
+  if (isNonStockShelf(v) && /^[A-Za-z]\d+$/.test(v)) {
+    return { status: '기타', statusRaw: v };
   }
   if (/^[A-Za-z]\d+$/.test(v)) {
     return { status: '상품화완료', locationCode: v.toUpperCase() };

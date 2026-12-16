@@ -16,6 +16,7 @@ import 'server-only';
  */
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { isInventorySheetConfigured, isSheetWriteRefused, listAllAssets, updateAssetInSheet } from '@/lib/inventory/sheets';
+import { isNonStockShelf } from '@/lib/inventory/status';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { receivingInputToRow } from '@/lib/receiving';
 import { createAdminClient, LOCATION_FLOOR_MAP_TABLE, RECEIVING_TABLE, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
@@ -679,7 +680,10 @@ export async function handoffStockToReceiving(
 // ── 위치 제안 목록(S3 — Supabase it_location_floor_map 의 선반 코드만, 시트 0) ─────────
 // it_zone_locations 는 층·구역 이름(지하·1층 등)이라 모니터 선반(A1 등) 제안이 안 됨 → 재고 현황판의 "선반 코드 → 층" 표 code 를 씀(2026-12-02 팀장).
 
-/** 선반 코드 목록(A1·B1·K2 …, 최대 500). 표 없음(42P01/PGRST205)이면 [], 그 밖 오류는 code 로그 + [](제안일 뿐 — 글로 적을 수 있음) */
+/**
+ * 선반 코드 목록(A1·B1·L2 …, 최대 500). 표 없음(42P01/PGRST205)이면 [], 그 밖 오류는 code 로그 + [](제안일 뿐 — 글로 적을 수 있음).
+ * **I·K 선반은 제안하지 않음**(2026-12-16 사용자 — 재고로 안 세는 자리라 거기로 넣으면 재고에서 빠짐). 판정은 status.ts isNonStockShelf 한 곳.
+ */
 export async function readZoneLocationNames(): Promise<string[]> {
   const { data, error } = await createAdminClient().from(LOCATION_FLOOR_MAP_TABLE).select('code').order('code').limit(500);
   if (error) {
@@ -689,5 +693,6 @@ export async function readZoneLocationNames(): Promise<string[]> {
   return (data ?? [])
     .map((r) => (r as { code?: unknown }).code)
     .filter((n): n is string => typeof n === 'string' && n.trim() !== '')
-    .map((n) => n.trim());
+    .map((n) => n.trim())
+    .filter((n) => !isNonStockShelf(n));
 }

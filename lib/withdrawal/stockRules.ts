@@ -41,11 +41,12 @@ export function defaultStockLocation(category: WithdrawalCategory | string, cond
 }
 
 /**
- * 선반 꼴(A1·L3·M2 등 — lib/inventory/status.ts 모니터가 '상품화완료'로 보는 모양과 같게: A~F·I·L·M·N, K 는 파손·스크래치 자리라 아님 — 2026-12-09).
+ * 선반 꼴(A1·L3·M2 등 — lib/inventory/status.ts 모니터가 '상품화완료'로 보는 모양과 같게: A~F·L·M·N).
+ * K 는 파손·스크래치 자리라 아님(2026-12-09), I 도 아님(2026-12-16 사용자 "I열은 아예 빼줘") — status.ts isNonStockShelf 와 같은 뜻.
  * 화면 안내용(사용자 답: 모니터에선 안내 안 띄움). status.ts 를 바꾸면 이것도 같이.
  */
 export function isShelfLikeLocation(v: string): boolean {
-  return /^[A-FILMN]\d+$/i.test(String(v ?? '').trim());
+  return /^[A-FLMN]\d+$/i.test(String(v ?? '').trim());
 }
 
 // 줄바꿈·탭·제어 문자·줄/문단 구분 문자

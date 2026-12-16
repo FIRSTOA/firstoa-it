@@ -146,8 +146,13 @@
   - 위치 없이 저장된 모니터 = issue `need_location` → 상세 StockBox 에서 위치 넣고 🔁(units 원문 stock.location 만 updated_at 조건부). IT재고에 없음 → `📦 입고 대장으로 넘기기`(it_receiving_log 렌탈입고예정, receiving_links 로 한 줄). 결과 화면 갱신은 보낸·🔁 직후 3초×최대 90초만(무기한 금지).
   - 모니터 위치 제안 = `it_location_floor_map.code`(선반 코드 — it_zone_locations 는 층 이름이라 안 씀). 미리 보기 `📦 IT재고 미리 보기`는 누를 때만 batchGet 1번.
   - **2026-12-09 "재고를 넣었는데 재고 리스트에 반영이 안 돼요" 신고** — 시트 쓰기는 정상(넣음 97대 전부 비고 꼬리 확인), 원인은 IT 재고 리스트 셈법:
-    모니터가 '상품화완료'(재고)인지 = `lib/inventory/status.ts parseLocationStatus_` **한 곳**. 모니터 재고 선반 = **A~F·I·L·M·N**(M·N 은 사용자 결정으로 추가 — 반출 모니터 선반),
+    모니터가 '상품화완료'(재고)인지 = `lib/inventory/status.ts parseLocationStatus_` **한 곳**. 모니터 재고 선반 = **A~F·L·M·N**(M·N 은 사용자 결정으로 추가 — 반출 모니터 선반),
     **K = 파손·스크래치 모니터 자리라 기타**(사용자). 선반 꼴 정규식을 다른 파일에 따로 만들지 말 것(`stockRules.isShelfLikeLocation` 은 안내용 사본 — 같이 고칠 것).
+  - **재고로 안 세는 선반 = I·K, 품목 가리지 않음**(2026-12-16 사용자 "재고 조사할때 I열은 아예 빼줘 재고에서도 빼주고" + 되물어 받은 답 "품목을 가리지 말고", "K 의 같은 빈틈도 같이 막아 주세요"):
+    글자 목록은 `status.ts isNonStockShelf`(`/^[IK]/i`) **한 곳** — 정규식 사본을 다른 파일에 만들지 말 것. 부르는 곳 = `parseLocationStatus_`(모니터 갈래·비모니터 갈래 둘 다) · `zoneStatus.looksLikeShelfLocation`(실재고 조사 목록·1차 수량 체크) · `withdrawal/stock.readZoneLocationNames`(반출 위치 제안에서 뺌).
+    `judge.checkPlaceLocation`·`shelfHints`·`apply.ts` 는 `parseLocationStatus_` 를 부르므로 저절로 따라옴. **예전엔 K 가 모니터만 빠져** I·K 에 놓인 노트북·데스크탑이 재고로 셌음.
+    갈래마다 걸리는 자리가 다름(일부러): 모니터는 **앞 글자**(`I1 수리중`·`I1 오버홀`도 기타 — K 가 2026-12-09부터 그랬던 것과 같게), 비모니터는 **선반 코드 꼴일 때만**(`I1`·`K1` 만, `I1 수리중` 은 수리중 그대로).
+    `checkStockLocation`(반출 모니터 위치)은 **선반 꼴을 검사하지 않음** — 사람이 `I3` 을 직접 치면 시트엔 써지고 재고에선 빠짐(제안 목록에 없으니 드묾, 고치려면 그때 integration-rules).
     IT 재고 리스트 위 시각 = 시트 읽은 때(items 가 올 때) + `🔄 다시 읽기`(router.refresh) — 30초 시계로 되돌리지 말 것.
   - **다시 나간 기기 막기**(12-09 사용자 "막기"): `judgeStockRow` — 지금 위치 `임대중` 이고 비고에 회수일 **이상** 날짜의 회수 아닌 토막(`yy.mm.dd …` — 출고 준비 꼬리 = 시트에 반영한 날)이 있으면 skipped + reshipped(위치·비고 안 씀, issue 에 currentLocation 없이 이유 문구).
     같은 날·사람이 적은 날짜 메모도 막는 쪽(안전). 미리 보기는 회수일을 몰라 이 판정이 없음(실행 때만).
