@@ -3,6 +3,23 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "58ba7b0095",
+    "date": "2026-12-16",
+    "time": "15:02",
+    "subject": "AI 구독 결제 — 매달 지시문이 ChatGPT 구독료도 읽고, 지메일은 보름씩 나눠 끝까지 찾게",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "23ef2bc3a5",
+    "date": "2026-12-16",
+    "time": "14:45",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "1c0dafd0f6",
     "date": "2026-12-16",
     "time": "14:38",
