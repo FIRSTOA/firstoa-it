@@ -181,7 +181,7 @@ export async function markOverhaulInboxDone(input: { ids: string[]; by?: string 
 
 // ───────── ④ [🗑 지우기] = 보관(진짜 삭제 없음) ─────────
 
-/** 손볼 것 줄을 치움(state 'void') — 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림 */
+/** 받은 원문 줄을 치움(state 'void') — 손볼 것·기록됨 둘 다. 저장된 기록(it_overhaul_specs)은 안 건드림. 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림 */
 export async function voidOverhaulInbox(input: { ids: string[]; by?: string }): Promise<OverhaulInboxVoidResult> {
   const user = await requireUser();
   const g = await guard();

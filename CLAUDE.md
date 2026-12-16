@@ -724,10 +724,12 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   DB 가 `raw_format` 을 `new|hostname|old` 셋만 받음 → **넣기 전에** 확인하고 아니면 400 `no_header`(안 그러면 23514 로 올리기 전체가 실패하고 원문을 잃음). `done` 으로 바꿀 때 `problem` 도 같은 update 에서 비울 것. `spec_id` FK 는 **set null**("done 인데 spec_id 없음" = 기록이 지워진 것).
   `too_long`(2만 자 넘음)은 **담지 못함** — 응답으로만 알리고 그 기기만 빠짐(자르면 원문이 아니게 됨).
 - 같은 원문 두 번 = 기록 하나(`raw_hash` unique) → **끊겼을 때 스크립트를 그냥 다시 돌려도 됨**. 폭주 막기 = 손볼 것 200 · 10분 60(429 + Retry-After 600).
-- 화면 `components/overhaul/OverhaulInboxBox.tsx`(값은 전부 props) + `app/overhaul/inboxActions.ts`(전부 `requireUser` — `actions.ts` 와 같은 방식) · CSS `.oh-inbox*` · 설명서 `overhaul` 의 `CMD 로 올리기` 꼭지. 열 때 1번 + 🔄 — **폴링 금지**.
+- 화면 `components/overhaul/OverhaulInboxBox.tsx`(값은 전부 props) + `app/overhaul/inboxActions.ts`(전부 `requireUser` — `actions.ts` 와 같은 방식) · CSS `.oh-inbox*` · 설명서 `overhaul` 의 `CMD 로 올리기` 꼭지. 열 때 1번 + 🔄 — **폴링 금지**. **[🗑 지우기] 는 손볼 것·기록됨 둘 다**(2026-12-16 사용자 "지우개 없어") — `voidInboxRows` 가 `state in (new,done)`, 저장된 기록(it_overhaul_specs)은 안 건드리고 원문도 남음(치움 = 목록에서만 빠짐).
   [담기] → 붙여넣기 칸 → 기존 [미리보기]·[저장] 그대로. 저장 성공 뒤 `markOverhaulInboxDone` 이 **지문으로 다시 확인한 줄만** `done`(화면 말을 안 믿음).
 - CMD 스크립트(설계 §6, 이 PC 에서 실측): 수집을 `:COLLECT` 로 떼고 **`"%~f0" COLLECT | powershell …`**(자기 재호출 파이프 — `call :LABEL |` 은 안 됨). **임시 파일 금지**(오버홀 PC = 출고할 기기).
   `chcp 65001 > nul` 과 `if /i "%~1"=="COLLECT" goto :COLLECT` 는 **맨 위 두 줄**(`cls` 는 그 뒤 — 수집 쪽에서 돌면 파이프에 0x0C 섞임), 메인 끝 `goto :EOF` 빠뜨리면 수집이 두 번.
+  **메인은 `call :MAIN 2>nul` 로 부름**(2026-12-16 — 사용자 "'M' is not recognized … 안 나오게"): 그래야 부모 쪽 줄이 깨져도 cmd 오류 문구가 화면에 안 뜸. `call :LABEL |`(파이프)는 안 되지만 `2>nul`(redirect)은 됨.
+  수집 부르기도 `& $env:ComSpec '/c' $env:ITSELF 'COLLECT' 2>$null`(손으로 따옴표를 붙이지 않음 — 경로에 띄어쓰기가 있으면 깨짐) + 받은 줄에서 `not recognized`·`내부 또는 외부 명령` 줄을 걸러 냄(올라가는 원문에 안 섞이게). 부모·자식 양쪽에 오류를 심어 실측 확인.
   PowerShell → 네이티브 파이프는 **첫 줄이 사라짐**(쓰지 말 것). `catch` 에서 `InnerException` 을 따라가야 서버 글이 보임. `curl --fail-with-body` 는 7.76+ 라 안 씀. **열쇠가 .bat 안에 글자로 들어감**(그 열쇠로는 원문 올리기만 — 읽기·시트·카톡 불가).
 - **로그인 붙일 때**: `/api/export/*` 예외 그대로(키로만 막음). `app/overhaul/inboxActions.ts` 는 이미 `requireUser`.
 ### 남의 기기(고객사 소유)·자산번호 손으로 넣기 — 2026-12-16

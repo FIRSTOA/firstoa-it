@@ -342,7 +342,11 @@ export async function markInboxDoneByScreen(input: {
   return data ? 'ok' : 'conflict';
 }
 
-/** [🗑 지우기] = 보관(state 'void') — 손볼 것만(기록이 된 줄은 그대로). 진짜 삭제 없음 */
+/**
+ * [🗑 지우기] = 보관(state 'void') — **손볼 것·기록됨 둘 다**(2026-12-16 사용자 "지우개 없어" — 받은 것 전부 목록을 정리하려고).
+ * 기록 표(it_overhaul_specs)는 **안 건드림** — 치우는 것은 받은 원문함 줄뿐이고 원문(raw_text)도 그대로 남음. 진짜 삭제 없음.
+ * 치운 줄에 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림(insertInboxRows).
+ */
 export async function voidInboxRows(input: { ids: readonly string[]; by: string }): Promise<number> {
   const list = [...new Set(input.ids.filter(Boolean))].slice(0, 40);
   if (!list.length) return 0;
@@ -350,7 +354,7 @@ export async function voidInboxRows(input: { ids: readonly string[]; by: string 
     .from(T)
     .update({ state: 'void', voided_at: nowIso(), voided_by: cut(input.by, OVERHAUL_INBOX_FIELD_MAX.voided_by) })
     .in('id', list)
-    .eq('state', 'new')
+    .in('state', ['new', 'done'])
     .select('id');
   if (error) throw inboxFail('update', error);
   return ((data ?? []) as unknown[]).length;

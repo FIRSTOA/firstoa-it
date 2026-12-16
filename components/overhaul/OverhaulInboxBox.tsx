@@ -12,7 +12,7 @@ type Props = {
   onRefresh: () => void;
   /** [담기] · [전부 담기] */
   onTake: (ids: string[]) => void;
-  /** [🗑 지우기] */
+  /** [🗑 지우기] — 손볼 것·기록됨 둘 다 목록에서 치움(저장된 기록은 그대로) */
   onVoid: (ids: string[]) => void;
   /** 이 줄들은 단추를 잠금 */
   busyIds: readonly string[];
@@ -155,11 +155,15 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
                     <button type="button" className={`btn oh-btn${r.state === 'new' ? ' btn-primary' : ''}`} disabled={locked} onClick={() => onTake([r.id])}>
                       담기
                     </button>
-                    {r.state === 'new' ? (
-                      <button type="button" className="btn oh-btn" disabled={locked} onClick={() => onVoid([r.id])}>
-                        🗑 지우기
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      className="btn oh-btn"
+                      disabled={locked}
+                      onClick={() => onVoid([r.id])}
+                      title={r.state === 'done' ? '목록에서만 치워요 — 저장된 기록은 그대로예요' : '저장 안 하고 목록에서 치워요'}
+                    >
+                      🗑 지우기
+                    </button>
                   </>
                 ) : (
                   <span className="oh-dim">-</span>
@@ -201,7 +205,7 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
       </div>
       {errorBand}
       <div className="oh-inbox-bar">
-        <span className="oh-sub">[담기]를 누르면 원문이 아래 붙여넣기 칸으로 들어가요. 저장해야 기록이 돼요.</span>
+        <span className="oh-sub">[담기]를 누르면 원문이 아래 붙여넣기 칸으로 들어가요. 저장해야 기록이 돼요. 안 올릴 거면 [🗑 지우기].</span>
         {todo.length > 1 ? (
           <button type="button" className="btn btn-primary oh-btn" disabled={allDisabled} onClick={() => onTake(todoIds)}>
             전부 담기 ({todo.length})
