@@ -186,7 +186,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
                 ))}
               </div>
             </div>
-            <table className="opr-st-table">
+            <table className={`opr-st-table${slots ? ' editing' : ''}`}>
               <colgroup>
                 <col className="opr-stw-area" />
                 <col />

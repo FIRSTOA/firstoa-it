@@ -237,6 +237,16 @@
   .opr-st-table th{padding:6px 3px; font-size:11px;}
   .opr-st-table td{padding:6px 5px;}
   .opr-stat{font-size:11px;}
+  /* 수정 모드 영역 표 — 줄마다 쌓기: 영역 이름 + 상태 / 확인 내용 / 다음 조치 */
+  .opr-st-table.editing, .opr-st-table.editing tbody{display:block;}
+  .opr-st-table.editing colgroup, .opr-st-table.editing thead{display:none;}
+  .opr-st-table.editing tr{display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding:8px 10px; border:1px solid var(--opr-line); border-top:0;}
+  .opr-st-table.editing tr:first-child{border-top:2px solid var(--opr-navy);}
+  .opr-st-table.editing td{display:block; border:0; height:auto; padding:0;}
+  .opr-st-table.editing td.area{grid-row:1; grid-column:1; align-self:center;}
+  .opr-st-table.editing td.st{grid-row:1; grid-column:2;}
+  .opr-st-table.editing td:nth-child(2){grid-row:2; grid-column:1 / -1;}
+  .opr-st-table.editing td:nth-child(4){grid-row:3; grid-column:1 / -1;}
   .opr-perf{grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:10px;}
   .opr-perf > div:nth-child(3){border-left:0;}
   .opr-pair{grid-template-columns:1fr;}
