@@ -5,7 +5,7 @@ import { setAiFx } from '@/app/ai-subscription/actions';
 import { monthsEndingAt } from '@/lib/aiSubscription/aggregate';
 import { formatOriginal, isValidRate } from '@/lib/aiSubscription/money';
 import { AI_FX_MAX, AI_FX_MIN, AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
-import { callAction, kstFull, kstMd, monthText } from './aiSubShared';
+import { callAction, kstFull, kstMd, monthText, typedBy } from './aiSubShared';
 import type { AiSubData } from './useAiSubscription';
 
 const BATCH_PAGE = 20;
@@ -48,7 +48,7 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
     savingRef.current = true;
     setSaving(key);
     setNote(null);
-    const r = await callAction(() => setAiFx({ key, rate }), '환율이 저장됐는지 알 수 없어요');
+    const r = await callAction(() => setAiFx({ key, rate, by: typedBy() }), '환율이 저장됐는지 알 수 없어요');
     savingRef.current = false;
     setSaving('');
     if (!r.ok) {

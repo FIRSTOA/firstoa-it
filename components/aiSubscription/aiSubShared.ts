@@ -4,6 +4,7 @@
  */
 import { actionFailureMessage } from '@/components/stocktake/useStocktakeLocations';
 import { formatWon } from '@/lib/aiSubscription/money';
+import { AI_BY_MAX } from '@/lib/aiSubscription/types';
 import type { AiActionFail, AiDelta, AiMonthSummary, AiReceiptState, AiSum } from '@/lib/aiSubscription/types';
 import { vendorName } from '@/lib/aiSubscription/vendors';
 
@@ -19,6 +20,30 @@ export async function callAction<T extends { ok: boolean }>(run: () => Promise<T
     return await run();
   } catch (err) {
     return { ok: false, code: 'network', error: actionFailureMessage(err, what) };
+  }
+}
+
+// ───────── 쓰는 분 이름(로그인 안 했을 때만 씀 — 로그인했으면 서버가 로그인 이름을 남김) ─────────
+
+const BY_KEY = 'it_ai_sub_by';
+/** 브라우저 저장이 막힌 기기에서도 화면이 열려 있는 동안은 기억 */
+let byMemory: string | null = null;
+
+export function typedBy(): string {
+  if (byMemory !== null) return byMemory;
+  try {
+    return (window.localStorage.getItem(BY_KEY) ?? '').slice(0, AI_BY_MAX);
+  } catch {
+    return '';
+  }
+}
+
+export function rememberBy(v: string): void {
+  byMemory = v;
+  try {
+    window.localStorage.setItem(BY_KEY, v);
+  } catch {
+    // 저장이 막힌 기기 — byMemory 만 씀
   }
 }
 

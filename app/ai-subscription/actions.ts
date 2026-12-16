@@ -3,11 +3,12 @@
 /**
  * AI 구독 결제 화면 액션 — async 함수만 export('use server'). 설계 docs/tasks/2026-12-15-ai-subscription-mail.md §4 · §5 · AM4·AM10·AM13.
  * 입출력 모양은 lib/aiSubscription/types.ts "서버 액션 입출력" 절 그대로, DB 는 lib/aiSubscription/store.ts 만.
- * - 전부 첫 줄 requireUser() — 사람이 없으면(null) login_needed(시험 모드여도). 'on' 의 throw 는 잡지 않고 그대로. 이름 = 로그인 이름.
+ * - 전부 첫 줄 requireUser() — **시험 모드에선 로그인 없이도 됨**(2026-12-16 사용자 결정: 로그인 작업을 미루는 동안). 로그인을 'on' 으로 켜면
+ *   requireUser 가 throw 하므로 저절로 로그인한 사람만(그 throw 는 잡지 않음). 이름 = 로그인 이름, 없으면 화면에 적은 이름(by — 확인 안 된 글자), 그것도 없으면 ''.
  * - 같은 사이트 요청만(isSameSiteRequest), 화면 값을 믿지 않음 — 저장은 같은 글을 처음부터 다시 읽고 DB 도 다시 읽어 지문이 같을 때만.
  * - revalidatePath 없음. 로그는 `[ai-receipts]` code·건수·ms 만(제목·금액·이름·Supabase 오류 글 금지).
  * - 이 앱 DB 세 표만 씀 — 시트·네이버·카톡·메일 호출 0.
- * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(이미 막음).
+ * 로그인 붙일 때 같이 막을 곳: 이 파일 전부('on' 이면 저절로).
  */
 import { createHash } from 'node:crypto';
 import { headers } from 'next/headers';
@@ -27,6 +28,7 @@ import {
   cleanEditPatch,
   cleanManualReceipt,
   cleanText,
+  cutText,
   isIncompleteRun,
   maskSensitive,
   parseAiImport,
@@ -53,7 +55,7 @@ import {
   saveState,
   type AiRowWrite,
 } from '@/lib/aiSubscription/store';
-import { AI_FIELD_LABEL, AI_FX_MAX, AI_FX_MIN, AI_PASTE_MAX_ROWS, AI_TEXT_MAX } from '@/lib/aiSubscription/types';
+import { AI_BY_MAX, AI_FIELD_LABEL, AI_FX_MAX, AI_FX_MIN, AI_PASTE_MAX_ROWS, AI_TEXT_MAX } from '@/lib/aiSubscription/types';
 import type {
   AiActionFail,
   AiAddInput,
@@ -86,7 +88,6 @@ import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdra
 type Fail = AiActionFail;
 
 const TEXT: Record<string, string> = {
-  login_needed: '로그인한 사람만 쓸 수 있어요 — 로그인한 뒤 다시 열어 주세요.',
   denied: '이 앱 화면에서만 할 수 있어요.',
   no_table: 'AI 구독 결제 표가 아직 없어요 — 순서표 48번 SQL 먼저 실행해 주세요.',
   invalid: '입력 모양이 이상해요 — 화면을 새로 고친 뒤 다시 해 주세요.',
@@ -114,12 +115,17 @@ function failFrom(err: unknown, what: string, code = 'error'): Fail {
   return fail(isAiMissingTable(err) ? 'no_table' : code);
 }
 
-/** 로그인한 사람 + 같은 사이트 + Supabase 설정 — 통과하면 이름(50자), 아니면 실패 값 */
-async function gate(u: SessionUser | null): Promise<{ ok: true; by: string } | Fail> {
-  if (!u) return fail('login_needed');
+/** 화면에 적은 이름 → 20자. 메일 주소·전화 꼴이면 안 남김 */
+function typedName(v: unknown): string {
+  const s = cleanText(v);
+  return maskSensitive(s).masked ? '' : cutText(s, AI_BY_MAX);
+}
+
+/** 같은 사이트 + Supabase 설정 — 통과하면 이름(로그인 이름 먼저, 없으면 화면에 적은 이름), 아니면 실패 값 */
+async function gate(u: SessionUser | null, typed?: unknown): Promise<{ ok: true; by: string } | Fail> {
   if (!isSameSiteRequest(await headers())) return fail('denied');
   if (!isSupabaseConfigured()) return fail('error', 'Supabase 설정이 없어요.');
-  return { ok: true, by: [...String(u.name ?? '')].slice(0, 50).join('') };
+  return { ok: true, by: [...String(u?.name ?? '')].slice(0, 50).join('') || typedName(typed) };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -188,7 +194,7 @@ function readPicks(v: unknown): AiSavePick[] | null {
  */
 export async function saveAiReceipts(input: AiSaveInput): Promise<AiSaveResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const picks = readPicks(input?.picks);
   if (!picks || typeof input.text !== 'string' || !/^[0-9a-f]{64}$/.test(String(input.fingerprint))) return fail('invalid');
@@ -289,7 +295,7 @@ const fieldErrors = (errors: readonly AiFieldError[]): Fail =>
 /** 4) 고치기 — 실제로 달라진 칸만. 하나도 안 달라도 "확인했어요"로 저장(상태 ok, 확인 필요 이유 비움) */
 export async function updateAiReceipt(input: AiUpdateInput): Promise<AiRowResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const id = parseUuid(input?.id);
   const expected = stamp(input?.expectedUpdatedAt);
@@ -317,7 +323,7 @@ export async function updateAiReceipt(input: AiUpdateInput): Promise<AiRowResult
 /** 5) 숫자에서 빼기(지우지 않음) — 이유 필수 */
 export async function voidAiReceipt(input: AiVoidInput): Promise<AiRowResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const id = parseUuid(input?.id);
   const expected = stamp(input?.expectedUpdatedAt);
@@ -340,7 +346,7 @@ export async function voidAiReceipt(input: AiVoidInput): Promise<AiRowResult> {
 /** 6) 되살리기 — 확인 필요 이유가 남아 있으면 check, 아니면 ok */
 export async function restoreAiReceipt(input: AiRestoreInput): Promise<AiRowResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const id = parseUuid(input?.id);
   const expected = stamp(input?.expectedUpdatedAt);
@@ -391,7 +397,7 @@ function readAddInput(v: unknown): AiAddInput | null {
  */
 export async function addAiReceipt(input: AiAddInput): Promise<AiRowResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const add = readAddInput(input);
   if (!add) return fail('invalid');
@@ -427,7 +433,7 @@ export async function addAiReceipt(input: AiAddInput): Promise<AiRowResult> {
 /** 8) 환율 넣기 — rate null 이면 그 달 환율 지우기(기본 환율은 못 지움) */
 export async function setAiFx(input: AiSetFxInput): Promise<AiSetFxResult> {
   const u = await requireUser();
-  const g = await gate(u);
+  const g = await gate(u, input?.by);
   if (!g.ok) return g;
   const key = input?.key;
   if (typeof key !== 'string' || !isFxKey(key)) return fail('invalid');

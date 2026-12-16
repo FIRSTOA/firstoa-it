@@ -6,7 +6,7 @@ import { voidAiReceipt } from '@/app/ai-subscription/actions';
 import { moneyText } from '@/lib/aiSubscription/money';
 import { AI_VOID_REASONS, type AiFx, type AiReceiptRow } from '@/lib/aiSubscription/types';
 import { vendorName } from '@/lib/aiSubscription/vendors';
-import { callAction } from './aiSubShared';
+import { callAction, typedBy } from './aiSubShared';
 
 const OTHER = '그 밖';
 /** 칩 글자 + 적은 글을 합쳐 이유 한도(200자)를 안 넘게 */
@@ -48,7 +48,7 @@ export default function ReceiptVoidDialog({
     busyRef.current = true;
     setBusy(true);
     setFail(null);
-    const r = await callAction(() => voidAiReceipt({ id: row.id, expectedUpdatedAt: row.updatedAt, reason: full }), '뺐는지 알 수 없어요');
+    const r = await callAction(() => voidAiReceipt({ id: row.id, expectedUpdatedAt: row.updatedAt, reason: full, by: typedBy() }), '뺐는지 알 수 없어요');
     busyRef.current = false;
     setBusy(false);
     if (r.ok) onSaved(r.row);

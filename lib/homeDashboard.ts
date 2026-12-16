@@ -10,7 +10,6 @@ import { collectStatus, monthEnd, sumRows } from '@/lib/aiSubscription/aggregate
 import { fxFromRows } from '@/lib/aiSubscription/money';
 import { countCheckReceipts, isAiMissingTable, listBatchRows, readFxRows, readSumRows } from '@/lib/aiSubscription/store';
 import { AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
-import { getSessionUser } from '@/lib/auth/session';
 import { summarizeReview } from '@/lib/billingAllocation';
 import { buildContractsOverview } from '@/lib/contracts/clients';
 import { addDaysYmd } from '@/lib/contracts/renewal';
@@ -657,8 +656,8 @@ export async function loadNoticeCard(): Promise<WorkCard> {
 }
 
 /**
- * AI 구독 결제 — 이번 달 합계(원화) · 확인 필요 · 지난달 영수증을 모았는지. **로그인한 사람에게만** — 시험 모드에선 홈을 로그인 없이도 볼 수 있어
- * 사람이 없으면 DB 를 읽지도 않음. 확인 필요가 있거나 지난달을 아직 안 모았으면 warn, 표가 없으면(순서표 48번 전) muted.
+ * AI 구독 결제 — 이번 달 합계(원화) · 확인 필요 · 지난달 영수증을 모았는지(로그인 없이도 보임 — 2026-12-16 사용자 결정,
+ * 로그인을 'on' 으로 켜면 홈이 통째로 잠김). 확인 필요가 있거나 지난달을 아직 안 모았으면 warn, 표가 없으면(순서표 48번 전) muted.
  * 환율이 없어 원화를 못 구한 영수증은 0원으로 섞지 않고 몇 건 빠졌는지 알림.
  */
 export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
@@ -666,7 +665,6 @@ export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
   const title = 'AI 구독 결제';
   const icon = '💳';
   const note = (alert: string): WorkCard => ({ key: 'ai-subscription', title, icon, href, metrics: [], alert, tone: 'muted' });
-  if (!(await getSessionUser())) return note('로그인하면 보여요');
   if (!isSupabaseConfigured()) return errorCard('ai-subscription', title, icon, href, 'Supabase 설정이 필요해요.');
   try {
     const monthStart = `${today.slice(0, 7)}-01`;

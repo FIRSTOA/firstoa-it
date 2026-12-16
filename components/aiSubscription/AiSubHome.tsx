@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DEFAULT_RECEIPT_FILTER, type AiSubTab, type ReceiptFilter } from './aiSubShared';
+import ByField from './ByField';
 import Dashboard from './Dashboard';
 import ImportPanel from './ImportPanel';
 import ReceiptList from './ReceiptList';
@@ -21,7 +22,7 @@ const tabOf = (v: string | null): AiSubTab => TABS.find((t) => t.v === v)?.v ?? 
  * AI 구독 결제 — 탭 넷 + 주소 `?tab=`(history 로 주소만 바꿈 — 서버를 다시 부르지 않음).
  * 읽기(useAiSubscription)는 여기서 한 번만, 네 탭이 같이 씀. 탭은 숨기기만 하고 지우지 않음 — 붙여 넣던 글·미리보기가 안 사라지게.
  */
-export default function AiSubHome({ today, initialTab }: { today: string; initialTab: AiSubTab }) {
+export default function AiSubHome({ today, initialTab, userName }: { today: string; initialTab: AiSubTab; userName: string }) {
   const data = useAiSubscription(today);
   const [tab, setTab] = useState<AiSubTab>(initialTab);
   const [filter, setFilter] = useState<ReceiptFilter>(DEFAULT_RECEIPT_FILTER);
@@ -85,6 +86,7 @@ export default function AiSubHome({ today, initialTab }: { today: string; initia
             </button>
           ))}
         </div>
+        {userName ? null : <ByField />}
         <button type="button" className="btn btn-ghost ais-reload" disabled={data.refreshing} onClick={() => void data.reload()}>
           {data.refreshing ? '읽는 중…' : '🔄 다시 읽기'}
         </button>
@@ -105,14 +107,6 @@ export default function AiSubHome({ today, initialTab }: { today: string; initia
           </span>
         </div>
       ) : null}
-      {load === 'login' ? (
-        <div className="ct-band warn" role="alert">
-          <span>{data.error || '로그인한 사람만 볼 수 있어요.'}</span>
-          <a className="btn btn-primary ais-login" href={`/login?next=${encodeURIComponent('/ai-subscription')}`}>
-            로그인하기
-          </a>
-        </div>
-      ) : null}
       {load === 'error' || (ready && data.error) ? (
         <div className="ct-band bad" role="alert">
           <span>
@@ -131,7 +125,7 @@ export default function AiSubHome({ today, initialTab }: { today: string; initia
       <div role="tabpanel" id="ais-panel-list" aria-labelledby="ais-tab-list" hidden={!ready || tab !== 'list'}>
         {ready ? <ReceiptList data={data} filter={filter} onFilter={setFilter} /> : null}
       </div>
-      {/* 넣기 탭은 늘 그려 둠 — 다시 읽기에 실패해도(로그인 끊김 등) 붙여 넣은 글이 안 사라지게 */}
+      {/* 넣기 탭은 늘 그려 둠 — 다시 읽기에 실패해도 붙여 넣은 글이 안 사라지게 */}
       <div role="tabpanel" id="ais-panel-import" aria-labelledby="ais-tab-import" hidden={!ready || tab !== 'import'}>
         <ImportPanel data={data} onDash={() => go('dash')} onCheck={goCheck} />
       </div>

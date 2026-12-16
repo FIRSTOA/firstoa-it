@@ -26,6 +26,7 @@
 
 ## 🔐 퍼스트전산 그룹웨어 로그인(SSO) — 2026-12-11, ①단계(문 잠그기 — 처음 배포는 시험 모드)
 
+**2026-12-16 보류(사용자 "경영지원에서 바로 피드백 못준다고 하니깐 우선 IT 로그인기능 하지마")**: 로그인 작업을 더 하지 말고 `AUTH_MODE` 는 `'test'` 그대로(아무것도 안 잠김) — 사용자가 다시 하자고 할 때까지 묻거나 켜지 말 것. 막힌 이유 = 12-15 PC·아이폰 모두 비밀번호를 넣은 뒤 그룹웨어가 `invalid_redirect_uri`(우리가 보내는 주소는 12-14 성공 때와 같음 → 그룹웨어 허용목록 쪽, 담당자 답 대기). 업무일지 ②(IT용 /gw 배포)도 같은 담당이라 같이 대기.
 설계 `docs/tasks/2026-12-11-groupware-login.md`(맨 위 사용자 답 → G1~G26 → §4 예외 표). 사용자 답(2026-12-11, 전부 추천안): Q1 **그룹웨어 직원 누구나**(기록은 남김) · Q2 **7일**(새벽 4시 한국에 끝남) · Q3 그룹웨어 주소 = Vercel 환경값 · Q4 잠근 뒤 화면 확인 = **점검용 크롬 창** · 켜는 순서 = 시험 모드 배포 → 두 분이 PC·안드로이드·아이폰 앱에서 시험 → 사용자 **"켜"** 한마디 뒤 `'on'` 커밋.
 우리는 비밀번호를 받지도 저장하지도 않음 — 그룹웨어 authorize → `/auth/callback`(state 쿠키 대조) → 서버가 userinfo(Bearer, 8초, 재시도 0, token 저장·로그 금지) → 우리 서명 쿠키. mustChangePassword 면 세션 안 만들고 그룹웨어로 안내, role 이 ADMIN·MANAGER·STAFF 밖이면 STAFF.
 - **문지기 = `middleware.ts`(edge)** — 기본 잠금, 예외는 `lib/auth/rules.ts gateDecision` 한 곳(설계 §4: `/login`·`/auth/*`·`/album`·`/checklist`·`/manual`·`/api/export/*`·`/api/cron/*`·`/api/health` + 정적 파일). **`Next-Action` 헤더가 붙으면 어느 주소든 로그인 필요**(서버 액션은 액션 번호만 알면 아무 주소로 POST 해도 실행됨 — 공개 `/album` 이 'use server' 파일을 import 함).
@@ -420,8 +421,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **중복 열쇠** `서비스|번호`(없으면 `n:서비스|결제일|통화|합계#n`) 유일 색인 + 같은 건 의심은 ±1일까지(메일 날짜를 결제일로 쓴 줄 때문). 이미 있는 줄은 열쇠·번호·결제일 세 갈래를 **다** 읽고 하나라도 실패하면 미리보기 실패(빈 목록으로 넘기면 같은 돈이 두 번 세짐).
 - 저장 순서 = 묶음 기록(`incomplete:1`) → 영수증 → `finishBatch`(0). 중간에 멈추면 "끝까지 못 함"으로 남아 "지난달 안 모음" 알림이 안 꺼짐. 사람이 고친 칸(`edited_fields`)은 다음 붙여넣기가 안 덮음. **지우기 없음 — 숫자에서 빼기(void)**.
 - 원화 = 카드 실제 원화 → 그 달 환율 → 기본 환율(`money.ts wonOf`), **저장 안 하고 볼 때 계산**. 환율이 없으면 0원으로 섞지 않고 "n건은 환율이 없어 빠짐".
-- 읽고 쓰기는 `lib/aiSubscription/store.ts` 한 곳(server-only), 표 셋 `it_ai_receipts`·`it_ai_import_batches`·`it_ai_fx`(SQL 순서표 **48**). 액션 `app/ai-subscription/actions.ts` 는 전부 **시험 모드여도 로그인한 사람만**(사람 null 이면 거절), revalidatePath 없음.
-  홈 카드(`loadAiSubscriptionCard`)도 로그인 전이면 DB 를 안 읽고 숫자를 안 보여 줌 — 홈은 아직 로그인 없이 열리므로 이 순서를 바꾸지 말 것.
+- 읽고 쓰기는 `lib/aiSubscription/store.ts` 한 곳(server-only), 표 셋 `it_ai_receipts`·`it_ai_import_batches`·`it_ai_fx`(SQL 순서표 **48**). 액션 `app/ai-subscription/actions.ts` 는 revalidatePath 없음.
+- **로그인 없이 열림(2026-12-16 사용자 "응 로그인 없이 열리게 바꿔줘" — 로그인 보류라 처음의 "로그인한 사람만"을 바꿈)**: 주소를 아는 사람은 누구나 금액·카드 끝 4자리·메일 제목을 보고 넣기·고치기·빼기도 할 수 있음을 설명했고 알고 고름. 액션은 `requireUser()` 를 그대로 부름 → `AUTH_MODE` 가 'on' 이면 저절로 다시 로그인한 사람만(따로 켤 것 없음).
+  이름 = 로그인 이름 → 화면 `쓰는 분 이름`(`by`, 20자 — 메일·전화 꼴이면 버림, localStorage `it_ai_sub_by`) → ''. **공지는 계속 로그인한 사람만**(카톡방에 글이 나감).
+  홈 카드(`loadAiSubscriptionCard`)도 로그인 없이 숫자를 보여 줌(같은 날 같이 바꿈).
 - 화면 `components/aiSubscription/*`(열 때 1번 + 다시 읽기, 폴링 없음, 탭은 숨기기만 — 붙여넣던 글이 안 사라지게), CSS `.ais-*`, 설명서 `ai-subscription`. 막대 색은 서비스에 고정(`aiSubShared.ts` — 순위로 다시 칠하지 말 것), 그림 높이 200px 는 CSS 와 `MonthBars PLOT_H` 를 같이.
 - 안 하는 것: 카드 결의서 화면(다른 저장소) 옮기기·고치기, 결제 실패·환불·사용량 경고 모으기, 어사이드가 화면에 직접 붙여넣기(나중 후보 — 저장은 그때도 사람).
 

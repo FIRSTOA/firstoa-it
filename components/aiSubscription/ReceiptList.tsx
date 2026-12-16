@@ -7,7 +7,7 @@ import { formatOriginal, wonText } from '@/lib/aiSubscription/money';
 import { AI_CHECK_REASON_TEXT, AI_MAILBOX_LABEL, type AiReceiptRow } from '@/lib/aiSubscription/types';
 import { AI_KINDS, AI_VENDOR_OPTIONS, effectiveKind, vendorName } from '@/lib/aiSubscription/vendors';
 import MobileFilterRows from '@/components/MobileFilterRows';
-import { callAction, monthText, noWonText, STATE_LABEL, sumText, type ReceiptFilter } from './aiSubShared';
+import { callAction, monthText, noWonText, STATE_LABEL, sumText, typedBy, type ReceiptFilter } from './aiSubShared';
 import ReceiptEditDialog from './ReceiptEditDialog';
 import ReceiptVoidDialog from './ReceiptVoidDialog';
 import type { AiSubData } from './useAiSubscription';
@@ -70,7 +70,7 @@ export default function ReceiptList({ data, filter, onFilter }: { data: AiSubDat
     restoringRef.current = true;
     setRestoring(r.id);
     setNote(null);
-    const res = await callAction(() => restoreAiReceipt({ id: r.id, expectedUpdatedAt: r.updatedAt }), '되살렸는지 알 수 없어요');
+    const res = await callAction(() => restoreAiReceipt({ id: r.id, expectedUpdatedAt: r.updatedAt, by: typedBy() }), '되살렸는지 알 수 없어요');
     restoringRef.current = false;
     setRestoring('');
     if (!res.ok) {

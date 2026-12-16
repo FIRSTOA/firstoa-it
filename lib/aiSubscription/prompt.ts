@@ -90,7 +90,7 @@ const HOW_TO_WRITE = `[적는 법]
 - mailDate 는 메일을 받은 날(한국 날짜), paidOn 은 돈을 낸 날(메일에 적힌 날짜 그대로). 둘 다 YYYY-MM-DD. 메일에 결제일이 없으면(API 충전 메일이 그래) paidOn 에 mailDate 를 똑같이 적고, 그것 때문에 confidence 를 낮추지는 마.
 - mailbox 와 mailboxes 는 계정이 여러 개여도 gmail 또는 daum 이라고만 적어(번호·주소를 붙이지 마).
 - seats 는 상품 줄의 수량(좌석·사용자 수)이 보일 때만.
-- 결제 실패·사용량 경고·가격 변경·환불·청구 예고 메일은 receipts 에 넣지 말고 skipped 에(열지 말고 목록에 보이는 것만 적어). reason 은 payment_failed, usage_warning, price_change, refund, upcoming_invoice, not_ai, unreadable 중 하나.
+- 결제 실패·사용량 경고·가격 변경·환불·청구 예고("곧 갱신됩니다", renews soon, upcoming invoice) 메일은 receipts 에 넣지 말고 skipped 에(열지 말고 목록에 보이는 것만 적어). reason 은 payment_failed, usage_warning, price_change, refund, upcoming_invoice, not_ai, unreadable 중 하나.
 - mailboxes 에는 이번에 **끝까지 찾아본** 메일함만 적어. 로그인이 풀렸거나 검색을 다 못 한 메일함은 빼.
 - 영수증이 하나도 없어도 receipts 를 빈 목록 [] 으로 해서 같은 모양으로 답해.`;
 
@@ -111,6 +111,9 @@ function build(p: PromptParts): string {
     `- stripe.com 에서 온 것은 여러 회사의 영수증이 섞여 있어. 제목에 ${companiesOf(p.vendorKeys).join(', ')} 이름이 있는 것만 열어.`,
     p.vendorKeys.includes('google_ws') ? '- google.com 에서 온 것은 Google Workspace 영수증만 열어(클라우드·플레이·유튜브·구글 원은 열지 마).' : '',
     '- 검색 결과에서 제목이 영수증·지불 완료·충전 완료(receipt, payment received, invoice paid, account has been funded, 결제 완료, 충전 완료, 영수증)인 메일만 열어. 그 밖의 메일은 열지 마.',
+    p.vendorKeys.includes('google_ws')
+      ? '- Google Workspace 는 "인보이스가 발행되었습니다"(Your invoice is available) 메일이 그 달 결제 영수증이야 — 카드로 자동 결제되는 것이라 청구 예고(upcoming_invoice)가 아니야. 빠뜨리지 말고 열어서, 금액은 첨부 PDF 미리보기에서 봐.'
+      : '',
     '- API 충전 메일(카드로 얼마를 내서 API 잔액을 채웠다는 내용 — 제목에 receipt 가 없어도)도 영수증이야. 그때 product 는 "API credits" 로 적어.',
     '- 본문에 금액이 없으면 첨부 PDF 를 미리보기로만 봐(내려받지 마).',
     '- 결과가 많으면 서비스별로 나눠 읽되, 답은 마지막에 JSON 하나로 합쳐.',

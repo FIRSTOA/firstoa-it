@@ -11,7 +11,7 @@ import { actionFailureMessage } from '@/components/stocktake/useStocktakeLocatio
 import { dashboardFrom } from '@/lib/aiSubscription/aggregate';
 import type { AiActionFail, AiBatchRow, AiFx, AiFxRow, AiReceiptRow } from '@/lib/aiSubscription/types';
 
-export type AiSubLoad = 'loading' | 'ready' | 'no_table' | 'login' | 'error';
+export type AiSubLoad = 'loading' | 'ready' | 'no_table' | 'error';
 export type AiSubData = {
   load: AiSubLoad;
   /** 화면에 그대로 보일 글(load 가 ready 여도 다시 읽기 실패면 여기에) */
@@ -54,7 +54,7 @@ export function useAiSubscription(initialToday: string): AiSubData {
     setRefreshing(true);
     const failWith = (state: AiSubLoad, text: string) => {
       setError(text);
-      // 로그인이 끊겼거나 표가 없으면 있던 숫자도 가림, 그 밖(잠깐 끊김)은 있던 숫자를 둠
+      // 표가 없으면 있던 숫자도 가림, 그 밖(잠깐 끊김)은 있던 숫자를 둠
       if (!everReady.current || state !== 'error') setLoad(state);
     };
     try {
@@ -63,7 +63,7 @@ export function useAiSubscription(initialToday: string): AiSubData {
       const bad: AiActionFail | null = !list.ok ? list : !batches.ok ? batches : null;
       if (bad || !list.ok || !batches.ok) {
         const code = bad?.code ?? 'error';
-        failWith(code === 'no_table' ? 'no_table' : code === 'login_needed' ? 'login' : 'error', bad?.error ?? '읽지 못했어요 — 다시 읽어 주세요.');
+        failWith(code === 'no_table' ? 'no_table' : 'error', bad?.error ?? '읽지 못했어요 — 다시 읽어 주세요.');
         return;
       }
       todayRef.current = list.today;

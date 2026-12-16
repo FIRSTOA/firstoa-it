@@ -456,7 +456,10 @@ export type AiFxRow = { key: string; rate: number; setBy: string; updatedAt: str
 export const AI_FX_MIN = 500;
 export const AI_FX_MAX = 3000;
 
-// ═════════════════════════ 서버 액션 입출력(app/ai-subscription/actions.ts — 전부 로그인한 사람만) ═════════════════════════
+// ═════════════════════════ 서버 액션 입출력(app/ai-subscription/actions.ts) ═════════════════════════
+
+/** 화면에 적는 "쓰는 분 이름" 글자 수 — 쓰는 액션마다 by 로 보냄(로그인했으면 서버가 로그인 이름을 씀) */
+export const AI_BY_MAX = 20;
 
 /** 실패 — error 는 화면에 그대로 보일 쉬운 말 */
 export type AiActionFail = { ok: false; code: string; error: string };
@@ -493,7 +496,7 @@ export type AiSavePick = {
   /** changed 줄이면 AiPreviewRow.existing.updatedAt 그대로, 새 줄이면 null */
   expectedUpdatedAt: string | null;
 };
-export type AiSaveInput = { text: string; picks: AiSavePick[]; fingerprint: string };
+export type AiSaveInput = { text: string; picks: AiSavePick[]; fingerprint: string; by?: string };
 export type AiSaveResult = AiActionResult<{
   batchId: string;
   /** 새로 넣음 */
@@ -541,11 +544,11 @@ export type AiEditPatch = Partial<{
 }>;
 
 /** 4) updateAiReceipt — 바뀐 칸만. 저장하면 state 'ok'(아무 칸도 안 바꾸고 저장 = "확인했어요") */
-export type AiUpdateInput = { id: string; expectedUpdatedAt: string; patch: AiEditPatch };
+export type AiUpdateInput = { id: string; expectedUpdatedAt: string; patch: AiEditPatch; by?: string };
 /** 5) voidAiReceipt — 숫자에서 빼기(지우지 않음) */
-export type AiVoidInput = { id: string; expectedUpdatedAt: string; reason: string };
+export type AiVoidInput = { id: string; expectedUpdatedAt: string; reason: string; by?: string };
 /** 6) restoreAiReceipt — 되살리기(checkReasons 가 남아 있으면 check, 아니면 ok) */
-export type AiRestoreInput = { id: string; expectedUpdatedAt: string };
+export type AiRestoreInput = { id: string; expectedUpdatedAt: string; by?: string };
 /** 4·5·6·7 결과 — 바뀐 그 줄. 실패 code: conflict(다른 사람이 먼저 고침) · not_found · invalid · duplicate(7 — 같은 영수증 번호가 이미 있음) · same_day(7 — AiAddInput.confirmSameDay) */
 export type AiRowResult = AiActionResult<{ row: AiReceiptRow }>;
 
@@ -574,10 +577,11 @@ export type AiAddInput = {
    * true 로 다시 부름(같은 영수증 번호면 true 여도 'duplicate').
    */
   confirmSameDay: boolean;
+  by?: string;
 };
 
 /** 8) setAiFx — 환율 넣기(rate null = 그 달 환율 지우기, 기본 환율은 못 지움) */
-export type AiSetFxInput = { key: 'base' | string; rate: number | null };
+export type AiSetFxInput = { key: 'base' | string; rate: number | null; by?: string };
 export type AiSetFxResult = AiActionResult<{ fx: AiFx; fxRows: AiFxRow[] }>;
 
 /** 9) listAiImportBatches — 올린 묶음 최근 것부터 */

@@ -17,7 +17,7 @@ import {
   type AiReceiptRow,
 } from '@/lib/aiSubscription/types';
 import { AI_KINDS, AI_KIND_KEYS, AI_VENDOR_OPTIONS, vendorName } from '@/lib/aiSubscription/vendors';
-import { callAction, kstFull } from './aiSubShared';
+import { callAction, kstFull, typedBy } from './aiSubShared';
 
 type Form = {
   vendorKey: string;
@@ -160,8 +160,9 @@ export default function ReceiptEditDialog({
     const r = await callAction(
       () =>
         row
-          ? updateAiReceipt({ id: row.id, expectedUpdatedAt: row.updatedAt, patch })
+          ? updateAiReceipt({ id: row.id, expectedUpdatedAt: row.updatedAt, patch, by: typedBy() })
           : addAiReceipt({
+              by: typedBy(),
               mailbox: form.mailbox,
               mailDate: form.mailDate || null,
               vendorKey: form.vendorKey,

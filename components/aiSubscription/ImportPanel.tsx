@@ -3,7 +3,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { previewAiReceipts, saveAiReceipts } from '@/app/ai-subscription/actions';
 import { AI_PARSE_FAIL_TEXT, AI_PASTE_MAX_BYTES, type AiPreview } from '@/lib/aiSubscription/types';
-import { callAction } from './aiSubShared';
+import { callAction, typedBy } from './aiSubShared';
 import CollectStatusBar from './CollectStatusBar';
 import ImportPreview from './ImportPreview';
 import PromptCopyBox from './PromptCopyBox';
@@ -140,7 +140,7 @@ export default function ImportPanel({ data, onDash, onCheck }: { data: AiSubData
     const check = picked.filter((r) => r.verdict === 'check').length;
     setNote(null);
     void exclusive('save', async () => {
-      const r = await callAction(() => saveAiReceipts({ text: t, picks, fingerprint: preview.fingerprint }), '저장됐는지 알 수 없어요');
+      const r = await callAction(() => saveAiReceipts({ text: t, picks, fingerprint: preview.fingerprint, by: typedBy() }), '저장됐는지 알 수 없어요');
       if (!r.ok) {
         setAgain(true);
         setNote({
