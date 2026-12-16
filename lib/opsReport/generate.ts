@@ -2,8 +2,9 @@ import 'server-only';
 
 /**
  * IT 운영 보고서 — 초안 만들기 한 길(사람 `보고서 초안 생성` 단추 · 매월 자동 깨움 둘 다 이 함수).
- * 순서: 기록 줄(running — 한 번에 하나) → ITAS 접수 읽기 → 업체 묶기 → works 관리 자산(한 번, 실패해도 계속 — '미확인')
- *       → 그 기간 보고서 목록 + 앞 기간 관리 자산 → 업체마다: 없으면 새 초안 / 초안이면 자동 집계만 새로 / 검토 완료·확정은 그대로
+ * 순서: 기록 줄(running — 한 번에 하나) → ITAS 접수 · works 임대리스트(거래처명·관리 자산) · 그 기간 보고서 목록을 함께 읽기
+ *       → works 를 못 읽으면 아무것도 안 만들고 끝(업체 묶기가 works 거래처명에 기댐 — company.ts ②)
+ *       → 업체 묶기 → 앞 기간 관리 자산 → 업체마다: 없으면 새 초안 / 초안이면 자동 집계만 새로 / 검토 완료·확정은 그대로
  *       → 기록 줄 끝(숫자·실패 code).
  * - 같은 업체·같은 기간은 한 줄(DB 유일 열쇠) — 두 번 눌러도, 자동과 사람이 겹쳐도 중복 없음.
  * - 담당자가 쓴 칸(manual)은 이 길이 절대 안 씀(자동 집계 칸만). 확정은 안 건드림(DB 조건 status='draft').
@@ -34,7 +35,7 @@ function prevOf(period: string, p: PrevAssets | undefined): OpsAuto['assetsPrev'
 }
 
 export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined): OpsAuto {
-  const assets: OpsAssets = index ? assetsForCompany(index, group.tickets, group.names) : assetsReadFailed(indexCode);
+  const assets: OpsAssets = index ? assetsForCompany(index, group.key, group.tickets, group.names) : assetsReadFailed(indexCode);
   return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), nowIso: new Date().toISOString() });
 }
 
@@ -63,15 +64,23 @@ export async function generateOpsDrafts(input: {
 
   const counts: OpsGenerateCounts = { companies: 0, created: 0, refreshed: 0, keptReviewed: 0, keptFinal: 0, skippedUnclear: 0, failed: 0 };
   const errors: string[] = [];
-  let assetsState: 'ok' | 'error' = 'ok';
+  const assetsState: 'ok' | 'error' = 'ok';
   try {
-    const src = await readOpsTickets(period);
+    const [src, idx, briefs] = await Promise.all([readOpsTickets(period), loadOpsAssetIndex(), listReportBriefs(period)]);
     if (!src.ok) {
       errors.push(src.code === 'no_table' ? 'itas_no_table' : 'itas_read');
       await finishRun(runId, 'failed', counts, errors);
       return { ok: false, code: 'db_error', error: src.error };
     }
-    let groups = groupByCompany(src.tickets);
+    // works 거래처명으로 업체를 묶으므로(company.ts ②) 못 읽으면 만들지 않음 — 글자로만 묶어 만들면 나중에 다른 열쇠의 보고서가 따로 생김
+    if (!idx.ok) {
+      errors.push(`works_${idx.code}`.slice(0, 40));
+      await finishRun(runId, 'failed', counts, errors);
+      console.warn(`[ops-report] generate ${trigger} period=${period} works_${idx.code}`);
+      return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 업체를 묶을 수 없어요 — 잠시 뒤 다시 해 보세요(만든 것 없음)' };
+    }
+    const index = idx.index;
+    let groups = groupByCompany(src.tickets, { saved: briefs.map((b) => ({ key: b.companyKey, name: b.companyName })), works: index.companies });
     if (input.companyKey) groups = groups.filter((g) => g.key === input.companyKey);
     const usable = groups.filter((g) => g.flag === '' || (input.companyKey && g.flag === 'unclear'));
     counts.skippedUnclear = groups.length - usable.length;
@@ -79,20 +88,10 @@ export async function generateOpsDrafts(input: {
     counts.companies = targets.length;
     if (usable.length > targets.length) errors.push('too_many_companies');
 
-    const idx = targets.length ? await loadOpsAssetIndex() : { ok: false as const, code: 'none' };
-    const index = idx.ok ? idx.index : null;
-    if (!idx.ok && targets.length) {
-      assetsState = 'error';
-      errors.push(`works_${idx.code}`.slice(0, 40));
-    }
-
-    const [briefs, prev] = await Promise.all([
-      listReportBriefs(period),
-      readPrevAssets(
-        prevPeriod(period),
-        targets.map((g) => g.key),
-      ),
-    ]);
+    const prev = await readPrevAssets(
+      prevPeriod(period),
+      targets.map((g) => g.key),
+    );
     const byKey = new Map(briefs.map((b) => [b.companyKey, b]));
 
     for (const g of targets) {
@@ -106,7 +105,7 @@ export async function generateOpsDrafts(input: {
         continue;
       }
       try {
-        const auto = autoFor(period, g, index, idx.ok ? '' : idx.code, prev.get(g.key));
+        const auto = autoFor(period, g, index, '', prev.get(g.key));
         if (!cur) {
           const made = await insertReport({ companyKey: g.key, companyName: g.name, period, auto, via: trigger, by });
           if (made) counts.created += 1;
@@ -128,7 +127,7 @@ export async function generateOpsDrafts(input: {
         errors.push(`db_${codeOfError(err)}`.slice(0, 40));
       }
     }
-    const state: 'ok' | 'partial' = counts.failed > 0 || assetsState === 'error' || errors.includes('too_many_companies') ? 'partial' : 'ok';
+    const state: 'ok' | 'partial' = counts.failed > 0 || errors.includes('too_many_companies') ? 'partial' : 'ok';
     await finishRun(runId, state, { ...counts }, errors);
     console.log(
       `[ops-report] generate ${trigger} period=${period} state=${state} companies=${counts.companies} created=${counts.created} refreshed=${counts.refreshed} keptReviewed=${counts.keptReviewed} keptFinal=${counts.keptFinal} unclear=${counts.skippedUnclear} failed=${counts.failed} assets=${assetsState} ms=${Date.now() - t0}`,

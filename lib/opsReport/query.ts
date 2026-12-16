@@ -5,7 +5,7 @@ import 'server-only';
  * 읽기는 ITAS(읽기만)·works(읽기만)·우리 표. 쓰기는 우리 표만(store.ts). 화면 액션은 app/ops-report/actions.ts.
  */
 import { groupByCompany } from './aggregate';
-import { loadOpsAssetIndex } from './assets';
+import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { autoFor } from './generate';
 import { isValidPeriod, periodRange, prevPeriod } from './period';
 import { readOpsTickets } from './source';
@@ -34,23 +34,37 @@ function dbFail(err: unknown, what: string): { ok: false; code: 'no_table' | 'db
   return { ok: false, code: 'db_error', error: `보고서를 못 읽거나 못 썼어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
 }
 
+type Briefs = { briefs: ReportBrief[]; reportsTable: 'ok' | 'no_table' | 'error' };
+
+/** 그 기간 저장된 보고서 목록(표가 없거나 못 읽으면 빈 목록 + 상태) */
+async function briefsOf(period: string): Promise<Briefs> {
+  try {
+    return { briefs: await listReportBriefs(period), reportsTable: 'ok' };
+  } catch (err) {
+    const missing = isMissingTable(codeOfError(err));
+    if (!missing) console.warn(`[ops-report] briefs ${codeOfError(err)}`);
+    return { briefs: [], reportsTable: missing ? 'no_table' : 'error' };
+  }
+}
+
+/** 업체 묶기에 쓰는 이미 아는 업체(company.ts resolveCompanies ①②) */
+function knownOf(briefs: readonly ReportBrief[], index: OpsAssetIndex | null) {
+  return { saved: briefs.map((b) => ({ key: b.companyKey, name: b.companyName })), works: index?.companies ?? [] };
+}
+
 /** 목록 — 그 기간 접수가 있는 업체 + 저장된 보고서(접수가 없어진 업체도 줄로) */
 export async function loadOpsList(period: string, companyKey: string): Promise<OpsListResult> {
   if (!isValidPeriod(period)) return { ok: false, code: 'bad_period', error: '기간이 맞지 않아요' };
-  const src = await readOpsTickets(period);
+  const [src, b, idx, lastRun] = await Promise.all([
+    readOpsTickets(period),
+    briefsOf(period),
+    loadOpsAssetIndex(),
+    readLastRun().catch(() => null),
+  ]);
   if (!src.ok) return src;
-  const groups = groupByCompany(src.tickets);
-
-  let briefs: ReportBrief[] = [];
-  let reportsTable: 'ok' | 'no_table' | 'error' = 'ok';
-  let lastRun = null;
-  try {
-    [briefs, lastRun] = await Promise.all([listReportBriefs(period), readLastRun()]);
-  } catch (err) {
-    reportsTable = isMissingTable(codeOfError(err)) ? 'no_table' : 'error';
-    if (reportsTable === 'error') console.warn(`[ops-report] list briefs ${codeOfError(err)}`);
-  }
-  const byKey = new Map(briefs.map((b) => [b.companyKey, b]));
+  const { briefs, reportsTable } = b;
+  const groups = groupByCompany(src.tickets, knownOf(briefs, idx.ok ? idx.index : null));
+  const byKey = new Map(briefs.map((x) => [x.companyKey, x]));
 
   const rows: OpsCompanyRow[] = groups.map((g) => {
     const b = byKey.get(g.key);
@@ -59,6 +73,7 @@ export async function loadOpsList(period: string, companyKey: string): Promise<O
       name: g.name,
       names: g.names,
       flag: g.flag,
+      link: g.link,
       similar: g.similar,
       received: g.received,
       done: g.done,
@@ -75,6 +90,7 @@ export async function loadOpsList(period: string, companyKey: string): Promise<O
       name: b.companyName || b.companyKey,
       names: [],
       flag: companyFlagOf(b.companyKey),
+      link: 'saved',
       similar: [],
       received: 0,
       done: 0,
@@ -94,19 +110,41 @@ export async function loadOpsList(period: string, companyKey: string): Promise<O
     totals.cancel += r.cancel;
   }
   const { from, to } = periodRange(period);
-  return { ok: true, period, from, to, today: src.today, rows: picked, companies, totals, truncated: src.truncated, reportsTable, lastRun };
+  return {
+    ok: true,
+    period,
+    from,
+    to,
+    today: src.today,
+    rows: picked,
+    companies,
+    totals,
+    truncated: src.truncated,
+    reportsTable,
+    worksNames: idx.ok ? 'ok' : 'error',
+    lastRun: reportsTable === 'ok' ? lastRun : null,
+  };
 }
 
-/** 지금 데이터로 자동 집계(저장 안 함) — works 도 읽음 */
+const WORKS_MISS = '임대리스트(works) 거래처명을 못 읽어 이 업체의 접수를 찾지 못했어요 — 잠시 뒤 다시 해 보세요';
+
+/** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기(저장된 보고서 · works 거래처명)로 업체를 찾음 */
 async function computeLive(period: string, companyKey: string) {
-  const src = await readOpsTickets(period);
+  const [src, b, idx, prevMap] = await Promise.all([
+    readOpsTickets(period),
+    briefsOf(period),
+    loadOpsAssetIndex(),
+    readPrevAssets(prevPeriod(period), [companyKey]).catch(() => null), // 표 없음 등 — 비교 없이
+  ]);
   if (!src.ok) return src;
-  const group = groupByCompany(src.tickets).find((g) => g.key === companyKey);
+  const index = idx.ok ? idx.index : null;
+  const group = groupByCompany(src.tickets, knownOf(b.briefs, index)).find((g) => g.key === companyKey);
   const g = group ?? {
     key: companyKey,
     name: companyKey === NO_NAME_KEY ? '(업체명 없음)' : companyKey,
     names: [],
     flag: companyFlagOf(companyKey),
+    link: 'text' as const,
     similar: [],
     tickets: [],
     received: 0,
@@ -114,14 +152,14 @@ async function computeLive(period: string, companyKey: string) {
     open: 0,
     cancel: 0,
   };
-  const idx = g.tickets.length ? await loadOpsAssetIndex() : { ok: false as const, code: 'no_tickets' };
-  let prev;
-  try {
-    prev = (await readPrevAssets(prevPeriod(period), [companyKey])).get(companyKey);
-  } catch {
-    prev = undefined; // 표 없음 등 — 비교 없이
-  }
-  return { ok: true as const, group: g, found: !!group, auto: autoFor(period, g, idx.ok ? idx.index : null, idx.ok ? '' : idx.code, prev) };
+  const prev = prevMap?.get(companyKey);
+  return {
+    ok: true as const,
+    group: g,
+    found: !!group,
+    worksOk: idx.ok,
+    auto: autoFor(period, g, g.tickets.length ? index : null, idx.ok ? 'no_tickets' : idx.code, prev),
+  };
 }
 
 /** 상세 — 저장된 보고서가 있으면 그 사본(auto), 없으면 지금 계산한 미리보기 */
@@ -140,7 +178,7 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
   if (report?.auto) return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, reportsTable };
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
-  if (!live.found && !report) return { ok: false, code: 'not_found', error: '이 기간에 이 업체의 ITAS 접수가 없어요' };
+  if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? '이 기간에 이 업체의 ITAS 접수가 없어요' : WORKS_MISS };
   return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, reportsTable };
 }
 
@@ -153,7 +191,7 @@ export async function createOpsReport(companyKey: string, period: string, by: st
     if (existing) return { ok: true, report: existing };
     const live = await computeLive(period, companyKey);
     if (!live.ok) return { ok: false, code: 'db_error', error: live.error };
-    if (!live.found) return { ok: false, code: 'not_found', error: '이 기간에 이 업체의 ITAS 접수가 없어요' };
+    if (!live.found) return { ok: false, code: 'not_found', error: live.worksOk ? '이 기간에 이 업체의 ITAS 접수가 없어요' : WORKS_MISS };
     const made = await insertReport({ companyKey, companyName: live.group.name, period, auto: live.auto, via: 'manual', by });
     const r = made ?? (await readReport(companyKey, period));
     if (!r) return { ok: false, code: 'db_error', error: '보고서를 만들지 못했어요 — 다시 해 보세요' };

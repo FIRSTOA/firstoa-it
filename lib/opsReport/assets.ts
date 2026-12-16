@@ -15,6 +15,7 @@ import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
 import { WorksGapReadError, fetchWorksAssetsForGap, isWorksConfigured } from '@/lib/works/client';
 import { assetKey, type OpsTicket } from './aggregate';
+import { nameCore, type KnownCompany } from './company';
 import type { OpsAssets } from './types';
 
 const COLS = 'id,name,ecount_code,asset_code,classification_number,item_category,model_name';
@@ -46,6 +47,10 @@ export type OpsAssetIndex = {
   byAsset: Map<string, string>;
   bySeq: Map<string, string>;
   byName: Map<string, Set<string>>;
+  /** 업체 열쇠 규칙(company.ts nameCore) 이름 → 거래처 */
+  byCore: Map<string, Set<string>>;
+  /** 업체 묶기 ②용 거래처명 목록(열쇠 = nameCore, 이름 = 처음 본 거래처명) — company.ts resolveCompanies */
+  companies: KnownCompany[];
   customers: Map<string, Counts>;
 };
 
@@ -76,7 +81,8 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       codesByName.set(nk, s);
     }
   }
-  const index: OpsAssetIndex = { readAt: new Date().toISOString(), byAsset: new Map(), bySeq: new Map(), byName: new Map(), customers: new Map() };
+  const index: OpsAssetIndex = { readAt: new Date().toISOString(), byAsset: new Map(), bySeq: new Map(), byName: new Map(), byCore: new Map(), companies: [], customers: new Map() };
+  const coreName = new Map<string, string>();
   for (const { row, code, nk, cat } of prepared) {
     let cid = '';
     if (code) cid = `c:${code}`;
@@ -84,7 +90,17 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       const codes = codesByName.get(nk);
       cid = codes && codes.size === 1 ? `c:${[...codes][0]}` : `n:${nk}`;
     }
-    if (!cid || !cat) continue;
+    if (!cid) continue;
+    // 업체 묶기용 거래처명은 품목과 상관없이(임대 중인 줄이면) — 관리 자산 수는 아래에서 데스크탑·노트북·모니터만
+    const name = clean(row.name);
+    const core = nameCore(name);
+    if (core) {
+      if (!coreName.has(core)) coreName.set(core, name);
+      const s = index.byCore.get(core) ?? new Set<string>();
+      s.add(cid);
+      index.byCore.set(core, s);
+    }
+    if (!cat) continue;
     const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0 };
     counts[cat] += 1;
     index.customers.set(cid, counts);
@@ -98,12 +114,13 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       index.byName.set(nk, s);
     }
   }
-  console.log(`[ops-report] works ok rows=${rows.length} customers=${index.customers.size} ms=${Date.now() - t0}`);
+  index.companies = [...coreName].map(([key, name]) => ({ key, name }));
+  console.log(`[ops-report] works ok rows=${rows.length} customers=${index.customers.size} names=${index.companies.length} ms=${Date.now() - t0}`);
   return { ok: true, index };
 }
 
-/** 한 업체(그 업체 접수들 + 상호 글자들)의 관리 자산 수 */
-export function assetsForCompany(index: OpsAssetIndex, tickets: readonly OpsTicket[], names: readonly string[]): OpsAssets {
+/** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 수 */
+export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): OpsAssets {
   const strong = new Map<string, number>();
   let via: 'asset' | 'lease' | 'name' = 'asset';
   let byAssetHit = false;
@@ -126,10 +143,13 @@ export function assetsForCompany(index: OpsAssetIndex, tickets: readonly OpsTick
   } else if (strong.size > 1) {
     return { state: 'multi', readAt: index.readAt, code: 'multi_customer' };
   } else {
-    const found = new Set<string>();
-    for (const n of names) {
-      const set = index.byName.get(nameKey(n));
-      if (set) for (const x of set) found.add(x);
+    // 업체 열쇠가 works 거래처명 정리 이름과 같으면 그 거래처 → 아니면 상호 글자(contracts nameKey)로
+    const found = new Set<string>(index.byCore.get(key) ?? []);
+    if (!found.size) {
+      for (const n of names) {
+        const set = index.byName.get(nameKey(n));
+        if (set) for (const x of set) found.add(x);
+      }
     }
     if (found.size === 1) {
       cid = [...found][0];

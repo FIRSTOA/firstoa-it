@@ -4,7 +4,18 @@
  * (완료 시각이 따로 저장돼 있지 않고, 금액 근거가 없음 — 사용자 요청 "임의로 계산하지 마세요").
  */
 import { areaOf } from './areas';
-import { companyFlagOf, companyKeyOf, distinctNames, pickDisplayName, similarKeys } from './company';
+import {
+  companyFlagOf,
+  distinctNames,
+  NO_NAME_KEY,
+  pickDisplayName,
+  resolveCompanies,
+  similarKeys,
+  textDisplayName,
+  type CompanyLink,
+  type CompanyPick,
+  type KnownCompany,
+} from './company';
 import { isMonthPeriod, periodRange } from './period';
 import {
   OPS_AREA_KEYS,
@@ -40,6 +51,8 @@ export type OpsCompanyGroup = {
   name: string;
   names: string[];
   flag: OpsCompanyFlag;
+  /** 어떻게 묶었나(company.ts resolveCompanies) */
+  link: CompanyLink;
   similar: string[];
   tickets: OpsTicket[];
   received: number;
@@ -48,17 +61,26 @@ export type OpsCompanyGroup = {
   cancel: number;
 };
 
-/** 접수 → 업체 묶음(접수 많은 순, 같으면 이름 순). similar 는 다른 업체 이름 */
-export function groupByCompany(tickets: readonly OpsTicket[]): OpsCompanyGroup[] {
-  const byKey = new Map<string, OpsTicket[]>();
+/**
+ * 접수 → 업체 묶음(접수 많은 순, 같으면 이름 순). known = 이 기간 저장된 보고서·works 거래처(company.ts resolveCompanies ①②).
+ * similar 는 다른 업체 이름.
+ */
+export function groupByCompany(tickets: readonly OpsTicket[], known: { saved?: readonly KnownCompany[]; works?: readonly KnownCompany[] } = {}): OpsCompanyGroup[] {
+  const picks = resolveCompanies(
+    tickets.map((t) => t.vendor),
+    known,
+  );
+  const byKey = new Map<string, { pick: CompanyPick; list: OpsTicket[] }>();
   for (const t of tickets) {
-    const k = companyKeyOf(t.vendor);
-    const list = byKey.get(k);
-    if (list) list.push(t);
-    else byKey.set(k, [t]);
+    const p = picks.get(String(t.vendor ?? '')) ?? { key: NO_NAME_KEY, link: 'text' as const, name: '' };
+    const cur = byKey.get(p.key);
+    if (cur) {
+      cur.list.push(t);
+      if (cur.pick.link === 'text' && p.link !== 'text') cur.pick = p;
+    } else byKey.set(p.key, { pick: p, list: [t] });
   }
   const groups: OpsCompanyGroup[] = [];
-  for (const [key, list] of byKey) {
+  for (const [key, { pick, list }] of byKey) {
     const rawNames = list.map((t) => t.vendor);
     let done = 0;
     let open = 0;
@@ -71,9 +93,10 @@ export function groupByCompany(tickets: readonly OpsTicket[]): OpsCompanyGroup[]
     const flag = companyFlagOf(key);
     groups.push({
       key,
-      name: flag === 'no_name' ? '(업체명 없음)' : pickDisplayName(rawNames) || key,
+      name: flag === 'no_name' ? '(업체명 없음)' : pick.name || textDisplayName(key, rawNames) || pickDisplayName(rawNames) || key,
       names: distinctNames(rawNames),
       flag,
+      link: pick.link,
       similar: [],
       tickets: list,
       received: list.length,

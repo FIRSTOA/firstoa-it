@@ -10,7 +10,7 @@ import './opsReport.css';
 /**
  * IT 운영 보고서 목록(/ops-report?p=&c=) — 업체 고르기 · 기간(이번 달·지난달·올해·연/월 직접) · [조회] · [보고서 초안 생성] ·
  * 현황 카드 4개 · 업체별 표(열기·수정·PDF) · 업체 확인 필요(업체명 없음·이름이 불확실) 따로.
- * 데이터는 ITAS 접수(읽기만) — 같은 업체의 여러 접수는 상호 정리 열쇠로 한 줄. 새 접수는 [조회]할 때마다 반영.
+ * 데이터는 ITAS 접수(읽기만) — 같은 업체의 여러 접수는 한 줄(저장된 보고서 · works 거래처명 · 상호 글자 순 — lib/opsReport/company.ts). 새 접수는 [조회]할 때마다 반영.
  * 주소(?p=&c=)를 바꿔 두어 새로 고쳐도 같은 조회.
  */
 
@@ -25,6 +25,12 @@ function kstWhen(iso: string | null | undefined): string {
   if (!Number.isFinite(ms)) return '';
   const d = new Date(ms + 9 * 3600_000).toISOString();
   return `${d.slice(0, 10)} ${d.slice(11, 16)}`;
+}
+
+/** 상호 글자(현장·메모가 붙어 길 수 있음) — 목록에선 40자까지 */
+function short(s: string): string {
+  const a = Array.from(s);
+  return a.length > 40 ? `${a.slice(0, 40).join('')}…` : s;
 }
 
 const RUN_STATE: Record<OpsRunBrief['state'], string> = {
@@ -146,7 +152,8 @@ export default function OpsReportListView({ initial, initialPeriod, initialCompa
       <tr key={r.key}>
         <td>
           <span className="opr-co">{r.name}</span>
-          {r.names.length > 1 ? <span className="opr-co-sub">같은 업체로 묶음: {r.names.join(' · ')}</span> : null}
+          {r.names.length > 1 ? <span className="opr-co-sub">같은 업체로 묶은 상호: {r.names.map(short).join(' · ')}</span> : null}
+          {r.link === 'text' && r.flag === '' && r.received > 0 ? <span className="opr-co-sub">임대리스트 거래처명과 못 이음 — 상호 글자로 묶음</span> : null}
           {r.similar.length ? <span className="opr-co-sub warn">비슷한 이름(따로 셈): {r.similar.join(' · ')}</span> : null}
           {r.flag ? <span className="opr-co-sub warn">{OPS_FLAG_LABEL[r.flag]}</span> : null}
           {r.received === 0 && r.report ? <span className="opr-co-sub warn">이 기간 접수가 없어진 보고서</span> : null}
@@ -298,6 +305,11 @@ export default function OpsReportListView({ initial, initialPeriod, initialCompa
       ) : null}
       {data?.reportsTable === 'error' ? <div className="opr-band bad">저장된 보고서 목록을 읽지 못했어요 — 보고서 상태가 비어 보일 수 있어요. 잠시 뒤 [조회].</div> : null}
       {data?.truncated ? <div className="opr-band warn">접수가 너무 많아 앞부분만 셌어요 — 기간을 좁혀 주세요.</div> : null}
+      {data?.worksNames === 'error' ? (
+        <div className="opr-band warn">
+          임대리스트(works) 거래처명을 못 읽어 상호 글자로만 묶었어요 — 같은 업체가 여러 줄로 보일 수 있어요. 잠시 뒤 [조회]. (보고서 초안 생성은 works 를 읽을 수 있을 때만 돼요)
+        </div>
+      ) : null}
 
       {data ? (
         <>
@@ -329,7 +341,7 @@ export default function OpsReportListView({ initial, initialPeriod, initialCompa
 
           <div className="panel opr-list-panel">
             <h3 className="opr-sec-title">
-              업체별 보고서 <small>{sure.length}곳 · 같은 업체의 여러 접수는 한 줄로 묶었어요</small>
+              업체별 보고서 <small>{sure.length}곳 · 같은 업체의 여러 접수는 한 줄로 묶었어요(임대리스트 거래처명 기준, 현장·메모·마감구분은 뗌)</small>
             </h3>
             {table(sure, '이 기간 ITAS 접수가 있는 업체가 없어요')}
           </div>

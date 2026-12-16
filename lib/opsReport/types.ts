@@ -48,6 +48,8 @@ export type OpsCompanyRow = {
   /** 같은 업체로 묶인 접수의 상호 글자들(다르게 적힌 것 — 최대 5) */
   names: string[];
   flag: OpsCompanyFlag;
+  /** 어떻게 묶었나 — saved 저장된 보고서 · works 임대리스트 거래처명 · text 상호 글자만(lib/opsReport/company.ts) */
+  link: 'saved' | 'works' | 'text';
   /** 이름이 서로를 품는 다른 업체(합치지 않음 — 사람이 확인) */
   similar: string[];
   received: number;
@@ -81,6 +83,8 @@ export type OpsListResult =
       totals: { companies: number; received: number; done: number; open: number; cancel: number };
       truncated: boolean;
       reportsTable: 'ok' | 'no_table' | 'error';
+      /** works 임대리스트 거래처명을 읽었나(못 읽으면 상호 글자로만 묶음 — 같은 업체가 여러 줄일 수 있음) */
+      worksNames: 'ok' | 'error';
       lastRun: OpsRunBrief | null;
     }
   | { ok: false; code: 'no_table' | 'db_error' | 'bad_period'; error: string };
@@ -196,4 +200,4 @@ export type OpsGenerateCounts = {
 
 export type OpsGenerateResult =
   | { ok: true; state: 'ok' | 'partial' | 'switch_off'; period: string; counts: OpsGenerateCounts; assetsState: 'ok' | 'error' }
-  | { ok: false; code: 'busy' | 'no_table' | 'db_error' | 'bad_period' | 'no_name'; error: string };
+  | { ok: false; code: 'busy' | 'no_table' | 'db_error' | 'bad_period' | 'no_name' | 'works'; error: string };
