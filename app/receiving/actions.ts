@@ -6,7 +6,7 @@ import { writeReceivedPurchaseInfo } from '@/lib/inventory/purchaseInfo';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isFormulaCategory } from '@/lib/inventory/formulaFill';
 import { fillAutoFormulas, getAssetFromSheets } from '@/lib/inventory/sheets';
-import { checkSpecLabel } from '@/lib/inventory/specLabel';
+import { checkSpecLabel, upperSpecLabel } from '@/lib/inventory/specLabel';
 import { isKakaoBotConfigured, KAKAO_ROOM_PURCHASE_APPROVAL, queueKakaoBotMessage } from '@/lib/kakaoBot';
 import {
   blankFillFields,
@@ -46,7 +46,7 @@ function specLabelFor(category: string, specLabel: unknown): { ok: true; value: 
   if (specLabel === undefined || specLabel === null) return { ok: true, value: undefined };
   if (typeof specLabel !== 'string') return { ok: false, error: '사양 글자가 올바르지 않아요.' };
   if (!PC_CATEGORIES.has(category)) return { ok: true, value: '' };
-  const t = specLabel.trim();
+  const t = upperSpecLabel(specLabel.trim()); // 입고 대장은 before 가 없어 안전 — 영문은 대문자로
   if (!t) return { ok: true, value: '' };
   const problem = checkSpecLabel(t);
   if (problem) return { ok: false, error: `사양(PC라벨): ${problem}` };
@@ -86,6 +86,12 @@ async function runWithSpecFallback<R extends { error: DbErr | null }>(
 function okWith(warnings: string[]): ActionResult {
   return warnings.length > 0 ? { ok: true, warnings } : { ok: true };
 }
+
+/** 입고 대장 줄의 '입고완료' 글자 — 이 파일 안에서 한 곳 */
+const RECEIVING_COMPLETED = '입고완료';
+/** 일괄 수정·입고 건 수정으로 '입고완료'를 새로 켜려 할 때(그 길은 IT재고에 안 씀) */
+const BULK_COMPLETE_REFUSED =
+  "상태를 '입고완료'로 바꾸는 것은 여기서 못 해요 — 그러면 IT재고에 줄이 안 생겨요. 줄을 고른 뒤 [입고완료 처리] 단추를 눌러 주세요.";
 
 function validate(entry: ReceivingInput): string | null {
   if ((entry.kind === '렌탈입고예정' || entry.kind === '수리입고예정') && !entry.assetId.trim()) {
@@ -282,6 +288,20 @@ export async function updateReceiving(id: string, input: ReceivingInput): Promis
   if (!checked.ok) return checked;
 
   const supabase = createAdminClient();
+  // 2026-12-16 신고("입고완료라고 되어있는데 재고에 왜 안 나와, 2시간 넘었어"):
+  // 이 길은 입고 대장 줄만 고치고 IT재고 시트에는 아무것도 안 씁니다. 여기서 상태를 '입고완료'로 바꾸면
+  // 재고에 줄이 없는 채로 완료 표시만 되어 조용히 빠집니다(completed_at 도 빔) → **새로 켜는 것만** 거절합니다.
+  // 이미 '입고완료'인 줄을 그대로 다시 저장하는 것(입고 건 수정 창)은 막지 않습니다.
+  if (checked.entry.status === RECEIVING_COMPLETED) {
+    const { data: cur, error: curError } = await supabase.from(RECEIVING_TABLE).select('status').eq('id', id).single();
+    if (curError) {
+      console.error('[receiving] updateReceiving 상태 확인 실패:', curError.code ?? '', curError.message);
+      return { ok: false, error: toMessage(curError) };
+    }
+    if (String((cur as { status?: string } | null)?.status ?? '') !== RECEIVING_COMPLETED) {
+      return { ok: false, error: BULK_COMPLETE_REFUSED };
+    }
+  }
   const { res, lostSpec } = await runWithSpecFallback([receivingInputToRow(checked.entry)], (rows) =>
     supabase.from(RECEIVING_TABLE).update(rows[0]).eq('id', id),
   );

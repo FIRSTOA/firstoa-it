@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { checkSpecLabel } from '@/lib/inventory/specLabel';
+import { checkSpecLabel, upperSpecLabel } from '@/lib/inventory/specLabel';
 import { RECEIVING_KINDS, RECEIVING_STATUSES, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES, SPECS } from '@/lib/types';
 
@@ -53,6 +53,13 @@ const FIELD_ORDER: BulkField[] = [
   'notes',
 ];
 
+/**
+ * 일괄 수정으로 고를 수 있는 상태 — **'입고완료'는 뺍니다**(2026-12-16 신고).
+ * 이 창은 입고 대장 줄만 고치고 IT재고 시트에는 안 씁니다. 여기서 '입고완료'로 바꾸면 재고에 줄이 없는 채로
+ * 완료 표시만 되어 조용히 빠집니다 → 재고에 넣으려면 줄을 고른 뒤 [입고완료 처리] 단추를 써야 합니다(서버도 거절).
+ */
+const BULK_STATUSES = RECEIVING_STATUSES.filter((s) => s !== '입고완료');
+
 type FormState = Record<BulkField, string>;
 
 const BLANK_FORM: FormState = FIELD_ORDER.reduce((acc, key) => {
@@ -101,6 +108,11 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
   }
 
   function handleSave() {
+    // 상태를 켜 놓고 안 고르면 빈 글자가 저장됐었음(예전부터) — 고르게 함
+    if (enabled.status && form.status === '') {
+      setError('상태를 골라 주세요.');
+      return;
+    }
     if (enabled.specLabel && form.specLabel.trim() !== '') {
       const problem = checkSpecLabel(form.specLabel.trim());
       if (problem) {
@@ -131,7 +143,8 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
     if (key === 'status') {
       return (
         <select value={form.status} onChange={(e) => set('status', e.target.value)} disabled={!enabled.status}>
-          {RECEIVING_STATUSES.map((s) => (
+          <option value="">(고르세요)</option>
+          {BULK_STATUSES.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
@@ -189,7 +202,7 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
         <>
           <input
             value={form.specLabel}
-            onChange={(e) => set('specLabel', e.target.value)}
+            onChange={(e) => set('specLabel', upperSpecLabel(e.target.value))}
             disabled={!enabled.specLabel}
             placeholder="CPU/세대/RAM/SSD/HDD/그래픽 예: U5/225/16/512/X/내장"
             autoComplete="off"
