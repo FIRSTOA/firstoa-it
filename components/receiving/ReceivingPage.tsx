@@ -9,6 +9,7 @@ import {
   fillReceivedFormulas,
   updateReceiving,
 } from '@/app/receiving/actions';
+import { findPendingDuplicates, loadReceivingEntriesForComplete } from '@/app/receiving/dupActions';
 import { loadReceivingInventory } from '@/app/receiving/inventoryActions';
 import { findUnreportedReceivingIds, listReceivingReports, sendReceivingReport } from '@/app/receiving/reportActions';
 import InventoryReadWarning from '@/components/InventoryReadWarning';
@@ -32,6 +33,7 @@ import {
   type ReceivingLive,
   type ReceivingView,
 } from '@/lib/receivingDetail';
+import { buildDupCandidates, dupCandidatesCapped, type DupGroup } from '@/lib/receivingDuplicate';
 import { expandParsedGroup, type ParsedReceivingGroup } from '@/lib/receivingParser';
 import type { TabReadFailure } from '@/lib/stocktake';
 import { CATEGORIES } from '@/lib/types';
@@ -42,6 +44,7 @@ import PurchaseEntryModal from './PurchaseEntryModal';
 import ReceivingCategoryCards from './ReceivingCategoryCards';
 import ReceivingCompleteModal, { type CompleteReport, type CompleteUpdate } from './ReceivingCompleteModal';
 import ReceivingDetailChips from './ReceivingDetailChips';
+import ReceivingDupDialog, { type DupAnswer } from './ReceivingDupDialog';
 import ReceivingFilters from './ReceivingFilters';
 import ReceivingInOutBox from './ReceivingInOutBox';
 import ReceivingModal from './ReceivingModal';
@@ -72,6 +75,14 @@ async function runWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T)
 }
 
 const MAX_LIVE_IDS = 2000;
+
+/** 입고대기 중복 조회가 실패했을 때 — 등록은 막지 않고(설계 §8 S6) 등록 알림 뒤에 덧붙이는 안내 */
+const DUP_CHECK_FAILED =
+  '입고대기에 같은 모델이 있는지는 확인하지 못했어요 — 입고 대장 목록에서 겹치는 줄이 없는지 한 번 봐 주세요.';
+
+/** 서로 다른 기기가 너무 많아 앞쪽만 물어봤을 때 — 등록은 막지 않고 덧붙이는 안내 */
+const DUP_CHECK_PARTIAL =
+  '한 번에 넣는 기기가 아주 많아 앞쪽만 확인했어요 — 입고 대장 목록에서 겹치는 줄이 없는지 한 번 봐 주세요.';
 
 /** completeReceivingWithDetails 결과 — warnings(주황 안내)·created(IT재고에 새 줄을 만들었을 때 탭·줄 번호) */
 type DetailResult =
@@ -121,6 +132,8 @@ export default function ReceivingPage({
   const [completeTargets, setCompleteTargets] = useState<ReceivingEntry[]>([]);
   const [toast, setToast] = useState({ msg: '', show: false, warn: false });
   const [pending, startTransition] = useTransition();
+  /** 입고대기 중복 확인을 묻는 중(조회 + 확인 창) — 같은 등록이 두 번 가지 않게 단추를 잠금 */
+  const [checking, setChecking] = useState(false);
   // 입고 보고(카톡) 목록 — 화면 열 때 1번 + 보낸·다시 보낸·확인한 뒤만(자동 새로 고침 없음)
   const [reports, setReports] = useState<{ status: ReceivingReportsStatus; items: ReceivingReportListItem[]; errorText: string }>({
     status: 'loading',
@@ -128,6 +141,14 @@ export default function ReceivingPage({
     errorText: '',
   });
   const [reportModal, setReportModal] = useState<{ entries: ReceivingEntry[]; skippedNote: string } | null>(null);
+  // 입고대기 중복 확인 창 — [저장]을 누를 때 한 번만 조회(폴링 없음). 답은 약속(promise)으로 기다림
+  const [dupReq, setDupReq] = useState<{
+    mode: 'single' | 'batch';
+    groups: DupGroup[];
+    totalInputs: number;
+    truncated: boolean;
+    resolve: (answer: DupAnswer) => void;
+  } | null>(null);
 
   function showToast(msg: string, warn = false) {
     setToast({ msg, show: true, warn });
@@ -232,29 +253,111 @@ export default function ReceivingPage({
     setDetails((prev) => (prev.includes(bucket) ? prev.filter((b) => b !== bucket) : [...prev, bucket]));
   }
 
-  function handleSave(entry: ReceivingInput, quantity: number) {
-    const target = editing;
-    startTransition(async () => {
-      const result = target
-        ? await updateReceiving(target.id, entry)
-        : await createReceiving(entry, quantity);
-      if (!result.ok) {
-        showToast(result.error);
+  /**
+   * 새 줄을 만들기 **직전**에 "입고대기에 같은 기기가 있나" 한 번 묻습니다(설계 2026-12-17-receiving-duplicate-check).
+   *  - 걸린 것이 없으면 그냥 'proceed' — 예전과 똑같이 바로 등록(창도 안 뜨고 느려지지도 않음)
+   *  - **조회가 실패하면 등록을 막지 않습니다**(S6) — 주황 안내만 띄우고 'proceed'
+   *  - 걸리면 확인 창을 띄우고 사람이 고른 답을 그대로 돌려줍니다(서버에 아무것도 안 씀)
+   */
+  async function checkDuplicates(inputs: ReceivingInput[], mode: 'single' | 'batch'): Promise<DupAnswer> {
+    const candidates = buildDupCandidates(inputs);
+    // 서로 다른 기기가 상한을 넘으면 뒤쪽은 못 물어봄 → 걸린 게 없어도 사람에게 알림
+    const capped = dupCandidatesCapped(inputs);
+    if (candidates.length === 0) return capped ? { action: 'proceed', warn: DUP_CHECK_PARTIAL } : { action: 'proceed' };
+    let found: Awaited<ReturnType<typeof findPendingDuplicates>>;
+    try {
+      found = await findPendingDuplicates(candidates);
+    } catch {
+      return { action: 'proceed', warn: DUP_CHECK_FAILED };
+    }
+    if (!found.ok) return { action: 'proceed', warn: DUP_CHECK_FAILED };
+    if (found.groups.length === 0) return capped ? { action: 'proceed', warn: DUP_CHECK_PARTIAL } : { action: 'proceed' };
+    const groups = found.groups;
+    const truncated = found.truncated || capped;
+    return new Promise<DupAnswer>((resolve) => setDupReq({ mode, groups, totalInputs: inputs.length, truncated, resolve }));
+  }
+
+  /** 확인 창에서 [이 줄을 입고완료 처리] — 그 줄을 서버에서 다시 읽어(그때도 입고대기인 줄만) 기존 입고완료 창을 엶 */
+  async function openCompleteForIds(ids: string[]): Promise<void> {
+    let res: Awaited<ReturnType<typeof loadReceivingEntriesForComplete>>;
+    try {
+      res = await loadReceivingEntriesForComplete(ids);
+    } catch {
+      showToast('연결이 끊겨 입고 줄을 읽지 못했어요 — 목록에서 그 줄의 [입고완료 처리]를 눌러 주세요.', true);
+      return;
+    }
+    if (!res.ok) {
+      showToast(res.error, true);
+      return;
+    }
+    if (res.entries.length === 0) {
+      showToast('고른 줄이 그사이 처리됐어요 — 목록을 새로 보고 다시 해 주세요.', true);
+      return;
+    }
+    setModalOpen(false);
+    setEditing(null);
+    setCompleteTargets(res.entries);
+    if (res.skipped > 0) showToast(`그사이 처리된 ${res.skipped}건은 뺐어요.`, true);
+  }
+
+  /**
+   * 중복 확인을 먼저 하고 'proceed' 일 때만 실제 등록(run)을 시작합니다.
+   * 확인·창이 떠 있는 동안은 `checking` 으로 단추를 잠가 같은 등록이 두 번 가지 않게 합니다
+   * (등록 자체는 예전 그대로 startTransition 안에서 — 창을 기다리는 동안 transition 을 붙잡지 않음).
+   */
+  async function createAfterDupCheck(
+    inputs: ReceivingInput[],
+    mode: 'single' | 'batch',
+    run: (warn?: string) => void,
+  ): Promise<void> {
+    setChecking(true);
+    try {
+      const answer = await checkDuplicates(inputs, mode);
+      if (answer.action === 'complete') {
+        await openCompleteForIds(answer.ids);
         return;
       }
-      setModalOpen(false);
-      setEditing(null);
-      const isConsumable = entry.category === '기타주변기기';
-      showToast(
-        target
-          ? '수정했어요.'
-          : isConsumable
-            ? '등록했어요.'
-            : quantity > 1
-              ? `${quantity}건 등록했어요.`
-              : '등록했어요.',
-      );
-    });
+      if (answer.action === 'proceed') run(answer.warn);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  /** 등록 알림 글 뒤에 "확인 못 했어요" 안내를 덧붙임(조회 실패 때만) */
+  function doneToast(msg: string, warn?: string) {
+    showToast(warn ? `${msg} ⚠ ${warn}` : msg, Boolean(warn));
+  }
+
+  function handleSave(entry: ReceivingInput, quantity: number) {
+    const target = editing;
+    const save = (warn?: string) =>
+      startTransition(async () => {
+        const result = target ? await updateReceiving(target.id, entry) : await createReceiving(entry, quantity);
+        if (!result.ok) {
+          showToast(result.error);
+          return;
+        }
+        setModalOpen(false);
+        setEditing(null);
+        const isConsumable = entry.category === '기타주변기기';
+        doneToast(
+          target
+            ? '수정했어요.'
+            : isConsumable
+              ? '등록했어요.'
+              : quantity > 1
+                ? `${quantity}건 등록했어요.`
+                : '등록했어요.',
+          warn,
+        );
+      });
+    // 고치기는 새 줄이 안 생기므로 중복 확인을 하지 않음(예전 그대로)
+    if (target) {
+      save();
+      return;
+    }
+    const count = entry.category === '기타주변기기' ? 1 : Math.min(Math.max(Math.trunc(quantity) || 1, 1), 50);
+    void createAfterDupCheck(Array.from({ length: count }, () => entry), 'single', save);
   }
 
   function handleDelete(id: string) {
@@ -267,27 +370,32 @@ export default function ReceivingPage({
 
   function handlePasteImport(groups: ParsedReceivingGroup[]) {
     const entries: ReceivingInput[] = groups.flatMap(expandParsedGroup);
-    startTransition(async () => {
-      const result = await createReceivingBatch(entries);
-      if (!result.ok) {
-        showToast(result.error);
-        return;
-      }
-      setPasteModalOpen(false);
-      showToast(`${entries.length}건 등록했어요.`);
-    });
+    // 여러 줄은 한 줄이라도 걸리면 **아무것도 등록하지 않고 멈춤**(사용자 답 A4)
+    void createAfterDupCheck(entries, 'batch', (warn) =>
+      startTransition(async () => {
+        const result = await createReceivingBatch(entries);
+        if (!result.ok) {
+          showToast(result.error);
+          return;
+        }
+        setPasteModalOpen(false);
+        doneToast(`${entries.length}건 등록했어요.`, warn);
+      }),
+    );
   }
 
   function handlePurchaseEntrySave(entries: ReceivingInput[]) {
-    startTransition(async () => {
-      const result = await createReceivingBatch(entries);
-      if (!result.ok) {
-        showToast(result.error);
-        return;
-      }
-      setPurchaseModalOpen(false);
-      showToast(`${entries.length}건 등록했어요. (구매입고예정으로 자동 생성)`);
-    });
+    void createAfterDupCheck(entries, 'batch', (warn) =>
+      startTransition(async () => {
+        const result = await createReceivingBatch(entries);
+        if (!result.ok) {
+          showToast(result.error);
+          return;
+        }
+        setPurchaseModalOpen(false);
+        doneToast(`${entries.length}건 등록했어요. (구매입고예정으로 자동 생성)`, warn);
+      }),
+    );
   }
 
   function handleInlineSave(id: string, entry: ReceivingInput) {
@@ -440,6 +548,8 @@ export default function ReceivingPage({
   }
 
   const selectedEntries = entries.filter((e) => selectedIds.has(e.id));
+  /** 등록 단추를 잠그는 기준 — 저장 중(pending) + 입고대기 중복을 묻는 중(checking) */
+  const busy = pending || checking;
 
   function handleBulkComplete() {
     const targets = selectedEntries.filter((e) => e.status === '입고대기');
@@ -501,16 +611,16 @@ export default function ReceivingPage({
           총 {entries.length}건
         </div>
         <div className="actions">
-          <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => setPasteModalOpen(true)}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPasteModalOpen(true)}>
             📋 붙여넣기로 등록
           </button>
-          <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => setPhotoModalOpen(true)}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPhotoModalOpen(true)}>
             📷 사진으로 일괄 등록
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={pending}
+            disabled={busy}
             onClick={() => {
               setEditing(null);
               setModalOpen(true);
@@ -624,7 +734,7 @@ export default function ReceivingPage({
       <ReceivingModal
         open={modalOpen}
         editing={editing}
-        pending={pending}
+        pending={busy}
         locations={locations}
         onClose={() => {
           setModalOpen(false);
@@ -635,14 +745,14 @@ export default function ReceivingPage({
 
       <PasteImportModal
         open={pasteModalOpen}
-        pending={pending}
+        pending={busy}
         onClose={() => setPasteModalOpen(false)}
         onImport={handlePasteImport}
       />
 
       <PurchaseEntryModal
         open={purchaseModalOpen}
-        pending={pending}
+        pending={busy}
         onClose={() => setPurchaseModalOpen(false)}
         onSave={handlePurchaseEntrySave}
       />
@@ -663,6 +773,20 @@ export default function ReceivingPage({
         onClose={() => setCompleteTargets([])}
         onSubmit={handleCompleteSubmit}
       />
+
+      {dupReq && (
+        <ReceivingDupDialog
+          mode={dupReq.mode}
+          groups={dupReq.groups}
+          totalInputs={dupReq.totalInputs}
+          truncated={dupReq.truncated}
+          onDone={(answer) => {
+            // 창을 먼저 닫고 답을 넘김(등록 뒤 revalidatePath 로 목록이 다시 그려질 때 창이 깜빡이지 않게)
+            setDupReq(null);
+            dupReq.resolve(answer);
+          }}
+        />
+      )}
 
       <ReceivingReportModal
         open={reportModal !== null}

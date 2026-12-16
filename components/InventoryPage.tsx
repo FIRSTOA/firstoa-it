@@ -349,8 +349,6 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         )}
       </div>
 
-      {dataSource === 'sheets' && <ScreenInchFix items={items} />}
-
       <div className="topbar" style={{ marginBottom: '14px' }}>
         <div className="meta" style={{ fontSize: '12.5px', color: 'var(--ink-500)' }}>
           시트 읽은 시각: {lastUpdated ?? '불러오는 중…'} · 표시 {visibleItems.length}건 / 전체{' '}
@@ -453,6 +451,9 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         searchTerm={debouncedSearchTerm}
         onToggle={(dimension, value) => setFilter(dimension, toggleMultiValue(filters[dimension], value))}
       />
+
+      {/* 인치를 모르는 기기 — 급한 일이 아니라 숫자 상자·세부 구분 아래(2026-12-17 사용자 "이건 왜 젤위에 있는거야") */}
+      {dataSource === 'sheets' && <ScreenInchFix items={items} />}
 
       {selectedKeys.size > 0 && (
         <div className="panel" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>

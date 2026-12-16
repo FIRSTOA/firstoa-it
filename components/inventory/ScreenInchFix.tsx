@@ -88,6 +88,11 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   const headerBad = Boolean(view?.headerError);
   const suggest = view?.suggestInch ?? target.suggestInch;
 
+  // IT재고 모델명 앞뒤에 빈칸이 있으면 시트 인치 수식(MATCH, 정확 일치)이 못 찾습니다 —
+  // 품목항목에 줄을 넣어도 **이 기기는 영영 안 채워져요**(2026-12-17 실제로 겪음: 앞 빈칸 한 칸).
+  // 앱의 모델 열쇠는 빈칸을 무시해서 "이미 적혀 있어요"로만 보여 사람이 까닭을 알 수 없었습니다.
+  const modelHasEdgeSpace = target.model !== target.model.trim();
+
   // 그 모델 줄 상태 — 새 줄 / 빈 인치 칸 채우기 / 이미 값 있음 / 줄 둘 이상 / 글자만 다른 줄
   let rowNote = '';
   let canWrite = true;
@@ -105,7 +110,7 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
         rowNote = '그 줄의 인치 칸이 수식이에요. 시트에서 확인해 주세요.';
         canWrite = false;
       } else if (r.inchText.trim() !== '') {
-        rowNote = `그 모델 줄에 이미 인치(${r.inchText})가 적혀 있어요. 앱은 사람이 적은 값을 바꾸지 않아요.`;
+        rowNote = `그 모델 줄에 이미 인치(${r.inchText})가 적혀 있어요 — 넣을 게 없어요. 앱은 사람이 적은 값을 바꾸지 않아요(바꾸려면 시트에서요).`;
         canWrite = false;
       } else {
         fillRow = r.rowNumber;
@@ -179,6 +184,12 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
         {headerBad && <div className="si-note si-bad">시트 ‘품목항목’ 표 모양이 바뀌었어요 — 개발 담당에게 알려 주세요.</div>}
         {writeOff && <div className="si-note si-off">지금은 쓰기가 꺼져 있어요. 보기만 돼요.</div>}
         {rowNote && <div className="si-note si-warn">{rowNote}</div>}
+        {modelHasEdgeSpace && (
+          <div className="si-note si-bad">
+            <b>이 기기들은 모델명 앞뒤에 빈칸이 있어요.</b> 시트의 인치 수식은 모델명이 <b>글자 하나까지 같아야</b> 찾아서, 여기에 인치를 넣어도
+            <b> 이 기기는 안 채워져요.</b> 먼저 그 기기 <b>수정</b> 창을 열어 모델명 앞뒤 빈칸을 지우고 저장해 주세요.
+          </div>
+        )}
         {fillRow !== null && !rowNote && (
           <div className="si-note">표에 이 모델 줄(줄 {fillRow})이 이미 있고 인치 칸만 비어 있어요. 인치 칸만 채워요.</div>
         )}
@@ -359,7 +370,10 @@ export default function ScreenInchFix({ items }: { items: Asset[] }) {
                   return (
                     <tr key={g.key}>
                       <td>
-                        {g.model}
+                        {g.model.trim() || g.model}
+                        {g.model !== g.model.trim() && (
+                          <div className="si-mismatch">모델명 앞뒤에 빈칸이 있어요 — 인치를 넣어도 안 채워져요. 기기 수정 창에서 빈칸을 지워 주세요</div>
+                        )}
                         {g.mismatch > 0 && <div className="si-mismatch">글자가 다른 모델명 {g.mismatch}대는 등록해도 안 채워져요(모델명을 맞춰야 해요)</div>}
                       </td>
                       <td>
