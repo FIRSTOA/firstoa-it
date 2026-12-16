@@ -9,6 +9,7 @@ import {
   previewOverhaulPaste,
   retryOverhaulMirror,
   saveOverhaulPaste,
+  searchOverhaulRecordsAction,
   setOverhaulWorkTime,
   unhideOverhaulDevices,
   voidOverhaulRecord,
@@ -17,6 +18,7 @@ import {
   listOverhaulInbox,
   markOverhaulInboxDone,
   takeOverhaulInbox,
+  restoreOverhaulInbox,
   voidOverhaulInbox,
 } from '@/app/overhaul/inboxActions';
 import { parseWorkTime } from '@/lib/overhaulSpec/workTime';
@@ -218,7 +220,7 @@ export default function OverhaulPage() {
     }
   };
 
-  /** [🗑 지우기] = 보관(진짜 삭제 없음 — 같은 글이 다시 올라오면 되살아나요) */
+  /** [🗑 지우기] = 보관(진짜 삭제 없음 — 같은 글이 다시 올라와도 안 받아요. 되돌리려면 [↩ 되살리기]) */
   const voidInbox = async (ids: string[]) => {
     if (!ids.length) return;
     lockInbox(ids, true);
@@ -234,6 +236,26 @@ export default function OverhaulPage() {
       setInboxKey((k) => k + 1);
     } catch {
       setInboxError('치우다가 끊겼어요. 🔄 로 치워졌는지 확인해 주세요.');
+    } finally {
+      lockInbox(ids, false);
+    }
+  };
+
+  /** [↩ 되살리기] — 잘못 치운 줄을 다시 목록으로(기록이 됐던 줄은 '기록됨'으로) */
+  const restoreInbox = async (ids: string[]) => {
+    if (!ids.length) return;
+    lockInbox(ids, true);
+    setInboxError('');
+    try {
+      const res = await restoreOverhaulInbox({ ids });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        setInboxError(res.error || '되살리지 못했어요');
+        return;
+      }
+      setInboxKey((k) => k + 1);
+    } catch {
+      setInboxError('되살리다가 끊겼어요. 🔄 로 되살아났는지 확인해 주세요.');
     } finally {
       lockInbox(ids, false);
     }
@@ -630,6 +652,7 @@ export default function OverhaulPage() {
             onRefresh={() => setInboxKey((k) => k + 1)}
             onTake={(ids) => void takeInbox(ids)}
             onVoid={(ids) => void voidInbox(ids)}
+            onRestore={(ids) => void restoreInbox(ids)}
             busyIds={inboxBusy}
           />
           <OverhaulPasteBox
@@ -791,6 +814,15 @@ export default function OverhaulPage() {
             mirrorOn={mirrorOn}
             defaultName={worker}
             workTimeColumn={board.workTimeColumn}
+            onSearch={async (q) => {
+              try {
+                const res = await searchOverhaulRecordsAction(q);
+                if (!res.ok && res.code === 'missing_table') setSqlMissing(res.message);
+                return res;
+              } catch {
+                return { ok: false as const, code: 'failed', message: '찾지 못했어요 — 잠시 뒤 다시 해 주세요.', rows: [], capped: false };
+              }
+            }}
             onSetWorkTime={async (input) => {
               try {
                 const res = await setOverhaulWorkTime(input);

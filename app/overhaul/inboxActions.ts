@@ -23,6 +23,7 @@ import {
   listInbox,
   markInboxDoneByScreen,
   readInboxTexts,
+  restoreInboxRows,
   voidInboxRows,
 } from '@/lib/overhaulSpec/collectStore';
 import { str } from '@/lib/overhaulSpec/prepare';
@@ -30,6 +31,7 @@ import { isOverhaulStoreError, readOverhaulIdsByRawHash } from '@/lib/overhaulSp
 import type {
   OverhaulInboxListResult,
   OverhaulInboxMarkResult,
+  OverhaulInboxRestoreResult,
   OverhaulInboxRowView,
   OverhaulInboxTakeResult,
   OverhaulInboxVoidResult,
@@ -181,7 +183,7 @@ export async function markOverhaulInboxDone(input: { ids: string[]; by?: string 
 
 // ───────── ④ [🗑 지우기] = 보관(진짜 삭제 없음) ─────────
 
-/** 받은 원문 줄을 치움(state 'void') — 손볼 것·기록됨 둘 다. 저장된 기록(it_overhaul_specs)은 안 건드림. 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림 */
+/** 받은 원문 줄을 치움(state 'void') — 손볼 것·기록됨 둘 다. 저장된 기록(it_overhaul_specs)은 안 건드림. 같은 글이 다시 올라와도 창구가 **안 받음**(2026-12-17) */
 export async function voidOverhaulInbox(input: { ids: string[]; by?: string }): Promise<OverhaulInboxVoidResult> {
   const user = await requireUser();
   const g = await guard();
@@ -194,5 +196,25 @@ export async function voidOverhaulInbox(input: { ids: string[]; by?: string }): 
     return { ok: true, voided };
   } catch (err) {
     return failFrom(err, 'void');
+  }
+}
+
+/**
+ * [↩ 되살리기] — 치운(state 'void') 줄을 다시 목록으로. 잘못 치웠을 때 되돌리는 길입니다.
+ * 기록이 됐던 줄은 '기록됨'으로, 그 밖은 '손볼 것'으로 돌아갑니다. 저장된 기록(it_overhaul_specs)은 건드리지 않습니다.
+ * 되살리면 같은 글이 CMD 로 다시 올라올 때 **또 받습니다**(치운 줄은 안 받음 — 2026-12-17).
+ */
+export async function restoreOverhaulInbox(input: { ids: string[] }): Promise<OverhaulInboxRestoreResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const ids = parseIds(input?.ids);
+  if (!ids.length) return fail('되살릴 줄을 골라 주세요.');
+  try {
+    const restored = await restoreInboxRows({ ids });
+    return { ok: true, restored };
+  } catch (err) {
+    return failFrom(err, 'restore');
   }
 }

@@ -690,6 +690,20 @@ export type OverhaulRecordView = {
   workMinutes: number | null;
 };
 
+/**
+ * 기록 찾기 결과(2026-12-17 — 자산번호·업체명·시리얼로 전 기간). 줄 모양은 최근 기록과 같음(OverhaulRecordView).
+ * code = 'ok' · 'short'(두 글자 미만 — DB 를 안 읽음) · 'guard' · 'no_config' · 'missing_table' · 그 밖은 DB code 만.
+ */
+export type OverhaulSearchResult = {
+  ok: boolean;
+  code: string;
+  /** 사람에게 보여 줄 한 줄('' = 보여 줄 말 없음) */
+  message: string;
+  rows: OverhaulRecordView[];
+  /** 더 있는데 잘라서 보여 줌 — 화면이 "더 좁혀서 찾아 주세요" */
+  capped: boolean;
+};
+
 export type OverhaulBoardResult =
   | {
       ok: true;
@@ -861,4 +875,9 @@ export type OverhaulInboxMarkResult =
 /** [🗑 지우기](보관 — 진짜 삭제 없음) */
 export type OverhaulInboxVoidResult =
   | { ok: true; voided: number }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/** [↩ 되살리기] — 치운 줄을 다시 목록으로(기록이 됐던 줄은 '기록됨'으로) */
+export type OverhaulInboxRestoreResult =
+  | { ok: true; restored: number }
   | { ok: false; error: string; missingTable?: boolean };

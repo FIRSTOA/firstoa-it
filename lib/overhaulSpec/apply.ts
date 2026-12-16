@@ -6,9 +6,12 @@ import 'server-only';
  *  - 쓰기 = 기기마다 `updateAssetInSheet(줄 자산번호, {...방금 읽은 줄, specLabel?, location?}, 방금 읽은 줄)` **한 번**(B·J 두 칸만 다름 →
  *    함수가 바뀐 칸만·RAW·수식 칸 안 씀·쓰기 직전 그 줄을 다시 읽어 자산번호 확인). lib/inventory/sheets.ts·sheetCellPlan.ts 는 안 고침.
  *    row = 같은 요청에서 listAllAssets 로 방금 읽은 줄(부른 쪽이 넘김 — 이 파일은 시트를 더 읽지 않음, getAssetFromSheets 금지).
- *  - 막는 것(B2·B3·B4 — 화면 값을 믿지 않고 여기서 다시): 노트북·데스크탑 아님 · 지금 위치 임대중·판매·폐기 · 시리얼 다름 · 다시 나감(reshipped)
+ *  - 막는 것(B2·B3·B4 — 화면 값을 믿지 않고 여기서 다시): 노트북·데스크탑 아님 · 지금 위치 판매·폐기 · 시리얼 다름 · 다시 나감(reshipped)
  *    · 위치는 위치 적기 대상(placeCheck.place)일 때만 + judge.checkPlaceLocation(선반 꼴·30자) · 사양은 기록 spec_label 을 조각마다
  *    normalizeSlot 으로 다시 만든 글자가 planSpecEdit 통과일 때만(spec_label '' 이면 안 씀).
+ *  - **임대중은 위치(J)만 막고 사양(B)은 씁니다**(2026-12-17 사용자 "임대중인기기도 사양만 넣기 할수있어야해 임대중은 그대로 두고 사양만 적게").
+ *    임대 나간 기기를 그 자리에서 오버홀한 경우 — 위치는 `임대중` 그대로 두고 B 한 칸만 바꿉니다(비고·수식 칸은 그대로).
+ *    판매·폐기는 예전처럼 둘 다 막고, 시리얼 다름·다시 나감(reshipped)은 임대중이어도 **사양까지** 막습니다(그 기록이 지금 기기와 다를 수 있어서).
  *  - SheetWriteRefused = 그 기기 "안 함 + 이유"(됨으로 안 적음), 429 면 남은 기기 멈춤, 12대 넘으면 3초씩, 남은 시간 30초 미만이면 멈춤.
  *  - 이력(V17): 위치 = '위치 수정'(updateAssetInSheet 가 남김) + `오버홀 사양 — 오버홀 끝 (오버홀 yy.mm.dd · 기준 회수 yy.mm.dd)`,
  *    사양 = specChangeMemoText(…, '오버홀 사양')(app/actions.ts specChangeMemo 와 같은 글자). 기록에 stock_spec_at·placed_location(참고).
@@ -32,7 +35,12 @@ import { recordOverhaulStock } from './store';
 import type { BaseDate, DeviceJudgement, StockResult } from './types';
 
 const PC_CATEGORIES = new Set(['노트북', '데스크탑']);
+/**
+ * IT재고에 아무것도 안 쓰는 위치 — **'임대중'을 빼지 말 것**(2026-12-17).
+ * 임대중은 planTask 가 따로 갈라 "위치만 안 씀"으로 바꾸고, 그 갈래가 없어지면 여기 목록이 다시 통째로 막습니다(안전벽).
+ */
 const BLOCKED_STATUSES = new Set(['임대중', '판매', '폐기']);
+const RENTED_STATUS = '임대중';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -138,14 +146,18 @@ function planTask(t: OverhaulStockTask): Plan {
   const row = t.row;
   if (!PC_CATEGORIES.has(row.category)) return both(r('skipped', '노트북·데스크탑이 아니라 안 써요.'));
   const cur = parseLocationStatus_(row.location, row.category, row.history).status;
-  if (BLOCKED_STATUSES.has(cur)) return both(r('skipped', `지금 IT재고 위치가 ${cur}이라 안 써요.`));
+  // 임대중 = **위치만** 못 바꾸고 사양(B)은 그대로 씀(2026-12-17 사용자 결정) — 판매·폐기는 예전처럼 둘 다 막음
+  const rented = cur === RENTED_STATUS;
+  if (BLOCKED_STATUSES.has(cur) && !rented) return both(r('skipped', `지금 IT재고 위치가 ${cur}이라 안 써요.`));
   if (!t.record || !t.judgement) return both(r('skipped', '오버홀 기록이 없어 안 써요.'));
   if (t.judgement.serial.blocksStock) return both(r('refused', '시리얼이 IT재고와 달라 안 써요 — 자산번호를 확인해 주세요.'));
   if (t.judgement.reshipped) return both(r('skipped', `오버홀 뒤 다시 나간 기록(${t.judgement.reshipped})이 있어 안 써요.`));
 
   const plan: Plan = {};
   if (wantLoc) {
-    if (!t.judgement.placeCheck.place) plan.locRes = r('skipped', t.judgement.placeCheck.text || '위치 적기 대상이 아니에요.');
+    // 임대중이면 J 는 손대지 않음(plan.location 을 안 채우므로 시트에도 그 칸이 안 들어감)
+    if (rented) plan.locRes = r('skipped', t.spec ? '지금 임대중이라 위치는 안 바꿔요(사양만 넣어요).' : '지금 임대중이라 위치는 안 바꿔요.');
+    else if (!t.judgement.placeCheck.place) plan.locRes = r('skipped', t.judgement.placeCheck.text || '위치 적기 대상이 아니에요.');
     else {
       const chk = checkPlaceLocation(t.location ?? '', row.category, row.history);
       if (!chk.ok) plan.locRes = r('refused', chk.error);

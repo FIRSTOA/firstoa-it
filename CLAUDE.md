@@ -779,8 +779,12 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   되돌리기 = 그 두 줄 true + integration-rules. 다만 **끈 동안 만든 기록은 `mirror_state='off'` 라 다시 켜도 시트에 안 붙음**(그 기기를 다시 붙여넣어 저장해야 함).
   **①단계(미리보기) 때 만든 기록은 `mirror_state='off'` 라 영영 시트에 안 붙음** — 같은 날 다시 저장해도 `off` 유지(actions.ts `cur.mirror_state === 'off' ? 'off' : 'pending'`), `🔁 시트에 다시 적기`도 pending·error·conflict·5분 넘은 writing 만 봄. 시트에도 넣으려면 그 기록을 [취소]하고 새로 붙여넣어 저장(새 기록은 pending). 되돌리기는 두 줄을 false 로 — **이미 시트·IT재고에 쓴 것은 안 되돌아감**(사람이 고침).
   연동희 참고: 위치 적기 30대는 기기당 호출 ~3회라 분당 60회 한도에 거의 맞닿음(12대 넘으면 3초 쉼) — 많이 할 때는 나눠서.
-- 순수 = `paste`(조각 나누기 40·400KB)·`parse`·`summary`(6조각 — SSD 는 급 128~2048, E 칸 꼬리 F/K 뗌, 그래픽 외장 우선 하나)·`judge`(시리얼·기준일 = 반출 회수일 → 비고 회수 → 비고 출고 → 자산 이력, 같은 날 노랑, 임대중+끝은 `lists.rentedLater` 참고만)·`mirrorPlan`(지문 = `sheetRowFingerprint` 한 곳). 관례 실측 6조각 전부 같음 841/907.
+- 순수 = `paste`(조각 나누기 40·400KB)·`parse`·`summary`(6조각 — SSD 는 급 128~2048, E 칸 꼬리 F/K 뗌, 그래픽 외장 우선 하나)·`judge`(시리얼·기준일 = 반출 회수일 → 비고 회수 → 비고 출고 → 자산 이력, 같은 날 노랑, 임대중+끝은 `lists.rentedLater` 참고만)·`apply`(**2026-12-17 임대중도 사양만 씀** — 아래 줄)·`mirrorPlan`(지문 = `sheetRowFingerprint` 한 곳). 관례 실측 6조각 전부 같음 841/907.
 - 거울(`sheetMirror.ts`) = 마지막 값 줄 바로 아래 `A{n}:Q{n}` RAW 한 번, O 빈칸·R·S 안 씀, 기존 줄은 빈 칸이거나 `mirror_written` 과 같은 칸만, `mirror_state` 조건부 차지·응답 모름 'writing' 5분 뒤 재확인. `values.append`·줄 넣기 금지(appendDimension 만). IT재고(`apply.ts`) = `updateAssetInSheet` 로 B(사양)·J(위치)만, 위치는 상품화완료 선반만.
+- **임대중인 기기도 사양만 넣기**(2026-12-17 사용자 "임대중인기기도 사양만 넣기 할수있어야해 임대중은 그대로 두고 사양만 적게"): `apply.ts` 의 `BLOCKED_STATUSES`(임대중·판매·폐기)는 **그대로 두고**, 임대중일 때만 `plan.location` 을 안 채우고 사양 계획으로 내려감 — 구글시트 호출은 **그 줄 B 한 칸 RAW 쓰기 1번**(위치 J·비고·수식 칸은 before 와 같아 `sheetCellPlan` 이 쓰기 목록에서 뺌). `logAssetMovement` 는 `if (wroteLoc)` 안이라 **위치 이력은 안 남고** 사양 변경 메모 한 줄만.
+  **판매·폐기·시리얼 다름·`reshipped`(오버홀 뒤 다시 나감)는 사양까지 그대로 막음** — 임대중 갈래를 그 셋 **앞**으로 옮기지 말 것. `judge.ts specToStockDefault` 에서도 `임대중` 조건만 뺌(판매·폐기 유지) — 화면 `OverhaulRowsTable.specToStockDefault` 와 같아짐. 화면 ☑ 는 `verdict.state === 'done'` 일 때만 보임(비고에 출고 날짜가 없어 기준일을 못 찾는 옛 기기는 안 뜸 — 그런 기기가 나오면 화면 한 줄). integration-rules 통과(2026-12-17).
+- **🔎 기록 찾기**(2026-12-17 사용자 "업체명이나 자산번호 등으로 검색해서 기록볼수있게" · 답 = 남의 기기 업체명만 · 전 기간): 순수 `search.ts`(`cleanOverhaulQuery` — NFKC → **쓸 수 없는 글자 앞까지만 잘라 씀**(지우지 않음, `OO상사(주)` → `OO상사`) → 2~60자, `overhaulAssetKey` 로 열쇠도 같이) · 읽기 `store.ts searchOverhaulRecords`(좁은 `SEARCH_COL_NAMES` 22칸 — 원문·MAC·부품 긴 글 **안 읽음**, `voided_at is null`, 200건·상한 500, `.or()` ilike) · 액션 `searchOverhaulRecordsAction` · 화면 `OverhaulRecentList`(0.45초 멈춘 뒤 1번·같은 글자 안 다시·폴링 0).
+  **★ 불변식 F 예외**: `asset_key` 로도 찾지만 `oursOnly()` 를 **일부러 안 거침**(남의 기기 업체명으로 찾아야 하므로) → **화면에 보여 주기 전용**. 이 결과를 판·`apply`·시트 거울·영업웹 창구에 먹이지 말 것(`store.ts`·`owner.ts` 머리 주석의 "일부러 안 좁히는 읽기" 목록에 적어 둠). IT재고 거래처 이름(시트 K칸)으로 찾기는 **안 붙임** — 오버홀 기록에 그 값이 없음.
 - 화면 `components/overhaul/*`(열 때 1번 + 🔄, 자동 새로 고침 없음), CSS `.oh-*`, 메뉴 '반출 보고' 다음, 설명서 `overhaul`. 로그 `[overhaul-spec]` code·건수만.
 - **로그인 붙일 때 같이 막을 곳**: `app/overhaul/actions.ts`(원문·자산번호·시리얼).
 - 시트 끊는 순서는 설계 §12(자산 상세가 앱 DB 최근 기록을 읽게 바꾼 뒤 거울 끔).
@@ -815,6 +819,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   `too_long`(2만 자 넘음)은 **담지 못함** — 응답으로만 알리고 그 기기만 빠짐(자르면 원문이 아니게 됨).
 - 같은 원문 두 번 = 기록 하나(`raw_hash` unique) → **끊겼을 때 스크립트를 그냥 다시 돌려도 됨**. 폭주 막기 = 손볼 것 200 · 10분 60(429 + Retry-After 600).
 - 화면 `components/overhaul/OverhaulInboxBox.tsx`(값은 전부 props) + `app/overhaul/inboxActions.ts`(전부 `requireUser` — `actions.ts` 와 같은 방식) · CSS `.oh-inbox*` · 설명서 `overhaul` 의 `CMD 로 올리기` 꼭지. 열 때 1번 + 🔄 — **폴링 금지**. **[🗑 지우기] 는 손볼 것·기록됨 둘 다**(2026-12-16 사용자 "지우개 없어") — `voidInboxRows` 가 `state in (new,done)`, 저장된 기록(it_overhaul_specs)은 안 건드리고 원문도 남음(치움 = 목록에서만 빠짐).
+  **치운 줄은 같은 글이 다시 올라와도 안 받음**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게" — 예전엔 `insertInboxRows` 의 `reviveRow` 가 `new` 로 되살렸음, 그 함수는 지움). 창구는 `collectRun` 이 `kind:'voided'` 로 건너뛰어 **DB 에 아무것도 안 쓰고**(기록도 안 만듦) 검은 창에 `OK(주의) … 치운 글이라 안 받았어요`.
+  잘못 치웠으면 **[↩ 되살리기]**(`restoreInboxRows`·`restoreOverhaulInbox` — 접힌 `▸ 받은 것 전부` 의 `치움` 줄): `done_at`·`done_via` 가 있으면 `done`, 아니면 `new`(DB 검사 `it_overhaul_inbox_done_shape`), `voided_at`·`voided_by` 는 **지우지 않고 남김**. 되살리면 그 글은 다시 올라올 때 **또 받음**.
   [담기] → 붙여넣기 칸 → 기존 [미리보기]·[저장] 그대로. 저장 성공 뒤 `markOverhaulInboxDone` 이 **지문으로 다시 확인한 줄만** `done`(화면 말을 안 믿음).
 - CMD 스크립트(설계 §6, 이 PC 에서 실측): 수집을 `:COLLECT` 로 떼고 **`"%~f0" COLLECT | powershell …`**(자기 재호출 파이프 — `call :LABEL |` 은 안 됨). **임시 파일 금지**(오버홀 PC = 출고할 기기).
   `chcp 65001 > nul` 과 `if /i "%~1"=="COLLECT" goto :COLLECT` 는 **맨 위 두 줄**(`cls` 는 그 뒤 — 수집 쪽에서 돌면 파이프에 0x0C 섞임), 메인 끝 `goto :EOF` 빠뜨리면 수집이 두 번.

@@ -574,7 +574,7 @@ notify pgrst, 'reload schema';
 --   it_overhaul_inbox — 올라온 원문 한 덩어리(기기 한 대) = 한 줄.
 --     · 바로 기록이 된 것      → state 'done' + spec_id(어느 기록이 됐는지) + done_via 'collect'
 --     · 기록을 못 만든 것      → state 'new' + problem(이유 코드) — 사람이 /overhaul 화면에서 [담기] → [미리보기] → [저장]
---     · 쓸모 없어 치운 것      → state 'void'(보관 — 진짜 삭제 없음. 같은 글이 다시 올라오면 'new' 로 되살림)
+--     · 쓸모 없어 치운 것      → state 'void'(보관 — 진짜 삭제 없음. **같은 글이 다시 올라와도 안 받음** — 2026-12-17 사용자 결정)
 --   설계: docs/tasks/2026-12-15-overhaul-collect.md (§0 결정표 → §2-3 처리 순서 → §2-4 손볼 것 → §3 칸).
 --   **올리는 길은 구글시트·IT재고에 한 글자도 안 씁니다**(시트 등록 🔁·선반 위치는 나중에 사람이 화면에서).
 --   it_overhaul_specs 에는 **새 칸을 만들지 않습니다** — "사람이 아직 안 봤음"은 이 표의 state·done_via 로 충분하고,
@@ -811,7 +811,7 @@ create table if not exists public.it_overhaul_inbox (
   via         text    not null default 'cmd',   -- 어느 길로 올라왔나(지금은 cmd 하나 — 나중에 다른 길이 생길 때)
   received_at timestamptz not null default now(),
 
-  state       text    not null default 'new',   -- new 손볼 것 | done 기록됨 | void 치움(보관 — 진짜 삭제 없음, 다시 올라오면 new)
+  state       text    not null default 'new',   -- new 손볼 것 | done 기록됨 | void 치움(보관 — 진짜 삭제 없음, 다시 올라와도 void 그대로 — 2026-12-17)
   problem     text    not null default '',      -- new 인 이유 코드(쉬운 말은 화면이): no_asset_id · unreadable · broken_text ·
                                                 --   too_long · same_day · stock_read_failed · db_error. 값·원문·메시지를 넣지 말 것(검사 = 코드 꼴)
   spec_id     uuid                              -- **쓴 뒤 표시 — 어느 기록이 됐는지.** 기록을 지우면 이 칸만 비고 줄은 남음

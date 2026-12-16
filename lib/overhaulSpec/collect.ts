@@ -185,8 +185,11 @@ export function splitCollectBody(text: string): CollectSplit {
 
 // ───────── ③ 사람이 읽는 응답 글(§2-5) ─────────
 
-/** 기기 한 대 결과 — saved 기록함 · already 이미 받은 원문 · pending 손볼 것 · rejected 아예 못 받음(너무 긺) */
-export type CollectLineKind = 'saved' | 'already' | 'pending' | 'rejected';
+/**
+ * 기기 한 대 결과 — saved 기록함 · already 이미 받은 원문 · pending 손볼 것 · rejected 아예 못 받음(너무 긺)
+ * · **voided 치운 글이라 안 받음**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게" — 되살리지 않고 알리기만).
+ */
+export type CollectLineKind = 'saved' | 'already' | 'pending' | 'rejected' | 'voided';
 
 export type CollectResultLine = {
   /** 원문에서 읽은 자산번호 힌트만('' = 못 읽음·잡음). 원문·호스트네임은 담지 않음 */
@@ -238,6 +241,7 @@ function lineText(line: CollectResultLine): string {
   const who = whoOf(line);
   if (line.kind === 'saved') return `    ${who}  기록했어요`;
   if (line.kind === 'already') return `    ${who}  이미 받은 원문이에요`;
+  if (line.kind === 'voided') return `    ${who}  치운 글이라 안 받았어요 - 다시 받으려면 웹앱에서 되살려 주세요`;
   if (line.kind === 'rejected') return `    ${who}  못 받았어요 - ${collectProblemText(line.problem)}`;
   return `    ${who}  웹앱에서 손봐 주세요 - ${collectProblemText(line.problem)}`;
 }
@@ -260,14 +264,16 @@ function clampReply(head: string, lines: readonly string[]): string {
 
 /**
  * 성공 응답 글. 한 대이고 기록까지 됐으면 한 줄(`OK  A0001 기록했어요 (1대)` · 남의 기기면 `OK  OO상사 A0001 기록했어요 (1대)`),
- * 아니면 머리줄 + 기기 줄(§2-5 보기 그대로). broken 이면 머리에 (주의).
+ * 아니면 머리줄 + 기기 줄(§2-5 보기 그대로). broken 이거나 **치운 글이 있으면** 머리에 (주의)
+ * — 실패는 아니지만(글은 멀쩡히 올라왔음) 사람이 "안 받았다"를 눈으로 알아채야 해서. 첫 낱말은 ASCII 그대로.
  */
 export function buildCollectReply(lines: readonly CollectResultLine[], opts: { broken?: boolean } = {}): string {
   const saved = lines.filter((l) => l.kind === 'saved').length;
   const already = lines.filter((l) => l.kind === 'already').length;
   const pending = lines.filter((l) => l.kind === 'pending').length;
   const rejected = lines.filter((l) => l.kind === 'rejected').length;
-  const warn = opts.broken ? 'OK(주의)' : 'OK';
+  const voided = lines.filter((l) => l.kind === 'voided').length;
+  const warn = opts.broken || voided > 0 ? 'OK(주의)' : 'OK';
 
   if (lines.length === 1 && saved === 1 && !opts.broken) {
     return `OK  ${whoOf(lines[0])} 기록했어요 (1대)`;
@@ -278,6 +284,7 @@ export function buildCollectReply(lines: readonly CollectResultLine[], opts: { b
   if (already) parts.push(`이미 받음 ${already}`);
   if (pending) parts.push(`손볼 것 ${pending}`);
   if (rejected) parts.push(`못 받음 ${rejected}`);
+  if (voided) parts.push(`치운 글 ${voided}`);
   const head = `${warn}  ${lines.length}대 받음${parts.length ? ` - ${parts.join(' · ')}` : ''}`;
   const body = lines.map(lineText);
   // 기기 줄이 이미 이유를 말하고 있으면 겹쳐 쓰지 않음

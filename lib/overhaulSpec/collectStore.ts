@@ -8,6 +8,7 @@ import 'server-only';
  *   · 로그·응답·오류 문구에 원문·호스트네임·자산번호를 넣지 말 것 — Supabase 오류는 **code 만**(details 에 줄 값이 통째로 들어감).
  * 표 없음 판정은 42P01/PGRST205 **만**(권한 오류를 "없음"으로 보지 말 것) → 창구 503 no_table · 화면 "SQL 먼저".
  * 진짜 삭제 없음 — 치우기는 state 'void'(delete 를 쓰는 함수를 만들지 말 것).
+ * **치운 줄은 같은 글이 다시 올라와도 되살리지 않습니다**(2026-12-17 사용자 결정 — 되살리는 코드를 다시 만들지 말 것).
  * 쓰는 곳: 창구 lib/overhaulSpec/collectRun.ts · 화면 액션 app/overhaul/inboxActions.ts(C5).
  * 로그 = `[overhaul-collect] store …` + 단계·code·건수만.
  */
@@ -148,9 +149,9 @@ export type InboxInsertResult = {
   /** 지문 → 지금 줄(새로 담은 것·이미 있던 것 전부) */
   rows: Map<string, InboxRow>;
   inserted: number;
-  /** 치웠던(void) 줄을 다시 손볼 것으로 되살림 */
-  revived: number;
-  /** 이미 있던 줄(되살린 것 포함 안 함) */
+  /** 치운(void) 줄이라 **안 받은** 것 — 되살리지 않음(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게") */
+  voided: number;
+  /** 이미 있던 줄(치운 줄 빼고) */
   existing: number;
 };
 
@@ -171,46 +172,25 @@ async function readByHashes(hashes: readonly string[]): Promise<Map<string, Inbo
 }
 
 /**
- * 치운 줄 되살리기 — state 만 'new'(voided_at·voided_by 는 지난 기록으로 남겨 둠, problem 도 비움).
- * 그 사이 누가 고쳤으면(조건 불일치) 지금 줄을 **다시 읽어** 돌려줌(옛 상태를 들고 가지 않게).
- */
-async function reviveRow(row: InboxRow): Promise<InboxRow> {
-  const supabase = createAdminClient();
-  const { data, error } = await supabase
-    .from(T)
-    .update({ state: 'new', problem: '' })
-    .eq('id', row.id)
-    .eq('updated_at', row.updatedAt)
-    .select(KEY_COLS)
-    .maybeSingle();
-  if (error) throw inboxFail('update', error);
-  if (data) return rowOf(data as Record<string, unknown>);
-  const again = await supabase.from(T).select(KEY_COLS).eq('id', row.id).maybeSingle();
-  if (again.error) throw inboxFail('read', again.error);
-  return again.data ? rowOf(again.data as Record<string, unknown>) : row;
-}
-
-/**
  * 받은 원문 담기 — **지문으로 먼저 걸러** 새 것만 insert(묶음, 23505 가 나면 한 줄씩 다시).
- * 이미 있는 줄: 'void' 면 'new' 로 되살리고, 그 밖은 그대로 두고 돌려줌(창구가 done 인지 보고 중복으로 셈).
+ * 이미 있는 줄은 **그대로 두고** 돌려줌(창구가 상태를 보고 '이미 받음'·'치움'으로 알림).
+ * **치운(void) 줄은 되살리지 않습니다**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게 해주고") —
+ *   같은 글이 다시 올라와도 'void' 그대로라 기록도 안 만들어지고 목록에도 안 뜹니다(검은 창에만 "치운 글이라 안 받았어요").
+ *   잘못 치운 줄을 다시 받으려면 그 줄을 'new' 로 되돌리는 길이 따로 있어야 합니다(지금은 없음 — 화면 '받은 것 전부'에 '치움'으로 남아 있음).
  */
 export async function insertInboxRows(batchId: string, items: readonly InboxInsertItem[]): Promise<InboxInsertResult> {
   const rows = new Map<string, InboxRow>();
-  if (!items.length) return { rows, inserted: 0, revived: 0, existing: 0 };
+  if (!items.length) return { rows, inserted: 0, voided: 0, existing: 0 };
 
   const existing = await readByHashes(items.map((it) => it.rawHash));
-  let revived = 0;
+  let voided = 0;
   for (const [hash, row] of existing) {
-    if (row.state === 'void') {
-      rows.set(hash, await reviveRow(row));
-      revived += 1;
-    } else {
-      rows.set(hash, row);
-    }
+    if (row.state === 'void') voided += 1;
+    rows.set(hash, row);
   }
 
   const fresh = items.filter((it) => !existing.has(it.rawHash));
-  if (!fresh.length) return { rows, inserted: 0, revived, existing: existing.size - revived };
+  if (!fresh.length) return { rows, inserted: 0, voided, existing: existing.size - voided };
 
   const payload = fresh.map((it) => ({
     batch_id: batchId,
@@ -244,14 +224,14 @@ export async function insertInboxRows(batchId: string, items: readonly InboxInse
       }
     }
     for (const [hash, row] of await readByHashes(fresh.map((it) => it.rawHash))) if (!rows.has(hash)) rows.set(hash, row);
-    return { rows, inserted, revived, existing: existing.size - revived };
+    return { rows, inserted, voided, existing: existing.size - voided };
   }
   for (const r of (data ?? []) as Record<string, unknown>[]) {
     const row = rowOf(r);
     rows.set(row.rawHash, row);
     inserted += 1;
   }
-  return { rows, inserted, revived, existing: existing.size - revived };
+  return { rows, inserted, voided, existing: existing.size - voided };
 }
 
 // ───────── ③ 담은 줄 갱신(§2-3 10) ─────────
@@ -345,7 +325,7 @@ export async function markInboxDoneByScreen(input: {
 /**
  * [🗑 지우기] = 보관(state 'void') — **손볼 것·기록됨 둘 다**(2026-12-16 사용자 "지우개 없어" — 받은 것 전부 목록을 정리하려고).
  * 기록 표(it_overhaul_specs)는 **안 건드림** — 치우는 것은 받은 원문함 줄뿐이고 원문(raw_text)도 그대로 남음. 진짜 삭제 없음.
- * 치운 줄에 같은 글이 다시 올라오면 창구가 '손볼 것'으로 되살림(insertInboxRows).
+ * 치운 줄에 같은 글이 다시 올라와도 **안 받습니다**(2026-12-17 — 창구가 'void' 그대로 두고 검은 창에만 알림, insertInboxRows).
  */
 export async function voidInboxRows(input: { ids: readonly string[]; by: string }): Promise<number> {
   const list = [...new Set(input.ids.filter(Boolean))].slice(0, 40);
@@ -358,4 +338,30 @@ export async function voidInboxRows(input: { ids: readonly string[]; by: string 
     .select('id');
   if (error) throw inboxFail('update', error);
   return ((data ?? []) as unknown[]).length;
+}
+
+/**
+ * [↩ 되살리기] — 치운(state 'void') 줄을 다시 목록으로.
+ * 기록이 됐던 줄(done_at·done_via 가 있음)은 'done' 으로, 그 밖은 'new' 로 돌아갑니다(DB 검사 it_overhaul_inbox_done_shape).
+ * `voided_at`·`voided_by` 는 **지우지 않고 남깁니다**(언제 누가 치웠는지 기록 — 표 주석).
+ * 되살리면 같은 글이 창구로 다시 올라올 때 **또 받습니다**(insertInboxRows 는 'void' 만 막음).
+ */
+export async function restoreInboxRows(input: { ids: readonly string[] }): Promise<number> {
+  const list = [...new Set(input.ids.filter(Boolean))].slice(0, 40);
+  if (!list.length) return 0;
+  const db = createAdminClient();
+  // ① 기록이 됐던 줄 → 'done'(done_at·done_via 가 둘 다 있어야 DB 검사를 통과)
+  const back = await db
+    .from(T)
+    .update({ state: 'done' })
+    .in('id', list)
+    .eq('state', 'void')
+    .not('done_at', 'is', null)
+    .neq('done_via', '')
+    .select('id');
+  if (back.error) throw inboxFail('update', back.error);
+  // ② 남은 치운 줄 → 'new'(손볼 것). problem 은 치울 때 그대로 뒀으므로 이유가 다시 보입니다
+  const fresh = await db.from(T).update({ state: 'new' }).in('id', list).eq('state', 'void').select('id');
+  if (fresh.error) throw inboxFail('update', fresh.error);
+  return ((back.data ?? []) as unknown[]).length + ((fresh.data ?? []) as unknown[]).length;
 }

@@ -2378,6 +2378,14 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .oh-dlg-list{margin:8px 0 12px; padding-left:18px; font-size:13.5px; line-height:1.8;}
 .oh-dlg-foot{display:flex; justify-content:flex-end; gap:8px; margin-top:14px;}
 .oh-total{margin:6px 0 10px; font-size:14px;}
+/* 🔎 기록 찾기(자산번호·업체명·시리얼, 전 기간) — 최근 기록 바로 위 한 줄 */
+.oh-find{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 6px;}
+.oh-find-label{font-size:13px; font-weight:800; color:var(--ink-700); white-space:nowrap;}
+.oh-find-box{position:relative; flex:1 1 240px; max-width:320px; min-width:0;}
+.oh-find-input{padding-right:28px;}
+.oh-find-clear{position:absolute; top:50%; right:4px; transform:translateY(-50%); width:22px; height:22px; display:flex; align-items:center; justify-content:center; border:0; border-radius:6px; background:none; color:var(--ink-500); font-size:15px; line-height:1; cursor:pointer;}
+.oh-find-clear:hover{background:var(--ink-100); color:var(--ink-700);}
+.oh-find-state{font-size:12.5px;}
 .oh-recent{margin-top:10px;}
 .oh-recent > summary{cursor:pointer; font-size:13px; font-weight:800; color:var(--ink-700); padding:6px 0;}
 .oh-recent > .oh-band, .oh-recent > .oh-hint{margin-top:6px;}
@@ -4989,7 +4997,11 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   .modal.oh-dialog{width:100%; max-width:100%;}
   .oh-dlg-foot .btn{flex:1 1 0; min-height:44px;}
   .oh-dlg-list{font-size:14px;}
-  /* 최근 기록 */
+  /* 최근 기록 · 🔎 찾기(입력칸 16px 은 위 .oh-input 규칙이 맞춤 — 아이폰 확대 막기) */
+  .oh-find-box{flex:1 1 100%; max-width:none;}
+  .oh-find-input{padding-right:40px;}
+  .oh-find-clear{width:36px; height:36px; right:3px; font-size:20px;}
+  .oh-find-state{flex:1 1 100%;}
   .oh-recent > summary{min-height:44px; display:flex; align-items:center;}
   .oh-recent-table td .btn{min-height:44px;}
   /* 받은 원문 상자 */

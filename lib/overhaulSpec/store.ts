@@ -16,7 +16,8 @@ import 'server-only';
  *   남의 기기도 자산번호를 가지고 그 번호가 우리 번호와 겹칠 수 있어서(사용자 답 Q4), 안 좁히면 남의 사양이
  *   우리 기기 판·IT재고·오버홀사양 시트·영업웹 기기 상세로 샌다. 거쳐야 하는 다섯 곳(§8-2) =
  *   readOverhaulActiveByKeys · readOverhaulLatestForExport · readOverhaulMirrorTodo · readOverhaulIndex · countOverhaulMirrorPending.
- *   **일부러 안 좁히는 읽기** = readOverhaulRecent(최근 기록에 남의 기기도 보여야 함) · id 로 읽는 것들 · readOverhaulActiveByForeignKeys.
+ *   **일부러 안 좁히는 읽기** = readOverhaulRecent(최근 기록에 남의 기기도 보여야 함) · searchOverhaulRecords(2026-12-17 기록 찾기 —
+ *     업체명으로 찾는 일 자체가 남의 기기를 보려는 것. **화면에 보여 주기 전용**으로만 쓸 것) · id 로 읽는 것들 · readOverhaulActiveByForeignKeys.
  *   → 새 읽기를 만들 때 `asset_key` 로 좁히면 **반드시** `oursOnly`. 자세한 까닭은 lib/overhaulSpec/owner.ts 머리 주석.
  */
 import { createAdminClient, isSupabaseConfigured, OVERHAUL_SPECS_TABLE } from '@/lib/supabase/server';
@@ -52,6 +53,7 @@ import {
   type OverhaulOwner,
 } from './owner';
 import { insertOverhaulRaws, replaceOverhaulRaw } from './rawStore';
+import { cleanOverhaulQuery, OVERHAUL_SEARCH_LIMIT, OVERHAUL_SEARCH_LIMIT_MAX, overhaulQueryRisky } from './search';
 
 const T = OVERHAUL_SPECS_TABLE;
 const PAGE = 1000;
@@ -591,6 +593,118 @@ export async function readOverhaulRecent(opts: { limit: number; sinceYmd?: strin
       .limit(limit);
     if (error) throw storeFail('read_recent', error);
     return ((data ?? []) as unknown as OverhaulSpecRow[]).map(rowSafe);
+  });
+}
+
+/**
+ * 기록 찾기 결과 한 줄(2026-12-17) — **④ 최근 기록 표에 그리는 칸만**.
+ * 원문·지문·MAC·부품 긴 글(os·cpu·memory·ssd …)·열쇠(asset_key·foreign_key)는 **안 읽음**(전송량 — 전 기간 ~1,000줄이 걸릴 수 있음).
+ * mac_address 는 선택 칸으로만 둠(recordView 가 ''로 봄) — 찾기 결과에는 MAC 을 안 보여 줌.
+ */
+export type OverhaulSearchRow = {
+  id: string;
+  asset_id: string;
+  device_owner: OverhaulOwner;
+  vendor_name: string;
+  overhaul_date: string | null;
+  category: OverhaulCategory;
+  gubun: string;
+  spec_label: string;
+  spec_unknown: string[];
+  worker: string;
+  source: OverhaulSource;
+  raw_format: OverhaulRawFormat;
+  serial_check: OverhaulSerialCheck;
+  mirror_state: OverhaulMirrorState;
+  mirror_note: string;
+  placed_location: string;
+  placed_at: string | null;
+  stock_spec_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+  /** 찾기 결과에는 안 읽는 칸 — 최근 기록 줄(OverhaulSpecRow)과 같은 함수로 그리려고 선택 칸으로 둠 */
+  mac_address?: string;
+};
+
+/** 찾기 결과에 읽는 칸(위 타입과 같아야 함) */
+const SEARCH_COL_NAMES = [
+  'id',
+  'asset_id',
+  OVERHAUL_OWNER_COL,
+  OVERHAUL_VENDOR_NAME_COL,
+  'overhaul_date',
+  'category',
+  'gubun',
+  'spec_label',
+  'spec_unknown',
+  'worker',
+  'source',
+  'raw_format',
+  'serial_check',
+  'mirror_state',
+  'mirror_note',
+  'placed_location',
+  'placed_at',
+  'stock_spec_at',
+  'voided_at',
+  'void_reason',
+  'created_at',
+  'updated_at',
+];
+
+/** 찾기 결과 줄 — 없는 칸은 기본값으로(블록 E 전 DB: 주인 'ours'·업체명 '') */
+function searchRowSafe(row: OverhaulSearchRow): OverhaulSearchRow {
+  const r = row as unknown as Record<string, unknown>;
+  return {
+    ...row,
+    device_owner: toOverhaulOwner(r[OVERHAUL_OWNER_COL]),
+    vendor_name: typeof r[OVERHAUL_VENDOR_NAME_COL] === 'string' ? (r[OVERHAUL_VENDOR_NAME_COL] as string) : '',
+    spec_unknown: Array.isArray(row.spec_unknown) ? row.spec_unknown : [],
+  };
+}
+
+/**
+ * 기록 찾기(2026-12-17 사용자 "업체명이나 자산번호 등으로 검색") — 자산번호·업체명·시리얼로 **전 기간**(취소한 것은 빼고).
+ *
+ * ★ **불변식 F — 일부러 안 좁힘**(oursOnly 없음): 업체명으로 찾는 일 자체가 남의 기기를 보려는 것이라 `device_owner` 를 안 건다.
+ *   그래서 이 결과는 **화면에 보여 주기 전용** — 판(readOverhaulLatestByKeys)·IT재고 반영(apply)·시트 거울(sheetMirror)·
+ *   영업웹 기기 상세(readOverhaulLatestForExport) 어디에도 먹이지 말 것(남의 기기 번호가 우리 번호와 겹칠 수 있음).
+ *   줄마다 device_owner 를 같이 돌려주므로 화면이 `🏢 업체명` 으로 구분해 보여 준다.
+ *
+ * 찾는 글자 다듬기는 search.ts 한 곳(cleanOverhaulQuery) — 두 글자 미만이면 DB 를 안 읽고 빈 결과.
+ */
+export async function searchOverhaulRecords(input: { q: string; limit?: number }): Promise<{ rows: OverhaulSearchRow[]; capped: boolean }> {
+  const clean = cleanOverhaulQuery(input.q);
+  if (!clean.ok) return { rows: [], capped: false };
+  // 빗장 — `.or(...)` 글자를 깨뜨릴 글자가 남아 있으면 아예 안 찾음(보통은 안 걸림)
+  if (overhaulQueryRisky(clean.q) || overhaulQueryRisky(clean.key)) return { rows: [], capped: false };
+  const limit = Math.max(1, Math.min(OVERHAUL_SEARCH_LIMIT_MAX, Math.floor(input.limit ?? OVERHAUL_SEARCH_LIMIT)));
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    const like = (col: string, v: string) => `${col}.ilike.%${v}%`;
+    const or = [
+      like('asset_id', clean.q),
+      like('raw_asset_id', clean.q),
+      like('serial_raw', clean.q),
+      // 자산번호 열쇠(대문자·공백 뗌)로도 — `a-001` 로 쳐도 `A-001` 기록이 걸리게
+      like('asset_key', clean.key),
+      // 업체명은 남의 기기 칸(블록 E) — 칸이 없는 DB 면 그 조각을 빼고 찾음
+      ...(hasCols(cols, 'owner') ? [like(OVERHAUL_VENDOR_NAME_COL, clean.q)] : []),
+    ].join(',');
+    const { data, error } = await supabase
+      .from(T)
+      .select(colsOf(SEARCH_COL_NAMES, cols))
+      .is('voided_at', null)
+      .or(or)
+      .order('overhaul_date', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .limit(limit + 1); // 한 줄 더 읽어 "더 있음"만 봄
+    if (error) throw storeFail('read_search', error);
+    const rows = ((data ?? []) as unknown as OverhaulSearchRow[]).map(searchRowSafe);
+    const capped = rows.length > limit;
+    return { rows: capped ? rows.slice(0, limit) : rows, capped };
   });
 }
 

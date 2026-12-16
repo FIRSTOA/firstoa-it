@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import type { OverhaulRecordView, OverhaulVoidInput, OverhaulWorkTimeInput } from '@/lib/overhaulSpec/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { OverhaulRecordView, OverhaulSearchResult, OverhaulVoidInput, OverhaulWorkTimeInput } from '@/lib/overhaulSpec/types';
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import { cleanOverhaulQuery, OVERHAUL_SEARCH_MAX, OVERHAUL_SEARCH_MIN } from '@/lib/overhaulSpec/search';
 import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { OhBadge, WorkTimeField } from './OverhaulRowsTable';
 import { shortDate, type BoardView, type Tone } from './ohTypes';
@@ -16,6 +17,8 @@ const MIRROR_BADGE: Partial<Record<OverhaulRecordView['mirrorState'], { text: st
 };
 const RETRY_STATES = new Set(['pending', 'writing', 'conflict', 'error']);
 const VOID_REASONS = ['잘못 붙여 넣음', '자산번호 잘못', '중복', '시험'];
+/** 글자를 멈춘 뒤 이만큼 있다가 한 번만 찾음(확인서 find 와 같은 0.45초) */
+const FIND_DELAY_MS = 450;
 
 function summaryOf(r: OverhaulRecordView): string {
   const spec = r.specLabel || (r.specUnknown.length ? `사양 미정(${r.specUnknown.join('·')} ?)` : '사양 없음');
@@ -25,15 +28,19 @@ function summaryOf(r: OverhaulRecordView): string {
 type WorkTimeRes = { ok: true; minutes: number | null; updatedAt: string } | { ok: false; error: string; conflict?: boolean; noColumn?: boolean };
 
 /**
- * 최근 기록(60일·100건) — 접힌 목록. 날짜·자산번호·요약·작업자·⏱ 소요시간 + [취소](이유·이름 필수, 진짜 삭제 없음) + 거울 못 적은 것 🔁.
+ * 최근 기록(60일·100건) + 🔎 기록 찾기(전 기간) — 접힌 목록. 날짜·자산번호·요약·작업자·⏱ 소요시간 + [취소](이유·이름 필수, 진짜 삭제 없음) + 거울 못 적은 것 🔁.
  * 원문은 응답에 없음. 취소·🔁 뒤에는 위(OverhaulPage)가 판을 다시 읽음(onChanged).
  * 소요시간 적기·고치기는 판을 다시 읽지 않고(시트·IT재고 읽기 아낌) 이 목록에만 새 값·updated_at 을 덮어 둠 — 판을 다시 읽으면 비움.
+ *
+ * 찾기(2026-12-17): 자산번호·업체명(남의 기기)·시리얼로 **전 기간**. 글자를 **멈춘 뒤 0.45초에 한 번**만 부르고,
+ * 같은 글자는 다시 안 부름. 찾는 칸이 비면 예전처럼 최근 기록을 그대로 보여 줌(폴링 없음).
  */
 export default function OverhaulRecentList({
   records,
   mirrorOn,
   defaultName,
   workTimeColumn,
+  onSearch,
   onSetWorkTime,
   onVoid,
   onRetry,
@@ -43,6 +50,7 @@ export default function OverhaulRecentList({
   mirrorOn: boolean;
   defaultName: string;
   workTimeColumn: BoardView['workTimeColumn'];
+  onSearch: (q: string) => Promise<OverhaulSearchResult>;
   onSetWorkTime: (input: OverhaulWorkTimeInput) => Promise<WorkTimeRes>;
   onVoid: (input: OverhaulVoidInput) => Promise<{ ok: true; sheetRowLeft: boolean } | { ok: false; error: string; conflict?: boolean }>;
   onRetry: (id: string) => Promise<string>;
@@ -57,6 +65,17 @@ export default function OverhaulRecentList({
   const [notice, setNotice] = useState('');
   const [retrying, setRetrying] = useState('');
 
+  // 🔎 기록 찾기(전 기간) — 찾는 칸이 비면 최근 기록 그대로
+  const [query, setQuery] = useState('');
+  const [listOpen, setListOpen] = useState(false);
+  const [found, setFound] = useState<OverhaulRecordView[]>([]);
+  /** 지금 손에 든 결과가 어느 글자의 것인가('' = 없음 — 같은 글자를 다시 안 부르려고) */
+  const [foundFor, setFoundFor] = useState('');
+  const [finding, setFinding] = useState(false);
+  const [findMsg, setFindMsg] = useState('');
+  const [capped, setCapped] = useState(false);
+  const searchMode = query.trim() !== '';
+
   // 소요시간 — 이 목록에서 고친 값(판을 다시 읽으면 비움)
   const [over, setOver] = useState<Record<string, { minutes: number | null; updatedAt: string }>>({});
   const [timeId, setTimeId] = useState('');
@@ -67,10 +86,63 @@ export default function OverhaulRecentList({
   useEffect(() => {
     setOver({});
     setTimeId('');
-  }, [records]);
+  }, [records, found]);
+
+  // 위에서 내려준 찾기 함수는 ref 로 들고 씀 — 화면이 다시 그려져도(함수가 새로 만들어져도) 아래 효과가 다시 안 돌게
+  const onSearchRef = useRef(onSearch);
+  useEffect(() => {
+    onSearchRef.current = onSearch;
+  });
+
+  /**
+   * 찾기 — 글자가 멈춘 뒤 0.45초에 한 번. 같은 글자면 안 부르고, 치는 동안 바뀌면 앞 요청 결과는 버림(AbortController).
+   * (서버 액션이라 요청 자체를 끊지는 못해서, 늦게 온 답을 안 쓰는 데에 씀.)
+   */
+  useEffect(() => {
+    const clean = cleanOverhaulQuery(query);
+    if (!clean.ok) {
+      setFinding(false);
+      setFound((f) => (f.length ? [] : f)); // 이미 비었으면 그대로(쓸데없이 다시 그리지 않게)
+      setFoundFor('');
+      setCapped(false);
+      setFindMsg(clean.reason === 'short' ? `${OVERHAUL_SEARCH_MIN}글자 이상 적어 주세요.` : '');
+      return;
+    }
+    if (clean.q === foundFor) return; // 같은 글자 — 다시 안 부름
+    setListOpen(true);
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setFinding(true);
+      try {
+        const res = await onSearchRef.current(clean.q);
+        if (ctrl.signal.aborted) return; // 그 사이 글자가 바뀜 — 늦게 온 답은 버림
+        setFound(res.rows);
+        setFoundFor(clean.q);
+        setCapped(res.capped);
+        setFindMsg(res.ok ? '' : res.message);
+      } catch {
+        if (ctrl.signal.aborted) return;
+        setFound([]);
+        setFoundFor(clean.q);
+        setCapped(false);
+        setFindMsg('찾지 못했어요 — 잠시 뒤 다시 해 주세요.');
+      } finally {
+        if (!ctrl.signal.aborted) setFinding(false);
+      }
+    }, FIND_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query, foundFor]);
+
+  /** 취소·고치기 뒤 지금 글자로 다시 찾기(손에 든 결과를 버리면 위 효과가 다시 부름) */
+  const findAgain = () => setFoundFor('');
+
+  const base = searchMode ? found : records;
   const rows = useMemo(
-    () => records.map((r) => (over[r.id] ? { ...r, workMinutes: over[r.id].minutes, updatedAt: over[r.id].updatedAt } : r)),
-    [records, over],
+    () => base.map((r) => (over[r.id] ? { ...r, workMinutes: over[r.id].minutes, updatedAt: over[r.id].updatedAt } : r)),
+    [base, over],
   );
   const canTime = workTimeColumn === 'ready';
 
@@ -129,6 +201,7 @@ export default function OverhaulRecentList({
         setNotice(`${target.assetId} 기록을 취소했어요${res.sheetRowLeft ? ' — 오버홀 시트에 적힌 줄은 사람이 직접 지워 주세요(앱은 시트 줄을 안 지워요).' : '.'}`);
         setTarget(null);
         onChanged();
+        if (searchMode) findAgain(); // 찾은 목록에서도 취소한 줄이 빠지게 다시 찾음
       } else {
         setError(res.error);
         setConflict(!!res.conflict);
@@ -151,177 +224,218 @@ export default function OverhaulRecentList({
   };
 
   const canSubmit = !!reason.trim() && !!by.trim() && !busy;
+  // 줄이 없을 때 보여 줄 말(찾기 안내는 띠가 따로 보여 주므로 그때는 빈 자리를 안 만듦)
+  const emptyText = searchMode ? (finding ? '찾는 중…' : findMsg ? '' : '찾은 기록이 없어요.') : '최근 60일 안에 저장된 오버홀 기록이 없어요.';
 
   return (
-    <details className="oh-recent">
-      <summary>최근 기록 {records.length}건 (60일 · 최대 100건)</summary>
-      {notice ? <div className="oh-band">{notice}</div> : null}
-      {records.length === 0 ? (
-        <div className="empty-state">
-          <div>🗂️</div>
-          최근 60일 안에 저장된 오버홀 기록이 없어요.
+    <>
+      {/* 🔎 찾기 — 자산번호·업체명(남의 기기)·시리얼, 전 기간 */}
+      <div className="oh-find">
+        <label className="oh-find-label" htmlFor="oh-find-q">
+          🔎 기록 찾기
+        </label>
+        <div className="oh-find-box">
+          <input
+            id="oh-find-q"
+            className="oh-input oh-find-input"
+            type="text"
+            value={query}
+            maxLength={OVERHAUL_SEARCH_MAX}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('');
+            }}
+            placeholder="자산번호 · 업체명 · 시리얼"
+            autoComplete="off"
+            aria-label="자산번호·업체명·시리얼로 오버홀 기록 찾기"
+          />
+          {query ? (
+            <button type="button" className="oh-find-clear" onClick={() => setQuery('')} aria-label="찾는 글자 지우기">
+              ×
+            </button>
+          ) : null}
         </div>
-      ) : (
-        <table className="m-cards oh-table oh-recent-table">
-          <thead>
-            <tr>
-              <th data-m="badge" data-label="날짜">
-                날짜
-              </th>
-              <th data-m="title">자산번호</th>
-              <th data-m="sub">요약</th>
-              <th data-m="inline" data-label="작업자">
-                작업자
-              </th>
-              <th data-m="inline" data-label="소요시간">
-                소요시간
-              </th>
-              <th data-m="inline" data-label="상태">
-                상태
-              </th>
-              <th data-m="actions" data-label="취소">
-                취소
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const foreign = r.owner === 'foreign';
-              const mb = foreign ? undefined : MIRROR_BADGE[r.mirrorState];
-              return (
-                <tr key={r.id} className="oh-row">
-                  <td>{r.overhaulDate ? shortDate(r.overhaulDate) : '-'}</td>
-                  <td>
-                    <b>{foreign ? `🏢 ${r.vendorName ?? ''}${r.assetId ? ` · ${r.assetId}` : ''}` : r.assetId}</b>
-                  </td>
-                  <td>
-                    {summaryOf(r)}
-                    {/* MAC 주소 — 적힌 기록만(옛 기록·SQL 블록 C 전 기록은 빈 값이라 안 보임) */}
-                    {r.macAddress ? (
-                      <div className="oh-mac" title={`MAC 주소 — ${r.macAddress}`}>
-                        <span className="oh-mac-label">MAC</span>
-                        {r.macAddress}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td>{r.worker || '-'}</td>
-                  <td className="oh-wt-cell">
-                    {timeId === r.id ? (
-                      <div className="oh-wt-edit">
-                        <WorkTimeField label="" value={timeText} onChange={setTimeText} onEnter={() => saveTime(r)} onEscape={() => setTimeId('')} autoFocus />
-                        <div className="oh-wt-btns">
-                          <button type="button" className="btn btn-primary oh-btn" disabled={timeBusy} onClick={() => saveTime(r)}>
-                            {timeBusy ? '적는 중…' : '저장'}
-                          </button>
-                          <button type="button" className="btn btn-ghost oh-btn" disabled={timeBusy} onClick={() => setTimeId('')}>
-                            닫기
-                          </button>
-                        </div>
-                        {timeError ? (
-                          <div className="oh-wt-hint oh-bad">
-                            {timeError}
-                            {timeConflict ? (
-                              <button type="button" className="oh-link" onClick={onChanged}>
-                                다시 읽기
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <>
-                        {r.workMinutes ? <span className="oh-wt-val">{workTimeText(r.workMinutes)}</span> : canTime ? null : '-'}
-                        {canTime ? (
-                          <button type="button" className="oh-link oh-wt-open" onClick={() => openTime(r)} aria-label={`${r.assetId} 소요시간 ${r.workMinutes ? '고치기' : '적기'}`}>
-                            {r.workMinutes ? '✎' : '⏱ 적기'}
-                          </button>
-                        ) : null}
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    {r.source === 'sheet' ? <OhBadge tone="muted">시트에서 옴</OhBadge> : null}
-                    {r.serialCheck === 'different' ? <OhBadge tone="bad">시리얼 다름</OhBadge> : null}
-                    {r.placedLocation ? <OhBadge tone="cyan">위치 {r.placedLocation}</OhBadge> : null}
-                    {r.stockSpecAt ? <OhBadge tone="cyan">IT재고 사양 반영</OhBadge> : null}
-                    {mb ? (
-                      <OhBadge tone={mb.tone} title={r.mirrorNote}>
-                        {mb.text}
-                      </OhBadge>
-                    ) : null}
-                    {foreign ? <span className="oh-dim oh-foreign-note">남의 기기라 시트에는 안 적어요</span> : null}
-                  </td>
-                  <td>
-                    {mirrorOn && !foreign && RETRY_STATES.has(r.mirrorState) ? (
-                      <button type="button" className="btn btn-ghost oh-btn" disabled={!!retrying} onClick={() => retry(r)}>
-                        {retrying === r.id ? '적는 중…' : '🔁 시트에 다시'}
-                      </button>
-                    ) : null}
-                    <button type="button" className="btn btn-ghost oh-btn" onClick={() => open(r)}>
-                      취소
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      {!mirrorOn ? <p className="oh-hint">시트 거울이 꺼져 있어서 🔁 다시 적기는 숨겼어요.</p> : null}
-      {workTimeColumn === 'no_column' ? <p className="oh-hint">⏱ 소요시간은 SQL(오버홀 블록 B)을 실행한 뒤에 적을 수 있어요.</p> : null}
-      {workTimeColumn === 'read_failed' ? <p className="oh-hint">⏱ 소요시간을 이번엔 못 읽었어요 — 🔄 다시 읽기를 눌러 주세요.</p> : null}
+        <span className="oh-dim oh-find-state">
+          {searchMode ? (finding ? '찾는 중…' : findMsg ? '' : `${rows.length}건${capped ? '+' : ''}`) : '전 기간에서 찾아요(두 글자 이상).'}
+        </span>
+      </div>
 
-      {target ? (
-        <div className="modal-overlay open" role="dialog" aria-modal="true" aria-label="기록 취소" onClick={busy ? undefined : () => setTarget(null)}>
-          <div className="modal oh-dialog" onClick={(e) => e.stopPropagation()}>
-            <h2>{target.assetId} 기록을 취소할까요?</h2>
-            <p className="sub">
-              {target.overhaulDate ? `${shortDate(target.overhaulDate)} ` : ''}
-              {summaryOf(target)} — 기록은 지워지지 않고 "취소됨"으로만 남아요. IT재고·시트에 이미 쓴 값은 되돌리지 않아요.
-            </p>
-            <div className="oh-field oh-wide">
-              <label htmlFor="oh-void-reason">
-                취소 이유 <span className="oh-req">필수</span>
-              </label>
-              <input id="oh-void-reason" type="text" value={reason} maxLength={OVERHAUL_FIELD_MAX.void_reason} onChange={(e) => setReason(e.target.value)} placeholder="이유" autoComplete="off" />
-              <div className="oh-chips">
-                {VOID_REASONS.map((t) => (
-                  <button key={t} type="button" className={`chip oh-chip${reason === t ? ' active' : ''}`} onClick={() => setReason(t)}>
-                    {t}
+      <details className="oh-recent" open={listOpen} onToggle={(e) => setListOpen(e.currentTarget.open)}>
+        <summary>
+          {searchMode ? (finding ? '기록 찾는 중…' : `찾은 기록 ${rows.length}건${capped ? '+' : ''} (전 기간)`) : `최근 기록 ${records.length}건 (60일 · 최대 100건)`}
+        </summary>
+        {notice ? <div className="oh-band">{notice}</div> : null}
+        {searchMode && findMsg ? <div className="oh-band is-warn">{findMsg}</div> : null}
+        {searchMode && capped ? <p className="oh-hint">처음 {rows.length}건만 보여요 — 더 좁혀서 찾아 주세요.</p> : null}
+        {rows.length === 0 ? (
+          emptyText ? (
+            <div className="empty-state">
+              <div>🗂️</div>
+              {emptyText}
+            </div>
+          ) : null
+        ) : (
+          <table className="m-cards oh-table oh-recent-table">
+            <thead>
+              <tr>
+                <th data-m="badge" data-label="날짜">
+                  날짜
+                </th>
+                <th data-m="title">자산번호</th>
+                <th data-m="sub">요약</th>
+                <th data-m="inline" data-label="작업자">
+                  작업자
+                </th>
+                <th data-m="inline" data-label="소요시간">
+                  소요시간
+                </th>
+                <th data-m="inline" data-label="상태">
+                  상태
+                </th>
+                <th data-m="actions" data-label="취소">
+                  취소
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const foreign = r.owner === 'foreign';
+                const mb = foreign ? undefined : MIRROR_BADGE[r.mirrorState];
+                return (
+                  <tr key={r.id} className="oh-row">
+                    <td>{r.overhaulDate ? shortDate(r.overhaulDate) : '-'}</td>
+                    <td>
+                      <b>{foreign ? `🏢 ${r.vendorName ?? ''}${r.assetId ? ` · ${r.assetId}` : ''}` : r.assetId}</b>
+                    </td>
+                    <td>
+                      {summaryOf(r)}
+                      {/* MAC 주소 — 적힌 기록만(옛 기록·SQL 블록 C 전 기록은 빈 값이라 안 보임) */}
+                      {r.macAddress ? (
+                        <div className="oh-mac" title={`MAC 주소 — ${r.macAddress}`}>
+                          <span className="oh-mac-label">MAC</span>
+                          {r.macAddress}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>{r.worker || '-'}</td>
+                    <td className="oh-wt-cell">
+                      {timeId === r.id ? (
+                        <div className="oh-wt-edit">
+                          <WorkTimeField label="" value={timeText} onChange={setTimeText} onEnter={() => saveTime(r)} onEscape={() => setTimeId('')} autoFocus />
+                          <div className="oh-wt-btns">
+                            <button type="button" className="btn btn-primary oh-btn" disabled={timeBusy} onClick={() => saveTime(r)}>
+                              {timeBusy ? '적는 중…' : '저장'}
+                            </button>
+                            <button type="button" className="btn btn-ghost oh-btn" disabled={timeBusy} onClick={() => setTimeId('')}>
+                              닫기
+                            </button>
+                          </div>
+                          {timeError ? (
+                            <div className="oh-wt-hint oh-bad">
+                              {timeError}
+                              {timeConflict ? (
+                                <button type="button" className="oh-link" onClick={onChanged}>
+                                  다시 읽기
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <>
+                          {r.workMinutes ? <span className="oh-wt-val">{workTimeText(r.workMinutes)}</span> : canTime ? null : '-'}
+                          {canTime ? (
+                            <button type="button" className="oh-link oh-wt-open" onClick={() => openTime(r)} aria-label={`${r.assetId} 소요시간 ${r.workMinutes ? '고치기' : '적기'}`}>
+                              {r.workMinutes ? '✎' : '⏱ 적기'}
+                            </button>
+                          ) : null}
+                        </>
+                      )}
+                    </td>
+                    <td>
+                      {r.source === 'sheet' ? <OhBadge tone="muted">시트에서 옴</OhBadge> : null}
+                      {r.serialCheck === 'different' ? <OhBadge tone="bad">시리얼 다름</OhBadge> : null}
+                      {r.placedLocation ? <OhBadge tone="cyan">위치 {r.placedLocation}</OhBadge> : null}
+                      {r.stockSpecAt ? <OhBadge tone="cyan">IT재고 사양 반영</OhBadge> : null}
+                      {mb ? (
+                        <OhBadge tone={mb.tone} title={r.mirrorNote}>
+                          {mb.text}
+                        </OhBadge>
+                      ) : null}
+                      {foreign ? <span className="oh-dim oh-foreign-note">남의 기기라 시트에는 안 적어요</span> : null}
+                    </td>
+                    <td>
+                      {mirrorOn && !foreign && RETRY_STATES.has(r.mirrorState) ? (
+                        <button type="button" className="btn btn-ghost oh-btn" disabled={!!retrying} onClick={() => retry(r)}>
+                          {retrying === r.id ? '적는 중…' : '🔁 시트에 다시'}
+                        </button>
+                      ) : null}
+                      <button type="button" className="btn btn-ghost oh-btn" onClick={() => open(r)}>
+                        취소
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {!mirrorOn ? <p className="oh-hint">시트 거울이 꺼져 있어서 🔁 다시 적기는 숨겼어요.</p> : null}
+        {workTimeColumn === 'no_column' ? <p className="oh-hint">⏱ 소요시간은 SQL(오버홀 블록 B)을 실행한 뒤에 적을 수 있어요.</p> : null}
+        {workTimeColumn === 'read_failed' ? <p className="oh-hint">⏱ 소요시간을 이번엔 못 읽었어요 — 🔄 다시 읽기를 눌러 주세요.</p> : null}
+
+        {target ? (
+          <div className="modal-overlay open" role="dialog" aria-modal="true" aria-label="기록 취소" onClick={busy ? undefined : () => setTarget(null)}>
+            <div className="modal oh-dialog" onClick={(e) => e.stopPropagation()}>
+              <h2>{target.assetId} 기록을 취소할까요?</h2>
+              <p className="sub">
+                {target.overhaulDate ? `${shortDate(target.overhaulDate)} ` : ''}
+                {summaryOf(target)} — 기록은 지워지지 않고 "취소됨"으로만 남아요. IT재고·시트에 이미 쓴 값은 되돌리지 않아요.
+              </p>
+              <div className="oh-field oh-wide">
+                <label htmlFor="oh-void-reason">
+                  취소 이유 <span className="oh-req">필수</span>
+                </label>
+                <input id="oh-void-reason" type="text" value={reason} maxLength={OVERHAUL_FIELD_MAX.void_reason} onChange={(e) => setReason(e.target.value)} placeholder="이유" autoComplete="off" />
+                <div className="oh-chips">
+                  {VOID_REASONS.map((t) => (
+                    <button key={t} type="button" className={`chip oh-chip${reason === t ? ' active' : ''}`} onClick={() => setReason(t)}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="oh-field oh-wide">
+                <label htmlFor="oh-void-by">
+                  이름 <span className="oh-req">필수</span>
+                </label>
+                <input id="oh-void-by" type="text" value={by} maxLength={OVERHAUL_FIELD_MAX.voided_by} onChange={(e) => setBy(e.target.value)} placeholder="이름" autoComplete="off" />
+              </div>
+              {error ? <div className="oh-band is-bad">{error}</div> : null}
+              <div className="modal-footer oh-dlg-foot">
+                {conflict ? (
+                  <button
+                    type="button"
+                    className="btn oh-btn"
+                    onClick={() => {
+                      setTarget(null);
+                      onChanged();
+                    }}
+                  >
+                    🔄 다시 읽기
                   </button>
-                ))}
+                ) : null}
+                <button type="button" className="btn btn-ghost oh-btn" onClick={() => setTarget(null)} disabled={busy}>
+                  닫기
+                </button>
+                <button type="button" className="btn btn-primary oh-btn" onClick={submit} disabled={!canSubmit}>
+                  {busy ? '취소하는 중…' : '기록 취소'}
+                </button>
               </div>
             </div>
-            <div className="oh-field oh-wide">
-              <label htmlFor="oh-void-by">
-                이름 <span className="oh-req">필수</span>
-              </label>
-              <input id="oh-void-by" type="text" value={by} maxLength={OVERHAUL_FIELD_MAX.voided_by} onChange={(e) => setBy(e.target.value)} placeholder="이름" autoComplete="off" />
-            </div>
-            {error ? <div className="oh-band is-bad">{error}</div> : null}
-            <div className="modal-footer oh-dlg-foot">
-              {conflict ? (
-                <button
-                  type="button"
-                  className="btn oh-btn"
-                  onClick={() => {
-                    setTarget(null);
-                    onChanged();
-                  }}
-                >
-                  🔄 다시 읽기
-                </button>
-              ) : null}
-              <button type="button" className="btn btn-ghost oh-btn" onClick={() => setTarget(null)} disabled={busy}>
-                닫기
-              </button>
-              <button type="button" className="btn btn-primary oh-btn" onClick={submit} disabled={!canSubmit}>
-                {busy ? '취소하는 중…' : '기록 취소'}
-              </button>
-            </div>
           </div>
-        </div>
-      ) : null}
-    </details>
+        ) : null}
+      </details>
+    </>
   );
 }

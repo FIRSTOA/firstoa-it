@@ -18,6 +18,8 @@
  *     4 readOverhaulIndex          (시트 들여오기 계획)
  *     5 countOverhaulMirrorPending (판 머리 "시트에 아직 못 적은 n")
  *   **일부러 안 좁히는 읽기**: readOverhaulRecent(최근 기록 목록에 남의 기기도 보여야 함) ·
+ *     searchOverhaulRecords(2026-12-17 기록 찾기 — 업체명으로 찾는 일 자체가 남의 기기를 보려는 것.
+ *       **화면에 보여 주기 전용**: 판·IT재고 반영·시트 거울·영업웹 창구에 그 결과를 먹이지 말 것) ·
  *     readOverhaulByIds·readOverhaulWorkMinutes·voidOverhaulRecordRow(전부 **id 로** 읽어 섞일 수 없음) ·
  *     readOverhaulActiveByForeignKeys(남의 기기 전용).
  *   → **새 읽기를 만들 때 `asset_key` 로 좁히면 반드시 `oursOnly` 를 거칠 것.**

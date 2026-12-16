@@ -14,6 +14,8 @@ type Props = {
   onTake: (ids: string[]) => void;
   /** [🗑 지우기] — 손볼 것·기록됨 둘 다 목록에서 치움(저장된 기록은 그대로) */
   onVoid: (ids: string[]) => void;
+  /** [↩ 되살리기] — 치운 줄을 다시 목록으로(잘못 치웠을 때) */
+  onRestore: (ids: string[]) => void;
   /** 이 줄들은 단추를 잠금 */
   busyIds: readonly string[];
 };
@@ -63,7 +65,7 @@ function stateBadge(r: OverhaulInboxRowView) {
  * 📥 CMD 로 받은 원문 — 손볼 것 목록. 값은 전부 props(서버 액션은 위 OverhaulPage 가 부름).
  * 원문 글자는 여기 오지 않음 — 자산번호·시각·이유·글자 수만.
  */
-export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTake, onVoid, busyIds }: Props) {
+export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTake, onVoid, onRestore, busyIds }: Props) {
   const busy = new Set(busyIds);
   const refreshBtn = (
     <button type="button" className="btn oh-btn" disabled={loading} onClick={onRefresh} aria-label="받은 원문 다시 읽기">
@@ -166,7 +168,15 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
                     </button>
                   </>
                 ) : (
-                  <span className="oh-dim">-</span>
+                  <button
+                    type="button"
+                    className="btn oh-btn"
+                    disabled={locked}
+                    onClick={() => onRestore([r.id])}
+                    title="다시 목록으로 꺼내요 — 기록이 됐던 줄은 '기록됨'으로 돌아가요"
+                  >
+                    ↩ 되살리기
+                  </button>
                 )}
               </td>
             </tr>

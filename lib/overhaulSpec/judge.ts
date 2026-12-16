@@ -340,7 +340,8 @@ export function pickLatestRecord<T extends { overhaulDate: string | null; create
 
 /**
  * 한 기기 판정 — 판(OverhaulDeviceView)·미리보기(PasteBlockView)가 같이 씀.
- * 사양 ☑ 기본(V16·R10): done · 기록 사양 ≠ IT재고 B · IT재고 B 가 6조각(또는 빈칸)이라 planSpecEdit 통과 · 시리얼 다름 아님 · 임대중·판매·폐기 아님.
+ * 사양 ☑ 기본(V16·R10): done · 기록 사양 ≠ IT재고 B · IT재고 B 가 6조각(또는 빈칸)이라 planSpecEdit 통과 · 시리얼 다름 아님 · 판매·폐기 아님
+ *   (**임대중은 2026-12-17부터 ☑ 기본에 들어감** — 사양만 넣는 길이 열려 화면 기본값과 같아졌습니다. 위치는 apply.ts 가 따로 막음).
  * 확인 필요(check): 시리얼 다름 · (재고 쪽 위치인데) 오버홀 뒤 출고 기록 · (재고 쪽 위치인데) 날짜 없음/이상.
  * 임대중인데 오버홀 끝(done) = check 아님 → lists.rentedLater(참고만 — 팀장 결정 2026-12-10, 사람이 할 일 없음).
  */
@@ -367,7 +368,8 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
   const stockLabel = String(stock?.specLabel ?? '').trim();
   const specDiffers = isPc && recLabel !== '' && recLabel !== stockLabel;
   let specToStockDefault = false;
-  if (specDiffers && verdict.state === 'done' && !serial.blocksStock && st !== '임대중' && st !== '판매' && st !== '폐기') {
+  // 임대중은 빼지 않음(2026-12-17) — 임대 나간 기기도 **사양만** IT재고에 넣을 수 있어서(apply.ts 가 위치만 막음). 판매·폐기는 그대로 뺌
+  if (specDiffers && verdict.state === 'done' && !serial.blocksStock && st !== '판매' && st !== '폐기') {
     const plan = planSpecEdit(stock?.specLabel ?? '', recLabel);
     specToStockDefault = plan.ok && plan.mode === 'slots' && !plan.same;
   }

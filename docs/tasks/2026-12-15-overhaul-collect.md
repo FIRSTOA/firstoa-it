@@ -142,7 +142,7 @@ CP949 한글 문서는 엄격한 UTF-8 로 거의 반드시 실패한다. **CMD 
 6. `splitOverhaulPaste` → `too_big`·`too_many`·`empty` 는 그대로 400. `headless` 조각은 **버림**(스크립트 앞머리 글이 여기 들어온다). 남은 조각 0 → 400 `no_header`
 7. **폭주 막기** — 받은 원문함 `state='new'`(손볼 것)가 `OVERHAUL_COLLECT_INBOX_MAX`(200) 이상 → 429 `inbox_full` / 최근 10분에 받은 줄이 `OVERHAUL_COLLECT_RATE_PER_10MIN`(60) 이상 → 429 `rate_limited`(둘 다 `Retry-After: 600`)
 8. **① 받은 원문함에 먼저 담음**(지문으로 이미 있는 줄은 빼고 insert) — 뒤 단계가 실패해도 **원문을 안 잃는다**(오버홀 PC 에는 파일이 없으니 더 중요)
-   - 지문이 이미 있고 그 줄이 `void`(사람이 지움)면 **`new` 로 되살림**, `done` 이면 그대로 두고 중복으로 셈
+   - 지문이 이미 있고 그 줄이 `void`(사람이 치움)면 **그대로 두고 안 받음**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게" — 되살리지 않음, 기록도 안 만듦, 응답 줄 `voided`), `done` 이면 그대로 두고 중복으로 셈
    - 받은 원문함 표가 없으면(42P01/PGRST205) **503 `no_table`** — 기록도 안 만듦(반쪽 상태 금지)
 9. **② 기록 만들기** — IT재고 `listAllAssets` 1회(읽기만) → 조각마다 `prepareBlock` → `judgeDevice`(빈 반출·이력) → 같은 기기·같은 날 기록 확인(`readOverhaulActiveByKeys`) → `createOverhaulRecords`
    - **오버홀 날짜 = 한국 오늘**(`kstTodayOf`) · **작업자 `worker` = ''**(CMD 는 모름 — §7-2 Q3) · `created_by = 'CMD'` · `source = 'app'`(DB check 가 `app|sheet` 뿐 — **안 바꿈**) · `mirror_state = 거울 켜짐 ? 'pending' : 'off'` · 소요시간 없음
@@ -267,7 +267,7 @@ FAIL  열쇠가 맞지 않아요 (401)
 3. **시트 등록(나중에)** — `🔁 시트에 다시 적기`(전부) 또는 최근 기록 줄의 `🔁`(그 기록만). 누를 때만 시트에 붙음.
 4. **IT재고 사양·선반 위치(나중에)** — 3단계 `기기 목록`의 `위치 적기`·`사양 다름` 탭에 그 기기가 떠 있음 → 선반 칸 적고 ☑ 사양도 바꾸기 → [저장]. **지금 있는 길 그대로.**
 5. **손볼 것** — 1단계 상자 맨 위 `📥 CMD 로 받은 원문 — 손볼 것 n건`(열 때 1번, `🔄`): 줄마다 이유 + [담기] → 붙여넣기 칸에 글이 들어가고 **지금과 똑같이** [미리보기] → [저장]. 저장되면 그 줄이 `기록됨` 으로(서버가 **지문으로 확인한 것만**).
-6. 쓸모 없는 글은 [🗑 지우기](보관 — 진짜 삭제 아님). 지운 글이 다시 올라오면 **되살아남**.
+6. 쓸모 없는 글은 [🗑 지우기](보관 — 진짜 삭제 아님). 지운 글이 다시 올라오면 **안 받음**(2026-12-17 바뀜 — 검은 창에 "치운 글이라 안 받았어요" 한 줄, 목록 `받은 것 전부`에 `치움` 으로 남음).
 7. 잘못 올라온 기록은 최근 기록의 **[취소]**(이유·이름 필수 — 기존 길). 취소하면 **시트에도 영영 안 감**.
 
 ### 핸드폰(창고)
@@ -299,7 +299,7 @@ FAIL  열쇠가 맞지 않아요 (401)
 ### C4 — 개발실(developer) : 창구(서버만)
 - `lib/overhaulSpec/config.ts` — §2-7 상수 추가(기존 값·주석 안 고침)
 - **새 파일** `lib/overhaulSpec/collect.ts`(순수 — import 는 같은 폴더 `config`·`paste`·`types` 만): 바이트 → 글자(§2-2: BOM·UTF-8·euc-kr·머리말 오라클·깨짐 의심) · 조각 고르기 · 거절 code · **사람이 읽을 응답 글 만들기**(`OK`/`FAIL` + 한국어). 로그 없음, Node 로 바로 시험 가능
-- **새 파일** `lib/overhaulSpec/collectStore.ts`(server-only) — `it_overhaul_inbox` 를 읽고 쓰는 **유일한 곳**: `insertInboxRows`(지문 먼저 → 새 것만 insert, 23505 중복, `void` 되살림) · `countInboxNew` · `countInboxRecent` · `listInbox`(**`raw_text` 안 읽음**) · `readInboxTexts(ids)` · `finishInboxRows` · `markInboxDoneByScreen` · `voidInboxRows`. 표 없음 = 42P01/PGRST205 만
+- **새 파일** `lib/overhaulSpec/collectStore.ts`(server-only) — `it_overhaul_inbox` 를 읽고 쓰는 **유일한 곳**: `insertInboxRows`(지문 먼저 → 새 것만 insert, 23505 중복, `void` 는 그대로 두고 안 받음 — 2026-12-17) · `countInboxNew` · `countInboxRecent` · `listInbox`(**`raw_text` 안 읽음**) · `readInboxTexts(ids)` · `finishInboxRows` · `markInboxDoneByScreen` · `voidInboxRows`. 표 없음 = 42P01/PGRST205 만
 - **새 파일** `lib/overhaulSpec/collectRun.ts`(server-only) — 창구 "일": ①원문함 담기 → ②IT재고 1회 읽기 + `prepareBlock`/`judgeDevice`(빈 반출·이력)/`readOverhaulActiveByKeys`/`createOverhaulRecords` → ③원문함 줄 갱신. **`sheetMirror`·`apply`·`runOverhaulMirror` import 금지**
 - **새 파일** `app/api/export/overhaul/collect/route.ts` — §2-3 순서, reserve 라우트의 본문 읽기·405·no-store·로그 모양 그대로, 응답은 §2-5(text/plain + `x-it-collect`). `maxDuration = 60`·`dynamic = 'force-dynamic'`. import 는 `keyCheck`·`collect`·`collectRun`·`config`·`supabase/server` 만. 머리 주석에 "**방향만 반대** — 받는 창구지만 키로 막는 바깥 창구라 `/api/export` 아래" + "`requireApiUser` 안 붙임(예외 자리)"
 - `lib/supabase/server.ts` — `OVERHAUL_INBOX_TABLE` 한 줄 + 주석

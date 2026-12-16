@@ -49,6 +49,7 @@ import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locati
 import { isForeignRecord, OVERHAUL_VENDOR_REQUIRED_TEXT } from '@/lib/overhaulSpec/owner';
 import { duplicateFlags, splitOverhaulPaste } from '@/lib/overhaulSpec/paste';
 import { recordFingerprint, sheetBottomDiffers } from '@/lib/overhaulSpec/mirrorPlan';
+import { cleanOverhaulQuery, OVERHAUL_SEARCH_MIN } from '@/lib/overhaulSpec/search';
 import { sha256Hex } from '@/lib/overhaulSpec/rawStore';
 import { runOverhaulMirror, type OverhaulMirrorRun } from '@/lib/overhaulSpec/sheetMirror';
 import {
@@ -84,10 +85,12 @@ import {
   readOverhaulRecent,
   readOverhaulWorkMinutes,
   replaceOverhaulRecord,
+  searchOverhaulRecords,
   setOverhaulListHidden,
   setOverhaulWorkMinutes,
   voidOverhaulRecordRow,
   type NewOverhaulRecord,
+  type OverhaulSearchRow,
   type OverhaulSpecRow,
 } from '@/lib/overhaulSpec/store';
 import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
@@ -120,6 +123,7 @@ import type {
   OverhaulSaveInput,
   OverhaulSaveResult,
   OverhaulSaveRow,
+  OverhaulSearchResult,
   OverhaulSheetStatus,
   OverhaulSlots,
   OverhaulStockView,
@@ -658,7 +662,11 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
 
 // ───────── ③ 판 읽기 ─────────
 
-function recordView(r: OverhaulSpecRow, workMinutes: Map<string, number> | null | undefined): OverhaulRecordView {
+/**
+ * 기록 한 줄 → 화면 모양(④ 최근 기록·기록 찾기 공용 — 찾기도 같은 표에 그림).
+ * 받는 칸은 OverhaulSearchRow(찾기가 읽는 좁은 칸) — OverhaulSpecRow 는 그 칸을 다 가지고 있어 그대로 넣을 수 있음.
+ */
+function recordView(r: OverhaulSearchRow, workMinutes: Map<string, number> | null | undefined): OverhaulRecordView {
   return {
     id: r.id,
     assetId: r.asset_id,
@@ -872,6 +880,48 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
     };
   } catch (err) {
     return failFrom(err, 'board');
+  }
+}
+
+// ───────── ④ 기록 찾기(자산번호·업체명·시리얼) ─────────
+
+const searchFail = (code: string, message: string): OverhaulSearchResult => ({ ok: false, code, message, rows: [], capped: false });
+
+/**
+ * 기록 찾기(2026-12-17 사용자 "오버홀기록에서 업체명이나 자산번호 등으로 검색해서 기록볼수있게") — **전 기간**(최근 기록 60일·100건과 별개 길).
+ * 읽기만: 앱 DB 한 번(+ 소요시간 한 번) — 구글시트·IT재고는 안 읽음. revalidatePath 없음.
+ * 업체명은 **남의 기기(고객사 소유 PC) 업체명**뿐(IT재고 거래처 이름은 아직 안 붙임 — 사용자 답 2026-12-17).
+ * 남의 기기도 같이 나오므로(불변식 F — store.searchOverhaulRecords 머리 주석) 이 결과는 **화면에 보여 주기 전용**.
+ */
+export async function searchOverhaulRecordsAction(q: string): Promise<OverhaulSearchResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return searchFail('guard', g);
+  const clean = cleanOverhaulQuery(q);
+  // 두 글자 미만이면 DB 를 안 읽음(아무것도 안 적었으면 조용히 빈 결과 — 화면이 최근 기록으로 돌아감)
+  if (!clean.ok) {
+    return clean.reason === 'short'
+      ? searchFail('short', `${OVERHAUL_SEARCH_MIN}글자 이상 적어 주세요.`)
+      : { ok: true, code: 'ok', message: '', rows: [], capped: false };
+  }
+  const startedAt = Date.now();
+  try {
+    if (!isSupabaseConfigured()) return searchFail('no_config', 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+    const found = await searchOverhaulRecords({ q: clean.q });
+    // 소요시간(칸이 없거나 못 읽으면 '-' 로만 — 찾은 줄은 그대로 보여 줌)
+    let workMinutes: Map<string, number> | null | undefined;
+    try {
+      workMinutes = await readOverhaulWorkMinutes(found.rows.map((r) => r.id));
+    } catch {
+      workMinutes = undefined;
+    }
+    // 로그에 찾는 글자·업체명·자산번호는 넣지 않음(건수·ms 만)
+    console.info(`${OVERHAUL_LOG_TAG} search`, found.rows.length, found.capped ? 'capped' : '', `${Date.now() - startedAt}ms`);
+    return { ok: true, code: 'ok', message: '', rows: found.rows.map((r) => recordView(r, workMinutes)), capped: found.capped };
+  } catch (err) {
+    const res = failFrom(err, 'search');
+    const code = 'missingTable' in res ? 'missing_table' : isOverhaulStoreError(err) ? err.code : 'failed';
+    return searchFail(code, res.error);
   }
 }
 

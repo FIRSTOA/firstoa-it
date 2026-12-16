@@ -5,6 +5,9 @@ import 'server-only';
  *   ② 기록 만들기 — IT재고 listAllAssets **1회(읽기만)** → 조각마다 prepareBlock → judgeDevice(빈 반출·이력) → 같은 날 확인 → createOverhaulRecords
  *   ③ 받은 원문함 줄 갱신(기록됨 / 손볼 것 + 이유 코드)
  *
+ * **사람이 치운(void) 줄은 같은 글이 다시 올라와도 안 받습니다**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게 해주고") —
+ *   되살리지 않고(collectStore.insertInboxRows), 기록도 안 만들고, 그 줄은 'void' 그대로. 검은 창 응답에만 `voided` 한 줄.
+ *
  * **바깥에 아무것도 안 씀** — 구글시트·네이버·카톡 쓰기 0(sheetMirror·apply·runOverhaulMirror·enqueueOutbox 를 import 하지 않음).
  * 창구가 만든 기록은 거울이 켜져 있으면 mirror_state 'pending' → **사람이 /overhaul 에서 🔁 를 누를 때** 시트에 붙음.
  * 로그는 code·건수만(원문·자산번호·호스트네임·업체명 금지) — 자세한 줄은 route 가 한 줄로 남김.
@@ -176,6 +179,11 @@ export async function runOverhaulCollect(input: {
     }
     if (row.state === 'done') {
       e.line.kind = 'already';
+      continue;
+    }
+    if (row.state === 'void') {
+      // 사람이 치운 글 — **되살리지 않고 기록도 안 만듦**(2026-12-17 사용자 "받은 사양중 지운건 다시 표시안되게"). 검은 창에만 한 줄
+      e.line.kind = 'voided';
       continue;
     }
     // 'new' 일 때만 기록 만들기 대상(그 사이 사람이 치웠으면 그대로 두고 손볼 것으로만 알림)
