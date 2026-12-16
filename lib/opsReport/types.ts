@@ -59,7 +59,7 @@ export const OPS_AREA_KEYS: readonly OpsAreaKey[] = OPS_AREAS.map((a) => a.key);
 
 /**
  * 영역 상태 — 담당자가 고른 것 → 없으면 고객 환경 파악 점검 결과 → 없으면 '미확인'(paperText.areaStatusOf).
- * 저장 값은 이 글자들, 종이·고르기 글자는 OPS_AREA_STATUS_LABEL(자산관리의 '미확인'만 종이에 '확인 필요'). 고르기 순서 = OPS_AREA_STATUS_ORDER.
+ * 저장 값은 이 글자들, 종이·고르기 글자는 OPS_AREA_STATUS_LABEL. 고르기 순서 = OPS_AREA_STATUS_ORDER.
  */
 export const OPS_AREA_STATUSES = ['미확인', '정상', '주의', '조치 필요'] as const;
 export type OpsAreaStatus = (typeof OPS_AREA_STATUSES)[number];
@@ -186,11 +186,11 @@ export type OpsAuto = {
 
 // ───────── 담당자가 쓰는 칸(manual jsonb) ─────────
 
-/** 고객 환경 기반 추천 서비스(제안) 한 줄 */
-export type OpsProposal = { title: string; reason: string; price: string };
+/** 고객 맞춤 IT 개선 제안 한 줄 — ok = 담당자가 이 상품을 승인함(승인한 것만 고객용 PDF 에 나옴) */
+export type OpsProposal = { title: string; reason: string; price: string; ok?: boolean };
 
 /**
- * 종이 모양 = 견본(2026-12-16 2차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 고객 환경 파악 점검 내용**이 나오고,
+ * 종이 모양 = 견본(2026-12-16 5차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 저절로 만든 글**(고객 환경 파악 점검 + ITAS 숫자)이 나오고,
  * 담당자가 쓰면 그 글이 대신함 — 빈 글자('')도 "일부러 비움"으로 그대로 저장. 숫자 칸은 정수만(null·없음 = 안 적음).
  */
 export type OpsManual = {
@@ -218,8 +218,9 @@ export type OpsManual = {
   /** 원격처리·방문처리 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
   remoteCount?: number | null;
   visitCount?: number | null;
-  /** 고객 환경 기반 추천 서비스(제안) — 없으면 점검 결과로 만든 제안(화면에만). proposalsOk(담당자 승인)일 때만 PDF 에 나옴 */
+  /** 고객 맞춤 IT 개선 제안 — 없으면 후보만(화면에만, 전부 승인 전). 상품마다 ok(담당자 승인)일 때만 PDF 에 나옴 */
   proposals?: OpsProposal[];
+  /** 옛 저장(목록 전체 승인 하나) — 읽기만, 새로 저장하면 상품마다 ok 로 바뀜(store.cleanManual) */
   proposalsOk?: boolean;
 };
 

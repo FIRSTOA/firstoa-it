@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus } from '@/app/ops-report/actions';
-import { autoConclusion, autoIssues, autoPlan } from '@/lib/opsReport/aggregate';
+import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
-import { areaAutoText, areaNextOf, areaNoteOf, areaStatusText, autoTextOf, dateDot, envAreaOf, proposalsOf, textOf, type TextKey } from '@/lib/opsReport/paperText';
-import { periodLabel } from '@/lib/opsReport/period';
+import { areaAutoText, areaNextOf, areaNoteOf, autoTextOf, dateDot, envAreaOf, NO_CHECK_TEXT, proposalsOf, textOf, type TextKey } from '@/lib/opsReport/paperText';
+import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import {
   OPS_AREA_STATUS_LABEL,
   OPS_AREA_STATUS_ORDER,
@@ -40,10 +40,11 @@ import './opsReport.css';
 
 /**
  * IT 운영 보고서 상세(/ops-report/view?c=&p=) — 종이 보기 · 수정(담당자 칸) · 상태(초안 → 검토 완료 → 확정, 확정 풀기는 사유와 함께) · 전송 기록·변경 이력 창 · 자동 집계 다시 하기 · PDF(새 탭 인쇄 페이지).
+ * - 단추 줄 = 견본(2026-12-16 5차) "고객 제출용 월간 보고서" [수정][수정 저장][검토 완료][확정][PDF 출력] — 늘 다섯 개가 보이고 지금 못 누르는 것은 흐리게(까닭은 title). 나머지는 그 아래 줄.
  * - 저장된 보고서가 없으면 지금 데이터로 계산한 미리보기 — [초안 만들기] 또는 [수정]을 누르면 그때 저장.
- * - 수정 = 종이의 칸 자리에 입력칸. 고객 환경 파악에서 온 글은 입력칸에 미리 들어 있고, 고치면 담당자 글로 저장([점검 내용으로]로 되돌림).
+ * - 수정 = 종이의 칸 자리에 입력칸. 저절로 채운 글(점검·접수)은 입력칸에 미리 들어 있고, 고치면 담당자 글로 저장([자동 글로]·[점검 내용으로]로 되돌림).
  *   자동 숫자(ITAS·임대리스트)는 그대로 보임.
- * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [저장]은 막힘(띠로 알림).
+ * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
  */
@@ -270,8 +271,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         const cur = textOf(k, auto, d).replace(/\s+$/, '');
         return { ...d, [k]: cur ? `${cur}\n${v}` : v };
       });
-    const numInput = (k: NumKey, label: string, unit: string, max: number, wide = false) => (
-      <span className={`opr-num-wrap${wide ? ' wide' : ''}`}>
+    const numInput = (k: NumKey, label: string, max: number, none: string, unit = '') => (
+      <span className={`opr-num-wrap${unit ? '' : ' wide'}`}>
         <input
           className="opr-edit-num"
           type="number"
@@ -280,7 +281,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           max={max}
           step={1}
           aria-label={label}
-          placeholder="미입력"
+          placeholder={none}
           value={typeof draft[k] === 'number' ? String(draft[k]) : ''}
           onChange={(e) => {
             const v = e.target.value.trim();
@@ -291,30 +292,33 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         {unit}
       </span>
     );
-    /** 글 칸 — 담당자가 안 썼으면 점검 내용으로 만든 글이 들어 있음 */
-    const textBox = (k: TextKey, opts: { label: string; placeholder: string; hint: string; suggest: string; short?: boolean }): ReactNode => {
+    /** 글 칸 — 담당자가 안 썼으면 저절로 만든 글(점검·접수)이 들어 있음 */
+    const textBox = (k: TextKey, opts: { label: string; placeholder: string; hint: string; suggest?: string }): ReactNode => {
       const own = draft[k] !== undefined;
-      const fromCheck = autoTextOf(k, auto, draft);
+      const made = autoTextOf(k, auto, draft);
+      const shown = textOf(k, auto, draft);
+      const suggest = opts.suggest && !shown.includes(opts.suggest) ? opts.suggest : '';
       return (
         <div className="opr-edit-list">
           <textarea
-            className={`opr-textarea${opts.short ? ' short' : ''}`}
+            className="opr-textarea"
             aria-label={opts.label}
             maxLength={OPS_TEXT_MAX}
             placeholder={opts.placeholder}
-            value={own ? draft[k] : fromCheck}
+            rows={Math.min(14, Math.max(2, shown.split('\n').length))}
+            value={shown}
             onChange={(e) => put({ [k]: e.target.value })}
           />
           <div className="opr-ref-head">
-            <span className="opr-count">{!own && fromCheck ? '고객 환경 점검에서 온 글 — 고치면 담당자 글로 저장돼요' : opts.hint}</span>
+            <span className="opr-count">{!own && made ? '저절로 채운 글 — 고치면 담당자 글로 저장돼요' : opts.hint}</span>
             <span className="opr-ref-btns">
-              {own && fromCheck ? (
-                <button type="button" onClick={() => put({ [k]: undefined })} title={fromCheck}>
-                  점검 내용으로
+              {own && made ? (
+                <button type="button" onClick={() => put({ [k]: undefined })} title={made}>
+                  자동 글로
                 </button>
               ) : null}
-              {opts.suggest ? (
-                <button type="button" onClick={() => addText(k, opts.suggest)} title={opts.suggest}>
+              {suggest ? (
+                <button type="button" onClick={() => addText(k, suggest)} title={suggest}>
                   접수 문장 넣기
                 </button>
               ) : null}
@@ -338,7 +342,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           value={own.status ?? ''}
           onChange={(e) => setDraft((d) => withArea(d, a.key, { status: (e.target.value || undefined) as OpsAreaStatus | undefined }))}
         >
-          <option value="">{checked ? `${OPS_AREA_STATUS_LABEL[env.status]}(점검)` : areaStatusText(a.key, '미확인')}</option>
+          <option value="">{checked ? `${OPS_AREA_STATUS_LABEL[env.status]}(점검)` : OPS_AREA_STATUS_LABEL.미확인}</option>
           {OPS_AREA_STATUS_ORDER.filter((s) => checked || s !== '미확인' || own.status === s).map((s) => (
             <option key={s} value={s}>
               {OPS_AREA_STATUS_LABEL[s]}
@@ -348,9 +352,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       );
       areaNote[a.key] = (
         <>
-          {autoText || env ? (
+          {autoText || own.note !== undefined || own.next !== undefined ? (
             <span className="opr-auto-line">
-              {[autoText ? `자동: ${autoText}` : '', env ? `점검 ${dateDot(env.on) || '날짜 없음'}` : ''].filter(Boolean).join(' · ')}
+              {autoText ? `자동: ${autoText}` : ''}
               {env && (own.note !== undefined || own.next !== undefined) ? (
                 <button type="button" onClick={() => setDraft((d) => withArea(d, a.key, { note: undefined, next: undefined }))}>
                   점검 내용으로
@@ -362,9 +366,10 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
             className="opr-edit-input"
             aria-label={`${a.label} 확인 내용`}
             maxLength={OPS_NOTE_MAX}
-            placeholder="확인 내용"
+            placeholder={NO_CHECK_TEXT}
             value={areaNoteOf(auto, draft, a.key)}
-            onChange={(e) => setDraft((d) => withArea(d, a.key, { note: e.target.value }))}
+            // 점검 글이 있는 칸을 지우면 '일부러 비움', 점검 글이 없으면 안 적은 것으로
+            onChange={(e) => setDraft((d) => withArea(d, a.key, { note: e.target.value || (env?.content ? '' : undefined) }))}
           />
         </>
       );
@@ -381,38 +386,32 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     }
 
     const proposals = proposalsOf(auto, draft);
-    const putProposal = (i: number, patch: Partial<OpsProposal>) => put({ proposals: proposals.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+    // 승인하거나 고치면 지금 보이는 목록을 그대로 저장(나중에 점검이 바뀌어도 승인한 글만 나가게). 승인은 상품마다 ok
+    const putProposals = (list: OpsProposal[]) => put({ proposals: list, proposalsOk: undefined });
+    const putProposal = (i: number, patch: Partial<OpsProposal>) => putProposals(proposals.map((p, j) => (j === i ? { ...p, ...patch } : p)));
     const proposalBox = (
       <div className="opr-prop-edit">
         {proposals.map((p, i) => (
           <div key={i} className="row">
+            <input type="checkbox" aria-label={`제안 ${i + 1} 승인`} title="승인 — 고객용 PDF에 표시" checked={p.ok === true} onChange={(e) => putProposal(i, { ok: e.target.checked || undefined })} />
             <input className="opr-edit-input" aria-label={`제안 ${i + 1} 이름`} maxLength={OPS_PROPOSAL_TITLE_MAX} placeholder="제안 이름" value={p.title} onChange={(e) => putProposal(i, { title: e.target.value })} />
             <input className="opr-edit-input" aria-label={`제안 ${i + 1} 까닭`} maxLength={OPS_PROPOSAL_REASON_MAX} placeholder="왜 필요한지" value={p.reason} onChange={(e) => putProposal(i, { reason: e.target.value })} />
             <input className="opr-edit-input" aria-label={`제안 ${i + 1} 금액`} maxLength={OPS_PROPOSAL_PRICE_MAX} placeholder="별도 견적" value={p.price} onChange={(e) => putProposal(i, { price: e.target.value })} />
-            <button type="button" aria-label={`제안 ${i + 1} 빼기`} onClick={() => put({ proposals: proposals.filter((_, j) => j !== i), ...(proposals.length === 1 ? { proposalsOk: undefined } : {}) })}>
+            <button type="button" aria-label={`제안 ${i + 1} 빼기`} onClick={() => putProposals(proposals.filter((_, j) => j !== i))}>
               빼기
             </button>
           </div>
         ))}
         <div className="opr-ref-head">
-          <label className="opr-approve">
-            <input
-              type="checkbox"
-              checked={draft.proposalsOk === true}
-              disabled={!proposals.length}
-              // 승인하면 지금 보이는 제안을 그대로 저장(나중에 점검이 바뀌어도 승인한 글만 나가게)
-              onChange={(e) => put(e.target.checked ? { proposals, proposalsOk: true } : { proposalsOk: undefined })}
-            />
-            담당자 승인 — 고객용 PDF에 표시
-          </label>
+          <span className="opr-count">체크한 상품만 고객용 PDF에 나와요(지금 {proposals.filter((p) => p.ok).length}개)</span>
           <span className="opr-ref-btns">
             {draft.proposals ? (
-              <button type="button" onClick={() => put({ proposals: undefined, proposalsOk: undefined })}>
-                점검 내용으로
+              <button type="button" onClick={() => put({ proposals: undefined, proposalsOk: undefined })} title="고친 글과 승인을 지우고 처음 후보로">
+                처음 목록으로
               </button>
             ) : null}
             {proposals.length < OPS_PROPOSALS_MAX ? (
-              <button type="button" onClick={() => put({ proposals: [...proposals, { title: '', reason: '', price: '별도 견적' }] })}>
+              <button type="button" onClick={() => putProposals([...proposals, { title: '', reason: '', price: '별도 견적' }])}>
                 제안 추가
               </button>
             ) : null}
@@ -438,18 +437,17 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         placeholder: '예: IT 운영은 전반적으로 안정적입니다. SSD 상태와 백업 복구 시험에 추가 확인이 필요합니다.',
         hint: '고객이 가장 먼저 읽는 한두 문장',
         suggest: autoConclusion(auto),
-        short: true,
       }),
-      assetTotal: auto.assets.state === 'ok' ? undefined : numInput('assetTotal', '관리 자산 수', '대', OPS_COUNT_MAX),
+      assetTotal: auto.assets.state === 'ok' ? undefined : numInput('assetTotal', '관리 자산 수', OPS_COUNT_MAX, '확인 필요', '대'),
       areaStatus,
       areaNote,
       areaNext,
-      remoteCount: numInput('remoteCount', '원격처리 건수', '건', OPS_COUNT_MAX),
-      visitCount: numInput('visitCount', '방문처리 건수', '건', OPS_COUNT_MAX),
-      issues: textBox('issues', { label: '관리 필요 사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem, suggest: autoIssues(auto).join('\n') }),
-      plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem, suggest: autoPlan(auto).join('\n') }),
-      assetNew: auto.assetMove ? undefined : numInput('assetNew', '신규 등록 대수', '대', OPS_COUNT_MAX),
-      assetOut: auto.assetMove ? undefined : numInput('assetOut', '회수·폐기 대수', '대', OPS_COUNT_MAX),
+      remoteCount: numInput('remoteCount', '원격처리 건수', OPS_COUNT_MAX, '미집계', '건'),
+      visitCount: numInput('visitCount', '방문처리 건수', OPS_COUNT_MAX, '미집계', '건'),
+      issues: textBox('issues', { label: '관리 필요사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem }),
+      plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem }),
+      assetNew: auto.assetMove ? undefined : numInput('assetNew', '신규 등록 대수', OPS_COUNT_MAX, '확인 필요', '대'),
+      assetOut: auto.assetMove ? undefined : numInput('assetOut', '회수·폐기 대수', OPS_COUNT_MAX, '확인 필요', '대'),
       assetNote: (
         <textarea
           className="opr-textarea short"
@@ -460,9 +458,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           onChange={(e) => put({ assetNote: e.target.value || undefined })}
         />
       ),
-      saveCases: numInput('saveCases', '절감 근거가 확인된 건수', '건', OPS_COUNT_MAX, true),
-      saveMinutes: numInput('saveMinutes', '건당 절감시간(분)', '분', OPS_MINUTES_MAX, true),
-      hourlyWage: numInput('hourlyWage', '시간당 인건비(원)', '원', OPS_WAGE_MAX, true),
+      saveCases: numInput('saveCases', '절감 근거가 확인된 건수', OPS_COUNT_MAX, '미입력'),
+      saveMinutes: numInput('saveMinutes', '건당 절감시간(분)', OPS_MINUTES_MAX, '미입력'),
+      hourlyWage: numInput('hourlyWage', '시간당 인건비(원)', OPS_WAGE_MAX, '미입력'),
       proposals: proposalBox,
     };
   }, [editing, draft, auto, writtenOn]);
@@ -490,131 +488,136 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         </h2>
         <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '저장 전'}</span>
         {report?.manageReady && (status === 'final' || report.send.tries > 0) ? <span className={`opr-pill send-${report.send.status}`}>{OPS_SEND_LABEL[report.send.status]}</span> : null}
-        <div className="opr-detail-actions">
-          {canWrite ? <NameField by={by} onBy={rememberBy} /> : null}
-          {editing ? (
-            <>
-              <button type="button" className="btn btn-primary" disabled={isBusy || !tableReady} onClick={onSave} title={tableReady ? '' : '보고서 표(SQL 순서표 49)가 생기면 저장돼요'}>
-                {busy === 'save' ? '저장 중…' : '저장'}
-              </button>
+        {canWrite ? <NameField by={by} onBy={rememberBy} /> : null}
+      </div>
+
+      <section className="opr-view-box">
+        <div className={`opr-view-h${editing ? ' editing' : ''}`}>
+          <h3>고객 제출용 {isMonthPeriod(period) ? '월간' : '연간'} 보고서</h3>
+          <div className="opr-detail-actions">
+            <button type="button" className="btn btn-ghost rest" disabled={isBusy || editing || !canEdit} onClick={onEdit} title={status === 'final' ? '확정한 보고서예요 — 먼저 확정 풀기' : ''}>
+              {busy === 'edit' ? '여는 중…' : '수정'}
+            </button>
+            <button
+              type="button"
+              className={`btn ${editing ? 'btn-primary' : 'btn-ghost'}`}
+              disabled={isBusy || !editing || !tableReady}
+              onClick={onSave}
+              title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 저장돼요' : editing ? '' : '수정을 누른 뒤 저장할 수 있어요'}
+            >
+              {busy === 'save' ? '저장 중…' : '수정 저장'}
+            </button>
+            {editing ? (
               <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCancel}>
                 취소
               </button>
-            </>
-          ) : (
-            <>
-              {!report && canWrite ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCreate}>
-                  {busy === 'create' ? '만드는 중…' : '초안 만들기'}
-                </button>
-              ) : null}
-              {canEdit ? (
-                <button type="button" className="btn btn-primary" disabled={isBusy} onClick={onEdit}>
-                  {busy === 'edit' ? '여는 중…' : '수정'}
-                </button>
-              ) : null}
-              {report && status === 'draft' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('reviewed')}>
-                  검토 완료
-                </button>
-              ) : null}
-              {report && status === 'reviewed' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('draft')}>
-                  초안으로
-                </button>
-              ) : null}
-              {report && status === 'reviewed' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('final')}>
-                  확정
-                </button>
-              ) : null}
-              {report && status === 'final' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy || unlock !== null} onClick={() => setUnlock('')}>
-                  확정 풀기
-                </button>
-              ) : null}
-              {report?.manageReady ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setHistory(true)}>
-                  전송·변경 이력
-                </button>
-              ) : null}
-              {report && status !== 'final' ? (
-                <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채움 — 담당자 글은 그대로">
-                  {busy === 'refresh' ? '세는 중…' : '자동 집계 다시 하기'}
-                </button>
-              ) : null}
-            </>
-          )}
-          <button type="button" className="btn btn-ghost" onClick={onPdf}>
-            PDF 출력
-          </button>
+            ) : null}
+            <button type="button" className="btn btn-ghost rest" disabled={isBusy || editing || !canWrite || status !== 'draft'} onClick={() => onStatus('reviewed')} title={editing ? '먼저 저장하거나 취소해 주세요' : !report ? '초안을 만든 뒤 할 수 있어요' : ''}>
+              검토 완료
+            </button>
+            <button type="button" className="btn btn-primary rest" disabled={isBusy || editing || !canWrite || status !== 'reviewed'} onClick={() => onStatus('final')} title={status === 'final' ? '확정한 보고서예요' : editing ? '먼저 저장하거나 취소해 주세요' : status === 'reviewed' ? '' : '검토 완료한 뒤 확정할 수 있어요'}>
+              확정
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onPdf}>
+              PDF 출력
+            </button>
+          </div>
         </div>
-      </div>
+        {!editing && (report || canWrite) ? (
+          <div className="opr-view-more">
+            {!report ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCreate}>
+                {busy === 'create' ? '만드는 중…' : '초안 만들기'}
+              </button>
+            ) : null}
+            {status === 'reviewed' ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => onStatus('draft')}>
+                초안으로
+              </button>
+            ) : null}
+            {status === 'final' ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy || unlock !== null} onClick={() => setUnlock('')}>
+                확정 풀기
+              </button>
+            ) : null}
+            {report && status !== 'final' ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채움 — 담당자 글은 그대로">
+                {busy === 'refresh' ? '세는 중…' : '자동 집계 다시 하기'}
+              </button>
+            ) : null}
+            {report?.manageReady ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setHistory(true)}>
+                전송·변경 이력
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
-      {msg ? (
-        <div className={`opr-msg ${msg.kind}`} role="status">
-          {msg.text}
-        </div>
-      ) : null}
-      {reportsTable === 'no_table' ? (
-        <div className="opr-band warn">
-          {editing
-            ? '보고서 표가 아직 없어 지금 쓴 내용은 저장되지 않아요 — SQL 순서표 49번을 실행하면 [저장]이 켜져요. 칸 모양만 확인해 주세요.'
-            : '보고서 표가 아직 없어요 — SQL 순서표 49번을 실행하면 저장·상태를 쓸 수 있어요. 지금은 ITAS 접수와 고객 환경 점검으로 채운 미리보기예요([수정]으로 칸 모양은 볼 수 있어요).'}
-        </div>
-      ) : null}
-      {reportsTable === 'error' && editing ? <div className="opr-band bad">보고서 표를 읽지 못해 지금은 저장할 수 없어요 — 잠시 뒤 새로 고쳐 주세요.</div> : null}
-      {noName ? <div className="opr-band warn">업체명이 없는 접수 묶음이에요 — 보고서를 만들 수 없어요. ITAS 접수에서 업체명을 확인해 주세요.</div> : null}
-      {auto.company.flag === 'unclear' && !noName ? (
-        <div className="opr-band warn">업체 이름이 짧거나 일반적인 말이라 같은 업체인지 확인이 필요해요. 맞는 업체인지 ITAS 접수를 확인한 뒤 쓰세요.</div>
-      ) : null}
-      {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
-      {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
-      {status === 'final' && unlock === null ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
-      {status === 'final' && unlock !== null ? (
-        <div className="opr-band warn opr-unlock">
-          <span>
-            확정을 풀면 검토 완료로 돌아가고 전송 상태는 미전송이 돼요(지난 전송 기록은 남아요). 확정한 사람{report?.finalizedBy ? `(${report.finalizedBy})` : ''}이나 보고서 담당자만 풀 수 있어요.
-          </span>
-          <input className="opr-input" aria-label="확정을 푸는 사유" autoFocus maxLength={OPS_REASON_MAX} placeholder="사유(기록에 남아요) — 예: AS 건수 다시 확인" value={unlock} onChange={(e) => setUnlock(e.target.value)} />
-          <button type="button" className="btn btn-primary" disabled={isBusy || Array.from(unlock.trim()).length < 2} onClick={() => onStatus('reviewed', unlock)}>
-            확정 풀기
-          </button>
-          <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setUnlock(null)}>
-            취소
-          </button>
-        </div>
-      ) : null}
-      {envNewer && status !== 'final' ? (
-        <div className="opr-band info">
-          이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
-        </div>
-      ) : null}
-      {!noName ? (
-        <div className="opr-detail-meta">
-          {env.state === 'ok'
-            ? `고객 환경 점검에서 가져옴: ${OPS_AREA_STATUS_ORDER.map((s) => `${OPS_AREA_STATUS_LABEL[s]} ${s === '미확인' ? 6 - env.areas.filter((x) => x.status !== s).length : env.areas.filter((x) => x.status === s).length}`).join(' · ')} (마지막 저장 ${kstWhen(env.updatedAt)})`
-            : env.state === 'none'
-              ? '고객 환경 파악에 저장한 점검이 없어 관리영역이 미점검이에요 — 점검을 저장하면 상태·확인 내용·다음 조치가 여기에 들어와요'
-              : env.state === 'no_table'
-                ? '고객 환경 파악 표가 아직 없어요(SQL 순서표 52번) — 실행하고 점검을 저장하면 관리영역 상태가 여기에 들어와요'
-                : '고객 환경 파악을 못 읽어 관리영역이 비어 있어요 — 잠시 뒤 새로 고쳐 주세요'}{' '}
-          {envLink}
-        </div>
-      ) : null}
-      {auto.company.names.length > 1 ? <div className="opr-detail-meta">같은 업체로 묶은 이름: {auto.company.names.join(' · ')}</div> : null}
-      {report ? (
-        <div className="opr-detail-meta">
-          만든 사람 {report.createdBy || '—'}
-          {report.createdVia === 'cron' ? '(매월 자동)' : ''} · 마지막 수정 {report.updatedBy || '—'} {kstWhen(report.updatedAt)}
-          {report.reviewedBy ? ` · 검토 ${report.reviewedBy} ${kstWhen(report.reviewedAt)}` : ''}
-          {report.finalizedBy ? ` · 확정 ${report.finalizedBy} ${kstWhen(report.finalizedAt)}` : ''} · 자동 집계 {kstWhen(auto.computedAt)}
-        </div>
-      ) : null}
+        {msg ? (
+          <div className={`opr-msg ${msg.kind}`} role="status">
+            {msg.text}
+          </div>
+        ) : null}
+        {reportsTable === 'no_table' ? (
+          <div className="opr-band warn">
+            {editing
+              ? '보고서 표가 아직 없어 지금 쓴 내용은 저장되지 않아요 — SQL 순서표 49번을 실행하면 [수정 저장]이 켜져요. 칸 모양만 확인해 주세요.'
+              : '보고서 표가 아직 없어요 — SQL 순서표 49번을 실행하면 저장·상태를 쓸 수 있어요. 지금은 ITAS 접수와 고객 환경 점검으로 채운 미리보기예요([수정]으로 칸 모양은 볼 수 있어요).'}
+          </div>
+        ) : null}
+        {reportsTable === 'error' && editing ? <div className="opr-band bad">보고서 표를 읽지 못해 지금은 저장할 수 없어요 — 잠시 뒤 새로 고쳐 주세요.</div> : null}
+        {noName ? <div className="opr-band warn">업체명이 없는 접수 묶음이에요 — 보고서를 만들 수 없어요. ITAS 접수에서 업체명을 확인해 주세요.</div> : null}
+        {auto.company.flag === 'unclear' && !noName ? (
+          <div className="opr-band warn">업체 이름이 짧거나 일반적인 말이라 같은 업체인지 확인이 필요해요. 맞는 업체인지 ITAS 접수를 확인한 뒤 쓰세요.</div>
+        ) : null}
+        {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
+        {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
+        {status === 'final' && unlock === null ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
+        {status === 'final' && unlock !== null ? (
+          <div className="opr-band warn opr-unlock">
+            <span>
+              확정을 풀면 검토 완료로 돌아가고 전송 상태는 미전송이 돼요(지난 전송 기록은 남아요). 확정한 사람{report?.finalizedBy ? `(${report.finalizedBy})` : ''}이나 보고서 담당자만 풀 수 있어요.
+            </span>
+            <input className="opr-input" aria-label="확정을 푸는 사유" autoFocus maxLength={OPS_REASON_MAX} placeholder="사유(기록에 남아요) — 예: AS 건수 다시 확인" value={unlock} onChange={(e) => setUnlock(e.target.value)} />
+            <button type="button" className="btn btn-primary" disabled={isBusy || Array.from(unlock.trim()).length < 2} onClick={() => onStatus('reviewed', unlock)}>
+              확정 풀기
+            </button>
+            <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => setUnlock(null)}>
+              취소
+            </button>
+          </div>
+        ) : null}
+        {envNewer && status !== 'final' ? (
+          <div className="opr-band info">
+            이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
+          </div>
+        ) : null}
+        {!noName ? (
+          <div className="opr-detail-meta">
+            {env.state === 'ok'
+              ? `고객 환경 점검에서 가져옴: ${OPS_AREA_STATUS_ORDER.map((s) => `${OPS_AREA_STATUS_LABEL[s]} ${s === '미확인' ? 6 - env.areas.filter((x) => x.status !== s).length : env.areas.filter((x) => x.status === s).length}`).join(' · ')} (마지막 저장 ${kstWhen(env.updatedAt)})`
+              : env.state === 'none'
+                ? '고객 환경 파악에 저장한 점검이 없어 관리영역이 미점검이에요 — 점검을 저장하면 상태·확인 내용·다음 조치가 여기에 들어와요'
+                : env.state === 'no_table'
+                  ? '고객 환경 파악 표가 아직 없어요(SQL 순서표 52번) — 실행하고 점검을 저장하면 관리영역 상태가 여기에 들어와요'
+                  : '고객 환경 파악을 못 읽어 관리영역이 비어 있어요 — 잠시 뒤 새로 고쳐 주세요'}{' '}
+            {envLink}
+          </div>
+        ) : null}
+        {auto.company.names.length > 1 ? <div className="opr-detail-meta">같은 업체로 묶은 이름: {auto.company.names.join(' · ')}</div> : null}
+        {report ? (
+          <div className="opr-detail-meta">
+            만든 사람 {report.createdBy || '—'}
+            {report.createdVia === 'cron' ? '(매월 자동)' : ''} · 마지막 수정 {report.updatedBy || '—'} {kstWhen(report.updatedAt)}
+            {report.reviewedBy ? ` · 검토 ${report.reviewedBy} ${kstWhen(report.reviewedAt)}` : ''}
+            {report.finalizedBy ? ` · 확정 ${report.finalizedBy} ${kstWhen(report.finalizedAt)}` : ''} · 자동 집계 {kstWhen(auto.computedAt)}
+          </div>
+        ) : null}
 
-      <div className="opr-paper-wrap">
-        <OpsReportPaper auto={auto} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} />
-      </div>
+        <div className="opr-paper-wrap">
+          <OpsReportPaper auto={auto} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} />
+        </div>
+      </section>
       {history && report ? <OpsSendDrawer reportId={report.id} by={by} onBy={rememberBy} onClose={() => setHistory(false)} onChanged={takeReport} /> : null}
     </div>
   );

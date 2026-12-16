@@ -124,14 +124,16 @@ export function cleanManual(v: unknown): OpsManual {
   if (Object.keys(areas).length) out.areas = areas;
   if (Array.isArray(src.proposals)) {
     const list: OpsProposal[] = [];
+    // 승인은 상품마다 — 목록 없이 승인만 오면 버림(나중에 바뀐 점검 내용이 승인된 것처럼 나가지 않게). 옛 '전체 승인'은 상품마다로 바꿈
+    const all = src.proposalsOk === true;
     for (const x of src.proposals.slice(0, OPS_PROPOSALS_MAX)) {
       const p = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
-      const one = { title: clip(p.title, OPS_PROPOSAL_TITLE_MAX), reason: clip(p.reason, OPS_PROPOSAL_REASON_MAX), price: clip(p.price, OPS_PROPOSAL_PRICE_MAX) };
-      if (one.title || one.reason) list.push(one);
+      const one: OpsProposal = { title: clip(p.title, OPS_PROPOSAL_TITLE_MAX), reason: clip(p.reason, OPS_PROPOSAL_REASON_MAX), price: clip(p.price, OPS_PROPOSAL_PRICE_MAX) };
+      if (!one.title && !one.reason) continue;
+      if (all || p.ok === true) one.ok = true;
+      list.push(one);
     }
     out.proposals = list;
-    // 승인은 담당자가 본 제안이 저장될 때만(목록 없이 승인만 오면 버림 — 나중에 바뀐 점검 내용이 승인된 것처럼 나가지 않게)
-    if (src.proposalsOk === true && list.length) out.proposalsOk = true;
   }
   return out;
 }

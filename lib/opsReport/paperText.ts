@@ -1,20 +1,21 @@
 /**
- * IT 운영 보고서 종이 글자(순수 — 화면·인쇄·수정 칸 공용). 종이 모양 = 사용자 견본(2026-12-16 2차).
- * 저절로 나오는 것 = ① ITAS·임대리스트 숫자(관리 자산·변동·기술지원·완료/진행·영역별 접수 건수)
- *   ② 고객 환경 파악 점검(영역 상태·확인 내용·다음 조치, 그걸로 만든 요약·관리 필요·다음 달 조치·제안 — env.ts).
- * 담당자가 쓴 칸이 있으면 그 글이 대신함(빈 글자도 '일부러 비움'). 그 밖의 칸은 안 적으면 빈칸·'산정 전'·'미입력'·'확인 필요'.
+ * IT 운영 보고서 종이 글자(순수 — 화면·인쇄·수정 칸 공용). 종이 모양 = 사용자 견본(2026-12-16 5차).
+ * 저절로 나오는 것 = ① ITAS·임대리스트 숫자(관리 자산·변동·기술지원·완료/진행·영역별 접수 건수)와 그 숫자로 만든 문장(진행 중인 요청)
+ *   ② 고객 환경 파악 점검(영역 상태·확인 내용·다음 조치, 그걸로 만든 결론·관리 필요·다음 달 조치·제안 — env.ts).
+ * 담당자가 쓴 칸이 있으면 그 글이 대신함(빈 글자도 '일부러 비움'). 그 밖의 칸은 안 적으면 '점검 기록 없음'·'미집계'·'산정 전'·'미입력'·'확인 필요'.
  */
+import { autoConclusion, autoIssues, autoPlan } from './aggregate';
 import { isMonthPeriod } from './period';
-import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
+import { OPS_AREAS, OPS_PROPOSALS_MAX, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
 
 /** 1234 → '1,234'(서버·브라우저 같은 글자 — toLocaleString 안 씀) */
 export function fmtNum(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** 머리 오른쪽 기간 — '2026. 11' · '2026'(연간) */
-export function periodDot(p: string): string {
-  return isMonthPeriod(p) ? `${p.slice(0, 4)}. ${p.slice(5, 7)}` : p;
+/** 머리 오른쪽 기간 — '2026년 11월' · '2026년'(연간) */
+export function periodText(p: string): string {
+  return isMonthPeriod(p) ? `${p.slice(0, 4)}년 ${Number(p.slice(5, 7))}월` : `${p}년`;
 }
 
 /** 'YYYY-MM-DD' → '2026. 11. 30.'(꼴이 안 맞으면 '') */
@@ -65,11 +66,6 @@ export function areaStatusOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): OpsArea
   return m.areas?.[key]?.status ?? envAreaOf(a, key)?.status ?? '미확인';
 }
 
-/** 상태 글자 — 자산관리는 점검 질문이 없어 '미점검' 대신 '확인 필요' */
-export function areaStatusText(key: OpsAreaKey, s: OpsAreaStatus): string {
-  return key === 'asset' && s === '미확인' ? '확인 필요' : OPS_AREA_STATUS_LABEL[s];
-}
-
 /** "확인 내용" 앞의 자동 숫자 — PC·노트북 = 관리 대수, 자산관리 = 등록·신규·회수 대수, 모든 영역 = 그 영역 ITAS 접수 건수 */
 export function areaAutoText(a: OpsAuto, key: OpsAreaKey, m: OpsManual): string {
   const bits: string[] = [];
@@ -88,6 +84,12 @@ export function areaAutoText(a: OpsAuto, key: OpsAreaKey, m: OpsManual): string 
 /** 확인 내용 글 — 담당자가 쓴 것 → 점검 내용 */
 export function areaNoteOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
   return m.areas?.[key]?.note ?? envAreaOf(a, key)?.content ?? '';
+}
+
+/** 확인 내용이 빈 미점검 영역에 보일 글자 — 담당자가 일부러 비운 칸('')은 빈칸 그대로 */
+export const NO_CHECK_TEXT = '점검 기록 없음';
+export function noCheckText(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
+  return m.areas?.[key]?.note === undefined && areaStatusOf(a, m, key) === '미확인' ? NO_CHECK_TEXT : '';
 }
 
 /** 다음 조치 — 담당자가 쓴 것 → 점검에서 나온 조치(표에는 둘까지) */
@@ -138,39 +140,51 @@ function autoSummary(a: OpsAuto, m: OpsManual): string {
 
 export type TextKey = 'conclusion' | 'issues' | 'plan';
 
-/** 점검 결과(와 담당자가 고른 상태)로 만든 글 — 담당자가 그 칸을 안 썼을 때 종이에 나옴 */
+/** 점검 결과(와 담당자가 고른 상태) + ITAS 접수 숫자로 만든 글 — 담당자가 그 칸을 안 썼을 때 종이에 나옴. 결론은 점검이 없을 때만 접수 문장 */
 export function autoTextOf(k: TextKey, a: OpsAuto, m: OpsManual): string {
-  if (k === 'conclusion') return autoSummary(a, m);
+  if (k === 'conclusion') return autoSummary(a, m) || autoConclusion(a);
   const list = attentionAreas(a, m);
-  if (k === 'issues') return list.map((x) => `${x.label} — ${areaNoteOf(a, m, x.key).trim() || '추가 확인 필요'}`).join('\n');
+  if (k === 'issues') return [...list.map((x) => `${x.label} — ${areaNoteOf(a, m, x.key).trim() || '추가 확인 필요'}`), ...autoIssues(a)].join('\n');
   const nexts = list.flatMap((x) => {
     const own = m.areas?.[x.key]?.next;
     return own !== undefined ? [own.trim()] : (envAreaOf(a, x.key)?.nexts ?? []);
   });
-  return [...new Set(nexts.filter(Boolean))].slice(0, 8).join('\n');
+  return [...new Set(nexts.filter(Boolean))].slice(0, 8).concat(autoPlan(a)).join('\n');
 }
 
-/** 종이에 나올 글 — 담당자가 쓴 것(빈 글자도) → 점검 결과로 만든 글 */
+/** 종이에 나올 글 — 담당자가 쓴 것(빈 글자도) → 저절로 만든 글 */
 export function textOf(k: TextKey, a: OpsAuto, m: OpsManual): string {
   return m[k] ?? autoTextOf(k, a, m);
 }
 
-const PROPOSAL_TITLE: Record<OpsAreaKey, string> = {
-  pc: 'PC 예방점검',
-  network: '네트워크 점검',
-  backup: 'NAS 백업·복구 점검',
-  account: '계정·권한 정리',
-  security: '보안·업데이트 점검',
-  software: '소프트웨어·라이선스 점검',
-  asset: '자산 현황 점검',
+/** 영역마다 권할 상품. when 이 있는 셋은 견본의 기본 상품(늘 후보로 보임) — when 은 '이럴 때 권함'이지 고객 상태가 아님 */
+const PRODUCTS: Record<OpsAreaKey, { title: string; when?: string }> = {
+  pc: { title: 'PC 예방점검', when: 'SSD 반복 장애 또는 장비 노후 점검' },
+  network: { title: '네트워크 점검' },
+  backup: { title: 'NAS 백업·복구 점검', when: '복구 시험 미실시 또는 백업 실패 확인' },
+  account: { title: '계정·권한 정리' },
+  security: { title: '보안·업데이트 점검' },
+  software: { title: '소프트웨어 자산관리', when: '프로그램·라이선스 관리 미흡' },
+  asset: { title: '자산 현황 점검' },
 };
 
-/** 고객 환경 기반 추천 서비스(제안) — 담당자가 쓴 것 → 주의·조치 필요 영역으로 만든 제안(금액은 안 지어냄 — '별도 견적') */
+/**
+ * 고객 맞춤 IT 개선 제안 — 담당자가 저장한 목록 → 없으면 후보(주의·조치 필요 영역 + 기본 상품 셋, 전부 승인 전).
+ * 금액은 안 지어냄('별도 견적'). ok 인 것만 PDF 에 나옴(옛 저장의 '전체 승인' proposalsOk 는 전부 승인으로 읽음).
+ */
 export function proposalsOf(a: OpsAuto, m: OpsManual): OpsProposal[] {
-  if (m.proposals) return m.proposals;
-  return attentionAreas(a, m)
-    .slice(0, 6)
-    .map((x) => ({ title: PROPOSAL_TITLE[x.key], reason: Array.from(areaNoteOf(a, m, x.key).trim() || '추가 확인 필요').slice(0, 120).join(''), price: '별도 견적' }));
+  if (m.proposals) return m.proposalsOk === true ? m.proposals.map((p) => ({ ...p, ok: true })) : m.proposals;
+  const need = attentionAreas(a, m).map((x) => x.key);
+  const keys = [...new Set([...need, ...OPS_AREAS.map((x) => x.key).filter((k) => PRODUCTS[k].when)])].slice(0, OPS_PROPOSALS_MAX);
+  return OPS_AREAS.filter((x) => keys.includes(x.key)).map((x) => {
+    const found = need.includes(x.key) ? areaNoteOf(a, m, x.key).trim() : '';
+    return { title: PRODUCTS[x.key].title, reason: Array.from(found || PRODUCTS[x.key].when || '추가 확인 필요').slice(0, 120).join(''), price: '별도 견적' };
+  });
+}
+
+/** 상품 이름 아래 한 줄 — '까닭 · 금액' */
+export function proposalLine(p: OpsProposal): string {
+  return [p.reason, p.price].filter(Boolean).join(' · ');
 }
 
 // ───────── 절감 추정 ─────────
@@ -213,9 +227,4 @@ export function parseItems(s: string | undefined): PaperItem[] {
     if (t) out.push({ title: t, details: [] });
   }
   return out;
-}
-
-/** 요약 옆 "관리 필요 N건" — 관리 필요 사항 항목 수, 없으면 주의·조치 필요 영역 수(0 이면 안 보임) */
-export function needCount(a: OpsAuto, m: OpsManual): number {
-  return parseItems(textOf('issues', a, m)).length || attentionAreas(a, m).length;
 }

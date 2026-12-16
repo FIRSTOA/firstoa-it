@@ -28,7 +28,7 @@ import OpsDrawer, { kstWhen, NameField } from './OpsDrawer';
 const FIELD_LABEL: Record<string, string> = {
   conclusion: '운영 결론',
   areas: '관리영역',
-  issues: '관리 필요 사항',
+  issues: '관리 필요사항',
   plan: '조치 계획',
   assetNote: '자산 변동 메모',
   assetTotal: '관리 자산 수',
@@ -40,8 +40,8 @@ const FIELD_LABEL: Record<string, string> = {
   hourlyWage: '시간당 인건비',
   remoteCount: '원격처리',
   visitCount: '방문처리',
-  proposals: '추천 서비스',
-  proposalsOk: '추천 서비스 승인',
+  proposals: '개선 제안(승인)',
+  proposalsOk: '개선 제안(승인)',
 };
 
 const statusText = (s: string): string => OPS_STATUS_LABEL[s as OpsReportStatus] ?? '미작성';

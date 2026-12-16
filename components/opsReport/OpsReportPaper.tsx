@@ -8,7 +8,6 @@ import {
   areaNextOf,
   areaNoteOf,
   areaStatusOf,
-  areaStatusText,
   assetDiff,
   assetMoveNow,
   assetsNow,
@@ -16,24 +15,25 @@ import {
   diffText,
   envDates,
   fmtNum,
-  needCount,
+  noCheckText,
   parseItems,
-  periodDot,
+  periodText,
+  proposalLine,
   proposalsOf,
   savingsOf,
   textOf,
   type PaperItem,
 } from '@/lib/opsReport/paperText';
-import { OPS_AREA_STATUS_LABEL, OPS_AREA_STATUS_ORDER, OPS_AREAS, type OpsAreaKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
+import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
 
 /**
- * IT 운영 보고서 종이 — 사용자 견본(2026-12-16 3차 — 남색 머리 FIRST TECH, 이미지 2장) 모양. A4 세로 두 장 + 부록. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
- * 첫 장: 남색 머리(FIRST TECH · 보고서 이름 · 기간) → 고객사·보고일 → 이번 달 운영 결론(관리 필요 N건) → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과
- * 둘째 장: 관리 필요 사항 | 다음 달 조치 계획 → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 환경 기반 추천 서비스 → 회사 띠(토끼)
- * 그다음 쪽 = 부록(기술지원 내역 · 연간은 달마다 건수).
+ * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
+ * 순서: 남색 머리 → 고객사·보고일 → 이번 달 운영 결론 → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과 → 관리 필요사항 | 다음 달 조치 계획
+ *   → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 맞춤 IT 개선 제안 → 회사 띠 → 부록(기술지원 내역).
+ * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
- * - 추천 서비스(제안)는 담당자 승인(proposalsOk) 전에는 forPrint(고객에게 나가는 PDF)에서 통째로 빠짐.
+ * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
  */
 
 export type OpsPaperSlots = {
@@ -69,10 +69,10 @@ type Props = {
   draftMark?: boolean;
 };
 
+/** 관리 필요사항·조치 계획의 하얀 칸 — 한 항목이면 점 없이, 여럿이면 점 목록 */
 function Items({ items }: { items: PaperItem[] }) {
-  if (!items.length) return null;
   return (
-    <ul className="opr-items">
+    <ul className={`opr-items${items.length > 1 ? ' many' : ''}`}>
       {items.map((it, i) => (
         <li key={i}>
           {it.title}
@@ -87,37 +87,17 @@ function Items({ items }: { items: PaperItem[] }) {
   );
 }
 
-function Dot({ tone }: { tone: string }) {
-  return <i className={`opr-dot ${tone}`} aria-hidden />;
-}
-
-/** 그림 글자(선 그림 — 글꼴에 기대지 않음) */
-function Icon({ kind }: { kind: 'shield' | 'monitor' | 'person' }) {
+/** 회사 띠의 노트북 그림(선 그림 — 글꼴·이모지에 기대지 않음) */
+function Laptop() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      {kind === 'shield' ? (
-        <>
-          <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />
-          <path d="M8.5 12l2.5 2.5 4.5-5" />
-        </>
-      ) : kind === 'monitor' ? (
-        <>
-          <rect x="3" y="4" width="18" height="12" rx="2" />
-          <path d="M8 20h8M12 16v4" />
-        </>
-      ) : (
-        <>
-          <circle cx="12" cy="8" r="4" />
-          <path d="M4 21c1.2-4 4.3-6 8-6s6.8 2 8 6" />
-        </>
-      )}
+    <svg className="opr-bn-img" viewBox="0 0 48 40" aria-hidden>
+      <rect x="8" y="4" width="32" height="24" rx="2.5" fill="#c9d2da" />
+      <rect x="10.5" y="6.5" width="27" height="19" rx="1" fill="#1f2a36" />
+      <path d="M12.5 8.5h11l-9 15h-2z" fill="#36475a" />
+      <path d="M5 29h38l3 5.2c.5.9-.1 1.8-1.1 1.8H3.1c-1 0-1.6-.9-1.1-1.8z" fill="#aab6c1" />
+      <path d="M8.5 30.5h31l1.2 2.5H7.3z" fill="#5d6b79" />
     </svg>
   );
-}
-
-/** 모르는 값 — 숫자 자리에 작은 회색 글자 */
-function Unknown({ children }: { children: string }) {
-  return <span className="opr-unk">{children}</span>;
 }
 
 export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, forPrint = false, draftMark = false }: Props) {
@@ -129,338 +109,303 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
   const now = assetsNow(auto, manual);
   const move = assetMoveNow(auto, manual);
   const diff = assetDiff(auto, manual);
-  const need = needCount(auto, manual);
   const saving = savingsOf(manual);
   const dates = envDates(auto, manual);
-  const proposals = proposalsOf(auto, manual);
-  const approved = manual.proposalsOk === true;
-  const showProposals = !!slots?.proposals || (proposals.length > 0 && (approved || !forPrint));
-  const count = (v: number | null | undefined, unit: string) => (typeof v === 'number' ? `${fmtNum(v)}${unit}` : null);
-  const hours = saving.hours != null ? `${fmtNum(saving.hours)}시간` : null;
-  const cost = saving.cost != null ? `${fmtNum(saving.cost)}원` : null;
+  const proposals = proposalsOf(auto, manual).filter((p) => !forPrint || p.ok);
+  const count = (v: number | null | undefined, unit: string, none: string) => (typeof v === 'number' ? `${fmtNum(v)}${unit}` : none);
+  const hours = count(saving.hours, '시간', '산정 전');
+  const cost = count(saving.cost, '원', '산정 전');
+  const change = diff != null ? diffText(diff) : '확인 필요';
 
   return (
     <article className={`opr-paper${draftMark ? ' draft' : ''}`}>
-      {/* ───── 첫 장 ───── */}
-      <div className="opr-sheet first">
-        <header className="opr-hd">
-          <div className="opr-hd-l">
-            <div className="opr-hd-brand">FIRST TECH</div>
-            <h1 className="opr-hd-title">{month ? '월간' : '연간'} IT 운영 상태 보고서</h1>
-            <p className="opr-hd-sub">사후 대응을 넘어 사전점검으로 업무효율을 높입니다.</p>
-          </div>
-          <div className="opr-hd-r">
-            <div className="opr-hd-tag">SMART BUSINESS IT CARE</div>
-            <div className="opr-hd-period">{periodDot(period)}</div>
-          </div>
-        </header>
+      {draftMark ? (
+        <div className="opr-draft-mark" aria-hidden>
+          확정 전 — 검토용
+        </div>
+      ) : null}
+      <header className="opr-hd">
+        <div className="opr-hd-l">
+          <div className="opr-hd-brand">FIRST TECH</div>
+          <h1 className="opr-hd-title">{month ? '월간' : '연간'} IT 운영 상태 보고서</h1>
+          <p className="opr-hd-sub">사후 대응을 넘어 사전점검으로 업무효율을 높입니다.</p>
+        </div>
+        <div className="opr-hd-r">
+          <div className="opr-hd-tag">SMART BUSINESS IT CARE</div>
+          <div className="opr-hd-period">{periodText(period)}</div>
+        </div>
+      </header>
 
-        <div className="opr-body">
-          <dl className="opr-info">
+      <div className="opr-body">
+        <dl className="opr-info">
+          <div>
             <dt>고객사</dt>
             <dd>{companyName}</dd>
+          </div>
+          <div>
             <dt>보고일</dt>
             <dd>{slots?.reportDate ?? dateDot(manual.reportDate || writtenOn)}</dd>
-          </dl>
+          </div>
+        </dl>
 
-          <section className="opr-concl">
-            <div className="opr-concl-main">
-              <div className="opr-concl-label">{thisWord} 운영 결론</div>
-              {slots?.conclusion ?? <p className="opr-concl-text">{textOf('conclusion', auto, manual)}</p>}
-            </div>
-            {need > 0 ? <div className="opr-concl-need">관리 필요 {need}건</div> : null}
-          </section>
+        <section className="opr-concl">
+          <h2>{thisWord} 운영 결론</h2>
+          {slots?.conclusion ?? <p className="opr-concl-text">{textOf('conclusion', auto, manual)}</p>}
+        </section>
 
-          <div className="opr-kpi4">
-            <div className="opr-kpi">
-              <div className="l">관리 자산</div>
-              <div className="v">{slots?.assetTotal ?? count(now.total, '대') ?? <Unknown>확인 필요</Unknown>}</div>
+        <div className="opr-kpi4">
+          <div className="opr-kpi">
+            <div className="l">관리 자산</div>
+            <div className="v">{slots?.assetTotal ?? count(now.total, '대', '확인 필요')}</div>
+          </div>
+          <div className="opr-kpi">
+            <div className="l">기술지원</div>
+            <div className="v">{fmtNum(c.received)}건</div>
+          </div>
+          <div className="opr-kpi sage">
+            <div className="l">업무시간 절감</div>
+            <div className="v">{hours}</div>
+          </div>
+          <div className="opr-kpi peach">
+            <div className="l">예상 비용 절감</div>
+            <div className="v">{cost}</div>
+          </div>
+        </div>
+
+        <section>
+          <h2 className="opr-sh">7대 IT 관리영역 상태</h2>
+          <table className={`opr-st-table${slots ? ' editing' : ''}`}>
+            <colgroup>
+              <col className="opr-stw-area" />
+              <col />
+              <col className="opr-stw-st" />
+              <col className="opr-stw-next" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>관리영역</th>
+                <th>{thisWord} 확인 내용</th>
+                <th>상태</th>
+                <th>다음 조치</th>
+              </tr>
+            </thead>
+            <tbody>
+              {OPS_AREAS.map((a) => {
+                const st = areaStatusOf(auto, manual, a.key);
+                const content = areaContent(areaAutoText(auto, a.key, manual), areaNoteOf(auto, manual, a.key));
+                const none = noCheckText(auto, manual, a.key);
+                return (
+                  <tr key={a.key}>
+                    <td className="area">{a.label}</td>
+                    <td>{slots?.areaNote?.[a.key] ?? (content || (none ? <span className="opr-unk">{none}</span> : null))}</td>
+                    <td className="st">{slots?.areaStatus?.[a.key] ?? <span className={`opr-stat ${AREA_TONE[st]}`}>{OPS_AREA_STATUS_LABEL[st]}</span>}</td>
+                    <td>{slots?.areaNext?.[a.key] ?? areaNextOf(auto, manual, a.key)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {dates ? <p className="opr-hint">※ 관리영역 상태는 고객 환경 점검({dates}) 기준입니다.</p> : null}
+        </section>
+
+        <section className="opr-keep">
+          <h2 className="opr-sh">운영 성과</h2>
+          <div className="opr-perf">
+            <div>
+              <span>원격처리</span>
+              <b>{slots?.remoteCount ?? count(manual.remoteCount, '건', '미집계')}</b>
             </div>
-            <div className="opr-kpi">
-              <div className="l">기술지원</div>
-              <div className="v">{fmtNum(c.received)}건</div>
+            <div>
+              <span>방문처리</span>
+              <b>{slots?.visitCount ?? count(manual.visitCount, '건', '미집계')}</b>
             </div>
-            <div className="opr-kpi sage">
-              <div className="l">업무시간 절감</div>
-              <div className="v">{hours ?? <Unknown>산정 전</Unknown>}</div>
+            <div>
+              <span>완료 / 진행</span>
+              <b>
+                {fmtNum(c.done)} / {fmtNum(c.open)}
+              </b>
             </div>
-            <div className="opr-kpi peach">
-              <div className="l">예상 비용 절감</div>
-              <div className="v">{cost ?? <Unknown>산정 전</Unknown>}</div>
+            <div>
+              <span>자산 변동</span>
+              <b>{change}</b>
             </div>
           </div>
+        </section>
 
-          <section className="opr-blk">
-            <div className="opr-sh">
-              <h2>7대 IT 관리영역 상태</h2>
-              <div className="opr-legend">
-                {OPS_AREA_STATUS_ORDER.map((s) => (
-                  <span key={s}>
-                    <Dot tone={AREA_TONE[s]} />
-                    {OPS_AREA_STATUS_LABEL[s]}
-                  </span>
-                ))}
-              </div>
+        <div className="opr-pair">
+          <section className="opr-need">
+            <h3>관리 필요사항</h3>
+            {slots?.issues ?? <Items items={parseItems(textOf('issues', auto, manual))} />}
+          </section>
+          <section className="opr-next">
+            <h3>{nextWord} 조치 계획</h3>
+            {slots?.plan ?? <Items items={parseItems(textOf('plan', auto, manual))} />}
+          </section>
+        </div>
+
+        <section className="opr-box">
+          <h3>관리 자산 변동 현황</h3>
+          <div className="opr-asset4">
+            <div>
+              <span>현재 등록 자산</span>
+              <b>{count(now.total, '대', '확인 필요')}</b>
             </div>
-            <table className={`opr-st-table${slots ? ' editing' : ''}`}>
-              <colgroup>
-                <col className="opr-stw-area" />
-                <col />
-                <col className="opr-stw-st" />
-                <col className="opr-stw-next" />
-              </colgroup>
+            <div>
+              <span>신규 등록</span>
+              <b>{slots?.assetNew ?? count(move.added, '대', '확인 필요')}</b>
+            </div>
+            <div>
+              <span>회수·폐기</span>
+              <b>{slots?.assetOut ?? count(move.removed, '대', '확인 필요')}</b>
+            </div>
+            <div>
+              <span>{month ? '전월' : '전년'} 대비</span>
+              <b>{change}</b>
+            </div>
+          </div>
+          {slots?.assetNote ?? (manual.assetNote ? <p className="opr-box-note">{manual.assetNote}</p> : null)}
+          <p className="opr-hint">자산대장과 실제 장비를 대조하며, 미연동 수치는 임의로 계산하지 않습니다.</p>
+        </section>
+
+        <section className="opr-box">
+          <h3>업무시간·비용 절감 추정 산정</h3>
+          <div className="opr-save3">
+            <div>
+              <span>절감 근거가 확인된 건수</span>
+              {slots?.saveCases ?? <div className="opr-inbox">{count(manual.saveCases, '건', '미입력')}</div>}
+            </div>
+            <div>
+              <span>건당 절감시간 (분)</span>
+              {slots?.saveMinutes ?? <div className="opr-inbox">{count(manual.saveMinutes, '분', '미입력')}</div>}
+            </div>
+            <div>
+              <span>시간당 인건비 (원)</span>
+              {slots?.hourlyWage ?? <div className="opr-inbox">{count(manual.hourlyWage, '원', '미입력')}</div>}
+            </div>
+          </div>
+          <div className="opr-save-sum">
+            <span>
+              예상 절감시간 <b>{hours}</b>
+            </span>
+            <span>
+              예상 비용 절감 <b>{cost}</b>
+            </span>
+          </div>
+          <p className="opr-hint">산식: 확인된 건수 × 건당 절감시간 ÷ 60 × 시간당 인건비. 실제 현금 절감액이 아닌 업무시간 환산 추정치입니다.</p>
+        </section>
+
+        {slots?.proposals || proposals.length ? (
+          <section className="opr-box">
+            <h3>고객 맞춤 IT 개선 제안</h3>
+            {forPrint ? null : <p className="opr-hint top">담당자가 승인한 상품만 PDF에 표시합니다.</p>}
+            {slots?.proposals ?? (
+              <ul className="opr-prop">
+                {proposals.map((p, i) => (
+                  <li key={i}>
+                    {forPrint ? null : (
+                      <i className={`opr-tick${p.ok ? ' on' : ''}`} role="img" aria-label={p.ok ? '승인함' : '승인 전'}>
+                        {p.ok ? '✓' : ''}
+                      </i>
+                    )}
+                    <div>
+                      <b>{p.title}</b>
+                      <span>{proposalLine(p)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : null}
+
+        <footer className="opr-banner">
+          <Laptop />
+          <div className="opr-bn-l">
+            <div className="opr-bn-kicker">IT SOLUTION PARTNER</div>
+            <div>기업 전산실의 완벽한 외주화</div>
+            <div>PC · MAC · NAS · 소프트웨어</div>
+          </div>
+          <div className="opr-bn-r">
+            <div>전문가가 보이지 않는 IT 인프라까지 밀착 관리합니다.</div>
+            <div>구축부터 라이선스 관리까지 One-Stop 관리</div>
+            <b>(주)퍼스트전산</b>
+          </div>
+        </footer>
+
+        {/* ───── 부록 — 회사 띠 바로 아래부터 이어서(줄이 많으면 다음 쪽으로, 표 머리는 쪽마다) ───── */}
+        <section className="opr-appendix">
+          <h2 className="opr-sh">
+            부록 · 기술지원 내역{' '}
+            <small>
+              ITAS 접수 {fmtNum(c.received)}건 · {auto.from} ~ {auto.to}
+            </small>
+          </h2>
+          {auto.byMonth ? (
+            <table className="opr-grid-table opr-months">
               <thead>
                 <tr>
-                  <th>관리영역</th>
-                  <th>{thisWord} 확인 내용</th>
-                  <th>상태</th>
-                  <th>다음 조치</th>
+                  <th className="opr-aw-n">월</th>
+                  {auto.byMonth.map((x) => (
+                    <th key={x.month} className="n">
+                      {Number(x.month.slice(5))}월
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {OPS_AREAS.map((a) => {
-                  const st = areaStatusOf(auto, manual, a.key);
-                  const tone = AREA_TONE[st];
-                  return (
-                    <tr key={a.key}>
-                      <td className="area">{a.label}</td>
-                      <td>{slots?.areaNote?.[a.key] ?? areaContent(areaAutoText(auto, a.key, manual), areaNoteOf(auto, manual, a.key))}</td>
-                      <td className="st">
-                        {slots?.areaStatus?.[a.key] ?? (
-                          <span className={`opr-stat ${tone}`}>
-                            <Dot tone={tone} />
-                            {areaStatusText(a.key, st)}
-                          </span>
-                        )}
-                      </td>
-                      <td>{slots?.areaNext?.[a.key] ?? areaNextOf(auto, manual, a.key)}</td>
-                    </tr>
-                  );
-                })}
+                <tr>
+                  <th className="rowh">접수</th>
+                  {auto.byMonth.map((x) => (
+                    <td key={x.month} className="n">
+                      {x.received}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th className="rowh">완료</th>
+                  {auto.byMonth.map((x) => (
+                    <td key={x.month} className="n">
+                      {x.done}
+                    </td>
+                  ))}
+                </tr>
               </tbody>
             </table>
-            {dates ? <p className="opr-hint">※ 관리영역 상태는 고객 환경 점검({dates}) 기준입니다.</p> : null}
-          </section>
-
-          <section className="opr-blk">
-            <div className="opr-sh">
-              <h2>운영 성과</h2>
-            </div>
-            <div className="opr-perf">
-              <div>
-                <span>원격처리</span>
-                <b>{slots?.remoteCount ?? count(manual.remoteCount, '건')}</b>
-              </div>
-              <div>
-                <span>방문처리</span>
-                <b>{slots?.visitCount ?? count(manual.visitCount, '건')}</b>
-              </div>
-              <div>
-                <span>완료 / 진행</span>
-                <b>
-                  {fmtNum(c.done)} / {fmtNum(c.open)}
-                </b>
-              </div>
-              <div>
-                <span>자산 변동</span>
-                <b>{diff != null ? diffText(diff) : <Unknown>확인 필요</Unknown>}</b>
-              </div>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      {/* ───── 둘째 장 ───── */}
-      <div className="opr-sheet second">
-        <div className="opr-body">
-          <div className="opr-pair">
-            <section className="opr-need">
-              <h3>관리 필요 사항</h3>
-              {slots?.issues ?? <Items items={parseItems(textOf('issues', auto, manual))} />}
-            </section>
-            <section className="opr-next">
-              <h3>{nextWord} 조치 계획</h3>
-              {slots?.plan ?? <Items items={parseItems(textOf('plan', auto, manual))} />}
-            </section>
-          </div>
-
-          <section className="opr-box tint">
-            <h3>관리 자산 변동 현황</h3>
-            <div className="opr-asset4">
-              <div>
-                <span>현재 등록 자산</span>
-                <b>{count(now.total, '대') ?? <Unknown>확인 필요</Unknown>}</b>
-              </div>
-              <div>
-                <span>신규 등록</span>
-                <b>{slots?.assetNew ?? count(move.added, '대') ?? <Unknown>확인 필요</Unknown>}</b>
-              </div>
-              <div>
-                <span>회수·폐기</span>
-                <b>{slots?.assetOut ?? count(move.removed, '대') ?? <Unknown>확인 필요</Unknown>}</b>
-              </div>
-              <div>
-                <span>{month ? '전월' : '전년'} 대비</span>
-                <b>{diff != null ? diffText(diff) : <Unknown>확인 필요</Unknown>}</b>
-              </div>
-            </div>
-            {slots?.assetNote ?? (manual.assetNote ? <p className="opr-box-note">{manual.assetNote}</p> : null)}
-            <p className="opr-hint">장비별 제조사·모델명·자산번호·상태는 자산관리 원본에서 조회하며, 미연동 시 &lsquo;확인 필요&rsquo;로 표시합니다.</p>
-          </section>
-
-          <section className="opr-box">
-            <h3>
-              업무시간·비용 절감 추정 산정 <em>(근거 입력 후 표시)</em>
-            </h3>
-            <div className="opr-save3">
-              <div>
-                <span>절감 근거가 확인된 건수</span>
-                {slots?.saveCases ?? <div className="opr-inbox">{count(manual.saveCases, '건') ?? <Unknown>미입력</Unknown>}</div>}
-              </div>
-              <div>
-                <span>건당 절감시간 (분)</span>
-                {slots?.saveMinutes ?? <div className="opr-inbox">{count(manual.saveMinutes, '분') ?? <Unknown>미입력</Unknown>}</div>}
-              </div>
-              <div>
-                <span>시간당 인건비 (원)</span>
-                {slots?.hourlyWage ?? <div className="opr-inbox">{count(manual.hourlyWage, '원') ?? <Unknown>미입력</Unknown>}</div>}
-              </div>
-            </div>
-            <div className="opr-save-sum">
-              <span>
-                예상 절감시간 <b>{hours ?? '산정 전'}</b>
-              </span>
-              <span>
-                예상 비용 절감 <b>{cost ?? '산정 전'}</b>
-              </span>
-            </div>
-            <p className="opr-hint">
-              산식: 확인된 건수 × 건당 절감시간 ÷ 60 = 절감시간, 절감시간 × 시간당 인건비 = 추정 절감금액. 실제 현금 절약액이 아닌 업무시간 환산 추정치입니다.
-            </p>
-            {forPrint ? null : <p className="opr-hint">예시: 10건 × 30분 = 5시간, 5시간 × 30,000원 = 150,000원. 예시 값은 보고서에 자동 입력하지 않습니다.</p>}
-          </section>
-
-          {showProposals ? (
-            <section className="opr-box">
-              <h3>고객 환경 기반 추천 서비스{approved ? null : <small> · 담당자 승인 후 표시</small>}</h3>
-              {slots?.proposals ?? (
-                <div className="opr-prop">
-                  {proposals.map((p, i) => (
-                    <div key={i}>
-                      <b>{p.title}</b>
-                      <span>{p.reason}</span>
-                      {p.price ? <i>{p.price}</i> : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
           ) : null}
-
-          <p className="opr-hint">※ ITAS 접수 이력과 고객 환경 점검 결과를 기준으로 산정하며, 근거 없는 절감 효과는 표시하지 않습니다.</p>
-        </div>
-
-        {/* 회사 띠 — 토끼 그림은 견본에서 잘라 쓴 것(public/ops-report/partner.png) */}
-        <footer className="opr-banner">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="opr-bn-img" src="/ops-report/partner.png" alt="" width={184} height={150} />
-          <div className="opr-bn-main">
-            <div className="opr-bn-kicker">IT SOLUTION PARTNER</div>
-            <div className="opr-bn-rows">
-              <div className="opr-bn-key">
-                <Icon kind="shield" />
-                <span>
-                  기업 전산실의 <em>완벽한 외주화</em>
-                </span>
-              </div>
-              <div className="opr-bn-desc">전문가가 보이지 않는 IT 인프라까지 밀착 관리합니다.</div>
-              <div className="opr-bn-key">
-                <Icon kind="monitor" />
-                <span>PC · MAC · NAS · 소프트웨어</span>
-              </div>
-              <div className="opr-bn-desc">구축부터 라이선스 관리까지 One-Stop 관리</div>
-              <div className="opr-bn-key">
-                <Icon kind="person" />
-                <span>
-                  업무 공백을 제로로 만드는 <em>밀착 관리</em>
-                </span>
-              </div>
-              <div className="opr-bn-desc">현장 장애 대응부터 정기 점검까지 완벽 지원</div>
-            </div>
-            <div className="opr-bn-foot">
-              <span>FIRSTOA Co., Ltd.</span>
-              <b>(주)퍼스트전산</b>
-            </div>
-          </div>
-        </footer>
-      </div>
-
-      {/* ───── 부록 — 다음 쪽 ───── */}
-      <section className="opr-appendix">
-        <h2 className="opr-ap-h">
-          부록 · 기술지원 내역 <small>ITAS 접수 {fmtNum(c.received)}건 · {auto.from} ~ {auto.to}</small>
-        </h2>
-        {auto.byMonth ? (
-          <table className="opr-grid-table opr-months">
-            <thead>
-              <tr>
-                <th className="opr-aw-n">월</th>
-                {auto.byMonth.map((x) => (
-                  <th key={x.month} className="n">
-                    {Number(x.month.slice(5))}월
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th className="rowh">접수</th>
-                {auto.byMonth.map((x) => (
-                  <td key={x.month} className="n">
-                    {x.received}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <th className="rowh">완료</th>
-                {auto.byMonth.map((x) => (
-                  <td key={x.month} className="n">
-                    {x.done}
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        ) : null}
-        {auto.tickets.length === 0 ? (
-          <p className="opr-dimtext">이 기간 접수된 기술지원 요청이 없어요.</p>
-        ) : (
-          <table className="opr-grid-table opr-tickets">
-            <thead>
-              <tr>
-                <th className="opr-tw-date">접수일</th>
-                <th className="opr-tw-area opr-col-area">영역</th>
-                <th className="opr-tw-item opr-col-item">품목·모델</th>
-                <th>내용</th>
-                <th className="opr-tw-res">결과</th>
-              </tr>
-            </thead>
-            <tbody>
-              {auto.tickets.map((t, i) => (
-                <tr key={i}>
-                  <td>{t.date}</td>
-                  <td className="opr-col-area">{areaLabelOf(t.area)}</td>
-                  <td className="opr-col-item">{[t.item, t.model].filter(Boolean).join(' · ') || '—'}</td>
-                  <td>{t.summary || '—'}</td>
-                  <td>{t.result}</td>
+          {auto.tickets.length === 0 ? (
+            <p className="opr-dimtext">이 기간 접수된 기술지원 요청이 없습니다.</p>
+          ) : (
+            <table className="opr-grid-table opr-tickets">
+              <thead>
+                <tr>
+                  <th className="opr-tw-date">접수일</th>
+                  <th className="opr-tw-area opr-col-area">영역</th>
+                  <th className="opr-tw-item opr-col-item">품목·모델</th>
+                  <th>내용</th>
+                  <th className="opr-tw-res">결과</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {auto.ticketsMore > 0 ? <p className="opr-dimtext">외 {auto.ticketsMore}건(앞 {auto.tickets.length}건만 적었어요).</p> : null}
-        {auto.unclassified > 0 ? <p className="opr-dimtext">영역을 정하지 못한 접수 {auto.unclassified}건은 영역 표의 건수에서 빠져 있어요(기술지원 건수에는 들어 있음).</p> : null}
-      </section>
+              </thead>
+              <tbody>
+                {auto.tickets.map((t, i) => (
+                  <tr key={i}>
+                    <td className="date">{t.date}</td>
+                    <td className="opr-col-area">{areaLabelOf(t.area)}</td>
+                    <td className="opr-col-item">{[t.item, t.model].filter(Boolean).join(' · ') || '—'}</td>
+                    <td>{t.summary || '—'}</td>
+                    <td>{t.result}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {auto.ticketsMore > 0 ? (
+            <p className="opr-dimtext">
+              외 {auto.ticketsMore}건(앞 {auto.tickets.length}건만 적었습니다).
+            </p>
+          ) : null}
+          {auto.unclassified > 0 ? <p className="opr-dimtext">영역을 정하지 못한 접수 {auto.unclassified}건은 영역 표의 건수에서 빠져 있습니다(기술지원 건수에는 들어 있음).</p> : null}
+        </section>
+      </div>
     </article>
   );
 }
