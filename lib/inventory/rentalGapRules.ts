@@ -143,8 +143,28 @@ export type BuildInput = {
   receiving: { rows: readonly GapReceivingRow[]; failed: boolean };
 };
 
-/** 목록에 담는 최대 줄 수(브라우저로 가는 양을 막음 — 숫자는 전부 셈) */
+/** 목록에 담는 최대 줄 수(브라우저로 가는 양을 막음 — 숫자는 전부 셈). `missing` 은 아래 품목별 상한을 씀 */
 export const GAP_LIST_MAX = 500;
+
+/**
+ * `missing` 목록은 **품목마다** 이만큼까지.
+ * 2026-12-17: 전체 500줄로 자르면 품목 순(데스크탑→노트북→모니터)이라 **모니터가 통째로 빠지고**
+ * 노트북도 뒤가 잘려(실측 데스크탑 372 + 노트북 128 = 500) 그 품목은 등록할 수가 없었습니다.
+ * 한 번에 20대만 등록하므로 품목마다 이 정도면 열 묶음 분량이고, 다 쓰면 `🔄 다시 점검` 으로 다음 줄이 나옵니다.
+ */
+export const GAP_LIST_PER_CATEGORY = 200;
+
+/** 품목마다 앞 GAP_LIST_PER_CATEGORY 줄만(이미 품목 순으로 정렬된 목록을 받음) */
+function limitPerCategory(lines: readonly GapRentalLine[]): GapRentalLine[] {
+  const seen = new Map<string, number>();
+  const out: GapRentalLine[] = [];
+  for (const line of lines) {
+    const n = (seen.get(line.category) ?? 0) + 1;
+    seen.set(line.category, n);
+    if (n <= GAP_LIST_PER_CATEGORY) out.push(line);
+  }
+  return out;
+}
 
 export function buildRentalGap(input: BuildInput): RentalGapResult {
   // ── works 줄 정리
@@ -229,7 +249,7 @@ export function buildRentalGap(input: BuildInput): RentalGapResult {
       .map(([text, n]) => ({ text, n }))
       .sort((a, b) => b.n - a.n)
       .slice(0, 12),
-    missing: sortLines(missing).slice(0, GAP_LIST_MAX),
+    missing: limitPerCategory(sortLines(missing)),
     missingByCategory,
     elsewhere: elsewhere.slice(0, GAP_LIST_MAX),
     elsewhereByLocation: [...elsewhereLoc.entries()]

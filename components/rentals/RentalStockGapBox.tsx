@@ -6,7 +6,7 @@ import type { RentalGapRead } from '@/lib/inventory/rentalGapSource';
 import {
   GAP_CATEGORIES,
   GAP_ISSUE_LABEL,
-  GAP_LIST_MAX,
+  GAP_LIST_PER_CATEGORY,
   GAP_REGISTER_STATUS_LABEL,
   REGISTER_BATCH_MAX,
   canRegisterCategory,
@@ -514,7 +514,10 @@ export default function RentalStockGapBox() {
                 />
               )}
               {missingTotal > result.missing.length && (
-                <div className="rg-note">목록은 {n(GAP_LIST_MAX)}줄까지만 보여 줘요</div>
+                <div className="rg-note">
+                  목록은 품목마다 {n(GAP_LIST_PER_CATEGORY)}줄까지만 보여 줘요 — {REGISTER_BATCH_MAX}대씩 등록하고 <strong>🔄 다시 점검</strong> 을
+                  누르면 다음 기기가 나와요.
+                </div>
               )}
 
               {result.elsewhere.length > 0 && (
