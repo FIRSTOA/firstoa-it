@@ -35,6 +35,7 @@ import {
   readYmd,
   type AiFieldError,
 } from '@/lib/aiSubscription/importParse';
+import { loadDailyUsdKrw } from '@/lib/aiSubscription/fxDaily';
 import { fxFromRows, isFxKey, isValidRate } from '@/lib/aiSubscription/money';
 import {
   applyUpdatePlan,
@@ -251,7 +252,7 @@ export async function saveAiReceipts(input: AiSaveInput): Promise<AiSaveResult> 
 
 // ───────── 목록 ─────────
 
-/** 3) 기간 안 영수증 전부 + 환율 + 오늘(한국) */
+/** 3) 기간 안 영수증 전부 + 환율(사람이 넣은 것 + 날짜별) + 오늘(한국) */
 export async function listAiReceipts(input: AiListInput): Promise<AiListResult> {
   const u = await requireUser();
   const g = await gate(u);
@@ -262,9 +263,10 @@ export async function listAiReceipts(input: AiListInput): Promise<AiListResult> 
   if ((input?.from && !from) || (input?.to && !to)) return fail('invalid');
   const t0 = Date.now();
   try {
-    const [rows, fxRows] = await Promise.all([listReceiptRows(from, to), readFxRows()]);
+    const today = kstTodayYmd();
+    const [rows, fxRows, days] = await Promise.all([listReceiptRows(from, to), readFxRows(), loadDailyUsdKrw(today)]);
     console.info(`[ai-receipts] 목록 code=ok 줄=${rows.length} ms=${Date.now() - t0}`);
-    return { ok: true, rows, fx: fxFromRows(fxRows), fxRows, today: kstTodayYmd() };
+    return { ok: true, rows, fx: fxFromRows(fxRows, days), fxRows, today };
   } catch (err) {
     return failFrom(err, '목록 실패');
   }
@@ -446,8 +448,8 @@ export async function setAiFx(input: AiSetFxInput): Promise<AiSetFxResult> {
   }
   try {
     await saveFx(key, rate, g.by);
-    const fxRows = await readFxRows();
-    return { ok: true, fx: fxFromRows(fxRows), fxRows };
+    const [fxRows, days] = await Promise.all([readFxRows(), loadDailyUsdKrw(kstTodayYmd())]);
+    return { ok: true, fx: fxFromRows(fxRows, days), fxRows };
   } catch (err) {
     return failFrom(err, '환율 저장 실패');
   }

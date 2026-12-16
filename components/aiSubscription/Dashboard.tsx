@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { buildDashboard } from '@/lib/aiSubscription/aggregate';
-import { formatOriginal, formatWon } from '@/lib/aiSubscription/money';
+import { formatOriginal, formatWon, wonOf } from '@/lib/aiSubscription/money';
 import { AI_PERIOD_LABEL, type AiPeriodKey, type AiServiceSummary, type AiSum } from '@/lib/aiSubscription/types';
 import { AI_KINDS } from '@/lib/aiSubscription/vendors';
 import { deltaText, mdText, noWonText, seriesOf, sumText } from './aiSubShared';
@@ -49,16 +49,6 @@ export default function Dashboard({ data, onImport, onSettings, onCheck }: { dat
           <h2>결제 영수증을 넣으면 여기에 달마다 얼마 나갔는지 나와요</h2>
           <ol>
             <li>
-              <b>기본 환율을 넣어요.</b> 달러 결제를 원화로 어림잡을 때 써요.
-              {fx.base === null ? (
-                <button type="button" className="btn btn-ghost" onClick={onSettings}>
-                  ⚙️ 설정 열기
-                </button>
-              ) : (
-                <span className="ais-ok">✓ 넣었어요(1달러 {fx.base.toLocaleString('ko-KR')}원)</span>
-              )}
-            </li>
-            <li>
               <b>지시문을 복사해 어사이드에 시켜요.</b> 어사이드가 메일함에서 결제 영수증을 찾아 정리해 줘요.
             </li>
             <li>
@@ -68,28 +58,38 @@ export default function Dashboard({ data, onImport, onSettings, onCheck }: { dat
               </button>
             </li>
           </ol>
+          <p className="ais-help">환율은 넣지 않아도 돼요. 달러로 낸 것은 결제한 날의 환율로 저절로 바꿔 보여 줘요.</p>
         </div>
       </>
     );
   }
 
   const delta = deltaText(d.delta);
-  const usdLost = rows.filter((r) => r.state !== 'void' && r.currency === 'USD' && !(r.krwActual !== null && r.krwActual > 0) && !fx.months[r.paidOn.slice(0, 7)]).length;
+  const usdLost = rows.filter((r) => r.state !== 'void' && r.currency === 'USD' && wonOf(r, fx).won === null).length;
+  const usdBase = rows.filter((r) => r.state !== 'void' && r.currency === 'USD' && wonOf(r, fx).basis === 'base').length;
+  const noDays = Object.keys(fx.days).length === 0;
   const showPeriodCol = period === '3' || period === '6' || period === '12';
 
   return (
     <>
       <CollectStatusBar batches={batches} today={today} onImport={onImport} />
 
-      {fx.base === null ? (
+      {usdLost > 0 || (noDays && usdBase > 0) ? (
         <div className="ct-band warn" role="alert">
           <span>
-            <b>기본 환율을 넣어 주세요.</b>{' '}
-            {usdLost > 0 ? `달러로 낸 ${usdLost}건이 원화 합계에서 빠져 있어요(0원으로 세지 않아요).` : '달러 결제를 원화로 어림잡을 때 써요.'}
+            <b>{noDays ? '날짜별 환율을 지금 못 읽었어요.' : '환율을 못 찾은 날짜가 있어요.'}</b>{' '}
+            {usdLost > 0 ? `달러로 낸 ${usdLost}건이 원화 합계에서 빠져 있어요(0원으로 세지 않아요). ` : `달러로 낸 ${usdBase}건을 기본 환율로 계산했어요. `}
+            {noDays ? '몇 분 뒤 다시 읽어 주세요.' : '설정에서 그 달 환율을 직접 정하면 들어가요.'}
           </span>
-          <button type="button" className="btn btn-primary" onClick={onSettings}>
-            ⚙️ 설정 열기
-          </button>
+          {noDays ? (
+            <button type="button" className="btn btn-primary" disabled={data.refreshing} onClick={() => void data.reload()}>
+              🔄 다시 읽기
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={onSettings}>
+              ⚙️ 설정 열기
+            </button>
+          )}
         </div>
       ) : d.noWonCount > 0 ? (
         <div className="ct-band warn" role="status">

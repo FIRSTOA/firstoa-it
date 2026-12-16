@@ -5,13 +5,13 @@ import { setAiFx } from '@/app/ai-subscription/actions';
 import { monthsEndingAt } from '@/lib/aiSubscription/aggregate';
 import { formatOriginal, isValidRate } from '@/lib/aiSubscription/money';
 import { AI_FX_MAX, AI_FX_MIN, AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
-import { callAction, kstFull, kstMd, monthText, typedBy } from './aiSubShared';
+import { callAction, kstFull, kstMd, mdText, monthText, typedBy } from './aiSubShared';
 import type { AiSubData } from './useAiSubscription';
 
 const BATCH_PAGE = 20;
 const rateText = (n: number | null | undefined) => (n ? String(n) : '');
 
-/** 설정 — 환율(기본 하나 + 달마다) · 올린 묶음 목록. 환율은 저장만 하고 원화는 볼 때마다 다시 계산 → 고치면 지난 달 숫자도 바로 바뀜 */
+/** 설정 — 환율(결제일 환율은 저절로, 직접 정하기는 접어 둠) · 올린 묶음 목록. 원화는 볼 때마다 다시 계산 → 고치면 지난 달 숫자도 바로 바뀜 */
 export default function SettingsPanel({ data }: { data: AiSubData }) {
   const { fx, fxRows, rows, batches, today, setFxResult } = data;
   /** 적는 중인 글 — 없으면 저장된 값을 보임 */
@@ -20,6 +20,8 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
   const savingRef = useRef(false);
   const [note, setNote] = useState<{ key: string; tone: 'good' | 'bad'; text: string } | null>(null);
   const [batchLimit, setBatchLimit] = useState(BATCH_PAGE);
+  /** 날짜별 환율의 가장 새 날('' = 이번에 못 읽음) */
+  const lastDay = useMemo(() => Object.keys(fx.days).reduce((a, b) => (a > b ? a : b), ''), [fx.days]);
 
   const months = useMemo(() => monthsEndingAt(today.slice(0, 7), 12).reverse(), [today]);
   const usdByMonth = useMemo(() => {
@@ -61,7 +63,7 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
       delete next[key];
       return next;
     });
-    setNote({ key, tone: 'good', text: rate === null ? '✓ 지웠어요 — 이 달은 기본 환율로 계산해요.' : '✓ 저장했어요 — 원화 숫자가 바로 다시 계산돼요.' });
+    setNote({ key, tone: 'good', text: rate === null ? '✓ 지웠어요 — 이 달은 다시 결제한 날 환율로 계산해요.' : '✓ 저장했어요 — 원화 숫자가 바로 다시 계산돼요.' });
   }
 
   const rateBox = (key: string, placeholder: string) => {
@@ -118,15 +120,32 @@ export default function SettingsPanel({ data }: { data: AiSubData }) {
       <div className="panel ais-panel">
         <div className="pcl-head">
           <h2>환율</h2>
-          <span className="pcl-hint">달러 결제를 원화로 어림잡을 때 써요. 카드 실제 원화를 적은 영수증은 환율을 안 써요.</span>
+          <span className="pcl-hint">넣을 것이 없어요 — 달러 결제는 결제한 날의 환율로 저절로 바꿔요.</span>
         </div>
-        {fx.base === null ? <p className="nt-note tone-warn">기본 환율이 아직 없어요 — 넣기 전에는 달러 결제가 원화 합계에서 빠져요.</p> : null}
-        <h3 className="ais-h3">기본 환율</h3>
-        <div className="ais-rates one">{rateBox('base', '예: 1450')}</div>
-        <h3 className="ais-h3">
-          달마다 환율 <small>비워 두면 기본 환율로 계산해요. 카드 명세서가 나온 달만 넣어도 돼요.</small>
-        </h3>
-        <div className="ais-rates">{months.map((m) => rateBox(m, fx.base === null ? '비어 있음' : `기본 ${fx.base}`))}</div>
+        {lastDay ? (
+          <p className="ais-fxnow">
+            <b className="ais-num">1달러 = {fx.days[lastDay].toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</b>
+            <span>
+              {mdText(lastDay)} 환율(가장 새 것) · 유럽중앙은행 고시
+            </span>
+          </p>
+        ) : (
+          <p className="nt-note tone-warn">날짜별 환율을 지금 못 읽었어요 — 몇 분 뒤 [다시 읽기]를 눌러 주세요.</p>
+        )}
+        <p className="ais-help">
+          주말·휴일에 결제한 것은 바로 앞 영업일 환율을 써요. 카드사는 자기 환율과 해외 결제 수수료로 청구해서 실제 금액은 조금 달라요. 카드 명세서에 찍힌 원화를 알면 영수증의 [고치기]에서 &lsquo;카드 실제 원화&rsquo;에 적어 주세요. 그 금액이 먼저예요.
+        </p>
+        <details className="ais-fxown">
+          <summary>환율을 직접 정하기(안 해도 돼요)</summary>
+          <h3 className="ais-h3">
+            달마다 환율 <small>적은 달은 결제한 날 환율 대신 이 값으로 계산해요. 비우면 저절로 하는 것으로 돌아가요.</small>
+          </h3>
+          <div className="ais-rates">{months.map((m) => rateBox(m, '저절로'))}</div>
+          <h3 className="ais-h3">
+            기본 환율 <small>날짜별 환율을 못 읽었을 때만 써요.</small>
+          </h3>
+          <div className="ais-rates one">{rateBox('base', '예: 1450')}</div>
+        </details>
       </div>
 
       <div className="panel ais-panel">

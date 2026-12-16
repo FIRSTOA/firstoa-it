@@ -7,6 +7,7 @@ import 'server-only';
  */
 import { listPrepEvents, type PrepEventRow } from '@/app/shipment-prep/actions';
 import { collectStatus, monthEnd, sumRows } from '@/lib/aiSubscription/aggregate';
+import { loadDailyUsdKrw } from '@/lib/aiSubscription/fxDaily';
 import { fxFromRows } from '@/lib/aiSubscription/money';
 import { countCheckReceipts, isAiMissingTable, listBatchRows, readFxRows, readSumRows } from '@/lib/aiSubscription/store';
 import { AI_MAILBOX_LABEL } from '@/lib/aiSubscription/types';
@@ -668,14 +669,15 @@ export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
   if (!isSupabaseConfigured()) return errorCard('ai-subscription', title, icon, href, 'Supabase 설정이 필요해요.');
   try {
     const monthStart = `${today.slice(0, 7)}-01`;
-    const [rows, fxRows, check, batches] = await Promise.all([
+    const [rows, fxRows, check, batches, days] = await Promise.all([
       readSumRows(monthStart, monthEnd(today.slice(0, 7))),
       readFxRows(),
       countCheckReceipts(),
       // 지난달을 말일까지 덮으려면 지난달 말일(한국) 뒤에 올린 묶음이어야 함 → 그 뒤 것만
       listBatchRows({ limit: 1000, since: `${addDaysYmd(monthStart, -1)}T00:00:00+09:00` }),
+      loadDailyUsdKrw(today),
     ]);
-    const sum = sumRows(rows, fxFromRows(fxRows));
+    const sum = sumRows(rows, fxFromRows(fxRows, days));
     const status = collectStatus(batches, today);
     const late = status.filter((s) => s.overdue).map((s) => AI_MAILBOX_LABEL[s.mailbox]);
     const noWonOnly = sum.count > 0 && sum.noWonCount === sum.count;
@@ -702,7 +704,7 @@ export async function loadAiSubscriptionCard(today: string): Promise<WorkCard> {
         [
           late.length ? `지난달 AI 영수증 아직 안 모음(${late.join('·')})` : '',
           check ? `AI 영수증 확인 필요 ${check}건` : '',
-          sum.noWonCount ? `원화를 몰라 합계에서 빠진 영수증 ${sum.noWonCount}건 — 설정에서 환율 넣기` : '',
+          sum.noWonCount ? `원화를 몰라 합계에서 빠진 영수증 ${sum.noWonCount}건(환율을 못 찾음)` : '',
         ]
           .filter(Boolean)
           .join(' · ') || null,

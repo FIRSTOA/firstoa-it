@@ -38,7 +38,7 @@ function byPaidOnDesc(a: AiReceiptRow, b: AiReceiptRow): number {
 }
 
 export function useAiSubscription(initialToday: string): AiSubData {
-  const [data, setData] = useState<Loaded>({ rows: [], fx: { base: null, months: {} }, fxRows: [], batches: [], today: initialToday });
+  const [data, setData] = useState<Loaded>({ rows: [], fx: { base: null, months: {}, days: {} }, fxRows: [], batches: [], today: initialToday });
   const [load, setLoad] = useState<AiSubLoad>('loading');
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);

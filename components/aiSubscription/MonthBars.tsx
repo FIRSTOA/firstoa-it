@@ -164,7 +164,7 @@ export default function MonthBars({ months, thisMonth }: { months: readonly AiMo
 
       {estimated || lost > 0 ? (
         <p className="ais-help">
-          {estimated ? '달러 결제는 환율로 어림잡은 원화예요(추정 포함). ' : ''}
+          {estimated ? '달러 결제는 결제한 날 환율로 어림잡은 원화예요(추정 포함). ' : ''}
           {lost > 0 ? `* 표시한 달은 원화를 알 수 없어 빠진 결제가 있어요(모두 ${lost}건).` : ''}
         </p>
       ) : null}

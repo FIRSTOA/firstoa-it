@@ -444,11 +444,14 @@ export type AiBatchRow = {
   uploadedAt: string;
 };
 
-/** 환율(1달러 = 몇 원) — it_ai_fx 를 화면 모양으로. base 가 null 이면 "환율을 넣어 주세요" */
+/** 환율(1달러 = 몇 원). base·months = 사람이 넣은 것(it_ai_fx), days = 날짜별 환율(밖에서 읽음 — fxDaily.ts, 저장 안 함) */
 export type AiFx = {
+  /** 날짜 환율을 못 읽었을 때만 쓰는 값(안 넣어도 됨) */
   base: number | null;
-  /** 'YYYY-MM' → 환율 */
+  /** 'YYYY-MM' → 사람이 직접 정한 그 달 환율(날짜 환율보다 먼저) */
   months: Record<string, number>;
+  /** 'YYYY-MM-DD'(영업일만) → 그날 환율. 빈 것 = 이번에 못 읽음 */
+  days: Record<string, number>;
 };
 /** it_ai_fx 한 줄 — key = 'base' 또는 'YYYY-MM' */
 export type AiFxRow = { key: string; rate: number; setBy: string; updatedAt: string };
@@ -589,13 +592,15 @@ export type AiBatchListResult = AiActionResult<{ batches: AiBatchRow[]; today: s
 
 // ═════════════════════════ 대시보드(aggregate.ts 결과) ═════════════════════════
 
-/** 원화를 무엇으로 구했나 — actual 카드 실제 원화 · krw 원래 원화 · month 그 달 환율 · base 기본 환율 · none 못 구함 */
-export type AiWonBasis = 'actual' | 'krw' | 'month' | 'base' | 'none';
+/** 원화를 무엇으로 구했나 — actual 카드 실제 원화 · krw 원래 원화 · month 직접 정한 그 달 환율 · day 결제일 환율 · base 기본 환율 · none 못 구함 */
+export type AiWonBasis = 'actual' | 'krw' | 'month' | 'day' | 'base' | 'none';
 export type AiWon = {
   /** 원(반올림). null = 환율이 없거나 달러·원이 아닌 돈 → **0 으로 세지 말 것** */
   won: number | null;
   basis: AiWonBasis;
   rate: number | null;
+  /** basis 'day' 일 때 실제로 쓴 환율의 날짜(주말·휴일 결제는 앞 영업일) */
+  rateOn: string | null;
   /** 환율로 어림잡은 값인지(화면 "약") */
   estimated: boolean;
 };
@@ -686,7 +691,7 @@ export type AiDashboard = {
   period: { key: AiPeriodKey; from: string; to: string; sum: AiSum };
   /** 넘겨받은 줄 전체의 확인 필요 수(기간과 상관없음) */
   checkCount: number;
-  /** 넘겨받은 줄 전체에서 원화를 못 구한 줄 수(뺀 줄 빼고) — 0 이 아니면 "환율을 넣어 주세요" */
+  /** 넘겨받은 줄 전체에서 원화를 못 구한 줄 수(뺀 줄 빼고) — 0 이 아니면 "환율을 못 찾았어요" */
   noWonCount: number;
   services: AiServiceSummary[];
   /** 최근 12개월(오래된 달부터, 없는 달도 0 으로) */
