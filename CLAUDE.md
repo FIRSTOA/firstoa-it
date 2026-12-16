@@ -724,6 +724,21 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   `chcp 65001 > nul` 과 `if /i "%~1"=="COLLECT" goto :COLLECT` 는 **맨 위 두 줄**(`cls` 는 그 뒤 — 수집 쪽에서 돌면 파이프에 0x0C 섞임), 메인 끝 `goto :EOF` 빠뜨리면 수집이 두 번.
   PowerShell → 네이티브 파이프는 **첫 줄이 사라짐**(쓰지 말 것). `catch` 에서 `InnerException` 을 따라가야 서버 글이 보임. `curl --fail-with-body` 는 7.76+ 라 안 씀. **열쇠가 .bat 안에 글자로 들어감**(그 열쇠로는 원문 올리기만 — 읽기·시트·카톡 불가).
 - **로그인 붙일 때**: `/api/export/*` 예외 그대로(키로만 막음). `app/overhaul/inboxActions.ts` 는 이미 `requireUser`.
+### 남의 기기(고객사 소유)·자산번호 손으로 넣기 — 2026-12-16
+
+설계 `docs/tasks/2026-12-16-overhaul-foreign-device.md`(맨 위 §0 사용자 답 표 → §8 불변식 F → §4 스크립트 → §9 화면 순으로 우선). 사용자 요청 "임대중이거나 우리자산이 아닌기기에서도 스크립트를 실행할수있어 … 기기이름으로 추출하는 자산번호를 따로 추가 … 우리자산 아닌경우는 업체명을 메모" + **"남의 기기여도 유지보수 계약을 맺어서 자산번호를 부여할수도있어 입력이 있다면 버리지말아"**(= 남의 기기도 자산번호를 가짐 — 버리지 않음).
+- **★ 불변식 F**: `asset_key` 로 좁히는 읽기는 **전부 `store.ts oursOnly()` 를 거친다**(= `device_owner=ours`). 남의 기기 자산번호가 우리 번호와 **겹칠 수 있어** 이것이 유일한 벽 — 뚫리면 남의 사양이 `오버홀사양` 시트(IT재고 O~Y 가 자산번호로 XLOOKUP)와 영업웹 `it-device/1` 로 새어 나감.
+  **오버홀 기록을 `asset_key` 로 찾는 새 읽기를 만들면 반드시 `oursOnly` 를 거칠 것.** 지금 그런 select 는 `store.ts` 두 곳뿐(`readOverhaulActiveByKeys`·`readOverhaulLatestForExport`). 남의 기기 열쇠는 `foreign_key`(`readOverhaulActiveByForeignKeys`) — 섞어 쓰지 말 것.
+- **판정은 `lib/overhaulSpec/owner.ts decideOwner` 한 곳**(순수): 화면 칩 `ours` 면 우리 기기(업체명 비움) · 업체명이 있으면 남의 기기 · 없으면 우리 기기. **화면 말을 그대로 믿지 않고 저장 때 `prepareBlock` 이 다시 판정**. 업체명 정리·열쇠(`foreignKeyOf` = `업체열쇠|A:번호` / `S:시리얼` / `M:첫MAC`)도 이 파일 한 곳 — 정규식·글자 사본을 다른 파일에 만들지 말 것(화면 `OverhaulRowsTable.isForeignRow` 도 `cleanVendorName` 을 부름).
+- **남의 기기는 바깥에 한 글자도 안 씀**: 새 기록 `mirror_state=off`(시트 거울 영영 안 감) · `stockWanted` 에 안 담음(IT재고 사양·선반 위치 0) · `🔁 시트에 다시 적기` 는 서버가 거절 · 판(기준일) 후보에서 뺌 · IT재고 대조(`findOverhaulDevice`) 자체를 안 부름(`find:'foreign'`).
+- **칸 셋**(SQL 순서표 **51번** = `overhaul_specs_schema.sql` 블록 E): `device_owner`(기본 `'ours'`)·`vendor_name`(≤60)·`foreign_key`(≤120). 색인 `it_overhaul_specs_asset_day_uq` 는 **같은 이름 그대로** 다시 만들되 `and device_owner='ours'` 가 붙음(그래서 `check_applied` 36번 점검은 ✅ 유지 — 다만 **이름만 보므로 조건이 붙었는지는 점검이 못 봄**), 남의 기기는 `it_overhaul_specs_foreign_day_uq`(foreign_key, overhaul_date). **자산번호 칸에는 제약을 안 검** — 양쪽 다 번호를 가질 수 있음. 블록 E 전 판정 = `OPTIONAL_COLUMN_GROUPS.owner`(42703/PGRST204 + 칸 이름) → 그 칸만 빼고 한 번 다시, 남의 기기는 `no_vendor_column` 으로 손볼 것.
+- **스크립트(.bat)**: 수집을 `:COLLECT` 로 떼고 **PowerShell 이 `& $env:ComSpec /c` 로 자기 자신을 부름**(①단계의 파이프 아님 — 파이프면 stdin 이 막혀 `Read-Host` 가 안 됨). 맨 **마지막에** 자산번호·업체명을 물음(사용자 결정) → 둘 다 Enter 면 **글을 한 글자도 안 고침**(수집 원문과 바이트까지 같음 — 실측). 고칠 때도 `Substring` 두 번으로 **`[자산번호]` 블록 자리만**(`replaceTailInHistory`·`stripNewTag` 와 같은 방식, `-replace` 금지).
+  **`[자산번호]` 머리말을 글 맨 앞에 새로 끼우지 말 것** — `headerFormatOfLine` 이 조각 시작으로 봐서 조각이 둘로 쪼개짐(옛 판·호스트네임 판). 블록이 **이미 있을 때만** 그 한 줄을 바꿈. `[업체명]`·`[컴퓨터 이름]` 블록은 조각을 안 쪼갬(확인함), 앱은 `[컴퓨터 이름]` 을 안 읽음.
+  `chcp`+`if` 는 **맨 위 두 줄**(`cls` 는 그 뒤) · 메인 끝 `goto :EOF` 없으면 수집 두 번 · UTF-8(BOM 없음)·CRLF · `catch` 에서 `InnerException` · `:COLLECT` 안에서 변수 `echo` 금지.
+- 업체명 읽기 = 순수 `paste.ts rawVendorOf`(기존 `firstLineOfBlock` 사용) — **`rawAssetIdOf`·`overhaulRawCanonical`·`splitOverhaulPaste` 는 한 글자도 안 고침**(기존 ~1,000줄의 `raw_hash`·`sheet_fingerprint` 가 그대로여야 함 — 15가지 입력으로 HEAD 와 대조해 전부 같음 확인). 잡음 번호(`ECHO is off.`) 거르기는 **창구 `collect.ts COLLECT_NOISE_ASSET_RE` 에서만**.
+- 알고 가는 것: `placeOverhaulDevices` 는 자산번호만 받아 남의 기기엔 "오버홀 기록이 없어 안 써요"로 보임(시트 쓰기 0 — 안전하지만 헷갈림) · 남의 기기 업체명이 다르게 적히면(`OO상사`/`OO 상사`) 같은 날 중복 막기가 안 걸림(덜 막는 쪽).
+
+
 ## IT재고 시트 쓰기 — 앱이 쓰는 칸·수식 칸 (2026-11-30)
 
 설계 `docs/tasks/2026-11-27-pc-spec-edit.md`(맨 위 "사용자 답" → G1~G16 → 맨 끝 "연동 규칙 기준" A~E — 시트 쓰기를 고치면 이 기준으로 integration-rules 전후 검사).

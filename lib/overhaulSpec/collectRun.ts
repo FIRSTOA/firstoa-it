@@ -7,7 +7,15 @@ import 'server-only';
  *
  * **바깥에 아무것도 안 씀** — 구글시트·네이버·카톡 쓰기 0(sheetMirror·apply·runOverhaulMirror·enqueueOutbox 를 import 하지 않음).
  * 창구가 만든 기록은 거울이 켜져 있으면 mirror_state 'pending' → **사람이 /overhaul 에서 🔁 를 누를 때** 시트에 붙음.
- * 로그는 code·건수만(원문·자산번호·호스트네임 금지) — 자세한 줄은 route 가 한 줄로 남김.
+ * 로그는 code·건수만(원문·자산번호·호스트네임·업체명 금지) — 자세한 줄은 route 가 한 줄로 남김.
+ *
+ * 남의 기기(2026-12-16, 설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §3·§6-2·§7-2):
+ *   · 가르기는 prepareBlock 이 함(원문 `[업체명]` → owner.ts decideOwner) — 여기서는 `isForeignRecord` 로 **읽는 길만** 가름.
+ *   · **같은 날 확인을 owner 에 따라 가름** — 우리 기기는 자산번호(readOverhaulActiveByKeys, 불변식 F 로 ours 만),
+ *     남의 기기는 `foreign_key`(readOverhaulActiveByForeignKeys). 안 가르면 남의 번호가 우리 번호와 겹칠 때
+ *     **가짜 "오늘 이 기기 기록이 이미 있어요"** 가 납니다.
+ *   · 남의 기기 기록은 거울 스위치와 상관없이 늘 mirror_state 'off'(newRecordOf 한 곳) — 시트에 영영 안 붙음.
+ *   · SQL 순서표 51번(블록 E) 전 DB 면 남의 기기만 손볼 것 `no_vendor_column`(우리 기기 상황 1·2 는 그대로 저장).
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -33,10 +41,17 @@ import {
   type InboxRow,
 } from './collectStore';
 import { judgeDevice, kstTodayOf } from './judge';
+import { isForeignRecord } from './owner';
 import { newRecordOf, prepareBlock } from './prepare';
 import { overhaulRawHash } from './rawStore';
 import { readOverhaulInventory } from './source';
-import { createOverhaulRecords, isOverhaulStoreError, readOverhaulActiveByKeys, type OverhaulSpecRow } from './store';
+import {
+  createOverhaulRecords,
+  isOverhaulStoreError,
+  readOverhaulActiveByForeignKeys,
+  readOverhaulActiveByKeys,
+  type OverhaulSpecRow,
+} from './store';
 
 export type CollectRunCounts = {
   blocks: number;
@@ -48,6 +63,8 @@ export type CollectRunCounts = {
   pending: number;
   /** 아예 못 받은 기기(원문이 2만 자를 넘음) */
   rejected: number;
+  /** 그중 남의 기기(= 원문에 업체명이 있던 기기) — **건수만**(업체명은 로그에 안 실음) */
+  foreign: number;
 };
 
 export type CollectRunResult =
@@ -113,7 +130,8 @@ export async function runOverhaulCollect(input: {
     const e: Entry = {
       block,
       hash: block.tooLong ? '' : overhaulRawHash(block.text),
-      line: { assetHint: hint, kind: 'pending', problem: '' },
+      // 업체명은 응답 글에만(받은 원문함에는 업체명 칸이 없음 — 설계 §12-1). prepare 뒤에 그 판정 값으로 덮어씀
+      line: { assetHint: hint, vendorHint: block.rawVendor, kind: 'pending', problem: '' },
       candidate: false,
     };
     entries.push(e);
@@ -182,11 +200,22 @@ export async function runOverhaulCollect(input: {
   const inv = await readOverhaulInventory();
   const prepared = candidates.map((e) => prepareBlock(e.block, inv, undefined));
 
-  // 같은 기기·같은 날 기록(취소 안 된 것) — 한 번에
+  // 같은 기기·같은 날 기록(취소 안 된 것) — 한 번에.
+  // **owner 에 따라 갈라서 읽음**(§6-2) — 우리 기기는 자산번호, 남의 기기는 foreign_key(업체열쇠|종류:값).
+  // 안 가르면 남의 A0001 과 우리 A0001 이 서로 "오늘 이미 있어요"가 됨(열쇠가 겹침).
   let sameDay = new Map<string, OverhaulSpecRow[]>();
+  let foreignSameDay = new Map<string, OverhaulSpecRow[]>();
   try {
-    const keys = prepared.map((p) => p.assetKey).filter(Boolean);
-    if (keys.length) sameDay = byKeyOnDate(await readOverhaulActiveByKeys(keys), today);
+    const ourKeys: string[] = [];
+    const foreignKeys: string[] = [];
+    for (const p of prepared) {
+      // 남의 기기는 열쇠가 비면(업체명만 있고 번호·시리얼·MAC 이 다 없음) 중복 막기 없음 — 덜 막는 쪽이 안전
+      if (isForeignRecord(p)) {
+        if (p.foreignKey) foreignKeys.push(p.foreignKey);
+      } else if (p.assetKey) ourKeys.push(p.assetKey);
+    }
+    if (ourKeys.length) sameDay = byKeyOnDate(await readOverhaulActiveByKeys(ourKeys), today, assetKeyOf);
+    if (foreignKeys.length) foreignSameDay = byKeyOnDate(await readOverhaulActiveByForeignKeys(foreignKeys), today, foreignKeyOf);
   } catch (err) {
     console.warn(`${OVERHAUL_COLLECT_LOG_TAG} 같은 날 기록 읽기 실패`, codeOf(err));
     for (const e of candidates) pend(e, 'db_error');
@@ -198,6 +227,8 @@ export async function runOverhaulCollect(input: {
   for (let i = 0; i < candidates.length; i++) {
     const e = candidates[i];
     const p = prepared[i];
+    // 번호 없음은 **우리 기기만** 막음(prepareBlock) — 남의 기기는 업체명만 있어도 기록함(§3 상황 3).
+    // 'no_vendor'(남의 기기인데 업체명이 빔)는 **화면 칩이 있을 때만** 나는 값 — 창구는 edit 를 안 넘기므로 여기 올 수 없음.
     if (p.problem === 'no_asset_id') {
       pend(e, 'no_asset_id');
       continue;
@@ -216,8 +247,12 @@ export async function runOverhaulCollect(input: {
       continue;
     }
     e.line.assetHint = p.assetId || e.line.assetHint;
+    // 서버 판정(decideOwner)이 기준 — 우리 기기면 ''(응답 글에 업체명이 남지 않게)
+    e.line.vendorHint = p.vendorName;
 
-    const rows = sameDay.get(p.assetKey) ?? [];
+    // 같은 날 확인도 owner 에 따라 — 남의 기기는 foreign_key 로만 봄(자산번호로는 절대 안 봄 — 불변식 F)
+    const foreign = isForeignRecord(p);
+    const rows = (foreign ? foreignSameDay.get(p.foreignKey) : sameDay.get(p.assetKey)) ?? [];
     const sameRaw = rows.find((r) => r.raw_hash !== '' && r.raw_hash === p.rawHash);
     if (sameRaw) {
       e.line.kind = 'already';
@@ -243,14 +278,21 @@ export async function runOverhaulCollect(input: {
       if (out.kind === 'inserted') {
         e.line.kind = 'saved';
         if (e.row) done.push({ id: e.row.id, done: true, specId: out.id });
-      } else if (out.kind === 'duplicate' && out.index === 'asset_day') {
-        // 그 사이 같은 기기·같은 날 기록이 생김 — 같은 원문인지 다시 봄
-        const again = byKeyOnDate(await readOverhaulActiveByKeys([p.assetKey]), today).get(p.assetKey) ?? [];
+      } else if (out.kind === 'duplicate' && (out.index === 'asset_day' || out.index === 'foreign_day')) {
+        // 그 사이 같은 기기·같은 날 기록이 생김 — 같은 원문인지 다시 봄(어느 색인에 걸렸는지 그대로 따라감)
+        const again =
+          out.index === 'foreign_day'
+            ? (byKeyOnDate(await readOverhaulActiveByForeignKeys([p.foreignKey]), today, foreignKeyOf).get(p.foreignKey) ?? [])
+            : (byKeyOnDate(await readOverhaulActiveByKeys([p.assetKey]), today, assetKeyOf).get(p.assetKey) ?? []);
         const hit = again.find((r) => r.raw_hash === p.rawHash);
         if (hit) {
           e.line.kind = 'already';
           if (e.row) done.push({ id: e.row.id, done: true, specId: hit.id });
         } else pend(e, 'same_day');
+      } else if (out.kind === 'no_vendor_column') {
+        // SQL 순서표 51번(블록 E) 전 DB — 남의 기기를 "우리 기기"로 섞지 않으려고 **안 넣음**(§7-2).
+        // 우리 기기(상황 1·2)는 이 DB 에서도 그대로 저장됨.
+        pend(e, 'no_vendor_column');
       } else {
         console.warn(`${OVERHAUL_COLLECT_LOG_TAG} 기록 넣기 거절`, out.kind === 'invalid' || out.kind === 'failed' ? out.code : out.kind);
         pend(e, 'db_error');
@@ -266,13 +308,24 @@ export async function runOverhaulCollect(input: {
   return { ok: true, lines: entries.map((e) => e.line), counts: countsOf(entries) };
 }
 
-function byKeyOnDate(rows: readonly OverhaulSpecRow[], date: string): Map<string, OverhaulSpecRow[]> {
+/** 우리 기기 열쇠(자산번호) · 남의 기기 열쇠(업체|종류:값) — 두 읽기가 서로 다른 칸으로 묶이게 */
+const assetKeyOf = (r: OverhaulSpecRow) => r.asset_key;
+const foreignKeyOf = (r: OverhaulSpecRow) => r.foreign_key;
+
+/** 그날 기록만 열쇠별로 — keyOf 로 어느 칸으로 묶을지 고름(우리 기기 asset_key / 남의 기기 foreign_key) */
+function byKeyOnDate(
+  rows: readonly OverhaulSpecRow[],
+  date: string,
+  keyOf: (row: OverhaulSpecRow) => string,
+): Map<string, OverhaulSpecRow[]> {
   const m = new Map<string, OverhaulSpecRow[]>();
   for (const r of rows) {
     if (r.overhaul_date !== date) continue;
-    const list = m.get(r.asset_key);
+    const key = keyOf(r);
+    if (!key) continue;
+    const list = m.get(key);
     if (list) list.push(r);
-    else m.set(r.asset_key, [r]);
+    else m.set(key, [r]);
   }
   return m;
 }
@@ -290,5 +343,7 @@ function countsOf(entries: readonly Entry[]): CollectRunCounts {
     already: entries.filter((e) => e.line.kind === 'already').length,
     pending: entries.filter((e) => e.line.kind === 'pending').length,
     rejected: entries.filter((e) => e.line.kind === 'rejected').length,
+    // 업체명이 붙은 기기 수만(이름은 로그에 안 나감 — 창구 로그 규칙)
+    foreign: entries.filter((e) => e.line.vendorHint !== '').length,
   };
 }

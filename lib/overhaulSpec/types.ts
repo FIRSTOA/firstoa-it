@@ -22,6 +22,7 @@ import type {
   OverhaulSerialCheck,
   OverhaulSource,
 } from './config';
+import type { OverhaulOwner } from './owner';
 
 // ═════════════════════════ 공통 ═════════════════════════
 
@@ -455,8 +456,12 @@ export type OverhaulStockView = {
   specLabel: string;
 };
 
-/** IT재고 찾기 결과 — read_failed = 그 품목 탭을 못 읽음(없음으로 안 봄) */
-export type OverhaulDeviceFind = 'found' | 'not_found' | 'not_pc' | 'read_failed';
+/**
+ * IT재고 찾기 결과 — read_failed = 그 품목 탭을 못 읽음(없음으로 안 봄).
+ * **foreign = 남의 기기라 IT재고를 아예 안 봤음**(2026-12-16) — "있음/없음"이 아니라 "대조하지 않음"입니다.
+ * 번호가 우리 번호와 겹쳐도 그 기기 정보가 섞이지 않게, prepare.ts 가 findOverhaulDevice 를 건너뜁니다.
+ */
+export type OverhaulDeviceFind = 'found' | 'not_found' | 'not_pc' | 'read_failed' | 'foreign';
 
 /** 같은 기기·같은 날 기록(M6) — same = 같은 원문(이미 저장됨) · different_raw = 다른 원문(`☐ 나중 것으로 바꾸기`) */
 export type OverhaulExisting = 'none' | 'same' | 'different_raw';
@@ -468,8 +473,15 @@ export type OverhaulPreviewInput = { text: string; date: string; worker: string 
 export type PasteBlockView = {
   index: number;
   format: PasteFormat;
-  /** 원문 속 번호(사람이 고칠 수 있음 — 처음 값) */
+  /** 원문 속 번호(사람이 고칠 수 있음 — 처음 값). **남의 기기도 번호를 가짐**(사용자 답 Q4 — 안 버림) */
   assetId: string;
+  /**
+   * 우리 기기 / 남의 기기(2026-12-16 — 서버 판정 owner.ts decideOwner, 처음 값은 원문 `[업체명]` 이 있는지).
+   * 없으면 'ours'(C6 액션이 채우기 전 옛 응답).
+   */
+  owner?: OverhaulOwner;
+  /** 업체명 — 남의 기기일 때만 값이 있음(우리 기기는 늘 '') */
+  vendorName?: string;
   parts: OverhaulParts;
   slots: OverhaulSlots;
   /** '?' 조각 이름 */
@@ -495,8 +507,11 @@ export type PasteBlockView = {
   place: PlaceCheck;
   /** 추천 선반(place 일 때만 채움, 최대 OVERHAUL_SHELF_HINT_COUNT 개) */
   shelfHints: string[];
-  /** 저장 못 하는 조각 이유: headless 머리 없는 글 · too_long 20,000자 넘음 · no_asset_id 번호 없음 · unreadable 부품 못 읽음(칸을 직접 적으면 저장됨) */
-  problem: '' | 'headless' | 'too_long' | 'no_asset_id' | 'unreadable';
+  /**
+   * 저장 못 하는 조각 이유: headless 머리 없는 글 · too_long 20,000자 넘음 · no_asset_id 번호 없음(**우리 기기만** — 남의 기기는 번호가 없어도 됨)
+   *  · unreadable 부품 못 읽음(칸을 직접 적으면 저장됨) · no_vendor 남의 기기인데 업체명이 빔(2026-12-16)
+   */
+  problem: '' | 'headless' | 'too_long' | 'no_asset_id' | 'unreadable' | 'no_vendor';
 };
 
 export type OverhaulPreviewResult =
@@ -507,6 +522,13 @@ export type OverhaulPreviewResult =
 export type OverhaulSaveEdit = {
   index: number;
   assetId?: string;
+  /**
+   * 🏷 우리 기기 / 🏢 남의 기기 칩(2026-12-16). 없으면 서버가 원문 `[업체명]` 으로 판정.
+   * **서버는 이 값을 그대로 믿지 않고 owner.ts decideOwner 로 다시 판정합니다**('ours' 면 업체명을 비움).
+   */
+  owner?: OverhaulOwner;
+  /** 🏢 업체명 칸 — 남의 기기면 필수(60자). 우리 기기면 서버가 비움 */
+  vendorName?: string;
   slots?: string[];
   parts?: Partial<OverhaulParts>;
   power?: string;
@@ -608,6 +630,13 @@ export type OverhaulDeviceView = {
 export type OverhaulRecordView = {
   id: string;
   assetId: string;
+  /**
+   * 우리 기기 / 남의 기기(2026-12-16). 없으면 'ours'(C6 액션이 채우기 전 옛 응답·SQL 블록 E 전 DB).
+   * 남의 기기는 목록에서 `🏢 업체명 · 번호` 로 보이고 시트 칸은 `시트 안 씀`·🔁 숨김(§9-2).
+   */
+  owner?: OverhaulOwner;
+  /** 업체명 — 남의 기기일 때만 값이 있음 */
+  vendorName?: string;
   overhaulDate: string | null;
   category: OverhaulCategory;
   gubun: string;

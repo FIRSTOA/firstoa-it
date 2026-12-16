@@ -954,3 +954,251 @@ comment on column public.it_overhaul_inbox.done_via    is '빈 값 아직 / coll
 comment on column public.it_overhaul_inbox.updated_at  is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 E (2026-12-16) — 남의 기기(고객 소유 PC) 표시: device_owner · vendor_name · foreign_key
+--
+-- ※ 위 블록(본문·B·C·D)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(앞 블록들도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다. 순서표 49번.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다. CS 앱·메신저·영업웹 쪽이 아닙니다. !!
+--
+-- **블록 C(45번 — MAC 주소)·블록 D(47번 — 받은 원문함)와 상관없습니다.** 이 블록은 기록 표(it_overhaul_specs)에만 칸을 더하고
+--   it_overhaul_inbox 는 읽지도 건드리지도 않습니다 → 45·47 을 아직 안 한 DB 에서도, 한 뒤에도 똑같이 돌아갑니다.
+--   순서표 '먼저' = **36번(본문)** 하나뿐.
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   오버홀 수집 스크립트를 **고객 소유 PC**(유지보수 계약 거래처 기기)에서도 돌릴 수 있게 됩니다.
+--   그 기록은 "남의 기기"로 표시해 **구글시트 '오버홀사양'·IT재고·영업웹 창구·판(기기 목록)에 한 글자도 안 보냅니다.**
+--     device_owner  'ours' 우리 기기 / 'foreign' 남의 기기 — **남의 기기 표시는 이 칸 하나뿐**
+--     vendor_name   업체명(남의 기기면 반드시 있고, 우리 기기면 반드시 빈 칸 — 아래 검사가 양쪽을 다 못 박음)
+--     foreign_key   남의 기기 '같은 날 하나' 열쇠(업체열쇠|A:자산번호 · S:시리얼 · M:MAC 중 하나). 우리 기기는 늘 빈 칸
+--   **자산번호는 남의 기기여도 버리지 않습니다**(사용자 2026-12-16: "남의 기기여도 유지보수 계약을 맺어서 자산번호를 부여할수도있어
+--   입력이 있다면 버리지말아") → 남의 기기 번호가 **우리 번호와 겹칠 수 있고**, '같은 날 하나' 열쇠를 device_owner 로 가릅니다(아래 색인 둘).
+--   설계: docs/tasks/2026-12-16-overhaul-foreign-device.md (§0 사용자 답 표 → §6 → §7-1).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음) — 이미 있는 줄은 전부 기본값 ours·빈 칸·빈 칸이 되어 아래 검사를 그대로 통과합니다
+--   (2026-12-16 기준 약 1,050줄, 전부 우리 기기 — 옮겨 적을 데이터 없음. 그래서 not valid·나중 validate 가 필요 없습니다).
+--
+-- ★ 이 블록이 하는 일 가운데 하나는 **36번이 만든 색인 it_overhaul_specs_asset_day_uq 를 같은 이름으로 다시 만드는 것**입니다
+--   (조건에 and device_owner = 'ours' 를 더함 — 그래야 '우리 A0001' 과 'OO상사 A0001' 이 같은 날 따로 저장됩니다).
+--     · 이름이 같아서 점검 SQL(check_applied.sql) 36번은 **그대로 ✅** 입니다.
+--     · 지우고 다시 만드는 일이 **DO 블록 하나(= 한 트랜잭션)** 안이라 "색인 없는 틈"이 없고, 중간에 실패하면 전부 원래대로 돌아갑니다.
+--     · 새 조건은 옛 조건보다 **좁기만** 해서(조건이 하나 늘어남) 다시 만들 때 "이미 같은 열쇠가 있다"로 실패할 수 없습니다.
+--
+-- 실행 전에도 앱이 도나요: 네. 새 칸이 없으면 앱이 **그 칸만 빼고** 저장합니다(42703/PGRST204 + 칸 이름으로 판정 — 블록 C 와 같은 방식).
+--   그동안 **남의 기기만** 기록이 안 만들어지고 '손볼 것'(no_vendor_column)으로 남습니다 — 표시할 칸이 없는데 만들면 우리 기기로 섞이기 때문입니다.
+--   우리 기기 기록·시트 거울·IT재고 반영·위치 적기는 블록 E 전에도 그대로 됩니다.
+--
+-- 여러 번 실행해도 안전합니다: add column if not exists · 검사와 색인은 **같은 이름으로 지우고 바로 다시 만듦** — 전부 DO 블록 하나 안이라 틈이 없습니다.
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 방금 말한 drop constraint·drop index 줄 때문입니다
+--   — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 멈추는 경우(아무것도 바꾸기 전에 쉬운 말로): 본문(36번)이 없음 · 기록 표가 표가 아니거나 id 기본 열쇠가 없음 ·
+--   색인이 쓰는 칸(asset_key·overhaul_date·voided_at)이 없음 · 새 칸 셋 중 하나가 다른 모양으로 이미 있음 ·
+--   같은 날 색인이 없거나(36번 먼저) 다른 모양(유일이 아님·다른 칸)으로 있음 · 새 색인·검사 이름이 이미 다른 것에 쓰여 있음.
+--
+-- 보안: 새 표가 없어 RLS·권한은 그대로입니다(it_overhaul_specs 는 이미 RLS 켜짐 + anon·authenticated 회수 — 서버 관리자 키로만).
+--   정책·grant·뷰를 만들지 않습니다. vendor_name 은 **업체 이름 한 칸만** — 사람 이름·연락처·주소를 넣지 말 것(앱이 걸러 넣음).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 설계 §8 '불변식 F'):
+--   · **asset_key(자산번호)로 좁히는 읽기는 전부 device_owner = 'ours' 로 같이 좁힌다**(lib/overhaulSpec/store.ts 의 oursOnly 한 곳).
+--     남의 기기 번호가 우리 번호와 같아도 판·IT재고·시트 거울·영업웹 기기 상세에 섞이지 않게 하는 **유일한** 장치입니다(DB 는 번호를 안 막음).
+--   · 남의 기기 기록은 mirror_state 를 **'off'** 로 넣는다(시트에 영영 안 붙음) — 새 상태값을 만들지 말 것.
+--   · 'ours'·'foreign' 글자는 lib/overhaulSpec/owner.ts 한 곳에만.
+--   · 블록 E 전(칸 없음)에는 남의 기기를 기록으로 만들지 않는다(손볼 것 no_vendor_column — 블록 D 의 problem 은 코드 꼴만 보므로 SQL 불필요).
+--   · 길이·값 목록은 lib/overhaulSpec/config.ts·owner.ts 와 같음(넘으면 23514) — 넣기 전에 서버가 먼저 검사.
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에는 줄 값 — 업체명·자산번호 — 이 통째로 들어갑니다).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   !! 칸을 지우면 "남의 기기" 표시가 사라져 그 기록들이 **우리 기기로 섞입니다** — 시트 거울·IT재고·영업웹으로 샐 수 있어요.
+--      먼저 셈: select count(*) from public.it_overhaul_specs where device_owner = 'foreign';
+--      0 이 아니면 그 기록을 먼저 화면에서 [취소]하거나 CSV 로 내보낸 뒤에만. !!
+--   -- (가) 색인을 36번 모양으로 되돌리기 — '우리 A0001' 과 '남의 A0001' 이 같은 날 있으면 23505 로 멈춥니다(먼저 한쪽을 취소)
+--   drop index if exists public.it_overhaul_specs_foreign_day_uq;
+--   drop index if exists public.it_overhaul_specs_asset_day_uq;
+--   create unique index it_overhaul_specs_asset_day_uq
+--     on public.it_overhaul_specs (asset_key, overhaul_date)
+--     where asset_key <> '' and overhaul_date is not null and voided_at is null;
+--   -- (나) 검사 넷·칸 셋
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_device_owner_values;
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_vendor_owner_match;
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_foreign_key_shape;
+--   alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_owner_lengths;
+--   alter table public.it_overhaul_specs drop column if exists foreign_key;
+--   alter table public.it_overhaul_specs drop column if exists vendor_name;
+--   alter table public.it_overhaul_specs drop column if exists device_owner;
+--   notify pgrst, 'reload schema';
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- E 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤). **읽기만** — 표 안의 줄은 한 줄도 안 읽습니다(카탈로그만).
+--   (가) 본문(36번)의 기록 표가 있고, 표이고, id 기본 열쇠가 있나 + 색인이 쓰는 칸(asset_key·overhaul_date·voided_at)이 있나
+--   (나) 새 칸 셋이 이미 있으면 모양(text · not null · 기본값 있음)이 맞나
+--   (다) 같은 날 색인(it_overhaul_specs_asset_day_uq)이 **이 표의 유일 색인**이고 칸이 (asset_key, overhaul_date) 인가
+--        — 없으면 36번부터, 다른 모양이면 멈춤(이 블록이 그 이름으로 다시 만들기 때문)
+--   (라) 새 색인 이름이 이미 다른 것에 쓰였나 · 새 검사 이름이 이미 검사가 아닌 것(연결·열쇠)으로 있나
+--   이 블록은 트리거·함수를 만들지 않으므로 updated_at 함수는 보지 않습니다(36번이 이미 만들어 두었고 그대로 씁니다).
+--   처음 실행이면 (나)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+-- ------------------------------------------------------------------
+do $$
+declare
+  rk   "char";
+  ct   "char";
+  bad  text;
+  miss text;
+  def  text;
+  nm   text;
+begin
+  -- (가) 본문(36번)의 기록 표
+  if to_regclass('public.it_overhaul_specs') is null then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 아직 없어요 — 이 파일 본문(순서표 36번)을 먼저 실행한 뒤 블록 E 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_overhaul_specs');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_overhaul_specs'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception '오버홀 기록 표(it_overhaul_specs)가 표가 아니거나 id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- 색인이 쓰는 칸(본문 36번이 만든 것)
+  select string_agg(w.col, ', ' order by w.ord) into miss
+    from (values (1, 'asset_key'), (2, 'overhaul_date'), (3, 'voided_at')) as w(ord, col)
+   where not exists (select 1 from pg_attribute a
+                      where a.attrelid = 'public.it_overhaul_specs'::regclass
+                        and a.attname = w.col and a.attnum > 0 and not a.attisdropped);
+  if miss is not null then
+    raise exception '오버홀 기록 표에 칸이 없어요(%) — 이 파일 본문(순서표 36번)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.', miss;
+  end if;
+
+  -- (나) 새 칸 셋이 이미 다른 모양으로 있나(없으면 아래에서 만듦)
+  select string_agg(w.col || ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                      || case when a.attnotnull then ' not null' else ' (null 허용)' end
+                      || case when a.atthasdef then ' default' else ' (기본값 없음)' end || ')',
+                    ', ' order by w.ord)
+    into bad
+    from (values (1, 'device_owner'), (2, 'vendor_name'), (3, 'foreign_key')) as w(ord, col)
+    join pg_attribute a
+      on a.attrelid = 'public.it_overhaul_specs'::regclass
+     and a.attname = w.col and a.attnum > 0 and not a.attisdropped
+   where format_type(a.atttypid, a.atttypmod) <> 'text'
+      or not a.attnotnull
+      or not a.atthasdef;
+  if bad is not null then
+    raise exception 'it_overhaul_specs 에 새 칸이 다른 모양으로 이미 있어요 — % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  -- (다) 같은 날 색인 — 이 블록이 같은 이름으로 다시 만들기 때문에 먼저 모양을 봄
+  if to_regclass('public.it_overhaul_specs_asset_day_uq') is null then
+    raise exception '우리 기기 같은 날 색인(it_overhaul_specs_asset_day_uq)이 없어요 — 이 파일 본문(순서표 36번)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  if not exists (select 1 from pg_index i
+                  where i.indexrelid = to_regclass('public.it_overhaul_specs_asset_day_uq')
+                    and i.indrelid   = 'public.it_overhaul_specs'::regclass) then
+    raise exception 'it_overhaul_specs_asset_day_uq 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  def := regexp_replace(lower(pg_get_indexdef(to_regclass('public.it_overhaul_specs_asset_day_uq'))), '\s', '', 'g');
+  if position('createuniqueindex' in def) <> 1
+     or position('(asset_key,overhaul_date)where' in def) = 0 then
+    raise exception '우리 기기 같은 날 색인이 36번·블록 E 와 다른 모양이에요 — 지금: % — 블록 E 는 이 색인을 같은 이름으로 다시 만들기 때문에 멈췄어요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.',
+      pg_get_indexdef(to_regclass('public.it_overhaul_specs_asset_day_uq'));
+  end if;
+
+  -- (라) 새 색인 이름이 이미 다른 것에 쓰였나
+  if to_regclass('public.it_overhaul_specs_foreign_day_uq') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_overhaul_specs_foreign_day_uq')
+                        and i.indrelid   = 'public.it_overhaul_specs'::regclass) then
+    raise exception 'it_overhaul_specs_foreign_day_uq 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- 새 검사 이름이 검사가 아닌 것(연결·열쇠 등)으로 있나 — 아래에서 이름으로 지우고 다시 만들기 때문
+  foreach nm in array array['it_overhaul_specs_device_owner_values',
+                            'it_overhaul_specs_vendor_owner_match',
+                            'it_overhaul_specs_foreign_key_shape',
+                            'it_overhaul_specs_owner_lengths'] loop
+    ct := null;
+    select c.contype into ct
+      from pg_constraint c
+     where c.conrelid = 'public.it_overhaul_specs'::regclass and c.conname = nm;
+    if ct is not null and ct <> 'c' then
+      raise exception '% 라는 이름이 검사(check)가 아닌 것으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', nm;
+    end if;
+  end loop;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 칸 셋 + 검사 넷 + 색인 둘 — **DO 블록 하나 = 한 트랜잭션.**
+--   색인을 지우고 다시 만드는 사이에 다른 접속이 끼어들 틈이 없고(지우기가 표를 잠금), 중간에 실패하면 전부 원래대로.
+--   다시 실행하면 같은 자리에 같은 모양으로 다시 만들 뿐이라 결과가 같습니다(기존 줄은 안 건드림).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- 칸(이미 있으면 그대로 둠 — 기존 줄은 기본값 ours·빈 칸·빈 칸으로 보입니다)
+  alter table public.it_overhaul_specs add column if not exists device_owner text not null default 'ours';
+  alter table public.it_overhaul_specs add column if not exists vendor_name  text not null default '';
+  alter table public.it_overhaul_specs add column if not exists foreign_key  text not null default '';
+
+  -- 값 목록(앱 lib/overhaulSpec/owner.ts 의 OWNER_OURS·OWNER_FOREIGN 과 같은 글자)
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_device_owner_values;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_device_owner_values
+    check (device_owner in ('ours', 'foreign'));
+
+  -- 업체명이 있다 ⟺ 남의 기기 (한 줄로 양쪽을 다 못 박음 — 사람 머릿속 규칙 "우리 자산이 아니면 업체명을 적는다"와 글자 그대로 같음)
+  --   · 남의 기기인데 업체명이 비면 23514 · 우리 기기인데 업체명이 있으면 23514
+  --   · **자산번호(asset_id·asset_key)에 대한 검사는 일부러 없음** — 남의 기기도 유지보수 계약 번호를 가질 수 있음(사용자 2026-12-16).
+  --     그래서 번호가 우리 번호와 겹칠 수 있고, 섞이지 않게 막는 것은 DB 가 아니라 앱의 불변식 F(머리 주석)입니다.
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_vendor_owner_match;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_vendor_owner_match
+    check ((device_owner = 'foreign') = (vendor_name <> ''));
+
+  -- 우리 기기는 남의 기기 열쇠를 안 가짐. 남의 기기는 열쇠가 비어도 됨(= 그 줄만 같은 날 막기 없음 — 덜 막는 쪽이 안전)
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_foreign_key_shape;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_foreign_key_shape
+    check (device_owner <> 'ours' or foreign_key = '');
+
+  -- 글자 길이(앱 config.ts OVERHAUL_FIELD_MAX 와 같은 값). 본문 36번의 it_overhaul_specs_lengths 와 **따로 둔 이유**:
+  --   본문을 다시 실행하면 그 검사를 같은 이름으로 지우고 다시 만들기 때문에, 거기 끼워 넣으면 새 칸 검사가 조용히 사라집니다.
+  alter table public.it_overhaul_specs drop constraint if exists it_overhaul_specs_owner_lengths;
+  alter table public.it_overhaul_specs add constraint it_overhaul_specs_owner_lengths
+    check (char_length(vendor_name) <= 60 and char_length(foreign_key) <= 120);
+
+  -- ★ 우리 기기 '같은 날 하나' — 36번이 만든 색인을 **같은 이름으로** 다시 만듦(조건에 device_owner = 'ours' 를 더함).
+  --   새 조건은 옛 조건보다 좁기만 해서 실패할 수 없지만, 만에 하나를 위해 쉬운 말 안내를 붙여 둡니다(그때는 전부 원래대로).
+  begin
+    drop index if exists public.it_overhaul_specs_asset_day_uq;
+    create unique index it_overhaul_specs_asset_day_uq
+      on public.it_overhaul_specs (asset_key, overhaul_date)
+      where asset_key <> '' and overhaul_date is not null and voided_at is null
+        and device_owner = 'ours';
+  exception when unique_violation then
+    raise exception '우리 기기 같은 날 색인(it_overhaul_specs_asset_day_uq)을 다시 만들 수 없어요 — 취소 안 된 기록 중 같은 자산번호·같은 날이 두 줄 이상 있어요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end;
+
+  -- ★ 남의 기기 '같은 날 하나' — 열쇠는 업체열쇠|A:자산번호 · S:시리얼 · M:MAC 중 하나(앱 owner.ts foreignKeyOf).
+  --   열쇠가 빈 줄(업체명만 있고 번호·시리얼·MAC 이 다 없음)은 색인에서 빠짐 = 같은 날 두 번 올려도 안 막힘(일부러).
+  begin
+    drop index if exists public.it_overhaul_specs_foreign_day_uq;
+    create unique index it_overhaul_specs_foreign_day_uq
+      on public.it_overhaul_specs (foreign_key, overhaul_date)
+      where foreign_key <> '' and overhaul_date is not null and voided_at is null;
+  exception when unique_violation then
+    raise exception '남의 기기 같은 날 색인(it_overhaul_specs_foreign_day_uq)을 다시 만들 수 없어요 — 취소 안 된 기록 중 같은 업체·같은 기기·같은 날이 두 줄 이상 있어요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end;
+end
+$$;
+
+
+-- 칸 설명(Supabase Table Editor 에 보임)
+comment on column public.it_overhaul_specs.device_owner is '기기 주인: ours 우리 기기 / foreign 남의 기기(고객 소유 — 유지보수 계약 거래처). 남의 기기 표시는 이 칸 하나뿐이고 자산번호는 남의 기기여도 그대로 저장 — 섞이지 않게 막는 것은 앱(asset_key 로 좁히는 읽기를 전부 ours 로 같이 좁힘 — 불변식 F)';
+comment on column public.it_overhaul_specs.vendor_name  is '업체명 — 남의 기기면 반드시 있고 우리 기기면 반드시 빈 칸(검사 it_overhaul_specs_vendor_owner_match 가 양쪽을 못 박음). 업체 이름 한 칸만(사람 이름·연락처·주소 금지), 60자';
+comment on column public.it_overhaul_specs.foreign_key  is '남의 기기 같은 날 하나 열쇠: 업체열쇠|A:자산번호 또는 S:시리얼 또는 M:MAC(앱 owner.ts foreignKeyOf). 빈 값 = 그 줄만 같은 날 막기 없음. 우리 기기는 늘 빈 칸';
+
+notify pgrst, 'reload schema';

@@ -1,6 +1,6 @@
 /**
- * 오버홀 사양 — 붙여 넣은 글을 기기별 조각으로 나누기(M2·M3) + 원문 판·원문 속 자산번호.
- * 순수(실행 import 는 같은 폴더 config.ts 만 — 화면·서버·Node 시험 같이). 로그 없음(원문에 직원 이름·호스트네임이 섞일 수 있음).
+ * 오버홀 사양 — 붙여 넣은 글을 기기별 조각으로 나누기(M2·M3) + 원문 판·원문 속 자산번호·원문 속 업체명.
+ * 순수(실행 import 는 같은 폴더 config.ts·owner.ts 만 — 둘 다 순수, 화면·서버·Node 시험 같이). 로그 없음(원문에 직원 이름·호스트네임이 섞일 수 있음).
  * 설계 docs/tasks/2026-12-10-spec-paste-overhaul.md §A M2·M3, §0-3.
  *
  * 나누기 규칙(M3): 줄바꿈 정리(CRLF → LF) 뒤, 줄 하나가 머리말이면 새 조각 시작.
@@ -19,6 +19,7 @@ import {
   overhaulRawCanonical,
 } from './config';
 import type { OverhaulRawFormat } from './config';
+import { cleanVendorName } from './owner';
 import type { PasteBlock, PasteFormat, PasteSplitResult } from './types';
 
 // ───────── 머리말 ─────────
@@ -124,6 +125,23 @@ export function rawAssetIdOf(text: string, format?: OverhaulRawFormat): string {
   }
   v = v.normalize('NFKC').trim();
   return v.length <= OVERHAUL_FIELD_MAX.raw_asset_id ? v : '';
+}
+
+// ───────── 원문 속 업체명(남의 기기 — 2026-12-16) ─────────
+
+/**
+ * 원문 속 업체명 = `[업체명]` 블록 첫 값 줄(설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §5-4).
+ * 수집 스크립트가 "우리 자산이 아니면 적어 주세요"에 적은 글이 여기로 올라옵니다 — 값이 있으면 **남의 기기**(owner.ts decideOwner).
+ *
+ * **블록 이름으로만** 찾으므로 세 판(새 판·호스트네임 판·옛 판) 어디에 끼워 넣어도 똑같이 읽힙니다
+ * (`[업체명]` 은 조각을 가르는 머리말이 아니고 — headerFormatOfLine — 부품 블록 이름(parse.ts BLOCK_NAMES)에도,
+ *  옛 판 머리말(OLD_SECTION_HEAD_RE)에도 안 걸립니다 → **자산번호·조각 나누기·지문은 한 글자도 안 바뀜**).
+ * format 은 rawAssetIdOf 와 같은 꼴로 부르라고 받아 둡니다(판과 상관없이 같은 규칙 — 원문이 없을 때만 바로 '').
+ */
+export function rawVendorOf(text: string, format?: OverhaulRawFormat): string {
+  if (format === 'none') return '';
+  const lines = overhaulRawCanonical(text).split('\n');
+  return cleanVendorName(firstLineOfBlock(lines, /^업체명$/));
 }
 
 // ───────── 나누기 ─────────

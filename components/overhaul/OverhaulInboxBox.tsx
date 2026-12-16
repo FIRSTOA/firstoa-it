@@ -27,6 +27,7 @@ const PROBLEM_TEXT: Record<string, string> = {
   same_day: '같은 기기·같은 날 기록이 이미 있어요 — [담기] 후 "나중 것으로 바꾸기"를 골라 저장',
   stock_read_failed: 'IT재고를 못 읽었어요 — [담기] 후 미리보기를 누르고 저장',
   db_error: '저장에 실패했어요 — [담기] 후 다시 저장',
+  no_vendor_column: '남의 기기 칸이 아직 없어요 — 담당자가 SQL 순서표 51번을 실행한 뒤 [담기] 후 저장해 주세요',
 };
 
 function problemText(code: string): string {
@@ -149,14 +150,16 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
               <td>{r.textChars.toLocaleString('ko-KR')}자</td>
               <td>{r.state === 'new' ? problemText(r.problem) : r.state === 'done' && !r.specId ? '기록이 지워졌어요' : '-'}</td>
               <td>
-                {r.state === 'new' ? (
+                {r.state === 'new' || r.state === 'done' ? (
                   <>
-                    <button type="button" className="btn btn-primary oh-btn" disabled={locked} onClick={() => onTake([r.id])}>
+                    <button type="button" className={`btn oh-btn${r.state === 'new' ? ' btn-primary' : ''}`} disabled={locked} onClick={() => onTake([r.id])}>
                       담기
                     </button>
-                    <button type="button" className="btn oh-btn" disabled={locked} onClick={() => onVoid([r.id])}>
-                      🗑 지우기
-                    </button>
+                    {r.state === 'new' ? (
+                      <button type="button" className="btn oh-btn" disabled={locked} onClick={() => onVoid([r.id])}>
+                        🗑 지우기
+                      </button>
+                    ) : null}
                   </>
                 ) : (
                   <span className="oh-dim">-</span>

@@ -4,10 +4,17 @@
  *
  * 하는 일 셋:
  *   ① 바이트 → 글자        decodeCollectBody — BOM 뗌 → UTF-8(fatal) / euc-kr 둘 다 풀어 보고 **머리말이 보이는 쪽**을 고름
- *   ② 글자 → 조각          splitCollectBody — splitOverhaulPaste 뒤 머리말 없는 조각(headless)은 버림
+ *   ② 글자 → 조각          splitCollectBody — splitOverhaulPaste 뒤 머리말 없는 조각(headless)은 버림 + `[업체명]`·잡음 번호 거르기
  *   ③ 결과 → 사람이 읽는 글 buildCollectReply / collectFailReply — 첫 낱말은 ASCII `OK`/`FAIL`(콘솔 코드페이지가 어긋나도 알아보게)
  *
- * 원문·호스트네임은 돌려주는 글에 **절대 안 담음**(기기 줄은 자산번호 힌트만 — §2-5).
+ * 남의 기기(2026-12-16, 설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §3·§5-4·§9-4):
+ *   · 조각마다 `[업체명]` 블록 값을 `rawVendorOf` 로 읽어 둠(rawVendor) — **판정은 안 함**(owner.ts decideOwner 가 prepare 에서).
+ *   · 번호 자리에 번호가 아닌 글자(`ECHO is off.`·따옴표만)는 **창구에서만** "번호 없음"으로 봄(COLLECT_NOISE_ASSET_RE —
+ *     paste.ts rawAssetIdOf·NOISE_LINE_RE 는 한 글자도 안 고침). 그래야 우리 기기는 손볼 것 `no_asset_id`,
+ *     남의 기기는 잡음을 자산번호로 저장하지 않음.
+ *   · 응답 글은 번호가 없으면 **업체명**을 그 자리에(§9-4).
+ *
+ * 원문·호스트네임은 돌려주는 글에 **절대 안 담음**(기기 줄은 자산번호·업체명만 — §2-5·§9-4. 로그에는 둘 다 금지 — 라우트가 건수만 남김).
  * Node 로 바로 돌려 볼 수 있음(브라우저 전용 API 안 씀 — TextDecoder 는 Node 18+ 에 있음).
  */
 import {
@@ -19,7 +26,7 @@ import {
   type OverhaulInboxProblem,
   type OverhaulInboxRawFormat,
 } from './config';
-import { rawFormatOf, splitOverhaulPaste, utf8Bytes } from './paste';
+import { rawFormatOf, rawVendorOf, splitOverhaulPaste, utf8Bytes } from './paste';
 
 // ───────── ① 바이트 → 글자(§2-2) ─────────
 
@@ -126,11 +133,25 @@ export type CollectBlock = {
   format: OverhaulInboxRawFormat;
   /** 조각 원문(overhaulRawCanonical 적용 — raw_hash·raw_text 재료) */
   text: string;
-  /** 원문 속 자산번호(없으면 '') */
+  /** 원문 속 자산번호(없거나 **잡음 글자**면 '' — COLLECT_NOISE_ASSET_RE) */
   rawAssetId: string;
+  /** 원문 `[업체명]` 블록 값(없으면 '') — 있으면 남의 기기(판정은 owner.ts decideOwner 가 prepare 에서) */
+  rawVendor: string;
   /** 20,000자를 넘음 — 표 검사(raw_text 1~20,000)에 걸려 **담지 못함** */
   tooLong: boolean;
 };
+
+/**
+ * 번호 자리에 들어온 **번호가 아닌 글자**(§5-4) — cmd 가 빈 변수를 echo 하면 `ECHO is off.`(한국어 Windows 는 `ECHO 가 …`),
+ * 따옴표·공백만 남기도 함. **창구에서만** 씀 — 화면 [저장] 길은 사람이 보고 누르므로 지금 그대로입니다.
+ * (`paste.ts` 의 `rawAssetIdOf`·`NOISE_LINE_RE` 는 **한 글자도 안 고침** — 시트 줄 지문 재료라서)
+ */
+export const COLLECT_NOISE_ASSET_RE = /^(?:ECHO\b|["'\s]+$)/i;
+
+/** 그 글자를 자산번호로 보지 않음 → 우리 기기면 손볼 것 `no_asset_id`, 남의 기기면 번호 없이 기록 */
+export function isCollectNoiseAsset(rawAssetId: string): boolean {
+  return COLLECT_NOISE_ASSET_RE.test(String(rawAssetId ?? ''));
+}
 
 export type CollectSplit =
   | { ok: true; blocks: CollectBlock[] }
@@ -140,6 +161,7 @@ export type CollectSplit =
  * 조각 나누기 — 화면 [저장]과 **같은 함수**(splitOverhaulPaste)를 씀.
  * 머리말 앞 글(headless — 수집 스크립트 앞머리)은 버리고, 남은 조각이 없으면 no_header.
  * raw_format 은 표가 받는 셋(new·hostname·old)인지 **여기서 확인**(아니면 그 조각을 버림 — 23514 로 묶음이 통째 실패하지 않게).
+ * 조각마다 `[업체명]`(rawVendor)도 같이 읽고, 잡음 번호는 여기서 ''(§5-4) — 원문 글자(text)는 **그대로**(raw_hash 재료).
  */
 export function splitCollectBody(text: string): CollectSplit {
   const split = splitOverhaulPaste(text);
@@ -148,7 +170,14 @@ export function splitCollectBody(text: string): CollectSplit {
   for (const b of split.blocks) {
     if (b.format === 'headless' || !isOverhaulInboxRawFormat(b.format)) continue;
     if (!b.text) continue;
-    blocks.push({ index: b.index, format: b.format, text: b.text, rawAssetId: b.rawAssetId, tooLong: b.tooLong });
+    blocks.push({
+      index: b.index,
+      format: b.format,
+      text: b.text,
+      rawAssetId: isCollectNoiseAsset(b.rawAssetId) ? '' : b.rawAssetId,
+      rawVendor: rawVendorOf(b.text, b.format),
+      tooLong: b.tooLong,
+    });
   }
   if (!blocks.length) return { ok: false, code: 'no_header' };
   return { ok: true, blocks };
@@ -160,8 +189,10 @@ export function splitCollectBody(text: string): CollectSplit {
 export type CollectLineKind = 'saved' | 'already' | 'pending' | 'rejected';
 
 export type CollectResultLine = {
-  /** 원문에서 읽은 자산번호 힌트만('' = 못 읽음). 원문·호스트네임은 담지 않음 */
+  /** 원문에서 읽은 자산번호 힌트만('' = 못 읽음·잡음). 원문·호스트네임은 담지 않음 */
   assetHint: string;
+  /** 남의 기기 업체명('' = 우리 기기) — **검은 창 응답 한 줄에만**(로그·DB 원문함엔 안 담음, §9-4·§12-1) */
+  vendorHint: string;
   kind: CollectLineKind;
   /** pending·rejected 일 때 이유 코드 */
   problem: OverhaulInboxProblem | '';
@@ -184,13 +215,27 @@ export function collectProblemText(problem: OverhaulInboxProblem | ''): string {
       return 'IT재고를 못 읽었어요';
     case 'db_error':
       return '앱에 저장하지 못했어요';
+    case 'no_vendor_column':
+      return '남의 기기를 적을 칸이 아직 없어요 - 담당자에게 SQL 51번을 알려 주세요';
     default:
       return '웹앱에서 확인해 주세요';
   }
 }
 
+/**
+ * 기기 한 대를 뭐라고 부를지 — `업체명 자산번호` / 번호가 없으면 **업체명**이 그 자리(§9-4) / 둘 다 없으면 `(번호 없음)`.
+ * 한 줄이 두 줄이 되지 않게 띄어쓰기만 추림(업체명은 cleanVendorName 이 이미 60자·한 줄).
+ */
+function whoOf(line: CollectResultLine): string {
+  const one = (v: string) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const vendor = one(line.vendorHint);
+  const asset = one(line.assetHint);
+  if (vendor && asset) return `${vendor} ${asset}`;
+  return vendor || asset || '(번호 없음)';
+}
+
 function lineText(line: CollectResultLine): string {
-  const who = line.assetHint ? line.assetHint : '(번호 없음)';
+  const who = whoOf(line);
   if (line.kind === 'saved') return `    ${who}  기록했어요`;
   if (line.kind === 'already') return `    ${who}  이미 받은 원문이에요`;
   if (line.kind === 'rejected') return `    ${who}  못 받았어요 - ${collectProblemText(line.problem)}`;
@@ -214,7 +259,7 @@ function clampReply(head: string, lines: readonly string[]): string {
 }
 
 /**
- * 성공 응답 글. 한 대이고 기록까지 됐으면 한 줄(`OK  A0001 기록했어요 (1대)`),
+ * 성공 응답 글. 한 대이고 기록까지 됐으면 한 줄(`OK  A0001 기록했어요 (1대)` · 남의 기기면 `OK  OO상사 A0001 기록했어요 (1대)`),
  * 아니면 머리줄 + 기기 줄(§2-5 보기 그대로). broken 이면 머리에 (주의).
  */
 export function buildCollectReply(lines: readonly CollectResultLine[], opts: { broken?: boolean } = {}): string {
@@ -225,8 +270,7 @@ export function buildCollectReply(lines: readonly CollectResultLine[], opts: { b
   const warn = opts.broken ? 'OK(주의)' : 'OK';
 
   if (lines.length === 1 && saved === 1 && !opts.broken) {
-    const who = lines[0].assetHint || '(번호 없음)';
-    return `OK  ${who} 기록했어요 (1대)`;
+    return `OK  ${whoOf(lines[0])} 기록했어요 (1대)`;
   }
 
   const parts: string[] = [];

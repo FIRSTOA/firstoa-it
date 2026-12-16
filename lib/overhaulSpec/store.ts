@@ -10,6 +10,14 @@ import 'server-only';
  *  - 1000줄 넘는 읽기는 .range 페이지로 끝까지. 칸은 필요한 것만(mirror_written 은 거울 때만, 원문은 여기서 안 읽음).
  *  - 동시 수정 확인은 DB 가 준 updated_at 문자열 그대로 .eq(JS Date 로 바꾸지 않음).
  *  - 표 없음(SQL 전) = 42P01/PGRST205 만 → OverhaulStoreError.missingTable("SQL 먼저" 띠).
+ *
+ * ★ **불변식 F**(2026-12-16 남의 기기 — 설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §8):
+ *   **`asset_key`(자산번호)로 찾는 읽기는 전부 `oursOnly()` 를 거친다**(= `device_owner='ours'`).
+ *   남의 기기도 자산번호를 가지고 그 번호가 우리 번호와 겹칠 수 있어서(사용자 답 Q4), 안 좁히면 남의 사양이
+ *   우리 기기 판·IT재고·오버홀사양 시트·영업웹 기기 상세로 샌다. 거쳐야 하는 다섯 곳(§8-2) =
+ *   readOverhaulActiveByKeys · readOverhaulLatestForExport · readOverhaulMirrorTodo · readOverhaulIndex · countOverhaulMirrorPending.
+ *   **일부러 안 좁히는 읽기** = readOverhaulRecent(최근 기록에 남의 기기도 보여야 함) · id 로 읽는 것들 · readOverhaulActiveByForeignKeys.
+ *   → 새 읽기를 만들 때 `asset_key` 로 좁히면 **반드시** `oursOnly`. 자세한 까닭은 lib/overhaulSpec/owner.ts 머리 주석.
  */
 import { createAdminClient, isSupabaseConfigured, OVERHAUL_SPECS_TABLE } from '@/lib/supabase/server';
 import {
@@ -26,6 +34,16 @@ import {
   type OverhaulSerialCheck,
   type OverhaulSource,
 } from './config';
+import {
+  isForeignRecord,
+  OVERHAUL_FOREIGN_KEY_COL,
+  OVERHAUL_OWNER_COL,
+  OVERHAUL_VENDOR_NAME_COL,
+  OWNER_OURS,
+  ownerValueProblem,
+  toOverhaulOwner,
+  type OverhaulOwner,
+} from './owner';
 import { insertOverhaulRaws, replaceOverhaulRaw } from './rawStore';
 
 const T = OVERHAUL_SPECS_TABLE;
@@ -33,6 +51,7 @@ const PAGE = 1000;
 const KEY_CHUNK = 100;
 const ASSET_DAY_INDEX = 'it_overhaul_specs_asset_day_uq';
 const SHEET_FP_INDEX = 'it_overhaul_specs_sheet_fp_uq';
+const FOREIGN_DAY_INDEX = 'it_overhaul_specs_foreign_day_uq';
 
 // ───────── 칸 ─────────
 
@@ -66,6 +85,12 @@ export type OverhaulSpecRow = OverhaulValues & {
   raw_asset_id: string;
   /** MAC 주소 한 칸 글자(2026-12-12 — 시트 T). 블록 C 전 DB 에서 읽으면 '' */
   mac_address: string;
+  /** 우리 기기 / 남의 기기(2026-12-16 — 블록 E). 블록 E 전 DB 에서 읽으면 'ours' */
+  device_owner: OverhaulOwner;
+  /** 업체명 — 남의 기기일 때만 값이 있음(DB 검사 `업체명이 있다 ⟺ 남의 기기`) */
+  vendor_name: string;
+  /** 남의 기기 같은 날 열쇠(§6-2) — 우리 기기는 늘 '' */
+  foreign_key: string;
   overhaul_date: string | null;
   category: OverhaulCategory;
   spec_unknown: string[];
@@ -96,7 +121,7 @@ export type OverhaulSpecMirrorRow = OverhaulSpecRow & { mirror_written: Record<s
 
 /**
  * MAC 주소 칸(SQL 블록 C, 2026-12-12). work_minutes 와 달리 **LIST_COLS 에 넣고**, 칸이 없는 DB 면
- * 그 칸만 빼고 한 번 다시 읽고 씁니다(아래 withoutMacRetry) — 거울·화면이 기록마다 MAC 을 늘 같이 봐야 해서
+ * 그 칸만 빼고 한 번 다시 읽고 씁니다(아래 withMissingColumnRetry) — 거울·화면이 기록마다 MAC 을 늘 같이 봐야 해서
  * (work_minutes 는 쓰는 곳이 두 함수뿐이라 목록에서 빼는 쪽이 쌌음).
  */
 const MAC_COL = 'mac_address';
@@ -107,6 +132,9 @@ const LIST_COL_NAMES = [
   'asset_key',
   'raw_asset_id',
   MAC_COL,
+  OVERHAUL_OWNER_COL,
+  OVERHAUL_VENDOR_NAME_COL,
+  OVERHAUL_FOREIGN_KEY_COL,
   'overhaul_date',
   'category',
   ...OVERHAUL_VALUE_FIELDS,
@@ -132,13 +160,53 @@ const LIST_COL_NAMES = [
   'created_at',
   'updated_at',
 ];
-const LIST_COLS = LIST_COL_NAMES.join(',');
-const LIST_COLS_NO_MAC = LIST_COL_NAMES.filter((c) => c !== MAC_COL).join(',');
-const MIRROR_COLS = `${LIST_COLS},mirror_written`;
-const MIRROR_COLS_NO_MAC = `${LIST_COLS_NO_MAC},mirror_written`;
-/** withMac = false 면 MAC 칸을 뺀 목록(SQL 블록 C 전 DB) */
-const listCols = (withMac: boolean) => (withMac ? LIST_COLS : LIST_COLS_NO_MAC);
-const mirrorCols = (withMac: boolean) => (withMac ? MIRROR_COLS : MIRROR_COLS_NO_MAC);
+const MIRROR_COL_NAMES = [...LIST_COL_NAMES, 'mirror_written'];
+
+// ───────── 아직 없을 수 있는 칸(SQL 블록 뒤에 생김) — "빠진 칸 목록" 하나로 ─────────
+//
+// 블록마다 "그 칸만 빼고 한 번 더"(42703/PGRST204 + 낱말 경계 칸 이름일 때만 — 권한 오류 등은 그대로 오류).
+// 칸이 다 있는 DB 에서는 **첫 번에 성공**합니다(빠진 목록이 비어 있으면 아무것도 안 뺌).
+
+const OPTIONAL_COLUMN_GROUPS = {
+  /** 블록 C(2026-12-12) — MAC 주소 */
+  mac: [MAC_COL],
+  /** 블록 E(2026-12-16) — 남의 기기(이 셋은 늘 같이 생기고 같이 없음) */
+  owner: [OVERHAUL_OWNER_COL, OVERHAUL_VENDOR_NAME_COL, OVERHAUL_FOREIGN_KEY_COL],
+} as const satisfies Record<string, readonly string[]>;
+type OptionalGroup = keyof typeof OPTIONAL_COLUMN_GROUPS;
+
+/** 이번 문장에서 쓸 수 있는 칸(빠진 묶음은 빼고) — withMissingColumnRetry 가 채워 줌 */
+type OverhaulColumnSet = { readonly missing: ReadonlySet<OptionalGroup> };
+
+/** 빠진 칸이 없는 DB(= 보통) */
+const ALL_COLUMNS: OverhaulColumnSet = { missing: new Set<OptionalGroup>() };
+
+/** 그 묶음 칸을 지금 쓸 수 있나 */
+const hasCols = (cols: OverhaulColumnSet, group: OptionalGroup) => !cols.missing.has(group);
+
+function droppedCols(cols: OverhaulColumnSet): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const g of cols.missing) for (const c of OPTIONAL_COLUMN_GROUPS[g]) out.add(c);
+  return out;
+}
+
+/** 칸 이름 목록 → select 글자(빠진 칸은 뺌) */
+function colsOf(names: readonly string[], cols: OverhaulColumnSet): string {
+  if (!cols.missing.size) return names.join(',');
+  const drop = droppedCols(cols);
+  return names.filter((c) => !drop.has(c)).join(',');
+}
+const listCols = (cols: OverhaulColumnSet) => colsOf(LIST_COL_NAMES, cols);
+const mirrorCols = (cols: OverhaulColumnSet) => colsOf(MIRROR_COL_NAMES, cols);
+
+/**
+ * ★ **불변식 F** — `asset_key` 로 찾는 읽기를 `device_owner='ours'` 로 좁히는 **한 곳**(§8-2 다섯 함수가 이것을 거침).
+ * withOwner 가 false 면(= SQL 블록 E 전 DB) 그대로 — 그 DB 엔 남의 기기 기록이 생길 수 없어 결과가 같습니다.
+ */
+function oursOnly<Q>(q: Q, withOwner: boolean): Q {
+  // 받은 질의를 그대로 돌려주는 한 줄(`extends` 로 묶으면 supabase 질의 타입이 너무 깊어져 tsc 가 멈춤 — TS2589)
+  return withOwner ? (q as { eq: (column: string, value: string) => Q }).eq(OVERHAUL_OWNER_COL, OWNER_OURS) : q;
+}
 
 /** 들여오기 계획용 가벼운 칸(옛 기록 ~1,050줄 × 지문 — 판을 열 때 1번) */
 export type OverhaulIndexRow = {
@@ -159,6 +227,15 @@ export type NewOverhaulRecord = OverhaulValues & {
   raw_asset_id: string;
   /** MAC 주소 한 칸 글자('' = 없음·못 읽음). 칸이 없는 DB 면 이 칸만 빼고 넣음 */
   mac_address: string;
+  /**
+   * 우리 기기 / 남의 기기(2026-12-16 — 블록 E). **안 넣으면 DB 기본값 'ours'**(시트 들여오기는 안 넣음 — 늘 우리 기기).
+   * 남의 기기는 블록 E 전 DB 에 **넣지 않습니다**(§7-2 — 표시할 칸이 없는데 넣으면 '우리 기기'로 섞임 → no_vendor_column).
+   */
+  device_owner?: OverhaulOwner;
+  /** 업체명 — 남의 기기면 필수, 우리 기기면 '' */
+  vendor_name?: string;
+  /** 남의 기기 같은 날 열쇠(§6-2) — 우리 기기는 '' */
+  foreign_key?: string;
   overhaul_date: string | null;
   category: OverhaulCategory;
   spec_unknown: string[];
@@ -204,51 +281,98 @@ export const OVERHAUL_MISSING_TABLE_MESSAGE =
   '오버홀 사양 표가 아직 없어요 — Supabase SQL Editor 에서 supabase/overhaul_specs_schema.sql 을 먼저 실행해 주세요. 그동안은 미리보기만 돼요.';
 
 /**
- * MAC 주소 칸이 아직 없음(SQL 블록 C 전) — **42703/PGRST204 + 낱말 경계 `mac_address` 일 때만**.
- * 권한 오류·다른 칸 오류를 "칸 없음"으로 보면 MAC 을 영영 안 쓰게 되므로 좁게 봄.
+ * 아직 없는 칸 묶음 찾기 — **42703/PGRST204 + 낱말 경계 칸 이름일 때만**.
+ * 권한 오류·다른 칸 오류를 "칸 없음"으로 보면 그 기능을 영영 안 쓰게 되므로 좁게 봄.
  */
-export function isMissingMacColumn(err: PgErr): boolean {
-  return (err?.code === '42703' || err?.code === 'PGRST204') && /\bmac_address\b/.test(String(err?.message ?? ''));
+function missingColumnGroup(err: PgErr): OptionalGroup | null {
+  if (err?.code !== '42703' && err?.code !== 'PGRST204') return null;
+  const m = String(err?.message ?? '');
+  for (const g of Object.keys(OPTIONAL_COLUMN_GROUPS) as OptionalGroup[]) {
+    if (OPTIONAL_COLUMN_GROUPS[g].some((c) => new RegExp(`\\b${c}\\b`).test(m))) return g;
+  }
+  return null;
 }
 
-/** 블록 C 전 DB — 부른 쪽(withoutMacRetry)이 MAC 칸만 빼고 한 번 다시 함. 아무도 안 잡으면 쉬운 말로 보임 */
-class OverhaulMacColumnError extends OverhaulStoreError {
-  constructor(code: string) {
-    super(code, 'MAC 주소 칸이 아직 없어요 — Supabase SQL(오버홀 블록 C)을 먼저 실행해 주세요.');
+/** MAC 주소 칸이 아직 없음(SQL 블록 C 전) */
+export function isMissingMacColumn(err: PgErr): boolean {
+  return missingColumnGroup(err) === 'mac';
+}
+
+/** 남의 기기 칸(device_owner·vendor_name·foreign_key)이 아직 없음(SQL 순서표 51번 = 블록 E 전) */
+export function isMissingOwnerColumns(err: PgErr): boolean {
+  return missingColumnGroup(err) === 'owner';
+}
+
+/** 블록 E 전 DB 에서 남의 기기를 넣으려 할 때 사람에게 보여 줄 한 줄 */
+export const OVERHAUL_NO_OWNER_COLUMN_MESSAGE =
+  '남의 기기를 적을 칸이 아직 없어요 — Supabase SQL 순서표 51번(오버홀 블록 E)을 먼저 실행해 주세요.';
+
+/** 그 묶음 칸이 없는 DB — 부른 쪽(withMissingColumnRetry)이 그 칸만 빼고 한 번 다시 함. 아무도 안 잡으면 쉬운 말로 보임 */
+class OverhaulColumnError extends OverhaulStoreError {
+  readonly group: OptionalGroup;
+  constructor(code: string, group: OptionalGroup) {
+    super(
+      code,
+      group === 'mac'
+        ? 'MAC 주소 칸이 아직 없어요 — Supabase SQL(오버홀 블록 C)을 먼저 실행해 주세요.'
+        : OVERHAUL_NO_OWNER_COLUMN_MESSAGE,
+    );
+    this.group = group;
   }
 }
 
 /**
- * MAC 칸이 없는 DB 면 **그 칸만 빼고 한 번 더**(그 밖의 오류는 그대로 올림).
+ * 아직 없는 칸이 있으면 **그 칸만 빼고 한 번 더**(묶음마다 한 번씩, 그 밖의 오류는 그대로 올림).
  * run 은 읽기 또는 "한 문장"짜리 쓰기여야 함 — 칸이 없으면 그 문장이 통째로 거절되므로(아무것도 안 들어감) 다시 해도 안전.
+ * **칸이 다 있는 DB 에서는 첫 번에 성공**(빠진 목록이 비어 있어 아무것도 안 뺌).
  */
-async function withoutMacRetry<R>(run: (withMac: boolean) => Promise<R>): Promise<R> {
-  try {
-    return await run(true);
-  } catch (err) {
-    if (!(err instanceof OverhaulMacColumnError)) throw err;
-    console.warn(`${OVERHAUL_LOG_TAG} store ${MAC_COL} 칸 없음(SQL 블록 C 전) — 그 칸만 빼고 다시`);
-    return run(false);
+async function withMissingColumnRetry<R>(run: (cols: OverhaulColumnSet) => Promise<R>): Promise<R> {
+  const missing = new Set<OptionalGroup>();
+  for (;;) {
+    try {
+      return await run({ missing: new Set(missing) });
+    } catch (err) {
+      if (!(err instanceof OverhaulColumnError) || missing.has(err.group)) throw err;
+      missing.add(err.group);
+      console.warn(`${OVERHAUL_LOG_TAG} store 칸 없음(${err.group}) — 그 칸만 빼고 다시`);
+    }
   }
 }
 
-/** 읽은 줄에 MAC 칸이 없으면 ''(블록 C 전 — 거울은 빈 값이면 시트 T 를 안 씀) */
-function macSafe<R>(row: R): R {
-  const o = row as unknown as Record<string, unknown>;
-  return typeof o[MAC_COL] === 'string' ? row : ({ ...o, [MAC_COL]: '' } as R);
+/**
+ * 읽은 줄에 없는 칸은 기본값으로 — MAC ''(블록 C 전: 거울은 빈 값이면 시트 R 을 안 씀) ·
+ * 기기 주인 'ours' · 업체명·열쇠 ''(블록 E 전 DB 에는 남의 기기 기록이 생길 수 없음).
+ */
+function rowSafe<R>(row: R): R {
+  const o = { ...(row as unknown as Record<string, unknown>) };
+  if (typeof o[MAC_COL] !== 'string') o[MAC_COL] = '';
+  o[OVERHAUL_OWNER_COL] = toOverhaulOwner(o[OVERHAUL_OWNER_COL]);
+  if (typeof o[OVERHAUL_VENDOR_NAME_COL] !== 'string') o[OVERHAUL_VENDOR_NAME_COL] = '';
+  if (typeof o[OVERHAUL_FOREIGN_KEY_COL] !== 'string') o[OVERHAUL_FOREIGN_KEY_COL] = '';
+  return o as R;
 }
 
-/** 넣을 값에서 MAC 칸만 뺀 사본(블록 C 전 DB) */
-function withoutMacField<V extends object>(rec: V): Record<string, unknown> {
+/** 넣을 값에서 아직 없는 칸을 뺀 사본 */
+function fieldsFor<V extends object>(rec: V, cols: OverhaulColumnSet): Record<string, unknown> {
+  const drop = cols.missing.size ? droppedCols(cols) : null;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rec)) if (k !== MAC_COL) out[k] = v;
+  for (const [k, v] of Object.entries(rec)) if (!drop || !drop.has(k)) out[k] = v;
   return out;
+}
+
+/**
+ * 블록 E 전 DB 에서는 **남의 기기를 기록으로 만들지 않음**(§7-2) — 표시할 칸이 없는데 만들면 "우리 기기"로 섞임.
+ * 우리 기기(상황 1·2)는 블록 E 전에도 그대로 저장됩니다.
+ */
+function foreignNeedsColumns(rec: { device_owner?: string | null }, cols: OverhaulColumnSet): boolean {
+  return isForeignRecord(rec) && !hasCols(cols, 'owner');
 }
 
 function storeFail(step: string, err: PgErr): OverhaulStoreError {
   const code = String(err?.code ?? 'unknown');
   if (isMissingOverhaulTable(err)) return new OverhaulStoreError(code, OVERHAUL_MISSING_TABLE_MESSAGE, true);
-  if (isMissingMacColumn(err)) return new OverhaulMacColumnError(code);
+  const group = missingColumnGroup(err);
+  if (group) return new OverhaulColumnError(code, group);
   console.warn(`${OVERHAUL_LOG_TAG} store ${step} 실패`, code);
   return new OverhaulStoreError(code, `오버홀 기록을 ${step.startsWith('read') ? '읽지' : '저장하지'} 못했어요(${code}) — 잠시 뒤 다시 해 주세요.`);
 }
@@ -256,9 +380,11 @@ function storeFail(step: string, err: PgErr): OverhaulStoreError {
 /** 한 줄 값 때문에 묶음이 거절된 오류(그 묶음만 한 줄씩 다시) — 유일·검사·길이·not null·날짜 꼴 */
 const ROW_LEVEL_CODES = new Set(['23505', '23514', '22001', '23502', '22007', '22008', '22P02']);
 
-function duplicateIndexOf(err: PgErr): 'asset_day' | 'sheet_fp' | 'unknown' {
+/** 23505 가 어느 유일 색인인지 — foreign_day = 남의 기기 같은 날(§6-2, 블록 E) */
+function duplicateIndexOf(err: PgErr): 'asset_day' | 'foreign_day' | 'sheet_fp' | 'unknown' {
   const m = String(err?.message ?? '');
   if (m.includes(ASSET_DAY_INDEX)) return 'asset_day';
+  if (m.includes(FOREIGN_DAY_INDEX)) return 'foreign_day';
   if (m.includes(SHEET_FP_INDEX)) return 'sheet_fp';
   return 'unknown';
 }
@@ -339,26 +465,28 @@ export function overhaulRecordProblem(r: Partial<NewOverhaulRecord>): string | n
   if (r.sheet_fingerprint != null && !/^[0-9a-f]{64}$/.test(r.sheet_fingerprint)) return '시트 줄 지문이 이상해요';
   if (r.mirror_written && OVERHAUL_MIRROR_WRITTEN_FORBIDDEN.some((c) => c in (r.mirror_written as object))) return '거울 기록에 넣을 수 없는 칸이 있어요';
   if (r.asset_id !== undefined && r.asset_key !== undefined && (r.asset_id === '') !== (r.asset_key === '')) return '자산번호와 찾기 열쇠가 안 맞아요';
-  return null;
+  // 남의 기기 칸(블록 E 검사와 같은 기준 — `업체명이 있다 ⟺ 남의 기기`). 잘못 만든 줄이 '우리 기기'로 섞이지 않게
+  return ownerValueProblem(r);
 }
 
 // ───────── 읽기 ─────────
 
-/** 그 열쇠들의 취소 안 된 기록 전부(같은 기기·같은 날 확인 — M6). 열쇠 100개씩 */
+/**
+ * 그 열쇠들의 취소 안 된 기록 전부(같은 기기·같은 날 확인 — M6). 열쇠 100개씩.
+ * ★ 불변식 F — **우리 기기만**(oursOnly). 남의 기기는 번호가 겹칠 수 있어 여기 섞이면 안 됨(§8-2 1번).
+ *   남의 기기 같은 날 확인은 readOverhaulActiveByForeignKeys 로 따로.
+ */
 export async function readOverhaulActiveByKeys(keys: readonly string[]): Promise<OverhaulSpecRow[]> {
   const list = uniq(keys);
   if (!list.length) return [];
   const supabase = admin();
-  return withoutMacRetry(async (withMac) => {
+  return withMissingColumnRetry(async (cols) => {
     const out: OverhaulSpecRow[] = [];
     for (const part of chunks(list, KEY_CHUNK)) {
       out.push(
         ...(await readPages<OverhaulSpecRow>(
           (from, to) =>
-            supabase
-              .from(T)
-              .select(listCols(withMac))
-              .in('asset_key', part)
+            oursOnly(supabase.from(T).select(listCols(cols)).in('asset_key', part), hasCols(cols, 'owner'))
               .is('voided_at', null)
               .order('asset_key', { ascending: true })
               .order('overhaul_date', { ascending: false, nullsFirst: false })
@@ -369,11 +497,44 @@ export async function readOverhaulActiveByKeys(keys: readonly string[]): Promise
         )),
       );
     }
-    return out.map(macSafe);
+    return out.map(rowSafe);
   });
 }
 
-/** 기기마다 가장 최근 기록(오버홀 날짜 → 같으면 나중에 만든 것 — M17). 열쇠 → 기록 */
+/**
+ * 남의 기기 같은 날 확인 전용(§6-2) — **`foreign_key` 로만** 찾음(불변식 F: 자산번호로는 절대 안 찾음).
+ * SQL 블록 E 전 DB 면 [] — 그 DB 에는 남의 기기 기록이 생길 수 없음.
+ */
+export async function readOverhaulActiveByForeignKeys(keys: readonly string[]): Promise<OverhaulSpecRow[]> {
+  const list = uniq(keys);
+  if (!list.length) return [];
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    if (!hasCols(cols, 'owner')) return [];
+    const out: OverhaulSpecRow[] = [];
+    for (const part of chunks(list, KEY_CHUNK)) {
+      out.push(
+        ...(await readPages<OverhaulSpecRow>(
+          (from, to) =>
+            supabase
+              .from(T)
+              .select(listCols(cols))
+              .in(OVERHAUL_FOREIGN_KEY_COL, part)
+              .is('voided_at', null)
+              .order(OVERHAUL_FOREIGN_KEY_COL, { ascending: true })
+              .order('overhaul_date', { ascending: false, nullsFirst: false })
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to),
+          'read_by_foreign_keys',
+        )),
+      );
+    }
+    return out.map(rowSafe);
+  });
+}
+
+/** 기기마다 가장 최근 기록(오버홀 날짜 → 같으면 나중에 만든 것 — M17). 열쇠 → 기록. 위 함수를 추려 쓰므로 **우리 기기만** */
 export async function readOverhaulLatestByKeys(keys: readonly string[]): Promise<Map<string, OverhaulSpecRow>> {
   const out = new Map<string, OverhaulSpecRow>();
   for (const r of await readOverhaulActiveByKeys(keys)) {
@@ -382,43 +543,55 @@ export async function readOverhaulLatestByKeys(keys: readonly string[]): Promise
   return out;
 }
 
-/** 최근 기록 목록(취소 안 된 것 — 날짜 → 만든 순). sinceYmd 가 있으면 그 날 이후만 */
+/**
+ * 최근 기록 목록(취소 안 된 것 — 날짜 → 만든 순). sinceYmd 가 있으면 그 날 이후만.
+ * **일부러 안 좁힘**(oursOnly 없음) — 최근 기록 목록에는 남의 기기도 `🏢` 배지로 보여야 함(§8-2 "거르지 않는 읽기").
+ */
 export async function readOverhaulRecent(opts: { limit: number; sinceYmd?: string }): Promise<OverhaulSpecRow[]> {
   const limit = Math.max(1, Math.min(500, Math.floor(opts.limit)));
-  return withoutMacRetry(async (withMac) => {
-    let q = admin().from(T).select(listCols(withMac)).is('voided_at', null);
+  return withMissingColumnRetry(async (cols) => {
+    let q = admin().from(T).select(listCols(cols)).is('voided_at', null);
     if (opts.sinceYmd && /^\d{4}-\d{2}-\d{2}$/.test(opts.sinceYmd)) q = q.gte('overhaul_date', opts.sinceYmd);
     const { data, error } = await q
       .order('overhaul_date', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error) throw storeFail('read_recent', error);
-    return ((data ?? []) as unknown as OverhaulSpecRow[]).map(macSafe);
+    return ((data ?? []) as unknown as OverhaulSpecRow[]).map(rowSafe);
   });
 }
 
-/** id 로 읽기(취소된 것도) — withMirror 면 mirror_written 도 */
+/** id 로 읽기(취소된 것도) — withMirror 면 mirror_written 도. **id 로 읽으므로 안 좁힘**(섞일 수 없음) */
 export async function readOverhaulByIds(ids: readonly string[], opts: { withMirror?: boolean } = {}): Promise<OverhaulSpecMirrorRow[]> {
   const list = uniq(ids);
   if (!list.length) return [];
   const supabase = admin();
-  return withoutMacRetry(async (withMac) => {
+  return withMissingColumnRetry(async (cols) => {
     const out: OverhaulSpecMirrorRow[] = [];
     for (const part of chunks(list, KEY_CHUNK)) {
-      const { data, error } = await supabase.from(T).select(opts.withMirror ? mirrorCols(withMac) : listCols(withMac)).in('id', part);
+      const { data, error } = await supabase.from(T).select(opts.withMirror ? mirrorCols(cols) : listCols(cols)).in('id', part);
       if (error) throw storeFail('read_by_ids', error);
-      for (const r of (data ?? []) as unknown as OverhaulSpecMirrorRow[]) out.push(macSafe({ ...r, mirror_written: obj(r.mirror_written) }));
+      for (const r of (data ?? []) as unknown as OverhaulSpecMirrorRow[]) out.push(rowSafe({ ...r, mirror_written: obj(r.mirror_written) }));
     }
     return out;
   });
 }
 
-/** 들여오기 계획용 — 전부(취소한 것도: 그 줄을 다시 안 들여오게). 가벼운 칸만 */
+/**
+ * 들여오기 계획용 — 전부(취소한 것도: 그 줄을 다시 안 들여오게). 가벼운 칸만.
+ * ★ 불변식 F — **우리 기기만**(§8-2 4번): 남의 기록이 시트 줄과 "같은 기기·같은 날"로 잡혀 가짜 '확인 필요'가 남지 않게.
+ */
 export async function readOverhaulIndex(): Promise<OverhaulIndexRow[]> {
   const supabase = admin();
-  return readPages<OverhaulIndexRow>(
-    (from, to) => supabase.from(T).select(INDEX_COLS).order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to),
-    'read_index',
+  return withMissingColumnRetry((cols) =>
+    readPages<OverhaulIndexRow>(
+      (from, to) =>
+        oursOnly(supabase.from(T).select(INDEX_COLS), hasCols(cols, 'owner'))
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      'read_index',
+    ),
   );
 }
 
@@ -461,13 +634,16 @@ export async function readOverhaulIdsByRawHash(hashes: readonly string[]): Promi
 /**
  * 거울 할 일(M13) — pending · error · 5분 넘은 writing(+ includeConflict 면 conflict). ids 를 주면 그 기록만.
  * 한 번에 limit 개까지(오래된 것부터).
+ * ★ 불변식 F — **우리 기기만**(§8-2 3번). runOverhaulMirror() 와 🔁(ids) 가 **둘 다 여기를 지나므로**,
+ *   남의 기기는 어느 길로도 '오버홀사양' 시트에 붙지 않음(그래서 sheetMirror.ts·mirrorPlan.ts 는 변경 0).
+ *   남의 기기 기록은 mirror_state 가 늘 'off' 라 상태로도 한 번 더 걸러짐(겹 자물쇠 — §8-3).
  */
 export async function readOverhaulMirrorTodo(opts: { ids?: readonly string[]; includeConflict?: boolean; limit: number }): Promise<OverhaulSpecMirrorRow[]> {
   const states: OverhaulMirrorState[] = ['pending', 'error', 'writing'];
   if (opts.includeConflict) states.push('conflict');
   const limit = Math.max(1, Math.min(200, Math.floor(opts.limit)));
-  return withoutMacRetry(async (withMac) => {
-    let q = admin().from(T).select(mirrorCols(withMac)).in('mirror_state', states).is('voided_at', null);
+  return withMissingColumnRetry(async (cols) => {
+    let q = oursOnly(admin().from(T).select(mirrorCols(cols)).in('mirror_state', states), hasCols(cols, 'owner')).is('voided_at', null);
     if (opts.ids) {
       const ids = uniq(opts.ids);
       if (!ids.length) return [];
@@ -477,7 +653,7 @@ export async function readOverhaulMirrorTodo(opts: { ids?: readonly string[]; in
     if (error) throw storeFail('read_mirror_todo', error);
     const staleBefore = Date.now() - OVERHAUL_MIRROR_RECLAIM_MS;
     return ((data ?? []) as unknown as OverhaulSpecMirrorRow[])
-      .map((r) => macSafe({ ...r, mirror_written: obj(r.mirror_written) }))
+      .map((r) => rowSafe({ ...r, mirror_written: obj(r.mirror_written) }))
       .filter((r) => r.mirror_state !== 'writing' || !r.mirror_claimed_at || Date.parse(r.mirror_claimed_at) < staleBefore);
   });
 }
@@ -500,15 +676,19 @@ export async function readOverhaulActiveClaims(): Promise<{ id: string; claimedA
     .map((r) => ({ id: String(r.id), claimedAt: String(r.mirror_claimed_at) }));
 }
 
-/** 시트에 아직 못 적은 기록 수(pending·writing·error — 취소 안 된 것). count head */
+/**
+ * 시트에 아직 못 적은 기록 수(pending·writing·error — 취소 안 된 것). count head.
+ * ★ 불변식 F — **우리 기기만**(§8-2 5번): 시트에 영영 안 붙는 남의 기기가 이 숫자에 섞이지 않게(지금은 'off' 라 안 세지만 겹 자물쇠).
+ */
 export async function countOverhaulMirrorPending(): Promise<number> {
-  const { count, error } = await admin()
-    .from(T)
-    .select('id', { count: 'exact', head: true })
-    .in('mirror_state', ['pending', 'writing', 'error'])
-    .is('voided_at', null);
-  if (error) throw storeFail('read_count', error);
-  return count ?? 0;
+  return withMissingColumnRetry(async (cols) => {
+    const { count, error } = await oursOnly(
+      admin().from(T).select('id', { count: 'exact', head: true }).in('mirror_state', ['pending', 'writing', 'error']),
+      hasCols(cols, 'owner'),
+    ).is('voided_at', null);
+    if (error) throw storeFail('read_count', error);
+    return count ?? 0;
+  });
 }
 
 function obj(v: unknown): Record<string, string> {
@@ -522,8 +702,10 @@ function obj(v: unknown): Record<string, string> {
 
 export type OverhaulInsertOutcome =
   | { kind: 'inserted'; id: string; updatedAt: string }
-  | { kind: 'duplicate'; index: 'asset_day' | 'sheet_fp' | 'unknown' }
+  | { kind: 'duplicate'; index: 'asset_day' | 'foreign_day' | 'sheet_fp' | 'unknown' }
   | { kind: 'invalid'; code: string; problem?: string }
+  /** SQL 51번(블록 E) 전 DB 에 **남의 기기**를 넣으려 함 — 우리 기기로 섞이지 않게 안 넣음(§7-2) */
+  | { kind: 'no_vendor_column' }
   | { kind: 'failed'; code: string };
 
 /** 새 기록 + 원문(rawText 가 비면 원문 없음 — raw_format 'none' 시트 줄) */
@@ -533,10 +715,11 @@ export type OverhaulCreateItem = { record: NewOverhaulRecord; rawText: string };
 async function insertOne(rec: NewOverhaulRecord): Promise<OverhaulInsertOutcome> {
   const problem = overhaulRecordProblem(rec);
   if (problem) return { kind: 'invalid', code: 'precheck', problem };
-  return withoutMacRetry(async (withMac) => {
+  return withMissingColumnRetry(async (cols) => {
+    if (foreignNeedsColumns(rec, cols)) return { kind: 'no_vendor_column' };
     const { data, error } = await admin()
       .from(T)
-      .insert(withMac ? rec : withoutMacField(rec))
+      .insert(fieldsFor(rec, cols))
       .select('id,updated_at')
       .single();
     if (error) {
@@ -561,15 +744,17 @@ async function insertBatch(recs: NewOverhaulRecord[]): Promise<OverhaulInsertOut
     for (const r of recs) out.push(await insertOne(r));
     return out;
   }
-  const data = await withoutMacRetry(async (withMac) => {
+  const data = await withMissingColumnRetry(async (cols) => {
+    // 남의 기기가 섞여 있는데 칸이 없는 DB 면 한 줄씩(그 줄만 no_vendor_column, 나머지는 그대로 저장)
+    if (recs.some((r) => foreignNeedsColumns(r, cols))) return null;
     const res = await admin()
       .from(T)
-      .insert(withMac ? recs : recs.map((r) => withoutMacField(r)))
+      .insert(recs.map((r) => fieldsFor(r, cols)))
       .select('id,updated_at,sheet_fingerprint');
     if (res.error) {
       if (ROW_LEVEL_CODES.has(String(res.error.code ?? ''))) {
         console.warn(`${OVERHAUL_LOG_TAG} store 묶음 넣기 거절 → 한 줄씩`, res.error.code, recs.length);
-        return null; // 아래에서 한 줄씩(MAC 칸 판단도 insertOne 이 따로)
+        return null; // 아래에서 한 줄씩(빠진 칸 판단도 insertOne 이 따로)
       }
       throw storeFail('insert', res.error);
     }
@@ -631,6 +816,13 @@ export type OverhaulReplacePatch = OverhaulValues & {
   raw_asset_id: string;
   /** MAC 주소 — 새 원문에서 다시 읽은 값('' 면 비움). 칸이 없는 DB 면 이 칸만 빼고 씀 */
   mac_address: string;
+  /**
+   * 우리 기기 / 남의 기기 — **바꾸기로는 못 바꿈**(아래 replaceOverhaulRecord 가 거절).
+   * ours → foreign 은 이미 시트에 붙었을 수 있어 "앱만 바꾸고 시트는 그대로"인 어긋난 상태가 됨(§9-5: [취소] → 다시 저장 한 길).
+   */
+  device_owner?: OverhaulOwner;
+  vendor_name?: string;
+  foreign_key?: string;
   category: OverhaulCategory;
   spec_unknown: string[];
   serial_check: OverhaulSerialCheck;
@@ -653,14 +845,21 @@ export async function replaceOverhaulRecord(
 ): Promise<{ kind: 'updated'; updatedAt: string } | { kind: 'conflict' } | { kind: 'invalid'; problem: string } | { kind: 'failed'; code: string }> {
   const problem = overhaulRecordProblem(patch);
   if (problem) return { kind: 'invalid', problem };
+  // 우리 기기 ↔ 남의 기기는 **덮어쓰기로 바꾸지 않음**(§9-5 — ours → foreign 은 이미 시트에 붙었을 수 있어
+  // "앱만 바꾸고 시트는 그대로"인 어긋난 상태가 됨. [취소] → 다시 저장이 한 길).
+  // 칸을 안 넘기면 '우리 기기'로 봄 — 그래야 남의 기기 기록이 옛 길(칸을 모르는 부르는 쪽)로 덮어써지지 않음.
+  if ((patch.device_owner ?? OWNER_OURS) !== current.device_owner) {
+    return { kind: 'invalid', problem: '우리 기기 / 남의 기기는 덮어쓰기로 못 바꿔요 — 그 기록을 [취소]한 뒤 다시 저장해 주세요.' };
+  }
   const supabase = admin();
-  /** 이번 update 에 MAC 칸이 들어갔는지(되돌릴 때도 같은 칸으로) */
-  let macWritten = true;
-  const first = await withoutMacRetry(async (withMac) => {
-    macWritten = withMac;
+  /** 이번 update 에 어떤 칸이 들어갔는지(되돌릴 때도 같은 칸으로) */
+  let writtenCols: OverhaulColumnSet = ALL_COLUMNS;
+  const first = await withMissingColumnRetry(async (cols) => {
+    writtenCols = cols;
+    if (foreignNeedsColumns(patch, cols)) return { ok: false as const, problem: OVERHAUL_NO_OWNER_COLUMN_MESSAGE };
     const { data, error } = await supabase
       .from(T)
-      .update(withMac ? patch : withoutMacField(patch))
+      .update(fieldsFor(patch, cols))
       .eq('id', current.id)
       .eq('updated_at', current.updated_at)
       .is('voided_at', null)
@@ -677,9 +876,9 @@ export async function replaceOverhaulRecord(
   try {
     await replaceOverhaulRaw(current.id, rawText);
   } catch {
-    let back: Record<string, unknown> = {};
-    for (const k of Object.keys(patch)) back[k] = (current as unknown as Record<string, unknown>)[k];
-    if (!macWritten) back = withoutMacField(back);
+    const before: Record<string, unknown> = {};
+    for (const k of Object.keys(patch)) before[k] = (current as unknown as Record<string, unknown>)[k];
+    const back = fieldsFor(before, writtenCols);
     const { error: e2 } = await supabase.from(T).update(back).eq('id', current.id).eq('updated_at', got.updated_at);
     if (e2) console.error(`${OVERHAUL_LOG_TAG} store 바꾸기 — 원문 실패 뒤 되돌리기도 실패`, e2.code ?? 'unknown');
     return { kind: 'failed', code: e2 ? 'raw_mismatch' : 'raw' };
@@ -738,19 +937,20 @@ export async function voidOverhaulRecordRow(input: {
   const by = input.by.trim().slice(0, OVERHAUL_FIELD_MAX.voided_by);
   if (!reason) throw new OverhaulStoreError('no_reason', '취소 이유를 적어 주세요.');
   const supabase = admin();
-  // 돌려받는 칸에 MAC 이 있어 칸 없는 DB 면 update 가 통째로 거절됨(= 아무것도 안 바뀜) → 그 칸만 빼고 한 번 더
-  const data = await withoutMacRetry(async (withMac) => {
+  // 돌려받는 칸에 아직 없는 칸이 있으면 update 가 통째로 거절됨(= 아무것도 안 바뀜) → 그 칸만 빼고 한 번 더.
+  // **id 로 지우므로 안 좁힘** — 남의 기기 기록도 [취소]할 수 있어야 함(§8-2 "거르지 않는 읽기")
+  const data = await withMissingColumnRetry(async (cols) => {
     const res = await supabase
       .from(T)
       .update({ voided_at: new Date().toISOString(), voided_by: by, void_reason: reason })
       .eq('id', input.id)
       .eq('updated_at', input.updatedAt)
       .is('voided_at', null)
-      .select(listCols(withMac));
+      .select(listCols(cols));
     if (res.error) throw storeFail('update_void', res.error);
     return res.data;
   });
-  const row = ((data ?? []) as unknown as OverhaulSpecRow[]).map(macSafe)[0];
+  const row = ((data ?? []) as unknown as OverhaulSpecRow[]).map(rowSafe)[0];
   if (row) return { kind: 'voided', row };
   const { data: exists, error: e2 } = await supabase.from(T).select('id').eq('id', input.id).maybeSingle();
   if (e2) throw storeFail('read_void', e2);
@@ -925,20 +1125,24 @@ export type OverhaulExportRecord = {
 
 const EXPORT_COLS = 'overhaul_date,os,cpu,board,memory,gpu,ssd,hdd,power,case_name,serial_raw,created_at';
 
-/** 그 기기의 가장 최근 기록 하나(취소 안 된 것 — 날짜 → 만든 순). 없으면 null. 오류는 storeFail(code 만) */
+/**
+ * 그 기기의 가장 최근 기록 하나(취소 안 된 것 — 날짜 → 만든 순). 없으면 null. 오류는 storeFail(code 만).
+ * ★ 불변식 F — **우리 기기만**(§8-2 2번): 안 좁히면 번호가 겹친 남의 PC 사양이 **영업웹 견적(it-device/1)에 실림**.
+ *   EXPORT_COLS 에는 새 칸을 **넣지 않음**(영업웹에 나가는 칸은 그대로 12개).
+ */
 export async function readOverhaulLatestForExport(assetKey: string): Promise<OverhaulExportRecord | null> {
   const key = String(assetKey ?? '');
   if (!key) return null;
-  const { data, error } = await admin()
-    .from(T)
-    .select(EXPORT_COLS)
-    .eq('asset_key', key)
-    .is('voided_at', null)
-    .order('overhaul_date', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false })
-    .limit(1);
-  if (error) throw storeFail('read_export_latest', error);
-  const r = ((data ?? []) as unknown as Record<string, string | null>[])[0];
+  const rows = await withMissingColumnRetry(async (cols) => {
+    const { data, error } = await oursOnly(admin().from(T).select(EXPORT_COLS).eq('asset_key', key), hasCols(cols, 'owner'))
+      .is('voided_at', null)
+      .order('overhaul_date', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error) throw storeFail('read_export_latest', error);
+    return (data ?? []) as unknown as Record<string, string | null>[];
+  });
+  const r = rows[0];
   if (!r) return null;
   const t = (v: string | null | undefined) => String(v ?? '');
   return {

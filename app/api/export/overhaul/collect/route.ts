@@ -135,7 +135,8 @@ export async function POST(request: Request): Promise<Response> {
     http = 200;
     code = 'ok';
     const c = run.counts;
-    detail = `blocks=${c.blocks} saved=${c.saved} already=${c.already} pending=${c.pending} rejected=${c.rejected} charset=${decoded.charset} bytes=${body.bytes.byteLength}`;
+    // 건수만 — 업체명(foreign 은 **수만**)·자산번호·호스트네임·원문은 로그에 쓰지 않음
+    detail = `blocks=${c.blocks} saved=${c.saved} already=${c.already} pending=${c.pending} rejected=${c.rejected} foreign=${c.foreign} charset=${decoded.charset} bytes=${body.bytes.byteLength}`;
     return reply(buildCollectReply(run.lines, { broken: decoded.broken }), http, code);
   } catch {
     // runOverhaulCollect 는 던지지 않음 — 여기는 본문 받기가 끊긴 때 등. 로그는 아래 한 줄(HTTP·code)만

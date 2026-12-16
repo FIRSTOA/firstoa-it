@@ -186,12 +186,13 @@ export default function OverhaulRecentList({
           </thead>
           <tbody>
             {rows.map((r) => {
-              const mb = MIRROR_BADGE[r.mirrorState];
+              const foreign = r.owner === 'foreign';
+              const mb = foreign ? undefined : MIRROR_BADGE[r.mirrorState];
               return (
                 <tr key={r.id} className="oh-row">
                   <td>{r.overhaulDate ? shortDate(r.overhaulDate) : '-'}</td>
                   <td>
-                    <b>{r.assetId}</b>
+                    <b>{foreign ? `🏢 ${r.vendorName ?? ''}${r.assetId ? ` · ${r.assetId}` : ''}` : r.assetId}</b>
                   </td>
                   <td>
                     {summaryOf(r)}
@@ -248,9 +249,10 @@ export default function OverhaulRecentList({
                         {mb.text}
                       </OhBadge>
                     ) : null}
+                    {foreign ? <span className="oh-dim oh-foreign-note">남의 기기라 시트에는 안 적어요</span> : null}
                   </td>
                   <td>
-                    {mirrorOn && RETRY_STATES.has(r.mirrorState) ? (
+                    {mirrorOn && !foreign && RETRY_STATES.has(r.mirrorState) ? (
                       <button type="button" className="btn btn-ghost oh-btn" disabled={!!retrying} onClick={() => retry(r)}>
                         {retrying === r.id ? '적는 중…' : '🔁 시트에 다시'}
                       </button>

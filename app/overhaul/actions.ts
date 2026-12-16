@@ -9,6 +9,12 @@
  * 원문은 응답·로그에 없음(M15) — 미리보기 응답도 읽은 결과만, 화면이 붙인 글을 들고 있다가 [저장] 때 다시 보냄.
  * 스위치(config): 거울 OVERHAUL_SHEET_MIRROR·IT재고 OVERHAUL_STOCK_WRITE 가 꺼져 있으면 시트·IT재고 쓰기 호출 0(sheetMirror·apply 가 확인).
  * 로그인 붙일 때 같이 막을 곳: 이 파일 전부 · /overhaul(V22).
+ *
+ * 남의 기기(2026-12-16, 설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §6·§8-3 — 판정은 lib/overhaulSpec/owner.ts 한 곳):
+ *  - 화면이 보낸 `owner`·`vendorName` 을 **그대로 믿지 않음** — prepareBlock 이 decideOwner 로 다시 판정한 값(Prepared.owner)만 씀.
+ *  - 남의 기기는 ① `stockWanted` 에 안 담음(IT재고 B·J 에 한 글자도 안 씀) ② 거울에 번호조차 안 넘김(savedIds 밖) — 안내 글만 따로
+ *    ③ 판(기기 목록) 후보에 안 넣음 ④ IT재고·반출 보고·자산 이력과 **대조하지 않음**(judgeOf — 번호가 우리 번호와 겹쳐도 안 섞이게).
+ *  - ★ 불변식 F — 같은 날 확인은 **우리 기기 = asset_key · 남의 기기 = foreign_key** 로 따로(readSameDay). 한 열쇠로 보면 가짜 "오늘 기록이 이미 있어요"가 남.
  */
 import { headers } from 'next/headers';
 import type { Asset } from '@/lib/types';
@@ -29,6 +35,7 @@ import {
   type OverhaulCategory,
 } from '@/lib/overhaulSpec/config';
 import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locationStatusOf, shelfHints } from '@/lib/overhaulSpec/judge';
+import { isForeignRecord, OVERHAUL_VENDOR_REQUIRED_TEXT } from '@/lib/overhaulSpec/owner';
 import { duplicateFlags, splitOverhaulPaste } from '@/lib/overhaulSpec/paste';
 import { recordFingerprint, sheetBottomDiffers } from '@/lib/overhaulSpec/mirrorPlan';
 import { sha256Hex } from '@/lib/overhaulSpec/rawStore';
@@ -55,7 +62,10 @@ import {
   createOverhaulRecords,
   isOverhaulStoreError,
   OVERHAUL_MISSING_TABLE_MESSAGE,
+  OVERHAUL_NO_OWNER_COLUMN_MESSAGE,
+  readOverhaulActiveByForeignKeys,
   readOverhaulActiveByKeys,
+  readOverhaulByIds,
   readOverhaulIndex,
   readOverhaulLatestByKeys,
   readOverhaulRecent,
@@ -191,22 +201,71 @@ const judgeRecordOf = (r: OverhaulSpecRow): JudgeRecord => ({
 
 // ───────── 붙여넣기 조각 준비(미리보기·저장 공용 — 서버가 다시 나누고 다시 읽음) ─────────
 
-/** 같은 기기·같은 날 기록(취소 안 된 것) — 표가 없으면 null(미리보기는 됨) */
-async function readSameDay(keys: string[], date: string): Promise<Map<string, OverhaulSpecRow[]> | null> {
+/** 남의 기기라 오버홀사양 시트에 **영영 안 붙는** 기록(§8-3) — 거울 안내 한 줄 */
+const FOREIGN_MIRROR_TEXT = '남의 기기라 오버홀 시트에는 안 적어요.';
+/** 남의 기기는 IT재고 B·J 에도 안 씀(§8-3) — 옛 화면이 ☑·📍 를 보냈을 때만 보임 */
+const FOREIGN_STOCK_TEXT = '남의 기기라 IT재고에는 안 적어요.';
+
+/** 같은 날 기록 — 우리 기기는 자산번호(asset_key), 남의 기기는 foreign_key 로 **따로** 모아 둠 */
+type SameDay = { ours: Map<string, OverhaulSpecRow[]>; foreign: Map<string, OverhaulSpecRow[]> };
+
+/**
+ * 같은 기기·같은 날 기록(취소 안 된 것 — M6). 표가 없으면 null(미리보기는 됨).
+ * ★ 불변식 F(§6-2) — **우리 기기는 asset_key · 남의 기기는 foreign_key 로 따로** 읽음.
+ * 남의 기기도 자산번호를 가질 수 있고 그 번호가 우리 번호와 겹칠 수 있어(사용자 답 Q4), 한 열쇠 공간에서 보면
+ * 서로 남의 기록을 보고 가짜 "오늘 이 기기 기록이 이미 있어요"가 남. 열쇠가 빈 남의 기기는 겹침을 안 봄(덜 막는 쪽이 안전).
+ * SQL 블록 E 전 DB 면 foreign 쪽은 늘 비어 있음(그 DB 엔 남의 기기 기록이 생길 수 없음).
+ */
+async function readSameDay(prepared: readonly Prepared[], date: string): Promise<SameDay | null> {
+  const ourKeys = prepared.filter((p) => !isForeignRecord(p)).map((p) => p.assetKey);
+  const foreignKeys = prepared.filter((p) => isForeignRecord(p)).map((p) => p.foreignKey).filter((k) => k !== '');
   try {
-    const rows = await readOverhaulActiveByKeys(keys);
-    const m = new Map<string, OverhaulSpecRow[]>();
-    for (const r of rows) {
-      if (r.overhaul_date !== date) continue;
-      const list = m.get(r.asset_key) ?? [];
+    const [ourRows, foreignRows] = await Promise.all([
+      readOverhaulActiveByKeys(ourKeys),
+      foreignKeys.length ? readOverhaulActiveByForeignKeys(foreignKeys) : Promise.resolve([] as OverhaulSpecRow[]),
+    ]);
+    const out: SameDay = { ours: new Map(), foreign: new Map() };
+    const put = (m: Map<string, OverhaulSpecRow[]>, key: string, r: OverhaulSpecRow) => {
+      if (!key) return;
+      const list = m.get(key) ?? [];
       list.push(r);
-      m.set(r.asset_key, list);
-    }
-    return m;
+      m.set(key, list);
+    };
+    for (const r of ourRows) if (r.overhaul_date === date) put(out.ours, r.asset_key, r);
+    for (const r of foreignRows) if (r.overhaul_date === date) put(out.foreign, r.foreign_key, r);
+    return out;
   } catch (err) {
     if (isOverhaulStoreError(err) && err.missingTable) return null;
     throw err;
   }
+}
+
+/** 그 조각의 같은 날 기록 — 우리 기기·남의 기기를 섞지 않고 제 열쇠에서만 찾음 */
+function sameDayOf(same: SameDay, p: Prepared): OverhaulSpecRow[] {
+  if (isForeignRecord(p)) return p.foreignKey ? same.foreign.get(p.foreignKey) ?? [] : [];
+  return p.assetKey ? same.ours.get(p.assetKey) ?? [] : [];
+}
+
+/**
+ * 한 번에 붙인 것끼리 겹침 열쇠 — 우리 기기는 자산번호, **남의 기기는 foreign_key**(§6-2).
+ * 번호가 우리 번호와 겹치는 남의 기기가 "같은 자산번호를 두 번 붙임"으로 잘못 걸리지 않게 가름.
+ * 열쇠가 비면 겹침을 안 봄(저장 때 DB 색인이 다시 봄).
+ */
+function dupKeyOf(p: Prepared): string {
+  if (p.problem === 'headless') return '';
+  return isForeignRecord(p) ? p.foreignKey : p.assetId;
+}
+
+/**
+ * 한 기기 판정 — **남의 기기는 IT재고·반출 보고·자산 이력과 대조하지 않음**(§8-3).
+ * 번호·시리얼을 비워 부르므로 번호가 우리 번호와 겹쳐도 우리 기기 기준일·시리얼이 섞이지 않음
+ * (judge.ts 는 안 고침. 화면은 find 가 남의 기기일 때 회색 한 줄만 보여 주고, 기록의 serial_check 는 newRecordOf 가 '' 로 둠).
+ */
+function judgeOf(ctx: JudgeCtx, p: Prepared, date: string): DeviceJudgement {
+  if (isForeignRecord(p)) {
+    return judge(ctx, { overhaulDate: date, serialRaw: '', specLabel: p.summary.specLabel, assetId: '', rawAssetId: '' }, undefined);
+  }
+  return judge(ctx, { overhaulDate: date, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
 }
 
 // ───────── ① 미리보기 ─────────
@@ -227,17 +286,20 @@ export async function previewOverhaulPaste(
 
     const inv = await readOverhaulInventory();
     const prepared = split.blocks.map((b) => prepareBlock(b, inv, undefined));
-    const dup = duplicateFlags(prepared.map((p) => (p.problem === 'headless' ? '' : p.assetId)));
+    const dup = duplicateFlags(prepared.map(dupKeyOf));
     const ctx = await loadJudgeCtx(inv, prepared.flatMap((p) => (p.stock ? [p.stock] : [])), today);
-    const same = isSupabaseConfigured() ? await readSameDay(prepared.map((p) => p.assetKey), d.date) : null;
+    const same = isSupabaseConfigured() ? await readSameDay(prepared, d.date) : null;
 
     const blocks: PasteBlockView[] = prepared.map((p, i) => {
-      const j = judge(ctx, { overhaulDate: d.date, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
-      const existing: OverhaulExisting = same && p.assetKey ? existingSameDay((same.get(p.assetKey) ?? []).map((r) => ({ rawHash: r.raw_hash })), p.rawHash) : 'none';
+      const j = judgeOf(ctx, p, d.date);
+      const existing: OverhaulExisting = same ? existingSameDay(sameDayOf(same, p).map((r) => ({ rawHash: r.raw_hash })), p.rawHash) : 'none';
       return {
         index: p.block.index,
         format: p.block.format,
         assetId: p.assetId,
+        // 우리 기기 / 남의 기기 — 화면 칩·회색 안내의 처음 값(서버 판정 그대로)
+        owner: p.owner,
+        vendorName: p.vendorName,
         parts: p.parts,
         slots: p.summary.slots,
         unknown: p.summary.unknown,
@@ -324,9 +386,9 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
 
     const inv = await readOverhaulInventory();
     const prepared = split.blocks.map((b) => prepareBlock(b, inv, edits.get(b.index)));
-    const dup = duplicateFlags(prepared.map((p) => (p.problem === 'headless' || skip.has(p.block.index) ? '' : p.assetId)));
+    const dup = duplicateFlags(prepared.map((p) => (skip.has(p.block.index) ? '' : dupKeyOf(p))));
     const ctx = await loadJudgeCtx(inv, prepared.flatMap((p) => (p.stock ? [p.stock] : [])), today);
-    const same = await readSameDay(prepared.map((p) => p.assetKey), d.date);
+    const same = await readSameDay(prepared, d.date);
     if (same === null) {
       return { ok: false, error: OVERHAUL_MISSING_TABLE_MESSAGE, missingTable: true };
     }
@@ -336,8 +398,12 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
     const savedIds: string[] = [];
     /** 거울 'off' 기록(거울이 꺼져 있을 때 만든 것 — M14, 나중에 켜도 안 붙임) */
     const offIds = new Set<string>();
+    /** 남의 기기 기록 — 시트 거울에 **영영 안 붙음**(§8-3). savedIds 에 안 담아 거울에 번호조차 안 넘김 */
+    const foreignIds = new Set<string>();
     /** IT재고에 쓸 기기 — spec = ☑ 사양도 바꾸기 · location = 사람이 적은 선반(빈 칸이면 위치 안 씀) */
     const stockWanted: { index: number; recordId: string; p: Prepared; spec: boolean; location: string }[] = [];
+    /** 남의 기기인데 옛 화면이 ☑·📍 를 보냄 — 안 쓰고 그 줄에 쉬운 말로 알림 */
+    const stockRefused: { index: number; spec: boolean; location: boolean }[] = [];
     for (let i = 0; i < prepared.length; i++) {
       const p = prepared[i];
       const idx = p.block.index;
@@ -362,6 +428,10 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
         });
         continue;
       }
+      if (p.problem === 'no_vendor') {
+        results.push({ index: idx, saved: 'failed', reason: `${OVERHAUL_VENDOR_REQUIRED_TEXT} — 남의 기기는 업체명이 있어야 저장돼요.` });
+        continue;
+      }
       if (p.problem === 'unreadable') {
         results.push({ index: idx, saved: 'failed', reason: '원문에서 부품을 못 읽었어요 — ✎ 고치기로 부품 칸을 직접 적어 주세요.' });
         continue;
@@ -375,16 +445,25 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
         continue;
       }
       if (dup[i]) {
-        results.push({ index: idx, saved: 'skipped', reason: '같은 자산번호가 한 번에 두 번 붙었어요 — 뒤 것은 저장하지 않아요.' });
+        results.push({
+          index: idx,
+          saved: 'skipped',
+          reason: isForeignRecord(p)
+            ? '같은 업체의 같은 기기가 한 번에 두 번 붙었어요 — 뒤 것은 저장하지 않아요.'
+            : '같은 자산번호가 한 번에 두 번 붙었어요 — 뒤 것은 저장하지 않아요.',
+        });
         continue;
       }
-      const j = judge(ctx, { overhaulDate: d.date, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
-      const sameDay = same.get(p.assetKey) ?? [];
+      const foreign = isForeignRecord(p);
+      const j = judgeOf(ctx, p, d.date);
+      const sameDay = sameDayOf(same, p);
       const sameRaw = sameDay.find((r) => r.raw_hash !== '' && r.raw_hash === p.rawHash);
       const wantSpec = edit?.specToStock === true;
       // 위치는 필수가 아님 — 적었을 때만 IT재고 J 를 씀(서버가 checkPlaceLocation·판정을 다시 봄)
       const wantLocation = str(edit?.location, OVERHAUL_FIELD_MAX.placed_location + 1);
-      const wantStock = wantSpec || wantLocation !== '';
+      // 남의 기기는 IT재고 B·J 에 **안 씀**(§8-3) — 화면이 ☑·📍 를 숨기지만 서버에서도 여기서 가름
+      if (foreign && (wantSpec || wantLocation !== '')) stockRefused.push({ index: idx, spec: wantSpec, location: wantLocation !== '' });
+      const wantStock = !foreign && (wantSpec || wantLocation !== '');
       const stockOf = (recordId: string) => ({ index: idx, recordId, p, spec: wantSpec, location: wantLocation });
       if (sameRaw) {
         results.push({ index: idx, saved: 'already', recordId: sameRaw.id, reason: '같은 원문이 이미 저장돼 있어요.' });
@@ -403,6 +482,10 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
           {
             asset_id: rec.asset_id,
             raw_asset_id: rec.raw_asset_id,
+            // 우리 기기 / 남의 기기 — **꼭 같이 보냄**: 안 보내면 store 가 우리 기기로 보고 남의 기기 기록 바꾸기를 거절함(§9-5 가드)
+            device_owner: rec.device_owner,
+            vendor_name: rec.vendor_name,
+            foreign_key: rec.foreign_key,
             category: rec.category,
             gubun: rec.gubun,
             os: rec.os,
@@ -423,16 +506,21 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
             raw_format: rec.raw_format,
             raw_hash: rec.raw_hash,
             parse_version: rec.parse_version,
-            // 거울: 이미 off 면 그대로, 아니면 다시 맞춤(M11 — 이어진 줄은 칸 채우기만, 원문 N 은 안 씀)
-            mirror_state: cur.mirror_state === 'off' ? 'off' : 'pending',
+            // 거울: 이미 off 면 그대로, 아니면 다시 맞춤(M11 — 이어진 줄은 칸 채우기만, 원문 N 은 안 씀).
+            // **남의 기기는 늘 off**(§8-3 — newRecordOf 가 정한 값이 pending 으로 되살아나지 않게)
+            mirror_state: rec.mirror_state === 'off' || cur.mirror_state === 'off' ? 'off' : 'pending',
             created_by: worker,
           },
           p.block.text,
         );
         if (res.kind === 'updated') {
           results.push({ index: idx, saved: 'updated', recordId: cur.id });
-          savedIds.push(cur.id);
-          if (cur.mirror_state === 'off') offIds.add(cur.id);
+          // 남의 기기는 거울에 번호조차 안 넘김(§8-3) — 아래에서 '시트에 안 적음' 안내만
+          if (foreign) foreignIds.add(cur.id);
+          else {
+            savedIds.push(cur.id);
+            if (cur.mirror_state === 'off') offIds.add(cur.id);
+          }
           if (wantStock) stockWanted.push(stockOf(cur.id));
         } else if (res.kind === 'conflict') {
           results.push({ index: idx, saved: 'failed', reason: '그 사이 다른 곳에서 이 기록이 바뀌었어요 — 다시 읽기 후 해 주세요.' });
@@ -446,15 +534,22 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       const [out] = await createOverhaulRecords([{ record: newRecordOf(p, d.date, worker, j, mirrorOn), rawText: p.block.text }]);
       if (out.kind === 'inserted') {
         results.push({ index: idx, saved: 'new', recordId: out.id });
-        savedIds.push(out.id);
-        if (!mirrorOn) offIds.add(out.id);
+        if (foreign) foreignIds.add(out.id);
+        else {
+          savedIds.push(out.id);
+          if (!mirrorOn) offIds.add(out.id);
+        }
         if (wantStock) stockWanted.push(stockOf(out.id));
-      } else if (out.kind === 'duplicate' && out.index === 'asset_day') {
-        // 그 사이 같은 기기·같은 날 기록이 생김(다른 창) — 같은 원문인지 다시 봄
-        const again = (await readSameDay([p.assetKey], d.date))?.get(p.assetKey) ?? [];
+      } else if (out.kind === 'duplicate' && (out.index === 'asset_day' || out.index === 'foreign_day')) {
+        // 그 사이 같은 기기·같은 날 기록이 생김(다른 창) — 같은 원문인지 다시 봄(남의 기기는 foreign_key 로)
+        const againMap = await readSameDay([p], d.date);
+        const again = againMap ? sameDayOf(againMap, p) : [];
         const hit = again.find((r) => r.raw_hash === p.rawHash);
         if (hit) results.push({ index: idx, saved: 'already', recordId: hit.id, reason: '같은 원문이 이미 저장돼 있어요.' });
         else results.push({ index: idx, saved: 'skipped', reason: '그 사이 이 기기 오늘 기록이 다른 원문으로 저장됐어요 — 다시 읽기 후 ☑ 나중 것으로 바꾸기.' });
+      } else if (out.kind === 'no_vendor_column') {
+        // SQL 51번(블록 E) 전 DB — 남의 기기만 못 적음(우리 기기 저장은 그대로 됨)
+        results.push({ index: idx, saved: 'failed', reason: OVERHAUL_NO_OWNER_COLUMN_MESSAGE });
       } else if (out.kind === 'invalid') {
         results.push({ index: idx, saved: 'failed', reason: out.problem ?? `저장할 수 없는 값이 있어요(${out.code}).` });
       } else {
@@ -464,6 +559,20 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
 
     // 소요시간(적은 기기만 — 거울·IT재고 전에, 앱 DB 만). 칸이 없으면(SQL 블록 B 전) 나머지도 안 부름
     await writeSaveWorkTimes(results, new Map(prepared.map((p) => [p.block.index, p.workMinutes])));
+
+    // 남의 기기 — 오버홀사양 시트에는 영영 안 붙음(§8-3). 아래 거울에는 번호조차 안 넘겼으므로 여기서 안내만
+    if (foreignIds.size) {
+      for (const r of results) {
+        if (r.recordId && foreignIds.has(r.recordId)) r.mirror = { state: 'off', text: FOREIGN_MIRROR_TEXT };
+      }
+    }
+    // 남의 기기인데 옛 화면이 ☑ 사양·📍 위치를 보냈으면 — 조용히 넘기지 않고 그 줄에 알림(IT재고 쓰기 호출 0)
+    for (const w of stockRefused) {
+      const res = results.find((r) => r.index === w.index);
+      if (!res || (res.saved !== 'new' && res.saved !== 'updated' && res.saved !== 'already')) continue;
+      if (w.spec) res.stockSpec = { state: 'skipped', text: FOREIGN_STOCK_TEXT };
+      if (w.location) res.stockPlace = { state: 'skipped', text: FOREIGN_STOCK_TEXT };
+    }
 
     // 시트 거울(스위치·환경값이 꺼져 있으면 시트 호출 0)
     if (savedIds.length) {
@@ -476,6 +585,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       }
       for (const r of results) {
         if (!r.recordId || (r.saved !== 'new' && r.saved !== 'updated')) continue;
+        if (foreignIds.has(r.recordId)) continue; // 남의 기기 안내는 위에서(거울에 안 넘김)
         if (offIds.has(r.recordId) && mirror?.state !== 'off') {
           r.mirror = { state: 'off', text: '시트 거울이 꺼져 있을 때 만든 기록이라 오버홀 시트에는 안 적어요.' };
           continue;
@@ -533,6 +643,9 @@ function recordView(r: OverhaulSpecRow, workMinutes: Map<string, number> | null 
   return {
     id: r.id,
     assetId: r.asset_id,
+    // 우리 기기 / 남의 기기 — 남의 기기는 목록에서 `🏢 업체명 · 번호`·`시트 안 씀`(§9-2)
+    owner: r.device_owner,
+    vendorName: r.vendor_name,
     overhaulDate: r.overhaul_date,
     category: r.category,
     gubun: r.gubun,
@@ -613,6 +726,8 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       candidates.set(key, a);
     }
     for (const r of recent) {
+      // 남의 기기 기록은 판 후보에서 뺌(§8-3 — 번호가 우리 번호와 겹칠 수 있음. 아래 readOverhaulLatestByKeys 도 우리 기기만 봄)
+      if (isForeignRecord(r)) continue;
       const a = r.asset_key ? inv.pcByKey.get(r.asset_key) : undefined;
       if (a) candidates.set(r.asset_key, a);
     }
@@ -768,13 +883,31 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
 
 // ───────── ⑤ 거울 다시·기록 취소 ─────────
 
-/** 🔁 다시 적기 — 못 적은 기록(pending·error·5분 넘은 writing·conflict). ids 를 주면 그 기록만 */
+/**
+ * 고른 기록에서 **남의 기기를 뺌**(§8-3 — store 의 readOverhaulMirrorTodo 도 우리 기기만 보지만, 여기서 한 번 더 걸러 쉬운 말로 알림).
+ * id 로만 읽음(불변식 F — 자산번호로 남의 기기를 찾지 않음). 읽기가 실패하면 고른 그대로(막지 않음 — 거울이 다시 거름).
+ */
+async function withoutForeignIds(ids: string[]): Promise<string[]> {
+  try {
+    const foreign = new Set((await readOverhaulByIds(ids)).filter(isForeignRecord).map((r) => r.id));
+    return ids.filter((id) => !foreign.has(id));
+  } catch {
+    return ids;
+  }
+}
+
+/** 🔁 다시 적기 — 못 적은 기록(pending·error·5분 넘은 writing·conflict). ids 를 주면 그 기록만(남의 기기는 뺌) */
 export async function retryOverhaulMirror(input: OverhaulRetryMirrorInput): Promise<OverhaulRetryMirrorResult | MissingTable> {
   await requireUser();
   const g = await guard();
   if (g) return fail(g);
   try {
-    const ids = Array.isArray(input?.ids) ? input.ids.map(parseUuid).filter((v): v is string => v !== null).slice(0, 200) : undefined;
+    let ids = Array.isArray(input?.ids) ? input.ids.map(parseUuid).filter((v): v is string => v !== null).slice(0, 200) : undefined;
+    if (ids && ids.length) {
+      const kept = await withoutForeignIds(ids);
+      if (!kept.length) return fail(FOREIGN_MIRROR_TEXT);
+      ids = kept;
+    }
     const run = await runOverhaulMirror({ ids, includeConflict: true });
     if (run.state === 'off') return fail(run.message);
     if (run.state === 'blocked') return fail(run.message);

@@ -4,6 +4,10 @@ import 'server-only';
  * 오버홀 붙여넣기 조각 준비 · 새 기록 만들기(설계 docs/tasks/2026-12-15-overhaul-collect.md §1-5).
  * app/overhaul/actions.ts('use server' — async 함수만 export 가능)에 있던 것을 글자 그대로 옮김.
  * 화면 액션과 창구 라우트가 같은 결과를 내도록 여기 한 곳만 씀 — 사본을 만들지 말 것.
+ *
+ * 남의 기기(2026-12-16, 설계 docs/tasks/2026-12-16-overhaul-foreign-device.md §8-3):
+ *   업체명이 있으면 `foreign` → **findOverhaulDevice 를 아예 안 부름**(find 'foreign' · stock 없음 · category '')
+ *   → 번호가 우리 IT재고 번호와 겹쳐도 "우리 기기 정보"가 섞이지 않음. 기록은 **늘 mirror_state 'off'**(시트에 영영 안 붙음).
  */
 import type { Asset } from '@/lib/types';
 import {
@@ -12,7 +16,9 @@ import {
   type OverhaulCategory,
 } from '@/lib/overhaulSpec/config';
 import { isOverhaulPc } from '@/lib/overhaulSpec/judge';
+import { decideOwner, foreignKeyOf, OWNER_FOREIGN, type OverhaulOwner } from '@/lib/overhaulSpec/owner';
 import { macAddressText, parseOverhaulRaw } from '@/lib/overhaulSpec/parse';
+import { rawVendorOf } from '@/lib/overhaulSpec/paste';
 import { overhaulRawHash } from '@/lib/overhaulSpec/rawStore';
 import { OVERHAUL_PARSE_VERSION } from '@/lib/overhaulSpec/sheetSource';
 import { findOverhaulDevice, type OverhaulInventory } from '@/lib/overhaulSpec/source';
@@ -34,8 +40,16 @@ export const str = (v: unknown, max: number) => (typeof v === 'string' ? v.repla
 
 export type Prepared = {
   block: PasteBlock;
+  /** 자산번호 — **남의 기기도 그대로 가짐**(사용자 답 Q4 — 어느 경우에도 안 버림) */
   assetId: string;
   assetKey: string;
+  /** 우리 기기 / 남의 기기(owner.ts decideOwner — 화면 칩이 없으면 원문 `[업체명]`) */
+  owner: OverhaulOwner;
+  /** 업체명 — 남의 기기일 때만(우리 기기는 늘 '') */
+  vendorName: string;
+  /** 남의 기기 같은 날 열쇠(§6-2) — 우리 기기는 늘 '' */
+  foreignKey: string;
+  /** 남의 기기면 늘 'foreign'(IT재고를 안 봄) */
   find: OverhaulDeviceFind;
   stock?: Asset;
   category: OverhaulCategory;
@@ -60,7 +74,23 @@ export function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: Ov
   const editedId = edit && typeof edit.assetId === 'string' ? str(edit.assetId, OVERHAUL_FIELD_MAX.asset_id + 1) : undefined;
   const assetId = (editedId ?? block.rawAssetId).normalize('NFKC').trim();
   const assetKey = overhaulAssetKey(assetId);
-  const found = assetKey ? findOverhaulDevice(inv, assetId) : { find: 'not_found' as const };
+
+  // 우리 기기 / 남의 기기 — 화면 칩(edit.owner)이 있으면 그 뜻대로, 없으면 원문 [업체명] 으로.
+  // **화면 말을 그대로 믿지 않고 늘 decideOwner 로 다시 판정**(§6-1) — 'ours' 를 고르면 업체명이 비워짐.
+  const rawVendor = block.format === 'headless' ? '' : rawVendorOf(block.text, block.format);
+  const picked = decideOwner({
+    assetId,
+    vendorName: typeof edit?.vendorName === 'string' ? edit.vendorName : rawVendor,
+    editOwner: edit?.owner,
+  });
+  const foreign = picked.owner === OWNER_FOREIGN;
+
+  // 남의 기기는 IT재고를 **아예 안 봄**(§8-3) — 번호가 우리 번호와 겹쳐도 우리 기기 사양·위치·시리얼이 섞이지 않게
+  const found = foreign
+    ? { find: 'foreign' as const }
+    : assetKey
+      ? findOverhaulDevice(inv, assetId)
+      : { find: 'not_found' as const };
   const stock = found.find === 'found' ? found.asset : undefined;
   const category: OverhaulCategory = stock && isOverhaulPc(stock.category) ? stock.category : '';
 
@@ -84,24 +114,33 @@ export function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: Ov
 
   const wt = parseWorkTime(edit?.workTime);
 
+  const serialRaw = parsed ? serialText(parsed.serialRaw) : '';
+  // MAC 은 부품을 못 읽는 판에서도 읽음(parse.ts). macAddressText 가 이미 200자 안이지만 서버에서 한 번 더 자름
+  const macAddress = parsed ? macAddressText(parsed.nics).slice(0, OVERHAUL_FIELD_MAX.mac_address) : '';
+
   let problem: PasteBlockView['problem'] = '';
   if (block.format === 'headless') problem = 'headless';
   else if (block.tooLong) problem = 'too_long';
-  else if (!assetKey || assetId.length > OVERHAUL_FIELD_MAX.asset_id) problem = 'no_asset_id';
+  // 번호 없음은 **우리 기기만** 막음 — 남의 기기는 번호가 없어도 업체명으로 기록함(§3 상황 3)
+  else if (assetId.length > OVERHAUL_FIELD_MAX.asset_id || (!assetKey && !foreign)) problem = 'no_asset_id';
+  else if (picked.needsVendor) problem = 'no_vendor';
   else if (parsed && !parsed.readable && !partsEdited) problem = 'unreadable';
 
   return {
     block,
     assetId,
     assetKey,
+    owner: picked.owner,
+    vendorName: picked.vendorName,
+    // 남의 기기 같은 날 중복 막기 열쇠(§6-2) — 우리 기기는 늘 ''(DB 검사)
+    foreignKey: foreign ? foreignKeyOf({ vendorName: picked.vendorName, assetKey, serialRaw, macAddress }) : '',
     find: found.find,
     stock,
     category,
     parts,
     summary,
-    serialRaw: parsed ? serialText(parsed.serialRaw) : '',
-    // MAC 은 부품을 못 읽는 판에서도 읽음(parse.ts). macAddressText 가 이미 200자 안이지만 서버에서 한 번 더 자름
-    macAddress: parsed ? macAddressText(parsed.nics).slice(0, OVERHAUL_FIELD_MAX.mac_address) : '',
+    serialRaw,
+    macAddress,
     power: cleanPartText('power', str(edit?.power, OVERHAUL_FIELD_MAX.power + 10)),
     caseName: cleanPartText('case_name', str(edit?.caseName, OVERHAUL_FIELD_MAX.case_name + 10)),
     workMinutes: wt.ok ? wt.minutes : null,
@@ -113,10 +152,14 @@ export function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: Ov
 }
 
 export function newRecordOf(p: Prepared, date: string, worker: string, j: DeviceJudgement, mirrorOn: boolean): NewOverhaulRecord {
+  const foreign = p.owner === OWNER_FOREIGN;
   return {
     asset_id: p.assetId,
     asset_key: p.assetKey,
     raw_asset_id: p.block.rawAssetId,
+    device_owner: p.owner,
+    vendor_name: p.vendorName,
+    foreign_key: p.foreignKey,
     overhaul_date: date,
     category: p.category,
     gubun: p.summary.gubun,
@@ -134,14 +177,17 @@ export function newRecordOf(p: Prepared, date: string, worker: string, j: Device
     spec_unknown: p.summary.unknown,
     serial_raw: p.serialRaw,
     mac_address: p.macAddress,
-    serial_check: j.serial.state,
+    // 남의 기기는 IT재고를 안 봐서 시리얼을 대조할 상대가 없음 → 판정 안 함('')
+    serial_check: foreign ? '' : j.serial.state,
     raw_format: p.block.format === 'headless' ? 'other' : p.block.format,
     raw_hash: p.rawHash,
     parse_version: OVERHAUL_PARSE_VERSION,
     source: 'app',
     sheet_fingerprint: null,
     sheet_row_hint: null,
-    mirror_state: mirrorOn ? 'pending' : 'off', // M14 — 꺼진 동안 만든 기록은 off(나중에 켜도 안 붙임)
+    // M14 — 거울이 꺼진 동안 만든 기록은 off(나중에 켜도 안 붙임).
+    // **남의 기기는 거울이 켜져 있어도 늘 off**(§8-3 — 오버홀사양 시트에 영영 안 붙임). 이 분기는 여기 한 곳.
+    mirror_state: foreign || !mirrorOn ? 'off' : 'pending',
     mirror_written: {},
     mirrored_at: null,
     created_by: worker,

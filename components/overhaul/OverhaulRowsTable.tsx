@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
 import { isStockShelfLocation } from '@/lib/overhaulSpec/judge';
+import { cleanVendorName, OVERHAUL_VENDOR_NAME_MAX } from '@/lib/overhaulSpec/owner';
 import { WORK_TIME_INPUT_MAX, parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { PART_LABELS, SLOT_NAMES, shortDate, verdictShort, type BlockEdit, type PasteBlockView, type Tone } from './ohTypes';
 
@@ -122,10 +123,23 @@ function hasTypedParts(edit: BlockEdit | undefined): boolean {
   return Object.values(edit?.parts ?? {}).some((v) => typeof v === 'string' && v.trim() !== '');
 }
 
+/**
+ * 이 줄을 남의 기기로 그릴지 — `owner.ts decideOwner` 와 같은 규칙(업체명이 있으면 남의 기기).
+ * 서버가 보낸 `b.owner` 만 보면 **방금 친 업체명**이 다시 미리보기 전까지 화면에 안 먹으므로 친 값을 같이 본다.
+ * 판정 사본을 만들지 말 것 — 업체명 정리는 `cleanVendorName` 을 그대로 부른다.
+ */
+function isForeignRow(b: PasteBlockView, edit: BlockEdit | undefined): boolean {
+  if (b.owner === 'foreign') return true;
+  return cleanVendorName(edit?.vendorName ?? b.vendorName ?? '') !== '';
+}
+
 /** 이 조각을 저장 대상으로 칠지(화면 규칙 — 서버가 다시 확인함) */
 export function blockSavable(b: PasteBlockView, edit: BlockEdit | undefined, skipped: boolean): boolean {
   if (skipped || b.format === 'headless' || b.problem === 'headless' || b.problem === 'too_long') return false;
-  if (!(edit?.assetId ?? b.assetId).trim()) return false;
+  if (isForeignRow(b, edit)) {
+    // 남의 기기 — 자산번호는 없어도 되고, 업체명이 있어야 저장(서버가 decideOwner 로 다시 판정)
+    if (!cleanVendorName(edit?.vendorName ?? b.vendorName ?? '')) return false;
+  } else if (!(edit?.assetId ?? b.assetId).trim()) return false;
   // 부품을 못 읽은 글은 칸을 직접 적어야 저장돼요(서버도 같은 규칙)
   if (b.problem === 'unreadable' && !hasTypedParts(edit)) return false;
   if (b.duplicateInPaste) return false;
@@ -148,7 +162,29 @@ const PROBLEM_TEXT: Record<string, string> = {
   too_long: '원문이 너무 길어서 저장하지 않아요.',
   no_asset_id: '자산번호를 적어 주세요.',
   unreadable: '부품을 못 읽었어요 — ✎ 고치기에서 칸을 직접 적으면 저장돼요.',
+  no_vendor: '업체명을 적어 주세요 — 남의 기기는 업체명이 있어야 저장돼요',
 };
+
+const FOREIGN_NOTE = '남의 기기예요 — IT재고와 대조하지 않고, 시트·IT재고에는 안 적어요';
+
+/** 🏢 업체명 칸 — 모든 줄에 보임(비면 우리 기기, 적으면 남의 기기). 서버가 저장 때 다시 판정 */
+export function VendorField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="oh-wt">
+      <span className="oh-wt-label">🏢 업체명</span>
+      <input
+        className="oh-input oh-vendor-input"
+        value={value}
+        maxLength={OVERHAUL_VENDOR_NAME_MAX}
+        placeholder="예: OO상사"
+        aria-label="업체명"
+        autoComplete="off"
+        onChange={(ev) => onChange(ev.target.value)}
+      />
+      <span className="oh-hint oh-vendor-hint">적으면 남의 기기로 저장돼요</span>
+    </div>
+  );
+}
 
 const FORMAT_TEXT: Record<string, string> = {
   new: '새 판',
@@ -219,6 +255,8 @@ export default function OverhaulRowsTable({
         {blocks.map((b) => {
           const e = edits[b.index];
           const headless = b.format === 'headless';
+          const foreign = isForeignRow(b, e);
+          const vendor = e?.vendorName ?? b.vendorName ?? '';
           const skipped = skip.has(b.index);
           const savable = blockSavable(b, e, skipped);
           const assetId = e?.assetId ?? b.assetId;
@@ -242,7 +280,7 @@ export default function OverhaulRowsTable({
           };
 
           return (
-            <tr key={b.index} className={`oh-row${savable ? '' : ' is-off'}${b.serial.blocksStock ? ' is-serial-bad' : ''}`}>
+            <tr key={b.index} className={`oh-row${savable ? '' : ' is-off'}${!foreign && b.serial.blocksStock ? ' is-serial-bad' : ''}`}>
               <td className="oh-td-check">
                 <input
                   type="checkbox"
@@ -279,6 +317,8 @@ export default function OverhaulRowsTable({
               <td>
                 {headless ? (
                   <OhBadge tone="muted">못 읽음</OhBadge>
+                ) : foreign ? (
+                  <span className="oh-dim">-</span>
                 ) : (
                   <>
                     <OhBadge tone={v.tone} title={v.text}>
@@ -293,7 +333,7 @@ export default function OverhaulRowsTable({
                 )}
               </td>
               <td>
-                {headless ? null : b.device === 'found' && b.stock ? (
+                {headless || foreign ? null : b.device === 'found' && b.stock ? (
                   <span>
                     {b.stock.category}
                     {b.stock.model ? ` · ${b.stock.model}` : ''}
@@ -309,10 +349,10 @@ export default function OverhaulRowsTable({
                 )}
               </td>
               <td>
-                {headless ? null : (
+                {headless || foreign ? null : (
                   <>
                     <OhBadge tone={sInfo.tone}>{sInfo.text}</OhBadge>
-                    {b.serial.blocksStock ? <div className="oh-line oh-bad">이 기기는 IT재고에 아무것도 안 써요</div> : null}
+                    {!foreign && b.serial.blocksStock ? <div className="oh-line oh-bad">이 기기는 IT재고에 아무것도 안 써요</div> : null}
                   </>
                 )}
               </td>
@@ -365,9 +405,13 @@ export default function OverhaulRowsTable({
                   <>
                     <div className="oh-line oh-dim">
                       {FORMAT_TEXT[b.format] ?? ''}
-                      {base ? ` · 기준 ${base}` : ''}
+                      {base && !foreign ? ` · 기준 ${base}` : ''}
                     </div>
-                    {b.problem && b.problem !== 'headless' ? <div className="oh-line oh-bad">{PROBLEM_TEXT[b.problem]}</div> : null}
+                    {foreign ? <div className="oh-line oh-dim oh-foreign-note">{FOREIGN_NOTE}</div> : null}
+                    {foreign && !cleanVendorName(vendor) ? <div className="oh-line oh-bad">{PROBLEM_TEXT.no_vendor}</div> : null}
+                    {b.problem && b.problem !== 'headless' && b.problem !== 'no_vendor' ? (
+                      <div className="oh-line oh-bad">{PROBLEM_TEXT[b.problem]}</div>
+                    ) : null}
                     {b.duplicateInPaste ? <div className="oh-line oh-bad">같은 번호가 두 번 있어요 — 저장 안 해요</div> : null}
                     {b.existing === 'same' ? (
                       <div className="oh-line">
@@ -380,7 +424,7 @@ export default function OverhaulRowsTable({
                         <span>오늘 이미 있음(다른 원문) — 나중 것으로 바꾸기</span>
                       </label>
                     ) : null}
-                    {showSpecToStock ? (
+                    {showSpecToStock && !foreign ? (
                       <label className="oh-check">
                         <input type="checkbox" checked={specToStock} onChange={(ev) => onEdit(b.index, { specToStock: ev.target.checked })} />
                         <span>IT재고 사양도 바꾸기{stockWriteOn ? '' : ' (아직 꺼져 있어요)'}</span>
@@ -391,7 +435,8 @@ export default function OverhaulRowsTable({
               </td>
               <td>
                 {headless || !workTimeOn ? null : <WorkTimeField value={e?.workTime ?? ''} onChange={(v) => onEdit(b.index, { workTime: v })} />}
-                {headless || !b.stock ? null : (
+                {headless ? null : <VendorField value={vendor} onChange={(v) => onEdit(b.index, { vendorName: v })} />}
+                {headless || foreign || !b.stock ? null : (
                   <PlaceField value={e?.location ?? ''} onChange={(v) => onEdit(b.index, { location: v })} block={b} stockWriteOn={stockWriteOn} />
                 )}
                 {headless ? null : (

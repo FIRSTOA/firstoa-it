@@ -520,7 +520,10 @@ export const OVERHAUL_COLLECT_LOG_TAG = '[overhaul-collect]';
 export const OVERHAUL_INBOX_STATES = ['new', 'done', 'void'] as const;
 export type OverhaulInboxState = (typeof OVERHAUL_INBOX_STATES)[number];
 
-/** 기록을 못 만든 이유 코드(§2-4 — 쉬운 말은 화면·창구 응답이 만듦). DB 검사는 `^[a-z0-9_]{0,40}$` 꼴만 봄 */
+/**
+ * 기록을 못 만든 이유 코드(§2-4 — 쉬운 말은 화면·창구 응답이 만듦). DB 검사는 `^[a-z0-9_]{0,40}$` 꼴만 봄
+ * → **이유를 늘릴 때 SQL 이 필요 없음**(2026-12-16 `no_vendor_column` 을 그렇게 더함).
+ */
 export const OVERHAUL_INBOX_PROBLEMS = [
   'no_asset_id',
   'unreadable',
@@ -529,6 +532,8 @@ export const OVERHAUL_INBOX_PROBLEMS = [
   'same_day',
   'stock_read_failed',
   'db_error',
+  /** 남의 기기인데 SQL 순서표 51번(오버홀 블록 E) 전 DB — '우리 기기'로 섞이지 않게 안 넣음(남의 기기 설계 §7-2) */
+  'no_vendor_column',
 ] as const;
 export type OverhaulInboxProblem = (typeof OVERHAUL_INBOX_PROBLEMS)[number];
 

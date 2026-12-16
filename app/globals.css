@@ -2356,6 +2356,11 @@ a.itas-ai-ref:hover{text-decoration:underline;}
 .oh-place-bar{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px;}
 .oh-shelf{display:flex; flex-direction:column; gap:6px; max-width:320px;}
 .oh-shelf-input{font-weight:800; text-transform:uppercase;}
+/* 남의 기기(고객사 소유) — 🏢 업체명 칸·안내 한 줄 */
+.oh-vendor-input{width:100%; max-width:220px;}
+.oh-vendor-hint{margin-top:0; font-size:11.5px; font-weight:400;}
+.oh-foreign-note{font-size:12.5px; line-height:1.5;}
+.oh-recent-table td .oh-foreign-note{display:block; margin-top:2px;}
 .oh-chips{display:flex; gap:6px; flex-wrap:wrap;}
 .oh-chip{padding:4px 12px; font-weight:800;}
 /* 저장 확인 창 */
@@ -4819,6 +4824,7 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
   table.oh-table.m-cards td[data-mr~="actions"] .btn{min-width:96px;}
   table.oh-table.m-cards tr.is-done{background:var(--green-50);}
   table.oh-table.m-cards tr.is-serial-bad{background:var(--red-50);}
+  .oh-vendor-input{width:100%; max-width:260px;} /* 업체명 칸 — 입력칸 16px 이상은 .oh-input 규칙이 이미 맞춤 */
   .oh-wt-input{width:100%; max-width:260px;} /* 소요시간 칸 — 좁은 화면에서 칸 폭에 맞춤 */
   /* MAC 주소 — 카드에서는 조금 크게, 최근 기록에서도 줄 수 제한 없이(폭이 좁아 두 줄이 보통) */
   .oh-mac{font-size:12px;}

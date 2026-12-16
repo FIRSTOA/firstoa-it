@@ -81,7 +81,8 @@ steps (no, label) as (
     (47, 'overhaul_specs_schema.sql 블록 D'),
     (48, 'ai_subscription_schema.sql'),
     (49, 'ops_report_schema.sql 블록 A'),
-    (50, 'ops_report_schema.sql 블록 B (예약 켤 때만 — 확장만 봄, 일 등록은 블록 B 끝 확인 표로)')
+    (50, 'ops_report_schema.sql 블록 B (예약 켤 때만 — 확장만 봄, 일 등록은 블록 B 끝 확인 표로)'),
+    (51, 'overhaul_specs_schema.sql 블록 E')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -665,7 +666,18 @@ want (no, kind, tbl, item, needle) as (
     -- 50 ops_report_schema.sql 블록 B (예약 일은 cron.job 표 안의 줄이라 안 봄 — 확장만. 44번을 했으면 ✅ 로 보여도 일이 없을 수 있음 → 블록 B 끝 확인 표)
     (50, 'ext',   null,                    'pg_cron',                                 null),
     (50, 'ext',   null,                    'pg_net',                                  null),
-    (50, 'ext',   null,                    'supabase_vault',                          null)
+    (50, 'ext',   null,                    'supabase_vault',                          null),
+    -- 51 overhaul_specs_schema.sql 블록 E (남의 기기 표시 — add column 으로 더한 칸 셋·검사 넷·색인 하나씩.
+    --    우리 기기 같은 날 색인 it_overhaul_specs_asset_day_uq 는 **36번과 같은 이름으로 다시 만들 뿐**이라 36번 줄 그대로 두고 여기엔 안 적음
+    --    — 이름만 보는 점검이라 36번은 블록 E 뒤에도 ✅. '남의 기기' 조건이 붙었는지는 이름으로 알 수 없음(줄은 안 읽음 — 필요하면 팀장이 pg_indexes 로 직접)
+    (51, 'col',   'it_overhaul_specs',     'device_owner',                            null),
+    (51, 'col',   'it_overhaul_specs',     'vendor_name',                             null),
+    (51, 'col',   'it_overhaul_specs',     'foreign_key',                             null),
+    (51, 'idx',   'it_overhaul_specs',     'it_overhaul_specs_foreign_day_uq',        null),
+    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_device_owner_values',   null),
+    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_vendor_owner_match',    null),
+    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_foreign_key_shape',     null),
+    (51, 'con',   'it_overhaul_specs',     'it_overhaul_specs_owner_lengths',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (
