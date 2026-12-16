@@ -10,7 +10,7 @@ export type AiAutoMode = 'off' | 'test' | 'on';
 export const AI_AUTO_MODE: AiAutoMode = 'test';
 
 /** 매일용 지시문 판 — prompt.dailyPrompt 의 글을 고치면 하나 올림(옛 판으로 돌면 화면이 "다시 복사해 주세요") */
-export const AI_DAILY_PROMPT_VERSION = 1;
+export const AI_DAILY_PROMPT_VERSION = 2;
 
 /** 하루에 넣을 수 있는 횟수(실패·시험 포함) — 실수로 계속 도는 것 막기 */
 export const AI_AUTO_DAILY_MAX = 6;

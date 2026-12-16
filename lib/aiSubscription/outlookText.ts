@@ -96,6 +96,21 @@ function monthEndDay(month: string): number {
 const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
 const fill = (s: string, values: Record<string, string>) => s.replace(PLACEHOLDER, (_, k: string) => values[k] ?? '');
 
+const JOSA: readonly [withFinal: string, noFinal: string][] = [['은', '는'], ['이', '가'], ['을', '를'], ['과', '와'], ['으로', '로']];
+const PLACEHOLDER_JOSA = /\{([a-z][a-z0-9_]*)\}(은|는|이|가|을|를|과|와|으로|로)(?=[\s.,!?]|$)/g;
+/** AI 글 채우기 — 이름 바로 뒤 조사를 값의 끝소리에 맞춤("구독는" → "구독은"). 값이 한글로 안 끝나면 그대로 둠 */
+const fillJosa = (s: string, values: Record<string, string>) =>
+  fill(
+    s.replace(PLACEHOLDER_JOSA, (whole, k: string, josa: string) => {
+      const code = (values[k] ?? '').charCodeAt((values[k] ?? '').length - 1) - 0xac00;
+      const pair = JOSA.find((x) => x.includes(josa));
+      if (!pair || !(code >= 0 && code <= 11171)) return whole;
+      const final = code % 28;
+      return `{${k}}${pair[final === 0 || (josa.endsWith('로') && final === 8) ? 1 : 0]}`;
+    }),
+    values,
+  );
+
 /** 종류 이름 끝소리 — 구독·충전·사용량(이/은), 인프라(가/는). vendors.AI_KINDS 의 short 를 바꾸면 여기도 */
 const IGA: Record<AiKind, string> = { sub: '이', credit: '이', api: '이', infra: '가' };
 const EUN: Record<AiKind, string> = { sub: '은', credit: '은', api: '은', infra: '는' };
@@ -158,7 +173,7 @@ const SYSTEM = `너는 회사 IT팀에 AI·클라우드 서비스 결제 비용�
 - why: 까닭 한 줄에 하나씩, 큰 것부터 최대 세 줄, 한 줄 70자 안. 되도록 {svc1} 과 {svc1_diff} 를 같이 써.
 - next: 다음 달 예상 한 문장, 70자 안. {next} 나 {next_range} 를 써.
 - lean: 이번 달이 끝났을 때 예상({mid})보다 더 나올 것 같으면 more, 비슷하면 same, 덜 나올 것 같으면 less. 근거가 없으면 same.
-- leanWhy: lean 의 이유 한 문장, 50자 안.
+- leanWhy: lean 의 이유 한 문장, 50자 안. 화면이 "예상과 비슷할 것 같아요" 같은 결론을 앞에 붙이니 결론은 되풀이하지 말고 까닭만. 예: "남은 결제가 거의 정해진 요금이에요."
 
 "~해요"로 끝나는 쉬운 말로 써. 호칭·인사·구독을 끊으라는 조언은 쓰지 마.`;
 
@@ -292,6 +307,6 @@ export function checkOutlookAnswer(raw: string, f: AiOutlookFacts): AiOutlookChe
   }
   if (against(next, f.nextDirection)) return no('line_direction');
 
-  const put = (s: string) => fill(s, f.values);
+  const put = (s: string) => fillJosa(s, f.values);
   return { ok: true, lean, text: { headline: put(headline), why: whyLines.map(put), next: put(next), leanWhy: put(leanWhy) } };
 }
