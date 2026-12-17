@@ -342,6 +342,32 @@ export async function readStockAssetKeys(opts: StockReadOpts = {}): Promise<Stoc
   }, 'readStockAssetKeys');
 }
 
+/** 담기 전용 가벼운 지문 줄 — 칸 다섯(category·sheet_row·sheet_fingerprint·asset_id + 사라짐 판정용 removed_at) */
+export type StockDigestRow = {
+  category: string;
+  sheet_row: number;
+  sheet_fingerprint: string;
+  asset_id: string;
+  removed_at: string | null;
+};
+
+const DIGEST_COLS = 'category,sheet_row,sheet_fingerprint,asset_id,removed_at';
+
+/**
+ * 담기가 지문 비교에 쓰는 가벼운 읽기(2026-12-17 M0-D) — 필요한 칸만, 1,000줄 페이지로 끝까지.
+ * (readStockAssetKeys 는 id·import_run 같은 칸까지 읽어 무겁고 다른 곳이 쓰므로 그대로 둠.
+ *  removed_at 은 "사라짐 표시가 있으면 지문이 같아도 다시 쓴다" 판정에 필요해서 더함.)
+ */
+export async function readStockAssetDigests(opts: { categories?: readonly string[] } = {}): Promise<StockDigestRow[]> {
+  const sb = admin();
+  const cats = opts.categories;
+  return readPages<StockDigestRow>((from, to) => {
+    let q = sb.from(STOCK_ASSETS_TABLE).select(DIGEST_COLS);
+    if (cats && cats.length) q = q.in('category', [...cats]);
+    return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+  }, 'readStockAssetDigests');
+}
+
 /**
  * 담긴 기기 줄 전부(대조 화면) — 칸 이름을 적어 읽고, 1,000줄 잘림 없이 페이지로 끝까지.
  * `assetIds` 를 주면 그 번호만(겹친 번호 확인 — 같은 번호가 여러 줄 나올 수 있음).

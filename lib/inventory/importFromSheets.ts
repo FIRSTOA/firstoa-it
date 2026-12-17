@@ -16,16 +16,15 @@ import 'server-only';
  *   - 결과·로그·담기 상태 줄에는 **숫자와 품목(탭) 이름만** — 자산번호·업체명·비고·시트 오류 원문은 담지 않습니다.
  *
  * ── 시트 줄 번호(sheet_row) 에 대해 ──
- *   `listAllAssets` 는 Asset 만 돌려주고 **줄 번호를 주지 않습니다**(그 파일을 고치지 않기로 한 범위라서).
- *   그래서 ①단계는 **품목 목록 안 차례**로 번호를 매깁니다: STOCK_SHEET_FIRST_DATA_ROW(2) + 차례.
- *   시트 읽기가 **자산번호가 빈 줄을 건너뛰기** 때문에, 중간에 빈 줄이 있으면 이 번호는 **실제 시트 줄보다 작습니다**.
- *   ①단계는 대조용(시트 n줄 / 앱 DB n줄)이라 이걸로 충분합니다 — ②단계에서 진짜 줄 번호가 필요해지면 그때 바꿉니다.
- *   (열쇠가 (품목, 줄 번호)라 줄이 밀리면 같은 열쇠에 다른 기기가 담길 수 있어, 화면은 자산번호도 같이 봅니다.)
+ *   `Asset.sheetRow`(진짜 시트 줄 번호 — parseTabValues 가 채움)를 **우선** 씁니다. 값이 없는 줄만 예전 방식
+ *   (STOCK_SHEET_FIRST_DATA_ROW(2) + 품목 목록 안 차례 — 빈 줄을 건너뛰면 실제 줄보다 작음)으로 떨어집니다.
+ *   열쇠가 (품목, 줄 번호)라 처음 한 번은 옛 차례 번호 줄이 "사라짐"(removed_at)이 되고 새 줄이 담깁니다(진짜 삭제는 없음).
  */
 import { createHash, randomUUID } from 'crypto';
 import { CATEGORIES, type Asset } from '@/lib/types';
 import {
   INVENTORY_IMPORT_ENABLED,
+  INVENTORY_IMPORT_AUTO_GAP_MS,
   INVENTORY_IMPORT_FORCE_GAP_MS,
   INVENTORY_IMPORT_GAP_MS,
   INVENTORY_LOG_TAG,
@@ -39,7 +38,7 @@ import {
   markRemovedModelScreenRows,
   markRemovedStockAssets,
   readModelScreenRows,
-  readStockAssetKeys,
+  readStockAssetDigests,
   stockRowKey,
   upsertModelScreenRows,
   upsertStockAssets,
@@ -64,7 +63,7 @@ import { isQuotaFailure } from './tabRead';
 
 // ───────── 결과 모양 ─────────
 
-export type ImportTrigger = 'manual' | 'cron';
+export type ImportTrigger = 'manual' | 'cron' | 'auto';
 
 /** 탭 하나(품목 다섯 + '품목항목') 결과 — **숫자와 탭 이름만** */
 export type InventoryImportTab = {
@@ -258,7 +257,8 @@ function sumCounts(tabs: readonly InventoryImportTab[], modelTab: InventoryImpor
 /**
  * 시트 → 앱 DB 담기 한 번. 스위치가 꺼져 있으면 **시트를 읽기 전에** 끝냅니다.
  *
- * trigger: 'manual' = 사람이 [지금 담기] (최소 간격 1분) · 'cron' = 저절로(하루 한 번).
+ * trigger: 'manual' = 사람이 [지금 담기] (최소 간격 1분) · 'cron' = 저절로(하루 한 번) ·
+ * 'auto' = 홈 화면이 열릴 때 응답 뒤(최소 간격 10분). trigger 는 DB 에 저장하지 않음(로그 글자뿐 — DB 검사에 안 걸림).
  * 겹침 막기 = 담기 상태 줄 last_attempt_at 조건부 차지 — 이미 돌았으면 code 'skipped'(오류 아님).
  */
 export async function runInventoryImport(input: { trigger: ImportTrigger }): Promise<InventoryImportResult> {
@@ -277,7 +277,13 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
   // 1) 겹침 막기 — 상태 줄 차지
   let runId: string;
   try {
-    const claim = await claimStockImportRun(trigger === 'manual' ? INVENTORY_IMPORT_FORCE_GAP_MS : INVENTORY_IMPORT_GAP_MS);
+    const claim = await claimStockImportRun(
+      trigger === 'manual'
+        ? INVENTORY_IMPORT_FORCE_GAP_MS
+        : trigger === 'auto'
+          ? INVENTORY_IMPORT_AUTO_GAP_MS
+          : INVENTORY_IMPORT_GAP_MS,
+    );
     if (claim.kind === 'skipped') {
       console.log(`${INVENTORY_LOG_TAG} code=skipped trigger=${trigger} ms=${Date.now() - started}`);
       return result('skipped', '조금 전에 이미 담았어요 — 잠시 뒤에 다시 해 주세요.', { ...base, stateSaved: true });
@@ -346,7 +352,8 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
       if (!okCategories.includes(category as (typeof CATEGORIES)[number])) continue;
       const seq = nextRow.get(category) ?? 0;
       nextRow.set(category, seq + 1);
-      const sheetRow = STOCK_SHEET_FIRST_DATA_ROW + seq;
+      // 진짜 시트 줄 번호 우선, 없으면 품목 안 차례. 열쇠가 바뀌는 첫 담기에서 옛 줄은 "사라짐"이 되고 새 줄이 담김(진짜 삭제 없음).
+      const sheetRow = asset.sheetRow ?? STOCK_SHEET_FIRST_DATA_ROW + seq;
       const key = stockRowKey(category, sheetRow);
       seenKeys.add(key);
 
@@ -429,7 +436,7 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
 async function readExistingDigests(
   categories: readonly string[],
 ): Promise<Map<string, { fingerprint: string; removed: boolean }>> {
-  const rows = await readStockAssetKeys({ categories, includeRemoved: true });
+  const rows = await readStockAssetDigests({ categories });
   const out = new Map<string, { fingerprint: string; removed: boolean }>();
   for (const r of rows) {
     out.set(stockRowKey(r.category, r.sheet_row), {

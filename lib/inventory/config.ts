@@ -72,6 +72,9 @@ export const INVENTORY_MISSING_TABLE_MESSAGE =
  */
 export const INVENTORY_IMPORT_GAP_MS = 20 * 60 * 60 * 1000;
 
+/** 홈 화면이 열릴 때 응답 뒤(after)에 저절로 담는 최소 간격 — 사용자가 10분을 고름(2026-12-17) */
+export const INVENTORY_IMPORT_AUTO_GAP_MS = 10 * 60 * 1000;
+
 /** 사람이 [지금 담기] 를 누를 때의 최소 간격 — 두 번 눌러도 한 번만 돕니다(겹침 막기도 겸함) */
 export const INVENTORY_IMPORT_FORCE_GAP_MS = 60 * 1000;
 

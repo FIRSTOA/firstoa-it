@@ -32,6 +32,9 @@ import {
   loadStocktakeCard,
   todayHeading,
 } from '@/lib/homeDashboard';
+import { readSyncState } from '@/lib/inventory/assetStore';
+import { INVENTORY_IMPORT_AUTO_GAP_MS, INVENTORY_IMPORT_ENABLED } from '@/lib/inventory/config';
+import { runInventoryImport } from '@/lib/inventory/importFromSheets';
 import { runItasImport } from '@/lib/itas/importer';
 import { runSalesConfirmImport } from '@/lib/salesConfirms/importer';
 
@@ -81,6 +84,20 @@ export default async function HomePage() {
         if (!r.ok) console.warn('[itas] 홈 받기 실패', r.code);
       } catch (err) {
         console.warn('[itas] 홈 받기 오류', err instanceof Error ? err.name : 'unknown');
+      }
+    });
+  }
+  // IT 재고 시트 → 앱 DB 담기: 마지막 성공이 10분 넘었으면 응답 뒤에 한 번(겹침은 담기 차지가 막음). 홈 응답은 안 기다림.
+  if (INVENTORY_IMPORT_ENABLED) {
+    after(async () => {
+      try {
+        const st = await readSyncState();
+        const okAt = st?.last_success_at ? new Date(st.last_success_at).getTime() : 0;
+        if (Date.now() - okAt <= INVENTORY_IMPORT_AUTO_GAP_MS) return;
+        const r = await runInventoryImport({ trigger: 'auto' });
+        if (!r.ok && r.code !== 'skipped') console.warn('[inventory-import] 홈 담기 실패', r.code);
+      } catch (err) {
+        console.warn('[inventory-import] 홈 담기 오류', err instanceof Error ? err.name : 'unknown');
       }
     });
   }
