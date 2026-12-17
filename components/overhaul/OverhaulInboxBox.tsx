@@ -192,7 +192,7 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
       <input
         className="oh-ib-input"
         type="text"
-        placeholder="📍 선반 위치"
+        placeholder="선반 예: A1"
         aria-label="선반 위치"
         maxLength={30}
         value={placeEdits[r.id] ?? ''}
