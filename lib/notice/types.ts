@@ -2,6 +2,7 @@
 // DB 칸(snake) ↔ 화면 이름(camel) 짝은 각 타입 위 주석. 본문(body)·보낸 글(message)은 목록·기록 줄에 없음(상세·펼침 때만).
 import type { NoticeRuleSpec } from './schedule';
 import type { NoticeSendState } from './message';
+import type { DutyDay, DutySpec } from './duty';
 
 export type { NoticeRuleSpec, NoticeSendState };
 
@@ -105,6 +106,39 @@ export type NoticeSendRow = {
 
 /** 공지 사진 한 장(화면용) — 주소는 서버가 만든 공개 주소 */
 export type NoticePhoto = { path: string; name: string; url: string };
+
+/**
+ * 담당 돌아가기 설정 보기(공지 상세 상자) — it_notice_duties + 그 공지 예약에서 계산한 값. 설계 docs/tasks/2026-12-17-duty-rotation.md §3-3.
+ * spec 은 **기준 회차(nextAt)가 든 주의 차례로 돌려 놓은 명단**(첫 사람 = 첫 구역, spec.baseWeek = 그 주 월요일) — 저장할 때 week 로 spec.baseWeek 를 그대로 넘김.
+ */
+export type NoticeDutyView = {
+  noticeId: string;
+  /** false = 아직 저장한 적 없음(spec = 처음 값) */
+  exists: boolean;
+  enabled: boolean;
+  /** 저장할 때 expectedRev 로 그대로(null = 처음 저장) */
+  rev: number | null;
+  spec: DutySpec;
+  /** 저장된 값이 이상해서 못 읽음(spec = 처음 값 — 다시 저장하면 됨) */
+  invalid: boolean;
+  /** 명단의 기준 회차(ISO) — 예약이 없거나 끝났으면 null(그때 주 = 이번 주) */
+  nextAt: string | null;
+  /** 예약이 켜져 있나(꺼져 있으면 카톡도 팝업도 안 나감) */
+  ruleEnabled: boolean;
+  /** 오늘 안내가 나가서 명단 저장을 막는 중이면 풀리는 때(ISO), 아니면 null */
+  lockedUntil: string | null;
+  updatedBy: string;
+  updatedAt: string | null;
+};
+
+/** 오늘 담당 팝업·홈 띠(GET /api/notice/duty 의 items) — from·until 은 ms */
+export type DutyPopupItem = DutyDay & {
+  /** '<공지 id>@<YYYY-MM-DD>' */
+  key: string;
+  title: string;
+  from: number;
+  until: number;
+};
 
 /** 액션 반환 공통: 성공은 {ok:true, …}, 실패는 {ok:false, code, error(쉬운 말)} */
 export type NoticeActionFail = { ok: false; code: string; error: string };

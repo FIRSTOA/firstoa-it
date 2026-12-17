@@ -53,6 +53,8 @@ const TEXT: Record<string, string> = {
   empty: '글이나 사진이 있어야 보내요.',
   too_long: `글이 ${NOTICE_MESSAGE_MAX.toLocaleString('ko-KR')}자를 넘었어요 — 줄여서 저장해 주세요.`,
   no_origin: '사진 링크 주소를 만들지 못했어요 — 화면을 새로 고쳐 다시 해 주세요.',
+  duty_no_rule: '담당표를 붙일 날짜가 없어요 — 예약(요일·시각)을 먼저 정해 주세요.',
+  duty_invalid: '저장된 담당표가 이상해요 — 담당 상자에서 다시 저장해 주세요.',
   off: '카톡 보내기는 아직 꺼져 있어요 — [📋 글 복사]로 카톡방에 붙여 주세요.',
   changed: '그 사이 글이 바뀌었어요 — 아래 글을 확인하고 다시 눌러 주세요.',
   too_soon: `${NOTICE_AGAIN_MINUTES}분 안에 같은 방에 보냈어요 — 또 보낼까요?`,

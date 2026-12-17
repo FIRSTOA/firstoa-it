@@ -1,0 +1,115 @@
+/* 담당 돌아가기(먼지 없애는 날) — 팝업 창 내용 · 홈 띠 · 공지 상세 편집 상자. 접두 .duty- 만. */
+
+/* ───────── 팝업 창 내용(.modal 안에 넣음) ───────── */
+.duty-card{display:flex; flex-direction:column; gap:12px; min-width:0; color:var(--ink-900);}
+.duty-title{margin:0; font-size:18px; font-weight:800; line-height:1.4; overflow-wrap:anywhere;}
+.duty-mine{background:#e8f5f1; color:#173f37; border-radius:14px; padding:14px 16px; min-width:0;}
+.duty-mine-label{font-size:12.5px; font-weight:700; color:#2f7d6d;}
+.duty-mine-zone{font-size:30px; font-weight:800; line-height:1.25; margin-top:4px; overflow-wrap:anywhere;}
+.duty-mine-zone + .duty-mine-todo{margin-top:2px;}
+.duty-mine-todo{font-size:13.5px; line-height:1.55; color:#173f37; overflow-wrap:anywhere;}
+.duty-mine-item + .duty-mine-item{margin-top:10px; padding-top:10px; border-top:1px dashed #b9ddd2;}
+.duty-mine.is-rest .duty-mine-zone{font-size:20px;}
+.duty-section{min-width:0;}
+.duty-section h3{margin:0 0 6px; font-size:14px; font-weight:800;}
+.duty-list{margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:4px; font-size:13.5px; line-height:1.55; color:var(--ink-700);}
+.duty-list li{display:flex; gap:8px; align-items:flex-start; overflow-wrap:anywhere;}
+.duty-list li::before{content:'☐'; color:#2f7d6d; flex:none;}
+.duty-deep{background:var(--amber-50); border:1px solid var(--amber-100); border-radius:12px; padding:10px 12px; min-width:0;}
+.duty-deep h3{color:var(--amber-600);}
+.duty-deep .duty-list li::before{color:var(--amber-600);}
+.duty-table-wrap{border:1px solid var(--ink-200); border-radius:12px; overflow:hidden; min-width:0;}
+.duty-table{width:100%; border-collapse:collapse; font-size:13px; table-layout:fixed;}
+.duty-table th, .duty-table td{padding:8px 10px; text-align:left; vertical-align:top; border-bottom:1px solid var(--ink-100); overflow-wrap:anywhere;}
+.duty-table tr:last-child th, .duty-table tr:last-child td{border-bottom:0;}
+.duty-table th{width:42%; font-weight:700; color:var(--ink-700); background:var(--ink-100);}
+.duty-table tr.is-me th, .duty-table tr.is-me td{background:#e8f5f1; color:#173f37; font-weight:700;}
+.duty-table .duty-todo{display:block; font-size:12px; font-weight:400; color:var(--ink-500);}
+.duty-lead{font-size:12.5px; color:var(--ink-500);}
+.duty-who{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.duty-who-title{font-size:14px; font-weight:800;}
+.duty-who-names{display:flex; flex-wrap:wrap; gap:6px;}
+.duty-who-names .btn, .duty-who-more .btn{min-height:40px;}
+.duty-who-more{display:flex; flex-wrap:wrap; gap:6px;}
+.duty-me-line{display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-500);}
+.duty-link{background:none; border:0; padding:4px 2px; font:inherit; font-size:12.5px; font-weight:700; color:var(--indigo-600); cursor:pointer; text-decoration:underline;}
+.duty-actions{display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:4px; padding-top:12px; border-top:1px solid var(--ink-100);}
+.duty-actions .btn{min-height:42px;}
+
+.modal-overlay.duty-overlay .duty-modal{max-width:460px; width:100%;}
+.duty-preview-note{margin:0 0 10px; padding:8px 12px; border-radius:10px; background:var(--indigo-50); color:var(--indigo-700,#4338ca); font-size:12.5px; font-weight:700;}
+@media print{.duty-overlay, .duty-bar{display:none !important;}}
+
+/* ───────── 홈 맨 위 띠 ───────── */
+.duty-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 12px; padding:10px 14px; border-radius:12px; background:#e8f5f1; border:1px solid #c6e6dc; color:#173f37; font-size:13.5px; line-height:1.5; min-width:0;}
+.duty-bar.is-strong{background:#2f9c84; border-color:#2f9c84; color:#fff;}
+.duty-bar-text{flex:1 1 220px; min-width:0; overflow-wrap:anywhere;}
+.duty-bar-text b{font-weight:800;}
+.duty-bar .duty-bar-btn{flex:none; border:1px solid currentColor; background:transparent; color:inherit; border-radius:9px; padding:6px 12px; min-height:36px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;}
+.duty-bar.is-strong .duty-bar-btn{background:rgba(255,255,255,.16);}
+
+/* ───────── 공지 상세 — 담당 돌아가기 상자 ───────── */
+.duty-editor{min-width:0;}
+.duty-head{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px;}
+.duty-head h3{margin:0; font-size:14px;}
+.duty-time-row{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:6px;}
+.duty-time-row .nt-field{margin-bottom:0;}
+.duty-sub{font-size:13px; font-weight:800; margin:14px 0 6px; color:var(--ink-900);}
+.duty-grid-head{display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr); gap:8px; font-size:12px; font-weight:700; color:var(--ink-500); margin-bottom:4px;}
+.duty-grid-head span:nth-child(2){visibility:hidden;}
+.duty-grid{display:flex; flex-direction:column; gap:6px;}
+.duty-row{display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr); gap:8px; align-items:start; border-radius:10px; padding:2px;}
+.duty-row.is-active{background:var(--indigo-50);}
+.duty-cell{display:flex; flex-direction:column; gap:4px; min-width:0;}
+.duty-cell-line{display:flex; align-items:center; gap:4px; min-width:0;}
+.duty-cell-line .nt-input{flex:1 1 0;}
+.duty-num{flex:none; width:18px; font-size:12px; font-weight:700; color:var(--ink-500); text-align:center;}
+.duty-arrow{align-self:center; text-align:center; color:var(--ink-400); font-size:13px;}
+.duty-rest-label{font-size:12.5px; color:var(--ink-500); padding:9px 0 9px 22px;}
+.duty-tools{display:flex; gap:2px; flex:none;}
+.duty-tool{border:1px solid var(--ink-200); background:#fff; color:var(--ink-700); border-radius:7px; width:28px; height:30px; padding:0; font:inherit; font-size:12.5px; cursor:pointer; line-height:1;}
+.duty-tool:hover:not(:disabled){background:var(--ink-100);}
+.duty-tool:disabled{opacity:.35; cursor:default;}
+.duty-tool.is-on{background:var(--indigo-600); border-color:var(--indigo-600); color:#fff;}
+.duty-add{display:flex; gap:6px; align-items:center; min-width:0; margin-top:8px;}
+.duty-add .nt-input{flex:1 1 0;}
+.duty-add .btn{flex:none; padding:8px 12px; min-height:36px;}
+.duty-adds{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:6px;}
+.duty-adds > div{min-width:0;}
+.duty-textarea{min-height:84px; resize:vertical; line-height:1.5;}
+.duty-twin{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+.duty-twin > div{min-width:0;}
+.duty-switch-row{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px;}
+.duty-future{margin-top:6px; border:1px solid var(--ink-200); border-radius:10px; overflow:hidden;}
+.duty-future table{width:100%; border-collapse:collapse; table-layout:fixed; font-size:12.5px;}
+.duty-future th, .duty-future td{padding:6px 8px; text-align:left; vertical-align:top; border-bottom:1px solid var(--ink-100); overflow-wrap:anywhere;}
+.duty-future thead th{background:var(--ink-100); font-weight:700; color:var(--ink-700);}
+.duty-future tbody th{font-weight:600; color:var(--ink-700); width:26%;}
+.duty-future tr:last-child th, .duty-future tr:last-child td{border-bottom:0;}
+.duty-future.is-stale{opacity:.55;}
+.duty-actions-row{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:12px;}
+.duty-me-box{margin-top:12px; padding-top:10px; border-top:1px solid var(--ink-100);}
+
+/* ───────── 핸드폰(≤640) ───────── */
+@media (max-width:640px){
+  .duty-title{font-size:17px;}
+  .duty-mine-zone{font-size:28px;}
+  .duty-table th{width:46%;}
+  .duty-actions .btn{flex:1 1 100%;}
+  .duty-bar{padding:10px 12px;}
+  .duty-bar .duty-bar-btn{min-height:40px;}
+  .duty-time-row{grid-template-columns:1fr 1fr;}
+  .duty-grid-head{display:none;}
+  .duty-row{grid-template-columns:minmax(0,1fr); gap:4px; padding:6px; border:1px solid var(--ink-100);}
+  .duty-arrow{display:none;}
+  .duty-rest-label{padding:0 0 0 22px;}
+  .duty-tools{display:none;}
+  .duty-row.is-active .duty-tools{display:flex;}
+  .duty-tool{width:40px; height:40px; font-size:15px;}
+  .duty-adds, .duty-twin{grid-template-columns:1fr;}
+  .duty-add .btn{min-height:44px;}
+  .duty-input-16, .duty-editor .nt-input, .duty-editor textarea{font-size:16px;}
+  .duty-col-x{display:none;}
+  .duty-future tbody th{width:32%;}
+  .duty-actions-row .btn{flex:1 1 100%; min-height:44px;}
+}

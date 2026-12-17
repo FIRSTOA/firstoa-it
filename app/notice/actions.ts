@@ -10,11 +10,15 @@
  * 로그인 붙일 때 같이 막을 곳: 이 파일 전부(첫 줄 requireUser — 'on' 이면 저절로).
  */
 import { headers } from 'next/headers';
+import { requestOriginOf, siteOrigin } from '@/lib/auth/groupware';
 import { requireUser } from '@/lib/auth/session';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { noticeByOf } from '@/lib/notice/by';
+import { fitsWithDuty } from '@/lib/notice/compose';
+import { readDutyForSend } from '@/lib/notice/dutyStore';
 import {
   NOTICE_BODY_MAX,
+  NOTICE_DUTY_ENABLED,
   NOTICE_RULES_ACTIVE_MAX,
   NOTICE_SCHEDULE_ENABLED,
   NOTICE_TITLE_MAX,
@@ -55,6 +59,7 @@ const TEXT: Record<string, string> = {
   not_found: '없는 공지예요 — 목록을 새로 고쳐 주세요.',
   title: `제목은 1~${NOTICE_TITLE_MAX}자로 적어 주세요.`,
   body: `본문은 ${NOTICE_BODY_MAX}자까지예요.`,
+  duty_too_long: '담당표를 붙이면 카톡 글이 1,500자를 넘어요 — 본문을 줄이거나 담당 상자의 목록을 줄여 주세요.',
   room_unknown: '보낼 카톡방을 목록에서 골라 주세요.',
   archived: '보관한 공지예요 — 되살린 뒤 고쳐 주세요.',
   conflict: '다른 사람이 먼저 고쳤어요 — 새로 읽은 뒤 다시 해 주세요.',
@@ -196,6 +201,9 @@ export async function updateNotice(input: {
   const t = checkText(input);
   if (!t.ok) return t;
   try {
+    // 담당이 켜진 공지는 가장 긴 담당표를 붙여도 1,500자 안인지 미리 봄(그날 아침 조용히 빠지지 않게 — 설계 2026-12-17-duty-rotation C6). 스위치가 꺼져 있으면 안 읽음
+    const duty = NOTICE_DUTY_ENABLED ? await readDutyForSend(nid) : null;
+    if (duty?.enabled && duty.spec && !fitsWithDuty(t, duty.spec, siteOrigin(requestOriginOf(await headers()) ?? ''))) return fail('duty_too_long');
     const r = await updateNoticeRow({ id: nid, expectedUpdatedAt: input.expectedUpdatedAt, title: t.title, body: t.body, roomKey: t.roomKey, by: g.by });
     if (r.kind === 'ok') return { ok: true, notice: r.notice };
     if (r.kind === 'conflict') return { ...fail('conflict'), notice: r.notice };

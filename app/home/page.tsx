@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import Shell from '@/components/Shell';
 import AgentTeamCard from '@/components/home/AgentTeamCard';
 import FeedbackBoard from '@/components/home/FeedbackBoard';
+import DutyHomeBar from '@/components/notice/DutyHomeBar';
 import { buildTeamWork } from '@/lib/agentWork';
 import { WORKLOG_EXTERNAL, WORKLOG_WRITE_HREF } from '@/lib/worklog/links';
 import {
@@ -90,6 +91,8 @@ export default async function HomePage() {
   return (
     <Shell activeMenu="홈" title="🏠 홈" note="오늘 할 일과 메뉴별 상태를 한눈에">
       <div className="home">
+        {/* 먼지 없애는 날 띠 — 그날만(담당이 없으면 아무것도 안 그림) */}
+        <DutyHomeBar />
         <header className="home-hero">
           <div>
             <div className="home-date">{head.title}</div>

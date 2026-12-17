@@ -88,7 +88,7 @@ async function move(ruleId: string, expectedNextIso: string, nextIso: string | n
 }
 
 /** b — planTick 이 not_due 가 아닐 때 이 회차를 어떻게 할지(예외를 던지지 않음 — 읽기 실패는 건너뜀 read_failed) */
-async function decide(rule: DueRule, plan: Exclude<TickPlan, { kind: 'not_due' }>, ctx: Ctx): Promise<Decision> {
+async function decide(rule: DueRule, at: number, plan: Exclude<TickPlan, { kind: 'not_due' }>, ctx: Ctx): Promise<Decision> {
   let notice: Awaited<ReturnType<typeof readNoticeForSend>>;
   try {
     notice = await readNoticeForSend(rule.noticeId);
@@ -108,9 +108,9 @@ async function decide(rule: DueRule, plan: Exclude<TickPlan, { kind: 'not_due' }
 
   let composed: Awaited<ReturnType<typeof composeNoticeMessage>>;
   try {
-    composed = await composeNoticeMessage(notice, ctx.origin);
+    composed = await composeNoticeMessage(notice, ctx.origin, at); // 담당표 날짜 = 읽은 next_run_at 그대로(늦게 깨도 같은 날)
   } catch (err) {
-    warn('글 만들기 실패(사진 세기)', codeOf(err));
+    warn('글 만들기 실패(사진 세기·담당 읽기)', codeOf(err));
     return { kind: 'skip', reason: 'read_failed', room: roomText };
   }
   if (!composed.ok) return { kind: 'skip', reason: composed.code, room: roomText };
@@ -160,7 +160,7 @@ async function runOne(rule: DueRule, ctx: Ctx): Promise<RunOut> {
   // 지난(지금 이전) 건너뛰기 표시는 지움 — 이번 회차(skip_once)도 여기에 들어감. 앞으로의 건너뛰기는 그대로
   const clearSkip = Number.isFinite(skipMs) && skipMs <= ctx.now;
 
-  const d = await decide(rule, plan, ctx);
+  const d = await decide(rule, at, plan, ctx);
 
   // c. 기록 줄(회차 하나 = 줄 하나 — NT6)
   const row: NoticeSendInsert =

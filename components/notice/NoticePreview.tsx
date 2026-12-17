@@ -48,6 +48,8 @@ type Props = {
   refreshKey: string;
   /** 갔는지 모르는 앞 보내기가 남아 있음(uncertain_open) */
   uncertainOpen: boolean;
+  /** 담당표 글(저장 전 글 미리 보기에만 — 보내기 확인 글로 쓰지 않음, 설계 2026-12-17-duty-rotation C4) */
+  dutyText?: string;
   onResult: (tone: NoticeResultTone, text: string) => void;
   onSent: () => void;
 };
@@ -63,7 +65,7 @@ type Dlg = {
   info: string;
 };
 
-export default function NoticePreview({ noticeId, albumId, archived, dirty, draft, photoCount, photoBusy, refreshKey, uncertainOpen, onResult, onSent }: Props) {
+export default function NoticePreview({ noticeId, albumId, archived, dirty, draft, photoCount, photoBusy, refreshKey, uncertainOpen, dutyText = '', onResult, onSent }: Props) {
   const [pv, setPv] = useState<PreviewState>({ phase: 'loading' });
   const [dlg, setDlg] = useState<Dlg | null>(null);
   const [dlgBusy, setDlgBusy] = useState(false);
@@ -90,8 +92,8 @@ export default function NoticePreview({ noticeId, albumId, archived, dirty, draf
   const draftBuilt = useMemo(() => {
     if (!dirty) return null;
     const origin = typeof window === 'undefined' ? '' : window.location.origin;
-    return buildNoticeMessage({ title: draft.title, body: draft.body, photoCount, albumUrl: `${origin}/album?id=${albumId}` });
-  }, [dirty, draft.title, draft.body, photoCount, albumId]);
+    return buildNoticeMessage({ title: draft.title, body: draft.body, photoCount, albumUrl: `${origin}/album?id=${albumId}`, dutyText });
+  }, [dirty, draft.title, draft.body, photoCount, albumId, dutyText]);
 
   const draftRoom = noticeRoomByKey(draft.roomKey)?.label ?? '';
   const savedMessage = pv.phase === 'ready' ? pv.data.message : '';

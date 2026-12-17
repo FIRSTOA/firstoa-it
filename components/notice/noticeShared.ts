@@ -17,11 +17,13 @@ import {
   unskipNotice,
   updateNotice,
 } from '@/app/notice/actions';
+import { getNoticeDuty, saveNoticeDuty, setNoticeDutyEnabled } from '@/app/notice/dutyActions';
 import { confirmNoticeSend, getNoticeSendMessage, listNoticeSends, previewNotice, retryNoticeSend, sendNoticeNow } from '@/app/notice/sendActions';
 import { readNoticeBy } from './noticeBy';
-import type { NoticeDetail, NoticeListRow, NoticeRuleSpec, NoticeRuleView, NoticeSendRow, NoticeSendState } from '@/lib/notice/types';
+import type { DutyFields } from '@/lib/notice/duty';
+import type { NoticeDetail, NoticeDutyView, NoticeListRow, NoticeRuleSpec, NoticeRuleView, NoticeSendRow, NoticeSendState } from '@/lib/notice/types';
 
-export type Fail = { ok: false; code: string; error: string; message?: string; notice?: NoticeDetail };
+export type Fail = { ok: false; code: string; error: string; message?: string; notice?: NoticeDetail; duty?: NoticeDutyView };
 export type Res<T extends object> = ({ ok: true } & T) | Fail;
 
 async function run<T extends object>(p: () => Promise<unknown>): Promise<Res<T>> {
@@ -67,6 +69,12 @@ export const noticeApi = {
   retry: (sendId: string) => run<{ state: NoticeSendState }>(() => f(retryNoticeSend)({ sendId })),
   confirm: (a: { sendId: string; expectedSentAt: string | null }) => 
     run<{ state: NoticeSendState }>(() => f(confirmNoticeSend)({ ...a, by: readNoticeBy() })),
+  // 담당 돌아가기(설계 docs/tasks/2026-12-17-duty-rotation.md) — 실패에 duty(지금 값)가 같이 올 수 있음(conflict·week_changed·duty_locked)
+  getDuty: (noticeId: string) => run<{ duty: NoticeDutyView }>(() => f(getNoticeDuty)(noticeId)),
+  saveDuty: (a: { noticeId: string; expectedRev: number | null; week: string; duty: DutyFields; enabled: boolean }) =>
+    run<{ duty: NoticeDutyView }>(() => f(saveNoticeDuty)({ ...a, by: readNoticeBy() })),
+  setDutyEnabled: (a: { noticeId: string; expectedRev: number; enabled: boolean }) =>
+    run<{ duty: NoticeDutyView }>(() => f(setNoticeDutyEnabled)({ ...a, by: readNoticeBy() })),
 };
 
 /** 목록·상세 맨 위 띠에 쓸 실패 분류 */

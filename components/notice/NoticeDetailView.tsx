@@ -5,14 +5,18 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
+import { NOTICE_DUTY_ENABLED } from '@/lib/notice/config';
+import { dutyTextNow } from '@/lib/notice/duty';
 import { noticeDeletable } from '@/lib/notice/message';
-import type { NoticeDetail, NoticeRuleView, NoticeSendRow } from '@/lib/notice/types';
+import type { NoticeDetail, NoticeDutyView, NoticeRuleView, NoticeSendRow } from '@/lib/notice/types';
 import NoticeByField from './NoticeByField';
+import NoticeDutyPanel from './NoticeDutyPanel';
 import NoticeEditor, { type NoticeDraft } from './NoticeEditor';
 import NoticePhotoBox from './NoticePhotoBox';
 import NoticePreview, { type NoticeResultTone } from './NoticePreview';
 import NoticeSchedulePanel from './NoticeSchedulePanel';
 import NoticeSendHistory from './NoticeSendHistory';
+import { refreshDutyToday } from './dutyToday';
 import { failKind, NO_TABLE_TEXT, noticeApi } from './noticeShared';
 import { useNoticePhotos } from './useNoticePhotos';
 
@@ -32,6 +36,8 @@ export default function NoticeDetailView({ id }: { id: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [bump, setBump] = useState(0);
+  /** 저장된 담당(담당 상자가 알려 줌) — 카톡 미리 보기가 다시 읽게·저장 전 글에 붙이게 */
+  const [duty, setDuty] = useState<NoticeDutyView | null>(null);
   const lastSendsAt = useRef(0);
   const alive = useRef(true);
 
@@ -100,6 +106,7 @@ export default function NoticeDetailView({ id }: { id: string }) {
 
   function onRule(rule: NoticeRuleView) {
     setNotice((n) => (n ? { ...n, rule } : n));
+    refreshDutyToday(); // 오늘 팝업·홈 띠도 바뀐 예약으로(건너뛰기 등)
   }
 
   async function reloadAll() {
@@ -210,7 +217,11 @@ export default function NoticeDetailView({ id }: { id: string }) {
   const uncertainOpen = !!sends?.some((s) => s.state === 'uncertain');
   const everSent = !!sends?.some((s) => !!s.sentAt);
   const canDelete = sends !== null && noticeDeletable(notice.title, everSent);
-  const refreshKey = `${notice.updatedAt}|${photos.photos.length}|${bump}`;
+  // 저장 전 글 미리 보기에만 붙이는 담당표(설계 C4 — 보내기 확인 글로는 안 씀, 서버가 다시 만듦)
+  const rule = notice.rule;
+  const draftDutyText =
+    NOTICE_DUTY_ENABLED && duty?.enabled && !duty.invalid && rule ? (dutyTextNow(duty.spec, rule.spec, rule.skipAt ? Date.parse(rule.skipAt) : null, Date.now()) ?? '') : '';
+  const refreshKey = `${notice.updatedAt}|${photos.photos.length}|${bump}|${duty?.rev ?? 0}|${duty?.enabled ? 1 : 0}`;
 
   return (
     <div className="app">
@@ -290,6 +301,7 @@ export default function NoticeDetailView({ id }: { id: string }) {
         <div className="nt-col">
           <NoticeEditor notice={notice} ruleEnabled={!!notice.rule?.enabled} onSaved={setNotice} onReload={() => void reloadAll()} onDraftChange={onDraft} />
           <NoticePhotoBox state={photos} archived={archived} hasSent={hasSent} />
+          <NoticeDutyPanel noticeId={notice.id} title={notice.title} archived={archived} rule={notice.rule} reloadKey={bump} onDuty={setDuty} />
         </div>
         <div className="nt-col">
           <NoticePreview
@@ -302,6 +314,7 @@ export default function NoticeDetailView({ id }: { id: string }) {
             photoBusy={photos.busy}
             refreshKey={refreshKey}
             uncertainOpen={uncertainOpen}
+            dutyText={draftDutyText}
             onResult={show}
             onSent={() => void loadSends()}
           />

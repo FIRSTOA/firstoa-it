@@ -89,7 +89,8 @@ steps (no, label) as (
     (55, 'ops_report_schema.sql 블록 C'),
     (56, 'overhaul_specs_schema.sql 블록 F'),
     (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)'),
-    (58, 'receiving_schema.sql 블록 G (같이 등록한 묶음)')
+    (58, 'receiving_schema.sql 블록 G (같이 등록한 묶음)'),
+    (59, 'notice_duty_schema.sql (공지 담당 돌아가기)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -800,7 +801,22 @@ want (no, kind, tbl, item, needle) as (
     (57, 'trg',   'it_stock_sync_state',   'it_stock_sync_state_set_updated_at',         null),
     -- 58 receiving_schema.sql 블록 G (같이 등록한 묶음 — add column 으로 더한 칸 하나 + 부분 색인 하나. 새 표·제약·트리거 없음)
     (58, 'col',   'it_receiving_log',      'batch_id',                                   null),
-    (58, 'idx',   'it_receiving_log',      'it_receiving_log_batch_idx',                 null)
+    (58, 'idx',   'it_receiving_log',      'it_receiving_log_batch_idx',                 null),
+    -- 59 notice_duty_schema.sql (공지 담당 돌아가기 — 새 표 하나. 검사는 DO 블록으로 더해서 하나씩, 기본 열쇠(공지당 하나)·연결은 표와 같이 생기지만 핵심이라 이름까지. 색인 없음)
+    (59, 'table', 'it_notice_duties',      null,                                         null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_pkey',                      null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_notice_id_fkey',            null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_start_at_form',             null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_minutes_range',             null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_zones_shape',               null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_people_shape',              null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_deep_minutes_range',        null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_items_shape',               null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_lead_len',                  null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_base_week_monday',          null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_rev_positive',              null),
+    (59, 'con',   'it_notice_duties',      'it_notice_duties_updated_by_len',            null),
+    (59, 'trg',   'it_notice_duties',      'it_notice_duties_set_updated_at',            null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

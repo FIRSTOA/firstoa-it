@@ -7,6 +7,7 @@ import InstallAppButton from '@/components/InstallAppButton';
 import SidebarProfile from '@/components/auth/SidebarProfile';
 import WhoAmI from '@/components/auth/WhoAmI';
 import MobileTableCards from '@/components/MobileTableCards';
+import DutyPopup from '@/components/notice/DutyPopup';
 import { WORKLOG_EXTERNAL, WORKLOG_LINKS } from '@/lib/worklog/links';
 
 const SIDEBAR_SECTIONS = [
@@ -146,6 +147,7 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
   return (
     <div className={`shell${pendingHref ? ' navigating' : ''}`}>
       <MobileTableCards />
+      <DutyPopup />
       {pendingHref && <div className="nav-progress" aria-hidden />}
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar${sidebarOpen ? ' open' : ''}`}>

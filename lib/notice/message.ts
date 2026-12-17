@@ -49,14 +49,21 @@ export function buildNoticeMessage(input: {
   body: string;
   photoCount: number;
   albumUrl: string;
+  /**
+   * 담당표 글(lib/notice/duty.ts dutyText) — 본문과 사진 사이(설계 2026-12-17-duty-rotation §5-1 · C5).
+   * **비우면 글이 예전과 글자까지 같아야 함**(담당 없는 공지). 담당표만 있어도 보낼 수 있음(empty 아님).
+   */
+  dutyText?: string;
 }): { ok: true; message: string } | { ok: false; code: 'empty' | 'too_long' } {
   const title = cleanTitle(input.title);
   const body = cleanText(input.body);
   const photos = Number.isFinite(input.photoCount) ? Math.max(0, Math.floor(input.photoCount)) : 0;
   const url = String(input.albumUrl ?? '').trim();
-  if (!title || (!body && photos === 0)) return { ok: false, code: 'empty' };
+  const duty = cleanText(input.dutyText ?? '');
+  if (!title || (!body && photos === 0 && !duty)) return { ok: false, code: 'empty' };
   let message = `📢 ${title}`;
   if (body) message += `\n${body}`;
+  if (duty) message += `${body ? '\n\n' : '\n'}${duty}`;
   if (photos > 0 && url) message += `\n\n📷 사진 ${photos}장 보기\n${url}`;
   if ([...message].length > NOTICE_MESSAGE_MAX) return { ok: false, code: 'too_long' };
   return { ok: true, message };
@@ -114,6 +121,8 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   uncertain_open: "앞서 보낸 것이 갔는지 모름으로 남아 있어 보내지 않았어요 — 카톡방을 보고 [확인함]",
   read_failed: '공지·사진·한도를 읽지 못해 보내지 않았어요 — 필요하면 [지금 보내기]',
   no_origin: '사진 링크 주소를 만들지 못해 보내지 않았어요 — 필요하면 [지금 보내기]',
+  duty_no_rule: '담당표를 붙일 날짜(예약 요일·시각)가 없어서 보내지 않았어요',
+  duty_invalid: '저장된 담당표가 이상해서 보내지 않았어요 — 담당 상자에서 다시 저장해 주세요',
 };
 
 export function skipReasonText(code: string): string {
