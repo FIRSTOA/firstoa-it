@@ -18,6 +18,7 @@ import {
   type OpsSendMethod,
   type OpsSendStatus,
 } from '@/lib/opsReport/types';
+import OpsChangeList from './OpsChangeList';
 import OpsDrawer, { kstWhen, NameField } from './OpsDrawer';
 
 /**
@@ -44,7 +45,7 @@ const FIELD_LABEL: Record<string, string> = {
   proposals: '개선 제안(승인)',
   proposalsOk: '개선 제안(승인)',
 };
-/** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 자산·제안 편집 창의 변경 이력에 */
+/** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 위쪽 '자산·제안 값 변경 이력'에 */
 const HIDDEN_FIELDS = new Set(['assetMeta', 'changes', 'changesCut']);
 
 const statusText = (s: string): string => OPS_STATUS_LABEL[s as OpsReportStatus] ?? '미작성';
@@ -263,6 +264,8 @@ export default function OpsSendDrawer({ reportId, by, onBy, onClose, onChanged }
               </div>
             </details>
           ) : null}
+
+          <OpsChangeList manual={report.manual} company={report.companyName} period={report.period} />
 
           <h3 className="opr-dw-sec">
             변경·전송 이력 <small>최근 것부터 · 지울 수 없어요</small>

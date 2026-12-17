@@ -33,13 +33,30 @@ export function useRememberedBy(): [string, (v: string) => void] {
   return [by, remember];
 }
 
-export function NameField({ by, onBy }: { by: string; onBy: (v: string) => void }) {
+/** need = 이름이 없어 거절된 횟수 — 늘 때마다 이 칸으로 옮기고 빨갛게(어디를 채울지 바로 보이게) */
+export function NameField({ by, onBy, need = 0 }: { by: string; onBy: (v: string) => void; need?: number }) {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (need) box.current?.focus();
+  }, [need]);
+  const miss = need > 0 && !by.trim();
   return (
-    <label className="opr-name">
+    <label className={`opr-name${miss ? ' need' : ''}`}>
       쓰는 분
-      <input className="opr-input" maxLength={OPS_NAME_MAX} placeholder="이름" value={by} onChange={(e) => onBy(e.target.value)} />
+      <input className="opr-input" ref={box} aria-invalid={miss || undefined} maxLength={OPS_NAME_MAX} placeholder={miss ? '이름 적기' : '이름'} value={by} onChange={(e) => onBy(e.target.value)} />
     </label>
   );
+}
+
+export type DrawerMsg = { kind: 'ok' | 'err'; text: string } | null;
+
+/** 서버에 닿지 못했을 때의 까닭 — 인터넷 끊김 · 배포 전 화면 · 그 밖(오류 글 그대로) */
+export function reachFail(err: unknown, keep: string): string {
+  const m = err instanceof Error ? err.message : String(err ?? '');
+  const digest = typeof (err as { digest?: unknown } | null)?.digest === 'string' ? ` · 번호 ${(err as { digest: string }).digest}` : '';
+  if (/server action|deployment/i.test(m)) return `저장하지 못했어요 — 배포 전에 열어 둔 화면이에요. 적은 값을 옮겨 적어 두고 F5 로 새로 고쳐 주세요`;
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return `서버에 닿지 못했어요 — 인터넷 연결을 확인하고 다시 해 주세요(${keep})`;
+  return `서버에서 오류가 났어요 — ${m.replace(/\s+/g, ' ').slice(0, 140) || '까닭을 받지 못함'}${digest}(${keep})`;
 }
 
 /** ISO → 한국 시각 'YYYY-MM-DD HH:mm'(없으면 '') */
@@ -50,7 +67,8 @@ export function kstWhen(iso: string | null | undefined): string {
   return `${d.slice(0, 10)} ${d.slice(11, 16)}`;
 }
 
-export default function OpsDrawer({ title, sub, busy = false, onClose, footer, children }: { title: string; sub?: ReactNode; busy?: boolean; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
+/** note = 저장 단추 바로 위에 늘 보이는 알림(본문을 내려도 안 가려짐) */
+export default function OpsDrawer({ title, sub, busy = false, onClose, footer, note = null, children }: { title: string; sub?: ReactNode; busy?: boolean; onClose: () => void; footer?: ReactNode; note?: DrawerMsg; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = busy ? () => {} : onClose;
@@ -102,6 +120,11 @@ export default function OpsDrawer({ title, sub, busy = false, onClose, footer, c
           </button>
         </div>
         <div className="opr-dw-body">{children}</div>
+        {note ? (
+          <div className={`opr-msg opr-dw-note ${note.kind}`} role={note.kind === 'err' ? 'alert' : 'status'}>
+            {note.text}
+          </div>
+        ) : null}
         {footer ? <div className="opr-dw-foot">{footer}</div> : null}
       </div>
     </div>,

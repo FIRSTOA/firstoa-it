@@ -13,7 +13,7 @@ import { groupByCompany } from './aggregate';
 import { loadOpsAssetIndex } from './assets';
 import { companyFlagOf, NO_NAME_KEY } from './company';
 import { readAllVendors } from './source';
-import { cleanName, clip, codeOfError, isMissingTable, methodOf, OpsStoreError } from './store';
+import { causeOf, cleanName, clip, codeOfError, isMissingTable, methodOf, OpsStoreError } from './store';
 import { OPS_RECIPIENT_MAX, type OpsCandidate, type OpsCompanyPatch, type OpsCompanyReg, type OpsTableState } from './types';
 
 const COLS =
@@ -39,7 +39,7 @@ type Row = {
 };
 
 function check(error: { code?: string | null } | null | undefined): void {
-  if (error) throw new OpsStoreError(String(error.code ?? '?').slice(0, 12));
+  if (error) throw new OpsStoreError(String(error.code || '?').slice(0, 12), causeOf(error));
 }
 
 function toReg(r: Row): OpsCompanyReg {

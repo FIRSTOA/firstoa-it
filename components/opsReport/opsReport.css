@@ -59,6 +59,7 @@
 .opr-select:focus, .opr-input:focus, .opr-textarea:focus{outline:2px solid var(--indigo-600); outline-offset:1px;}
 .opr-name{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--ink-500); font-weight:600;}
 .opr-name .opr-input{width:120px;}
+.opr-name.need{color:#b3261e;} .opr-name.need .opr-input{border-color:#d6453c; background:#fff6f5;}
 .opr-table{width:100%; border-collapse:collapse; table-layout:fixed; font-size:13px; line-height:1.5;}
 .opr-table thead th{padding:9px 10px; text-align:left; font-size:12px; font-weight:700; color:var(--ink-500); background:var(--slate-50); border-bottom:1px solid var(--ink-200); white-space:nowrap;}
 .opr-table tbody td{padding:9px 10px; vertical-align:middle; border-bottom:1px solid var(--ink-100); overflow-wrap:anywhere; word-break:keep-all;}
@@ -92,6 +93,7 @@
 .opr-dw-body > *{flex:0 0 auto;}
 .opr-dw-foot{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 20px calc(12px + env(safe-area-inset-bottom)); border-top:1px solid #e9edf4;}
 .opr-dw-btns{display:inline-flex; gap:8px;}
+.opr-dw-note{flex:0 0 auto; margin:0 20px 10px;}
 .opr-dw .btn{padding:8px 13px; border-radius:6px; font-size:13px;}
 .opr-dw .btn-primary{background:#5548ec; box-shadow:none;}
 .opr-dw-wait{margin:0; padding:22px 10px; text-align:center; font-size:13px; color:#6b7a92;}
@@ -145,6 +147,8 @@
 .opr-ev b{font-weight:700; color:#33475f;}
 .opr-ev .w{color:#7e8ba4; font-variant-numeric:tabular-nums;}
 .opr-ev .d{grid-column:1 / -1; color:#55647b; overflow-wrap:anywhere;}
+.opr-ch-of{margin:-6px 0 0; font-size:12.5px; color:#6b7a92; overflow-wrap:anywhere;}
+.opr-ch-of b{font-weight:700; color:#33475f;}
 .opr-ev .sent b{color:#27834f;} .opr-ev .failed b{color:#b3261e;}
 
 /* 자산 변동 · 개선 제안 편집 창(2026-12-17) */
@@ -170,6 +174,7 @@
 .opr-sec-edit .opr-field{flex:1 1 190px;} .opr-sec-edit .opr-field.n{flex:0 0 96px;}
 .opr-sec-edit p{flex:1 1 200px; margin:0; align-self:center; font-size:12.5px; line-height:1.5; color:#33475f;}
 .opr-sec-edit p.bad{flex:1 1 100%; color:#b3261e;}
+.opr-sec-edit .opr-input[aria-invalid=true]{border-color:#d6453c; background:#fff6f5;}
 .opr-sec-no{margin:8px 0 0; font-size:12.5px; font-weight:600; color:#b3261e;}
 .opr-prop-form{margin-top:12px; padding:14px 12px; border-radius:6px; background:#f5f7fb; gap:12px;}
 .opr-prop-form .opr-sec-no{margin:0;}
@@ -355,6 +360,9 @@
 .opr-concl .opr-textarea:hover{border-color:var(--opr-sky-line);}
 .opr-asset4 + .opr-textarea{min-height:36px; margin-top:8px;}
 .opr-edit-input{width:100%; padding:4px 7px; font-size:12px;}
+.opr-edit-open{display:inline-flex; align-items:center; gap:7px; max-width:100%; padding:0 8px; border:1px solid var(--opr-field, #bfd3e2); border-radius:5px; background:#fff; font:inherit; line-height:25px; color:inherit; white-space:nowrap; cursor:pointer;}
+.opr-edit-open small{font-size:11px; font-weight:700; color:#5548ec; white-space:nowrap;}
+.opr-edit-open:hover:not(:disabled){background:#eef6fc;} .opr-edit-open:focus-visible{outline:2px solid #5548ec; outline-offset:0;}
 .opr-edit-date{width:auto; max-width:100%;}
 .opr-edit-select{width:100%; padding:4px 5px; font-size:12px;}
 .opr-num-wrap{display:inline-flex; align-items:center; justify-content:center; gap:4px; font-size:13px;}
@@ -400,6 +408,8 @@
   .opr-cand input{width:18px; height:18px;}
   .opr-dw-foot{padding:10px 14px calc(10px + env(safe-area-inset-bottom));}
   .opr-dw-btns{width:100%;}
+  .opr-dw-note{margin:0 14px 10px;}
+  .opr-edit-open{gap:5px; padding:0 6px; font-size:15px;}
   .opr-dw-btns .btn{flex:1 1 0; justify-content:center; min-height:42px;}
   .opr-sd-undo-in{flex-direction:column;}
   .opr-ev li{grid-template-columns:minmax(0,1fr);}

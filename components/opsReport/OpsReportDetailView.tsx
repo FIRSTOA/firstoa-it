@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus } from '@/app/ops-report/actions';
 import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
@@ -23,6 +24,7 @@ import {
   OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
+  type OpsAssetKey,
   type OpsAuto,
   type OpsManual,
   type OpsReportRecord,
@@ -30,7 +32,8 @@ import {
   type OpsWriteResult,
 } from '@/lib/opsReport/types';
 import OpsAssetDrawer from './OpsAssetDrawer';
-import { NameField, useRememberedBy } from './OpsDrawer';
+import { assetLabel } from './OpsChangeList';
+import { NameField, reachFail, useRememberedBy } from './OpsDrawer';
 import OpsProposalDrawer from './OpsProposalDrawer';
 import OpsReportPaper, { type OpsPaperSlots, type OpsPaperTools } from './OpsReportPaper';
 import OpsSendDrawer from './OpsSendDrawer';
@@ -42,7 +45,9 @@ import './opsReport.css';
  * - 저장된 보고서가 없으면 지금 데이터로 계산한 미리보기 — [초안 만들기] 또는 [수정]을 누르면 그때 저장.
  * - 수정 = 종이의 칸 자리에 입력칸. 저절로 채운 글(점검·접수)은 입력칸에 미리 들어 있고, 고치면 담당자 글로 저장([자동 글로]·[점검 내용으로]로 되돌림).
  *   자동 숫자(ITAS·임대리스트)는 그대로 보임.
- * - 관리 자산 변동 현황·고객 맞춤 IT 개선 제안은 그 상자의 [수정] → 오른쪽 편집 창에서만 고침(사유·변경 이력 — 2026-12-17). 본문을 수정하는 중에도 열 수 있고 쓰던 글은 그대로.
+ * - 관리 자산 변동 현황·고객 맞춤 IT 개선 제안은 그 상자의 [수정] → 오른쪽 편집 창에서만 고침(사유·변경 이력 — 2026-12-17). 본문을 수정하는 중에도 열 수 있고 쓰던 글은 그대로(그때는 자산 숫자를 눌러도 열림).
+ *   창은 누르면 바로 열리고, 저장된 보고서가 없으면 [저장]할 때 초안부터 만듦(여는 것만으로는 아무것도 안 씀).
+ * - 보고서가 바뀌면 router.refresh() — 목록에 갔다가 '뒤로' 왔을 때 브라우저가 기억한 옛 값이 나오지 않게.
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
@@ -109,8 +114,13 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   /** 확정 풀기 사유 칸(null = 닫힘) · 전송 기록 창 */
   const [unlock, setUnlock] = useState<string | null>(null);
   const [history, setHistory] = useState(false);
-  /** 열린 편집 창(자산 변동 · 개선 제안) */
+  /** 열린 편집 창(자산 변동 · 개선 제안)과 자산 창에서 먼저 갈 칸 */
   const [section, setSection] = useState<'assets' | 'proposals' | null>(null);
+  const [assetAt, setAssetAt] = useState<OpsAssetKey | undefined>(undefined);
+  /** 이름이 없어 거절된 횟수(이름 칸으로 옮김) */
+  const [needName, setNeedName] = useState(0);
+  const msgBox = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   const tableReady = reportsTable === 'ok';
   const noName = companyKey === NO_NAME_KEY;
@@ -128,43 +138,54 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     return () => window.removeEventListener('beforeunload', onBefore);
   }, [dirty]);
 
+  // 알림이 화면 밖에 있으면(아래로 내려 둔 채 누름) 보이는 데로 옮김
+  useEffect(() => {
+    const at = msg ? msgBox.current?.getBoundingClientRect() : undefined;
+    if (at && (at.top < 120 || at.bottom > window.innerHeight)) msgBox.current?.scrollIntoView({ block: 'center' });
+  }, [msg]);
+
   const takeReport = useCallback((r: OpsReportRecord) => {
     setReport(r);
+    router.refresh();
     // 편집 창이 맡은 칸은 저장된 값으로 맞춤 — 본문에 쓰던 글은 그대로
     setDraft((d) => keepSections(d, r.manual));
     if (r.auto) {
       setAuto(r.auto);
       setLive(false);
     }
-  }, []);
+  }, [router]);
 
   /** 실패 결과 처리 — 다시 읽은 보고서가 오면 번호(rev)·상태만 받음(쓰던 글은 그대로) */
   const failed = useCallback(
     (r: Extract<OpsWriteResult, { ok: false }>) => {
       if (r.report) takeReport(r.report);
       setMsg({ kind: 'err', text: r.error });
+      if (r.code === 'no_name') setNeedName((n) => n + 1);
     },
     [takeReport],
   );
 
-  const ensureReport = useCallback(async (): Promise<OpsReportRecord | null> => {
-    if (report) return report;
+  /** 저장할 보고서 — 없으면 지금 데이터로 초안을 만듦(편집 창은 [저장]할 때 부름) */
+  const prepare = useCallback(async (): Promise<OpsWriteResult> => {
+    if (report) return { ok: true, report };
     const r = await createOneOpsReport({ companyKey, period, by });
-    if (!r.ok) {
-      failed(r);
-      return null;
-    }
-    takeReport(r.report);
-    return r.report;
-  }, [report, companyKey, period, by, failed, takeReport]);
+    if (r.ok) takeReport(r.report);
+    return r;
+  }, [report, companyKey, period, by, takeReport]);
+  const ensureReport = useCallback(async (): Promise<OpsReportRecord | null> => {
+    const r = await prepare();
+    if (r.ok) return r.report;
+    failed(r);
+    return null;
+  }, [prepare, failed]);
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
     setMsg(null);
     try {
       await fn();
-    } catch {
-      setMsg({ kind: 'err', text: '서버에 닿지 못했어요 — 잠시 뒤 다시 해 보세요(쓴 글은 그대로 있어요)' });
+    } catch (err) {
+      setMsg({ kind: 'err', text: reachFail(err, '쓴 글은 그대로 있어요') });
     } finally {
       setBusy(null);
     }
@@ -202,10 +223,11 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openSection = (k: 'assets' | 'proposals') =>
-    run('section', async () => {
-      if (await ensureReport()) setSection(k);
-    });
+  const openSection = (k: 'assets' | 'proposals', at?: OpsAssetKey) => {
+    setMsg(null);
+    setAssetAt(at);
+    setSection(k);
+  };
 
   const onSave = () =>
     run('save', async () => {
@@ -446,11 +468,23 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const canEdit = !noName && status !== 'final';
   const isBusy = busy !== null;
   const tool = (k: 'assets' | 'proposals', label: string) => (
-    <button type="button" className="opr-mini opr-noprint" aria-label={`${label} ${status === 'final' ? '변경 이력' : '수정'}`} disabled={isBusy || !canWrite} onClick={() => void openSection(k)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : status === 'final' ? '확정한 보고서는 이력만 볼 수 있어요' : ''}>
+    <button type="button" className="opr-mini opr-noprint" aria-label={`${label} ${status === 'final' ? '변경 이력' : '수정'}`} disabled={isBusy || !canWrite} onClick={() => openSection(k)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : status === 'final' ? '확정한 보고서는 이력만 볼 수 있어요' : ''}>
       {status === 'final' ? '변경 이력' : '수정'}
     </button>
   );
-  const tools: OpsPaperTools = { assets: tool('assets', '관리 자산 변동 현황'), proposals: tool('proposals', '고객 맞춤 IT 개선 제안') };
+  const tools: OpsPaperTools = {
+    assets: tool('assets', '관리 자산 변동 현황'),
+    proposals: tool('proposals', '고객 맞춤 IT 개선 제안'),
+    edit:
+      editing && canWrite && canEdit
+        ? (key, text) => (
+            <button type="button" className="opr-edit-open" aria-label={`${assetLabel(key, period)} ${text} — 고치기`} disabled={isBusy} onClick={() => openSection('assets', key)} title="눌러서 수량과 사유를 적어요">
+              {text}
+              <small>수정</small>
+            </button>
+          )
+        : undefined,
+  };
 
   return (
     <div className="opr-page">
@@ -463,7 +497,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         </h2>
         <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '저장 전'}</span>
         {report?.manageReady && (status === 'final' || report.send.tries > 0) ? <span className={`opr-pill send-${report.send.status}`}>{OPS_SEND_LABEL[report.send.status]}</span> : null}
-        {canWrite ? <NameField by={by} onBy={rememberBy} /> : null}
+        {canWrite ? <NameField by={by} onBy={rememberBy} need={section ? 0 : needName} /> : null}
       </div>
 
       <section className="opr-view-box">
@@ -529,7 +563,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         ) : null}
 
         {msg ? (
-          <div className={`opr-msg ${msg.kind}`} role="status">
+          <div className={`opr-msg ${msg.kind}`} role="status" ref={msgBox}>
             {msg.text}
           </div>
         ) : null}
@@ -593,8 +627,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           <OpsReportPaper auto={auto} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} tools={tools} />
         </div>
       </section>
-      {section === 'assets' && report ? <OpsAssetDrawer report={report} auto={auto} by={by} onBy={rememberBy} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
-      {section === 'proposals' && report ? <OpsProposalDrawer report={report} auto={auto} by={by} onBy={rememberBy} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
+      {section === 'assets' ? <OpsAssetDrawer report={report} company={companyName} period={period} auto={auto} at={assetAt} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
+      {section === 'proposals' ? <OpsProposalDrawer report={report} company={companyName} period={period} auto={auto} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
       {history && report ? <OpsSendDrawer reportId={report.id} by={by} onBy={rememberBy} onClose={() => setHistory(false)} onChanged={takeReport} /> : null}
     </div>
   );

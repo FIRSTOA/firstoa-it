@@ -18,13 +18,15 @@ import {
   type OpsPriceItem,
   type OpsProposal,
   type OpsReportRecord,
+  type OpsWriteResult,
 } from '@/lib/opsReport/types';
 import OpsChangeList, { ChangesButton } from './OpsChangeList';
-import OpsDrawer, { kstWhen, NameField } from './OpsDrawer';
+import OpsDrawer, { kstWhen, NameField, reachFail, type DrawerMsg } from './OpsDrawer';
 
 /**
  * 고객 맞춤 IT 개선 제안 편집 창 — 자동 후보(또는 저장한 목록)를 고치고·더하고·빼고, 상품마다 승인(체크한 것만 고객용 PDF).
  * 금액 = 별도 견적 / 소모품 가격표에서 고르기 / 직접 적기(사유 필수). 바뀐 상품만 서버로 보냄 — 규칙·이력은 lib/opsReport/sections.ts.
+ * [저장]은 늘 눌리고, 덜 적은 곳이 있으면 그 상품을 펴고 까닭을 단추 위에 보임. 저장된 보고서가 없으면 저장할 때 초안부터(prepare).
  */
 
 type Item = OpsProposal & { priceWhy?: string };
@@ -41,9 +43,11 @@ const TEXTS = [
   { key: 'effect', label: '예상 효과', ph: '예: 자료 유실 위험 감소' },
 ] as const;
 
-export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onChanged }: { report: OpsReportRecord; auto: OpsAuto; by: string; onBy: (v: string) => void; onClose: () => void; onChanged: (r: OpsReportRecord) => void }) {
-  const { manual, period } = report;
-  const readOnly = report.status === 'final';
+type Props = { report: OpsReportRecord | null; company: string; period: string; auto: OpsAuto; by: string; onBy: (v: string) => void; prepare: () => Promise<OpsWriteResult>; onClose: () => void; onChanged: (r: OpsReportRecord) => void };
+
+export default function OpsProposalDrawer({ report, company, period, auto, by, onBy, prepare, onClose, onChanged }: Props) {
+  const manual: OpsManual = report?.manual ?? {};
+  const readOnly = report?.status === 'final';
   /** base = 저장된(또는 자동 후보) 목록 — 이것과 달라진 상품만 보냄 · reset = 처음 후보로 되돌린 뒤 고치는 중 */
   const [base, setBase] = useState<Item[]>(() => freshOf(auto, manual, false));
   const [list, setList] = useState<Item[]>(base);
@@ -54,7 +58,8 @@ export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onC
   const [prices, setPrices] = useState<{ state: 'idle' | 'loading' | 'ok' | 'err'; items: OpsPriceItem[]; error: string }>({ state: 'idle', items: [], error: '' });
   const [find, setFind] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [msg, setMsg] = useState<DrawerMsg>(null);
+  const [needName, setNeedName] = useState(0);
 
   const baseOf = (id: string | undefined) => base.find((x) => x.id === id);
   const changed = list.filter((p) => !same(p, baseOf(p.id)));
@@ -144,20 +149,31 @@ export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onC
   };
 
   const save = async () => {
+    if (!dirty) {
+      setMsg({ kind: 'err', text: '바꾼 내용이 없어요 — 승인을 체크하거나 [수정]으로 고친 뒤 저장해 주세요' });
+      return;
+    }
+    if (stuck) {
+      setOpen(stuck.id!);
+      setMsg({ kind: 'err', text: `${stuck.title.trim() || '새 상품'} — ${problemOf(stuck)}` });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
-      const r = await saveOpsReportProposals({ id: report.id, rev: report.rev, edits: { upserts: changed, removed, reset }, by });
+      const ready = await prepare();
+      const r = ready.ok ? await saveOpsReportProposals({ id: ready.report.id, rev: ready.report.rev, edits: { upserts: changed, removed, reset }, by }) : ready;
       if (r.ok) {
         take(r.report, false);
         setOpen(null);
-        setMsg({ kind: 'ok', text: '저장했어요' });
+        setMsg({ kind: 'ok', text: '저장했어요 — 보고서에 반영됐어요' });
         return;
       }
       if (r.report) take(r.report, true);
       setMsg({ kind: 'err', text: r.error });
-    } catch {
-      setMsg({ kind: 'err', text: '서버에 닿지 못했어요 — 잠시 뒤 다시 저장해 주세요(적은 글은 그대로 있어요)' });
+      if (r.code === 'no_name') setNeedName((n) => n + 1);
+    } catch (err) {
+      setMsg({ kind: 'err', text: reachFail(err, '적은 글은 그대로 있어요') });
     } finally {
       setBusy(false);
     }
@@ -247,19 +263,20 @@ export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onC
   return (
     <OpsDrawer
       title={readOnly ? '고객 맞춤 IT 개선 제안 — 변경 이력' : '고객 맞춤 IT 개선 제안 수정'}
-      sub={`${report.companyName} · ${periodLabel(period)}`}
+      sub={`${company} · ${periodLabel(period)}`}
       busy={busy}
       onClose={close}
+      note={msg}
       footer={
         readOnly ? undefined : (
           <>
-            <NameField by={by} onBy={onBy} />
+            <NameField by={by} onBy={onBy} need={needName} />
             <span className="opr-dw-btns">
               <ChangesButton manual={manual} part="proposal" />
               <button type="button" className="btn btn-ghost" disabled={busy} onClick={close}>
                 {dirty ? '취소' : '닫기'}
               </button>
-              <button type="button" className="btn btn-primary" disabled={busy || !dirty || !!stuck} title={stuck ? `${stuck.title || '새 상품'} — ${problemOf(stuck)}` : ''} onClick={() => void save()}>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>
                 {busy ? '저장 중…' : '저장'}
               </button>
             </span>
@@ -267,11 +284,6 @@ export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onC
         )
       }
     >
-      {msg ? (
-        <div className={`opr-msg ${msg.kind}`} role={msg.kind === 'err' ? 'alert' : 'status'}>
-          {msg.text}
-        </div>
-      ) : null}
       {readOnly ? (
         <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div>
       ) : (
@@ -351,7 +363,7 @@ export default function OpsProposalDrawer({ report, auto, by, onBy, onClose, onC
       )}
       {reset || removed.length ? <div className="opr-band warn">{[reset ? '처음 후보로 되돌렸어요' : '', removed.length ? `상품 ${removed.length}개를 뺐어요` : ''].filter(Boolean).join(' · ')} — [저장]을 눌러야 보고서가 바뀌어요.</div> : null}
 
-      <OpsChangeList manual={manual} part="proposal" period={period} />
+      <OpsChangeList manual={manual} part="proposal" company={company} period={period} />
     </OpsDrawer>
   );
 }

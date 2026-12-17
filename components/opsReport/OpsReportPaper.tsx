@@ -25,7 +25,7 @@ import {
   textOf,
   type PaperItem,
 } from '@/lib/opsReport/paperText';
-import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
+import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
 
 /**
  * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
@@ -53,7 +53,8 @@ export type OpsPaperSlots = {
   saveMinutes?: ReactNode;
   hourlyWage?: ReactNode;
 };
-export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode };
+/** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·운영 성과·자산 변동 세 곳 — 같은 값이라 한 창에서 고침) */
+export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode; edit?: (key: OpsAssetKey, text: string) => ReactNode };
 
 type Props = {
   auto: OpsAuto;
@@ -116,6 +117,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
   const hours = count(saving.hours, '시간', '산정 전');
   const cost = count(saving.cost, '원', '산정 전');
   const change = diff != null ? diffText(diff) : '확인 필요';
+  const asset = (key: OpsAssetKey, text: string): ReactNode => tools?.edit?.(key, text) ?? text;
   /** 손으로 적은 수 표시(화면만) */
   const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
 
@@ -158,7 +160,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
         <div className="opr-kpi4">
           <div className="opr-kpi">
             <div className="l">관리 자산</div>
-            <div className="v">{count(now.total, '대', '확인 필요')}</div>
+            <div className="v">{asset('assetTotal', count(now.total, '대', '확인 필요'))}</div>
           </div>
           <div className="opr-kpi">
             <div className="l">기술지원</div>
@@ -229,7 +231,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
             </div>
             <div>
               <span>자산 변동</span>
-              <b>{change}</b>
+              <b>{asset('assetDiff', change)}</b>
             </div>
           </div>
         </section>
@@ -253,21 +255,21 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
           <div className="opr-asset4">
             <div>
               <span>현재 등록 자산{own(manual.assetTotal)}</span>
-              <b>{count(now.total, '대', '확인 필요')}</b>
+              <b>{asset('assetTotal', count(now.total, '대', '확인 필요'))}</b>
             </div>
             <div>
               <span>신규 등록{own(manual.assetNew)}</span>
-              <b>{count(move.added, '대', '확인 필요')}</b>
+              <b>{asset('assetNew', count(move.added, '대', '확인 필요'))}</b>
             </div>
             <div>
               <span>회수·폐기{own(manual.assetOut)}</span>
-              <b>{count(move.removed, '대', '확인 필요')}</b>
+              <b>{asset('assetOut', count(move.removed, '대', '확인 필요'))}</b>
             </div>
             <div>
               <span>
                 {month ? '전월' : '전년'} 대비{own(manual.assetDiff)}
               </span>
-              <b>{change}</b>
+              <b>{asset('assetDiff', change)}</b>
             </div>
           </div>
           {slots?.assetNote ?? (manual.assetNote ? <p className="opr-box-note">{manual.assetNote}</p> : null)}

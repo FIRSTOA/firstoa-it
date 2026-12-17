@@ -13,7 +13,7 @@ import { canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
 import { canRegister, cleanPatch, companiesOrNone, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
-import { applyAssets, applyProposals, keepSections, wonText, type SectionResult } from './sections';
+import { applyAssets, applyProposals, fitChanges, keepSections, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
 import {
@@ -34,6 +34,7 @@ import {
   updateReportManual,
   updateReportSend,
   updateReportStatus,
+  whyOfError,
   withoutCodes,
   type ReportBrief,
 } from './store';
@@ -52,6 +53,7 @@ import {
   type OpsManual,
   type OpsProposalEdits,
   type OpsRegisterResult,
+  type OpsReportRecord,
   type OpsReportStatus,
   type OpsSendInput,
   type OpsWriteResult,
@@ -59,11 +61,14 @@ import {
 
 const NEED_55 = '등록·전송 기록 표가 아직 없어요 — SQL 순서표 55번을 먼저 실행해 주세요';
 
-function dbFail(err: unknown, what: string, missing = '보고서 표가 아직 없어요 — SQL 순서표 49번을 먼저 실행해 주세요'): { ok: false; code: 'no_table' | 'db_error'; error: string } {
+const NEED_49 = '보고서 표가 아직 없어요 — SQL 순서표 49번을 먼저 실행해 주세요';
+
+function dbFail(err: unknown, what: string, missing = NEED_49, head = '보고서를 못 읽거나 못 썼어요'): { ok: false; code: 'no_table' | 'db_error'; error: string } {
   const code = codeOfError(err);
   if (isMissingTable(code)) return { ok: false, code: 'no_table', error: missing };
-  console.warn(`[ops-report] ${what} ${code}`);
-  return { ok: false, code: 'db_error', error: `보고서를 못 읽거나 못 썼어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
+  const why = whyOfError(err);
+  console.warn(`[ops-report] ${what} ${code} ${why}`);
+  return { ok: false, code: 'db_error', error: `${head} — ${why} (오류 ${code})` };
 }
 
 type Briefs = { briefs: ReportBrief[]; reportsTable: 'ok' | 'no_table' | 'error' };
@@ -277,8 +282,18 @@ export async function createOpsReport(companyKey: string, period: string, by: st
 const FINAL_NO = '확정된 보고서는 고칠 수 없어요 — 먼저 `확정 풀기`를 눌러 주세요';
 const CONFLICT = '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 내가 쓴 글은 그대로 두었으니 확인 뒤 다시 저장해 주세요';
 
+/** 쓴 뒤 DB 를 다시 읽어 정말 그 값인지 봄 — 다시 읽기만 안 되면 쓰면서 DB 가 돌려준 줄을 씀. 그 사이 다른 사람이 또 고쳤으면(rev 가 더 큼) 최신 줄 */
+async function confirmSaved(r: OpsReportRecord, made: OpsManual): Promise<OpsWriteResult> {
+  const seen = (await readReportById(r.id).catch(() => null)) ?? r;
+  if (seen.rev === r.rev && JSON.stringify(seen.manual) !== JSON.stringify(cleanManual(fitChanges(made)))) {
+    console.warn('[ops-report] saved value mismatch');
+    return { ok: false, code: 'db_error', error: '저장한 뒤 DB 에서 다시 읽은 값이 적은 값과 달라요 — 지금 보이는 값을 확인하고 다시 저장해 주세요', report: seen };
+  }
+  return { ok: true, report: seen };
+}
+
 /**
- * 담당자 칸을 고치는 한 길 — 지금 저장된 것을 읽어 make 로 새 manual 을 만들고, rev 가 같고 확정이 아닐 때만 씀(DB 조건도 같음 — 읽은 뒤 바뀌면 conflict).
+ * 담당자 칸을 고치는 한 길 — 지금 저장된 것을 읽어 make 로 새 manual 을 만들고, rev 가 같고 확정이 아닐 때만 쓴 뒤 다시 읽어 확인(DB 조건도 같음 — 읽은 뒤 바뀌면 conflict).
  * make 가 null 이면 바뀐 것이 없어 안 씀.
  */
 async function writeManual(id: string, expectedRev: number, by: string, what: string, make: (cur: OpsManual, auto: OpsAuto | null) => Promise<OpsManual | { error: string } | null>): Promise<OpsWriteResult> {
@@ -291,12 +306,12 @@ async function writeManual(id: string, expectedRev: number, by: string, what: st
     if (!made) return { ok: true, report: cur };
     if ('error' in made) return { ok: false, code: 'invalid', error: made.error, report: cur };
     const r = await updateReportManual(id, expectedRev, made, by);
-    if (r) return { ok: true, report: r };
+    if (r) return await confirmSaved(r, made);
     const again = await readReportById(id);
     if (!again) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
     return again.status === 'final' ? { ok: false, code: 'final', error: FINAL_NO, report: again } : { ok: false, code: 'conflict', error: CONFLICT, report: again };
   } catch (err) {
-    return dbFail(err, what);
+    return dbFail(err, what, NEED_49, '저장하지 못했어요');
   }
 }
 

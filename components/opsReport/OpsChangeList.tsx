@@ -1,8 +1,11 @@
-import { isMonthPeriod } from '@/lib/opsReport/period';
+import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import type { OpsAssetKey, OpsChange, OpsManual } from '@/lib/opsReport/types';
 import { kstWhen } from './OpsDrawer';
 
-/** 자산·제안 편집 창 아래의 변경 이력 — 저장된 manual.changes 에서 그 창 것만, 최근 것부터(지우는 길 없음) */
+/**
+ * 값 변경 이력 — 저장된 manual.changes 를 최근 것부터(지우는 길 없음). part 를 주면 그 창 것만, 없으면 둘 다(전송·변경 이력 창).
+ * 고객사·기준 연월은 이력이 들어 있는 보고서 줄(it_ops_reports — 업체·기간마다 한 줄)의 것이라 줄마다 안 적고 머리에 한 번.
+ */
 
 export function assetLabel(key: OpsAssetKey, period: string): string {
   if (key === 'assetTotal') return '현재 등록 자산';
@@ -29,13 +32,16 @@ export function ChangesButton({ manual, part }: { manual: OpsManual; part: OpsCh
   );
 }
 
-export default function OpsChangeList({ manual, part, period }: { manual: OpsManual; part: OpsChange['part']; period: string }) {
-  const list = (manual.changes ?? []).filter((c) => c.part === part).reverse();
+export default function OpsChangeList({ manual, part, company, period }: { manual: OpsManual; part?: OpsChange['part']; company: string; period: string }) {
+  const list = (manual.changes ?? []).filter((c) => !part || c.part === part).reverse();
   return (
     <>
       <h3 className="opr-dw-sec" id="opr-changes">
-        변경 이력 <small>최근 것부터 · 지울 수 없어요</small>
+        {part ? '변경 이력' : '자산·제안 값 변경 이력'} <small>최근 것부터 · 지울 수 없어요</small>
       </h3>
+      <p className="opr-ch-of">
+        고객사 <b>{company}</b> · 보고서 기준 <b>{periodLabel(period)}</b>
+      </p>
       {list.length ? (
         <ol className="opr-ev">
           {list.map((c, i) => {

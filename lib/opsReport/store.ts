@@ -5,7 +5,7 @@ import 'server-only';
  *   등록 업체 표(it_ops_companies)는 registry.ts.
  * - 전송 칸(send_* · change_note)이 아직 없는 DB(49만 실행)에서는 그 칸을 빼고 다시 읽고 씀(withSend) — 보고서 저장·상태는 그대로 됨(manageReady false).
  * - 상태·전송·담당자 글 기록(it_ops_report_events)은 **DB 트리거**가 같은 트랜잭션에 남김 — 여기서 따로 안 씀(읽기만).
- * - 표 없음 판정은 42P01/PGRST205 만(→ "SQL 49번 먼저"). 그 밖 오류는 db_error. 로그·응답엔 code 만(오류 details 엔 줄 값이 통째로 있음).
+ * - 표 없음 판정은 42P01/PGRST205 만(→ "SQL 49번 먼저"). 그 밖 오류는 db_error. 로그·응답엔 code 와 까닭(causeOf)만 — 오류 details 엔 줄 값이 통째로 있어 안 씀.
  * - 사람 수정(manual·상태)은 rev 조건(사람만 올림) — 자동 집계(auto·auto_at·company_name)는 rev 를 안 건드리고 **초안(draft)일 때만** 씀.
  *   두 쪽이 다른 칸을 쓰므로 서로의 내용을 지우지 않음. 확정(final)은 자동 집계·사람 수정 둘 다 거절(확정 풀기만 — 전송 칸은 미전송으로 되돌아감).
  * - 진짜 삭제 없음.
@@ -50,9 +50,26 @@ type Supa = ReturnType<typeof createAdminClient>;
 type DbError = { code?: string | null; message?: string | null; details?: string | null; hint?: string | null } | null | undefined;
 
 export class OpsStoreError extends Error {
-  constructor(readonly pgCode: string) {
+  constructor(
+    readonly pgCode: string,
+    readonly why = '',
+  ) {
     super('ops-report-store');
   }
+}
+
+/** DB 오류의 까닭을 화면에 보일 말로 — 줄 값이 섞일 수 있는 details 와 따옴표 속 값은 안 씀(칸·검사 이름만) */
+export function causeOf(error: DbError): string {
+  const code = String(error?.code ?? '');
+  const m = String(error?.message ?? '');
+  if (code === '23514') return `DB 칸 검사에 걸렸어요(${/constraint "(\w+)"/.exec(m)?.[1] ?? '이름 모름'})`;
+  if (code === '42501') return 'DB 에 쓸 권한이 없어요';
+  if (code === '42703' || code === 'PGRST204') return 'DB 에 필요한 칸이 없어요 — SQL 순서표 49·55번을 확인해 주세요';
+  if (code === '57014') return 'DB 응답이 너무 오래 걸려 멈췄어요';
+  if (code === '40001' || code === '40P01' || code === '55P03') return '다른 저장과 겹쳤어요';
+  if (/^PGRST30\d$/.test(code) || /invalid api key|jwt/i.test(m)) return 'DB 접속 열쇠(환경값)가 맞지 않아요';
+  if (/fetch failed|ECONN|ETIMEDOUT|ENOTFOUND|network|timeout/i.test(m)) return 'DB 서버에 닿지 못했어요';
+  return clip(m.replace(/\s+/g, ' ').replace(/"(?![\w.]+")[^"]*"/g, '"…"'), 120);
 }
 
 export function isMissingTable(code: string): boolean {
@@ -60,11 +77,15 @@ export function isMissingTable(code: string): boolean {
 }
 
 function check(error: DbError): void {
-  if (error) throw new OpsStoreError(String(error.code ?? '?').slice(0, 12));
+  if (error) throw new OpsStoreError(String(error.code || '?').slice(0, 12), causeOf(error));
 }
 
 export function codeOfError(err: unknown): string {
   return err instanceof OpsStoreError ? err.pgCode : 'exception';
+}
+
+export function whyOfError(err: unknown): string {
+  return (err instanceof OpsStoreError && err.why) || '서버 안에서 오류가 났어요';
 }
 
 function db(): Supa {
