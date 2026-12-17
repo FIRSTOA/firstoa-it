@@ -2,19 +2,25 @@ import 'server-only';
 
 /**
  * IT 운영 보고서 — ITAS 접수·처리 읽기(**읽기만 — 쓰기 0**). ITAS 표(it_itas_tickets·it_itas_work)는 가져오기·처리 화면 몫이라 여기서 안 바꿈.
- * - 기간(접수일 receipt_date) 안 접수 중 흡수된 줄(merged_into)은 뺌, 목록 기본 숨김(앱 지움·IT 아님·시트에서 사라짐 + 처리 줄 없음)도 뺌
+ * - **2026-10-01(CS_FROM)부터 = CS 서비스 기준**(사용자 2026-12-17): 볼 때마다 CS 창구(R1 목록 — 이미 있는 lib/itas/window.ts, 읽기만)를 읽어 접수·완료를 정함(csTickets.ts).
+ *   창구는 92일까지만 주므로 그보다 옛날이거나 창구를 못 읽으면 CS 에서 받아 둔 값(cs_handling)으로. CS 에 없는 누적 시트 전용 줄은 안 셈(중복 집계 방지).
+ * - 그 전 = CS 에 기록이 없어 예전 방식 그대로: 흡수된 줄(merged_into)·목록 기본 숨김(앱 지움·IT 아님·시트에서 사라짐 + 처리 줄 없음)을 뺌
  *   — ITAS 목록과 같은 판정(rules.isHiddenByDefault·isOpenForIt — 사본 금지).
  * - 연락처·주소·증상 원문·사진은 안 읽음(요약 summary 는 가져올 때 전화 꼴을 가린 값). 처리여부는 jsonb 안 result 한 칸만(->>).
  * - 기간 안 접수 = readOpsTickets · 전체 기간 상호 글자만 = readAllVendors(업체 등록창).
  * - Supabase 한 번 1000줄 → 페이지로(상한 20000줄 → truncated).
  * - 로그 '[ops-report]' code·건수만.
  */
-import { kstYmd } from '@/lib/itas/normalize';
+import { ITAS_FEED_SOURCE } from '@/lib/itas/config';
+import { kstYmd, shiftYmd, summaryOf, ticketFromWindow } from '@/lib/itas/normalize';
 import { isHiddenByDefault, isMissingCsSheetKeyError, isOpenForIt, sheetStatusKind } from '@/lib/itas/rules';
-import type { ItasStatus } from '@/lib/itas/types';
+import type { ItasStatus, ItasWindowRow } from '@/lib/itas/types';
+import { fetchWindowList } from '@/lib/itas/window';
 import { createAdminClient, isSupabaseConfigured, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
 import type { OpsTicket } from './aggregate';
+import { CS_FROM, csLabelOf, csResultOf, matchCs } from './csTickets';
 import { periodRange } from './period';
+import type { OpsCsInfo } from './types';
 
 type Supa = ReturnType<typeof createAdminClient>;
 type DbError = { code?: string | null; message?: string | null } | null | undefined;
@@ -50,11 +56,13 @@ type TicketRow = {
   sheet_gone: boolean | null;
   has_work: boolean | null;
   cs_result: string | null;
+  cs_sheet: string | null;
+  cs_open: string | null;
   sheet_result: string | null;
 };
 
 const BASE_COLS =
-  'id, app_key, receipt_date, vendor, lease_no, asset_no, model, item, title, summary, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, cs_result:cs_handling->>result, sheet_result:sheet_handling->>result';
+  'id, app_key, receipt_date, vendor, lease_no, asset_no, model, item, title, summary, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, cs_result:cs_handling->>result, cs_sheet:cs_handling->>sheetState, cs_open:cs_handling->>_open, sheet_result:sheet_handling->>result';
 
 type WorkRow = { ticket_id: string; status: string | null; result: string | null };
 
@@ -111,7 +119,7 @@ function text(v: unknown): string {
 }
 
 export type OpsSourceResult =
-  | { ok: true; tickets: OpsTicket[]; truncated: boolean; today: string }
+  | { ok: true; tickets: OpsTicket[]; truncated: boolean; today: string; cs: OpsCsInfo }
   | { ok: false; code: 'no_table' | 'db_error'; error: string };
 
 const VENDORS_MAX = 60_000;
@@ -120,7 +128,7 @@ export type OpsVendorsResult =
   | { ok: false; code: 'no_table' | 'db_error'; error: string };
 
 /**
- * 전체 기간 접수의 상호만(업체 등록창 — 어떤 업체가 몇 건). 세는 기준은 readOpsTickets 와 같음(흡수된 줄·기본 숨김 뺌).
+ * 전체 기간 접수의 상호만(업체 등록창 — 어떤 업체가 몇 건 · 업체 삭제 확인). 이력이 있는지 보는 것이라 누적 시트 전용 줄도 셈(흡수된 줄·기본 숨김만 뺌).
  * 상호·접수일만 채운 OpsTicket 을 돌려줘 업체 묶기(groupByCompany)를 그대로 씀 — 결과(완료·진행)는 안 읽음.
  */
 export async function readAllVendors(): Promise<OpsVendorsResult> {
@@ -155,34 +163,69 @@ export async function readAllVendors(): Promise<OpsVendorsResult> {
   }
 }
 
-/** 기간 안 ITAS 접수(보고서에 셀 것만) — 결과(진행·완료·취소)는 지금 기준 */
+/** 창구가 한 번에 주는 날수(92일) 안 */
+const CS_DAYS = 91;
+/** 접수일과 들어온 날이 며칠 다른 줄까지 받으려고 기간보다 앞당겨 읽는 날수 */
+const CS_PAD = 3;
+
+/** CS 목록을 지금 읽음 — 이 기간에 CS 로 볼 날이 없으면 null */
+async function readCsNow(from: string, to: string, today: string): Promise<{ ok: boolean; rows: ItasWindowRow[]; goneFrom: string } | null> {
+  const oldest = shiftYmd(today, -CS_DAYS);
+  if (to < CS_FROM || to < oldest) return null;
+  if (from > today) return { ok: true, rows: [], goneFrom: '' };
+  if (ITAS_FEED_SOURCE !== 'feed') return { ok: false, rows: [], goneFrom: '' };
+  const want = shiftYmd(from > CS_FROM ? from : CS_FROM, -CS_PAD);
+  const since = want > oldest ? want : oldest;
+  const r = await fetchWindowList({ since, open: false });
+  // 한 줄도 없이 오면 못 읽은 것으로 봄(건수가 전부 0 으로 보이지 않게)
+  if (!r.ok || !r.rows.length) return { ok: false, rows: [], goneFrom: '' };
+  const whole = !r.truncated && !r.clipped && r.badShape === 0;
+  return { ok: true, rows: r.rows, goneFrom: whole ? shiftYmd(since, CS_PAD) : '' };
+}
+
+/** CS 에서 온 줄 중 우리 표가 이미 아는 것(접수일이 달라 다른 달에 있음) — 두 달에서 세지 않게 */
+async function knownKeys(sb: Supa, rows: readonly ItasWindowRow[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const [col, kind] of [['app_key', 'app'], ['cs_sheet_key', 'sheet']] as const) {
+    const keys = rows.filter((r) => r.kind === kind).map((r) => r.key);
+    for (let i = 0; i < keys.length; i += ID_CHUNK) {
+      const { data, error } = await sb.from(ITAS_TICKETS_TABLE).select(`key:${col}`).in(col, keys.slice(i, i + ID_CHUNK));
+      if (error && isMissingCsSheetKeyError(error)) break;
+      check(error);
+      for (const r of (data ?? []) as unknown as { key: string }[]) out.add(r.key);
+    }
+  }
+  return out;
+}
+
+/** CS 에서 받아 둔 '안 끝남'(창구가 준 값 — 없으면 예전 칸) */
+function storedOpen(r: TicketRow): boolean {
+  return r.cs_open ? r.cs_open === 'true' : r.cs_done !== true;
+}
+
+/** 끝났는지 + 처리여부 글자 → 보고서의 결과(취소·중복은 완료와 따로) */
+function outcomeOf(open: boolean, raw: string, transfer = false): Pick<OpsTicket, 'outcome' | 'result' | 'resultKind'> {
+  if (open) return { outcome: 'open', result: '', resultKind: 'none' };
+  const result = raw.trim().replace(/\s+/g, ' ');
+  const kind = sheetStatusKind(result);
+  return { outcome: kind === 'cancel' ? 'cancel' : 'done', result, resultKind: kind === 'none' && transfer ? 'transfer' : kind };
+}
+
+/** 기간 안 IT AS 접수(보고서에 셀 것만) — 결과(진행·완료·취소)는 지금 기준 */
 export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
   if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
   const t0 = Date.now();
   try {
     const sb = createAdminClient();
     const { from, to } = periodRange(period);
-    const { rows, truncated } = await readTicketPages(sb, from, to, true);
+    const today = kstYmd(Date.now());
+    const [{ rows, truncated }, live] = await Promise.all([readTicketPages(sb, from, to, true), readCsNow(from, to, today)]);
     const work = await readWork(
       sb,
       rows.filter((r) => r.has_work).map((r) => r.id),
     );
     const tickets: OpsTicket[] = [];
-    for (const r of rows) {
-      const w = work.get(r.id);
-      const brief = w ? { status: statusOf(w.status) } : null;
-      if (isHiddenByDefault({ flag: flagOf(r) }, brief)) continue;
-      const open = isOpenForIt({ csDone: r.cs_done === true }, brief);
-      let result = '';
-      let kind: OpsTicket['resultKind'] = 'none';
-      let outcome: OpsTicket['outcome'] = 'open';
-      if (!open) {
-        result = (text(w?.result).trim() || text(r.cs_result).trim() || text(r.sheet_result).trim()).replace(/\s+/g, ' ');
-        kind = sheetStatusKind(result);
-        // 우리 처리 상태가 '이관'인데 글자가 없으면 이관으로 셈
-        if (kind === 'none' && w && statusOf(w.status) === '이관') kind = 'transfer';
-        outcome = kind === 'cancel' ? 'cancel' : 'done';
-      }
+    const push = (r: TicketRow, res: ReturnType<typeof outcomeOf>) =>
       tickets.push({
         id: r.id,
         receiptDate: String(r.receipt_date ?? '').slice(0, 10),
@@ -193,13 +236,44 @@ export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
         item: text(r.item),
         title: text(r.title),
         summary: text(r.summary),
-        outcome,
-        result,
-        resultKind: kind,
+        ...res,
       });
+
+    // ① CS 에 기록이 없던 때 — 예전 방식(우리 처리 기록 → CS → 누적 시트)
+    for (const r of rows.filter((x) => x.receipt_date < CS_FROM)) {
+      const w = work.get(r.id);
+      const brief = w ? { status: statusOf(w.status) } : null;
+      if (isHiddenByDefault({ flag: flagOf(r) }, brief)) continue;
+      // 우리 처리 상태가 '이관'인데 글자가 없으면 이관으로 셈
+      push(r, outcomeOf(isOpenForIt({ csDone: r.cs_done === true }, brief), text(w?.result).trim() || text(r.cs_result).trim() || text(r.sheet_result), brief?.status === '이관'));
     }
-    console.log(`[ops-report] tickets period=${period} rows=${rows.length} used=${tickets.length} truncated=${truncated} ms=${Date.now() - t0}`);
-    return { ok: true, tickets, truncated, today: kstYmd(Date.now()) };
+
+    // ② CS 서비스 기준 — 방금 읽은 값이 있으면 그 값, 없으면 CS 에서 받아 둔 값
+    const m = matchCs(rows.filter((x) => x.receipt_date >= CS_FROM), live?.rows ?? [], live?.goneFrom ?? '');
+    for (const { row: r, hits } of m.picked) {
+      const open = hits.length ? hits.every((h) => h.open) : storedOpen(r);
+      push(r, outcomeOf(open, hits.map(csResultOf).find(Boolean) || text(r.cs_result).trim() || text(r.cs_sheet)));
+    }
+    const inPeriod = m.fresh.filter((r) => r.receiptDate >= CS_FROM && r.receiptDate >= from && r.receiptDate <= to);
+    const known = inPeriod.length ? await knownKeys(sb, inPeriod) : new Set<string>();
+    const fresh = inPeriod.filter((r) => !known.has(r.key));
+    for (const r of fresh) {
+      const c = ticketFromWindow(r)?.content;
+      if (!c) continue;
+      tickets.push({ id: r.key.replace(/^app:/, ''), receiptDate: r.receiptDate, vendor: c.vendor, leaseNo: c.lease_no, assetNo: c.asset_no, model: c.model, item: c.item, title: c.title, summary: summaryOf(c.title, c.symptom), ...outcomeOf(r.open, csResultOf(r)) });
+    }
+
+    const cs: OpsCsInfo = {
+      state: to < CS_FROM ? 'none' : !live ? 'stored' : live.ok ? 'live' : 'failed',
+      count: { 접수: 0, 진행중: 0, 완료: 0 },
+      ledgerOnly: m.ledgerOnly.filter((r) => !r.sheet_gone).length,
+    };
+    for (const p of m.picked) cs.count[p.hits.length ? csLabelOf(p.hits.find((h) => !h.open) ?? p.hits[0]) : storedOpen(p.row) ? '접수' : '완료'] += 1;
+    for (const r of fresh) cs.count[csLabelOf(r)] += 1;
+    console.log(
+      `[ops-report] tickets period=${period} rows=${rows.length} used=${tickets.length} truncated=${truncated} cs=${cs.state} csRows=${live?.rows.length ?? 0} fresh=${fresh.length} ledgerOnly=${cs.ledgerOnly} ms=${Date.now() - t0}`,
+    );
+    return { ok: true, tickets, truncated, today, cs };
   } catch (err) {
     const code = err instanceof OpsSourceError ? err.pgCode : 'exception';
     if (code === '42P01' || code === 'PGRST205') return { ok: false, code: 'no_table', error: 'ITAS 표가 아직 없어요 — ITAS SQL 을 먼저 실행해 주세요' };

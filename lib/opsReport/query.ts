@@ -133,6 +133,7 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
     ok: true,
     period,
     rows,
+    cs: src.cs,
     registered: active.length,
     stopped: regs.list.length - active.length,
     unregistered: regs.state === 'ok' ? groups.filter((g) => g.flag === '' && !regOf.has(g.key)).length : 0,

@@ -119,6 +119,7 @@ export async function generateOpsDrafts(input: {
       console.warn(`[ops-report] generate ${trigger} period=${period} works_${idx.code}`);
       return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 업체를 묶을 수 없어요 — 잠시 뒤 다시 해 보세요(만든 것 없음)' };
     }
+    if (src.cs.state === 'failed') errors.push('cs_stored');
     const index = idx.index;
     const groups = new Map(groupByCompany(src.tickets, { saved: [...regs, ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index.companies }).map((g) => [g.key, g]));
     const targets = usable.slice(0, OPS_GENERATE_MAX_COMPANIES).map((r) => groups.get(r.key) ?? emptyGroup(r.key, r.name));

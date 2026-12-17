@@ -103,11 +103,18 @@ export type OpsRunBrief = {
 
 export type OpsTableState = 'ok' | 'no_table' | 'error';
 
+/**
+ * AS 접수·처리 완료를 어디서 셌나(source.ts) — live 방금 CS 에서 읽음 · stored CS 에서 받아 둔 값(석 달 넘게 지난 달) · failed CS 를 지금 못 읽어 받아 둔 값 ·
+ * none CS 에 기록이 없던 때(2026년 9월까지 — 누적 시트). count = 그 기간 전체 업체의 CS 상태별 건수(받아 둔 값은 접수·진행중을 못 갈라 접수로), ledgerOnly = CS 에 없어 안 센 누적 시트 기록.
+ */
+export type OpsCsInfo = { state: 'live' | 'stored' | 'failed' | 'none'; count: Record<'접수' | '진행중' | '완료', number>; ledgerOnly: number };
+
 export type OpsListResult =
   | {
       ok: true;
       period: string;
       rows: OpsManageRow[];
+      cs: OpsCsInfo;
       /** 등록(사용) 업체 수 · 중지한 업체 수 — 등록 표가 없으면 0 */
       registered: number;
       stopped: number;

@@ -9,6 +9,7 @@ import {
   OPS_SEND_LABEL,
   OPS_SEND_STATUSES,
   OPS_STATUS_LABEL,
+  type OpsCsInfo,
   type OpsListResult,
   type OpsManageRow,
   type OpsReportRecord,
@@ -25,7 +26,7 @@ import './opsReport.css';
 
 /**
  * IT 운영 보고서 관리(/ops-report?p=&c=&s=) — 사용자 견본(2026-12-16) 모양: 제목 + [업체 등록] · 카드 4개 · 조회 줄 · 월별 보고서 목록 · 운영 절차.
- * - 줄 = 등록 업체(사용 중) + 이 기간 보고서가 저장된 업체(등록 중지·미등록이어도). 숫자는 저장된 보고서 것, 없으면 지금 ITAS 에서 센 것.
+ * - 줄 = 등록 업체(사용 중) + 이 기간 보고서가 저장된 업체(등록 중지·미등록이어도). 숫자는 저장된 보고서 것, 없으면 지금 CS 에서 센 것(2026년 9월까지는 ITAS 표).
  * - 연도·월은 [조회]를 눌러야 바뀌고, 업체·전송 상태는 고르면 바로 걸러짐. 카드는 거르기와 상관없이 그 기간 전체.
  * - 작성 상태와 전송 상태는 따로. 전송은 사람이 하고 [전송 기록]에 결과만 적음(이 앱은 안 보냄).
  * - SQL 49·55 실행 전에는 등록·생성·기록 단추를 막고 무엇을 해야 하는지 띠로 알림.
@@ -36,6 +37,18 @@ type Panel = { kind: 'register' } | { kind: 'company'; key: string; name: string
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
 const RUN_STATE: Record<OpsRunBrief['state'], string> = { running: '도는 중', ok: '끝남', partial: '일부만 됨', failed: '실패', switch_off: '자동 꺼짐(기록만)' };
+
+/** AS 접수·처리 완료를 어디서 셌는지 한 줄 — CS 접수리스트 숫자와 견줄 수 있게 전체 건수도 */
+function csLine(cs: OpsCsInfo, period: string): string {
+  if (cs.state === 'none') return 'AS 접수·처리 완료: 2026년 9월까지는 CS 에 IT 접수 기록이 없어 누적 IT AS접수 시트 기록으로 셌어요.';
+  const c = cs.count;
+  const how = cs.state === 'live' ? 'CS 에서 방금 읽음' : 'CS 에서 받아 둔 값';
+  return (
+    `AS 접수·처리 완료: FIRSTOA CS 접수리스트(IT) 기준 · ${how} — ${periodLabel(period)} 전체 업체 ${c.접수 + c.진행중 + c.완료}건(접수 ${c.접수} · 진행중 ${c.진행중} · 완료 ${c.완료}).` +
+    (cs.ledgerOnly ? ` CS 에 없는 시트 기록 ${cs.ledgerOnly}건은 세지 않았어요.` : '') +
+    ' 이미 만든 보고서의 숫자는 그 보고서에서 자동 집계를 다시 해야 바뀌어요.'
+  );
+}
 
 function runLine(r: OpsRunBrief): string {
   const c = r.counts;
@@ -225,7 +238,8 @@ export default function OpsReportListView({
     const rep = r.report;
     const status = rep?.status;
     const n = rep?.counts ?? r.live;
-    /** 저장된 숫자와 지금 ITAS 가 다르면(확정 전) 알림 */
+    const nowFrom = data?.cs.state === 'none' ? 'ITAS' : 'CS';
+    /** 저장된 숫자와 지금 센 숫자가 다르면(확정 전) 알림 */
     const was = rep?.autoCounts;
     const now = was && status !== 'final' && (was.received !== r.live.received || was.done !== r.live.done);
     const fixed = was && rep.counts && (was.received !== rep.counts.received || was.done !== rep.counts.done);
@@ -241,10 +255,10 @@ export default function OpsReportListView({
         <td>{periodLabel(loaded)}</td>
         <td>
           {n.received}건{fixed ? <span className="opr-co-sub">보정 반영</span> : null}
-          {now ? <span className="opr-co-sub warn">지금 ITAS {r.live.received}건</span> : null}
+          {now ? <span className="opr-co-sub warn">지금 {nowFrom} {r.live.received}건</span> : null}
         </td>
         <td>
-          {n.done}건{now ? <span className="opr-co-sub warn">지금 ITAS {r.live.done}건</span> : null}
+          {n.done}건{now ? <span className="opr-co-sub warn">지금 {nowFrom} {r.live.done}건</span> : null}
         </td>
         <td>
           <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '미작성'}</span>
@@ -413,6 +427,7 @@ export default function OpsReportListView({
       ) : null}
       {error ? <div className="opr-band bad">{error}</div> : null}
       {data?.truncated ? <div className="opr-band warn">접수가 너무 많아 앞부분만 셌어요 — 기간을 좁혀 주세요.</div> : null}
+      {data?.cs.state === 'failed' ? <div className="opr-band warn">FIRSTOA CS 를 지금 못 읽어 AS 건수를 마지막으로 받아 둔 값으로 셌어요 — 잠시 뒤 [조회]를 눌러 주세요.</div> : null}
       {data?.worksNames === 'error' ? <div className="opr-band warn">임대리스트 거래처명을 못 읽어 AS 건수가 적게 보일 수 있어요 — 잠시 뒤 [조회]를 눌러 주세요. 그동안 업체 등록과 보고서 생성은 막혀요.</div> : null}
 
       {data ? (
@@ -454,9 +469,10 @@ export default function OpsReportListView({
               )}
             </tbody>
           </table>
+          <p className="opr-run">{csLine(data.cs, loaded)}</p>
           {data.unregistered > 0 ? (
             <p className="opr-run">
-              {periodLabel(loaded)} ITAS 접수가 있는데 등록 안 한 업체가 {data.unregistered}곳 있어요 — 보고서를 만들려면 [+ 업체 등록]에서 골라 주세요.
+              {periodLabel(loaded)} IT 접수가 있는데 등록 안 한 업체가 {data.unregistered}곳 있어요 — 보고서를 만들려면 [+ 업체 등록]에서 골라 주세요.
             </p>
           ) : null}
         </section>
