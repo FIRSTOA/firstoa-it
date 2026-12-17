@@ -21,7 +21,7 @@ import {
   isAssignmentsTableMissing,
 } from '@/lib/billingAllocation';
 import type { AllocationReview } from '@/lib/billingAllocationTypes';
-import { listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
 import { failedEveryTab, inventoryReadWarning } from '@/lib/inventory/tabRead';
 import {
   ASSET_PURCHASE_INFO_TABLE,
@@ -382,8 +382,9 @@ export async function clearRentalAllocation(
 }
 
 /**
- * IT재고 시리얼 일치 — 버튼을 눌렀을 때만, 호출당 listAllAssets 1번(5탭 한 번에 읽기 = 구글 읽기 1회).
- * 못 읽은 탭이 있으면 warning(그 탭 시리얼은 못 찾음 — 화면이 알림에 덧붙임), 전부 못 읽으면 오류.
+ * IT재고 시리얼 일치 — 버튼을 눌렀을 때만, 호출당 읽기 입구 1번(구글시트 batchGet 1회 또는 앱 DB — ②단계 M2).
+ * 칸 묶음은 'list'(시리얼·자산번호만 쓰지만, 묶음은 count/list/detail 셋뿐이고 'count' 에는 시리얼이 없습니다).
+ * 못 읽은 탭이 있으면 warning(그 탭 시리얼은 못 찾음 — 화면이 알림에 덧붙임), 전부 못 읽으면 오류(앱 DB 실패도 전부 못 읽음으로 옴).
  */
 export async function suggestFromInventory(
   serials: string[],
@@ -393,7 +394,7 @@ export async function suggestFromInventory(
     .filter((s) => s.norm.length >= 4 && s.norm !== '-');
   if (wanted.length === 0) return { ok: true, matches: {}, warning: '' };
   try {
-    const read = await listAllAssets();
+    const read = await readInventoryAssets('billing-serial', { fields: 'list' });
     if (failedEveryTab(read.failed)) return { ok: false, error: inventoryReadWarning(read.failed, '') };
     const assets = read.assets;
     const byNorm = new Map<string, Set<string>>();

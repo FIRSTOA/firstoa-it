@@ -39,6 +39,7 @@ import {
   markRemovedStockAssets,
   readModelScreenRows,
   readStockAssetDigests,
+  readSyncState,
   stockRowKey,
   upsertModelScreenRows,
   upsertStockAssets,
@@ -427,6 +428,38 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
     });
   } catch (err) {
     return failResult(err, { ...base, runId });
+  }
+}
+
+// ───────── 화면이 열릴 때 저절로 담기(깨우기) ─────────
+
+/**
+ * **화면이 열릴 때 응답 뒤(`after()`)에 한 번 깨우기** — 2026-12-18 M2 에 홈 화면(app/home/page.tsx)에 있던
+ * 판단을 그대로 옮겨 온 함수입니다(동작 변화 0). 부르는 곳은 **`after()` 안에서 한 줄**:
+ *
+ *   import { after } from 'next/server';
+ *   after(wakeInventoryImport);
+ *
+ * ── 지키는 것 ──
+ *  - **예외를 던지지 않습니다** — 깨우기가 실패해도 화면은 그대로 떠야 합니다(까닭만 서버 로그에).
+ *  - 스위치가 꺼져 있으면 **DB 도 안 읽고** 바로 끝냅니다(`runInventoryImport` 를 부르면 담기 상태 줄에
+ *    'switch_off' 를 적으므로 여기서 먼저 멈춥니다 — 예전 홈 코드와 같습니다).
+ *  - 마지막 담기 성공이 `INVENTORY_IMPORT_AUTO_GAP_MS`(10분) 안이면 아무것도 안 합니다.
+ *    그래도 겹침은 담기 쪽 `claimStockImportRun` 차지가 한 번 더 막습니다(두 사람이 동시에 열어도 한 번).
+ *  - **`after()` 안에서는 `requireUser()` 를 부르지 마세요**(쿠키가 없습니다 — CLAUDE.md 규칙).
+ *    이 함수도 로그인·사용자 정보를 한 줄도 읽지 않습니다.
+ *  - 읽는 화면(②단계 M1·M2)에서도 부르므로, 홈을 안 거치고 바로 들어와도 값이 오래되지 않습니다.
+ */
+export async function wakeInventoryImport(): Promise<void> {
+  if (!INVENTORY_IMPORT_ENABLED) return;
+  try {
+    const st = await readSyncState();
+    const okAt = st?.last_success_at ? new Date(st.last_success_at).getTime() : 0;
+    if (Date.now() - okAt <= INVENTORY_IMPORT_AUTO_GAP_MS) return;
+    const r = await runInventoryImport({ trigger: 'auto' });
+    if (!r.ok && r.code !== 'skipped') console.warn(`${INVENTORY_LOG_TAG} 저절로 담기 실패`, r.code);
+  } catch (err) {
+    console.warn(`${INVENTORY_LOG_TAG} 저절로 담기 오류`, err instanceof Error ? err.name : 'unknown');
   }
 }
 

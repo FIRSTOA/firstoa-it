@@ -235,6 +235,15 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   // 두 화면 모두 "📦 n분 전 재고 기준" 띠로 언제 담은 값인지 보여 줍니다(lib/inventory/freshness.ts).
   'pc-lifecycle',
   'sales',
+  // 2026-12-18 M2 — 재고 숫자를 **보여 주기만** 하는 화면들(여전히 시트·DB 쓰기 0, 영업웹 창구는 안 건드림).
+  // 띠는 재고가 **본문**인 재고 현황판에만 답니다 — 홈 카드·입고·자산 이력·청구는 재고가 보조라 띠를 안 붙입니다
+  // (못 읽었을 때는 거기서도 예전과 같은 "못 읽었어요" 띠·오류가 뜹니다 — "0대"로 보이지 않게).
+  'inventory-status',
+  'home-card',
+  'receiving-stats',
+  'receiving-inventory',
+  'asset-history',
+  'billing-serial',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */

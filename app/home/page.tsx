@@ -32,9 +32,7 @@ import {
   loadStocktakeCard,
   todayHeading,
 } from '@/lib/homeDashboard';
-import { readSyncState } from '@/lib/inventory/assetStore';
-import { INVENTORY_IMPORT_AUTO_GAP_MS, INVENTORY_IMPORT_ENABLED } from '@/lib/inventory/config';
-import { runInventoryImport } from '@/lib/inventory/importFromSheets';
+import { wakeInventoryImport } from '@/lib/inventory/importFromSheets';
 import { runItasImport } from '@/lib/itas/importer';
 import { runSalesConfirmImport } from '@/lib/salesConfirms/importer';
 
@@ -88,19 +86,8 @@ export default async function HomePage() {
     });
   }
   // IT 재고 시트 → 앱 DB 담기: 마지막 성공이 10분 넘었으면 응답 뒤에 한 번(겹침은 담기 차지가 막음). 홈 응답은 안 기다림.
-  if (INVENTORY_IMPORT_ENABLED) {
-    after(async () => {
-      try {
-        const st = await readSyncState();
-        const okAt = st?.last_success_at ? new Date(st.last_success_at).getTime() : 0;
-        if (Date.now() - okAt <= INVENTORY_IMPORT_AUTO_GAP_MS) return;
-        const r = await runInventoryImport({ trigger: 'auto' });
-        if (!r.ok && r.code !== 'skipped') console.warn('[inventory-import] 홈 담기 실패', r.code);
-      } catch (err) {
-        console.warn('[inventory-import] 홈 담기 오류', err instanceof Error ? err.name : 'unknown');
-      }
-    });
-  }
+  // 판단은 lib/inventory/importFromSheets.ts `wakeInventoryImport` 한 곳 — 재고를 읽는 화면들도 같은 함수를 부릅니다(2026-12-18 M2).
+  after(wakeInventoryImport);
   const fast = [prep.card, salesConfirm, itas, receiving, stocktake, billing, aiSub, notice];
   const todo = fast.filter((c) => c.alert && (c.tone === 'bad' || c.tone === 'warn'));
   const failed = fast.filter((c) => c.error).length;

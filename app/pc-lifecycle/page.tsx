@@ -1,8 +1,10 @@
+import { after } from 'next/server';
 import { Suspense } from 'react';
 import InventoryReadWarning from '@/components/InventoryReadWarning';
 import PageLoading from '@/components/PageLoading';
 import PcLifecyclePage from '@/components/pcLifecycle/PcLifecyclePage';
 import Shell from '@/components/Shell';
+import { wakeInventoryImport } from '@/lib/inventory/importFromSheets';
 import { loadPcLifecycle } from '@/lib/pcLifecycle/load';
 import { criteriaFromParams } from '@/lib/pcLifecycle/view';
 
@@ -26,6 +28,9 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
 export default async function Page({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   const criteria = criteriaFromParams(first(sp.years), first(sp.gen));
+  // 화면을 보낸 뒤 "시트 → 앱 DB 담기"를 한 번 깨웁니다(마지막 성공이 10분 안이면 아무것도 안 함).
+  // 홈을 안 거치고 바로 들어와도 값이 오래되지 않게 — 실패해도 화면은 그대로 뜹니다.
+  after(wakeInventoryImport);
   // 메뉴·제목은 바로 보내고, 시트·임대리스트를 읽는 동안 본문 자리에 "불러오는 중"
   return (
     <Shell activeMenu={MENU} title={TITLE} note={NOTE}>

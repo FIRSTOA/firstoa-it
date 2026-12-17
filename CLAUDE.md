@@ -1068,6 +1068,21 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **알고 감**: ⓐ 누가 구글시트를 직접 고치면 **다음 담기까지(보통 10분, 밤·주말엔 더) 두 화면에 안 보임** — 띠가 알림 ⓑ 담기를 깨우는 곳은 **홈(10분)과 `/inventory-migration` [지금 담기]** 뿐이라, 홈을 안 거치고 바로 들어오면 값이 오래될 수 있음(설계 M0-F "M1 화면에서도 깨우기"는 **아직 안 붙임**) ⓒ `/sales` 는 판매 기기를 찾으려고 다섯 품목 2,908줄을 다 읽음(위치로 미리 거르면 `parseLocationStatus_` 사본이 생겨 안 함).
 - 다음(M2) = 재고 현황판·홈 IT재고 카드·입고 📊·입고 화면 IT재고 칸·자산 이력 빈 칸·청구 시리얼 찾기. **묶음마다 배포하고 눈으로 숫자를 견준 뒤** 다음 화면(목록을 늘리는 커밋은 사용자 승인 뒤).
 
+### ②단계 M2 — 재고를 보여 주기만 하는 화면 여섯 곳 — 2026-12-18 (켠 채 배포)
+
+사용자 2026-12-18 **"영업쪽시트가 연결되어있으면 그건 우선 놔두고 it재고 시트부터 끊어"** → **IT재고 워크북(`GOOGLE_INVENTORY_SHEET_ID`)만** 끊는 데 집중(영업 확인서 시트·CS AS접수 시트·works 는 범위 밖).
+M1 과 **같은 입구·같은 방식**으로 여섯 scope 를 넓혔습니다 — 전부 **재고 숫자를 보여 주기만** 하는 곳(쓰기 0, 영업웹으로 숫자가 안 나감).
+- **`INVENTORY_DB_SCOPES` 에 더한 여섯**: `inventory-status`(재고 현황판) · `home-card`(홈 IT 재고 카드) · `receiving-inventory`(입고 화면 재고 칸) · `receiving-stats`(입고 📊) · `asset-history`(빈 '무엇' 칸·나간 기기 집계·시리얼 되찾기) · `billing-serial`(청구 시리얼 찾기). **이름은 M0 때 `InventoryReadScope` 에 적어 둔 그대로** — 바꾸지 말 것(타입이 막음).
+- **칸 묶음**: `home-card` 만 **`count`**(상태별 대수 + 악성 표시만 셈 — 사양·모델을 한 글자도 안 그림), 나머지 다섯은 **`list`**. 재고 현황판은 `count` 로 **못 바꿈** — `zoneStatus` 가 구분·사양·화면크기·모델을 쓰고, 비면 세부구분 표가 통째로 갈라짐.
+  `billing-serial` 은 실제로 `asset_id`·`serial_no` 둘만 쓰지만 **`count` 에 시리얼이 없어** `list`(묶음을 넷으로 늘리는 대신 넓게 둠 — 전송량이 아까우면 그때 좁은 묶음 추가).
+- **띠는 재고가 본문인 화면에만** — `StockFreshnessBand` 는 재고 현황판 하나. 홈 카드·입고·자산 이력·청구는 재고가 보조라 안 붙임(못 읽었을 때는 그 화면의 기존 오류·띠가 그대로 알림 — "0대"로 안 보임). 홈 카드는 `read.error` 면 숫자 대신 까닭을 카드에.
+- **`lib/assetOutboundSource.ts` 는 안 고침** — 부르는 쪽 둘(`asset-history/outboundActions.ts`·`receiving/statsActions.ts`)이 `readInventory` 를 넘김. 그래서 자산 이력과 입고 📊 를 **따로 되돌릴 수 있음**.
+- **담기 깨우기 `importFromSheets.wakeInventoryImport()`** — 홈(`app/home/page.tsx`)에 있던 판단(스위치 → 10분 간격 → `runInventoryImport({trigger:'auto'})`)을 그대로 옮긴 공용 함수(동작 변화 0). 부르는 곳 넷 = 홈 · `/pc-lifecycle` · `/sales` · `/inventory-status` 의 `after()` + 입고 액션 `loadReceivingInventory`(입고는 page 가 아니라 액션으로 재고를 읽음).
+  **예외를 안 던짐**(화면은 그대로 떠야 함) · **`after()` 안이라 `requireUser` 안 부름** · 겹침은 담기 쪽 `claimStockImportRun` 차지가 또 막음.
+- **아직 시트를 바로 읽는 곳**(M3): `/`(IT 재고 리스트)·`app/actions.ts` · 실재고 조사 · 반출 · 오버홀 · 출고 예정(`lib/stockForecast/*`) · 임대중 점검(`rentalGap*`) · 외부AS 기기 찾기 · 인치 넣기 · **영업웹 창구 셋**(`lib/stockExport/*` — 숫자가 밖으로 나가므로 맨 뒤). `getAssetLifecycle` 은 **길이 섞여 있음** — 자산번호로 찾는 `getAssetFromSheets` 는 아직 시트(번호 하나에 최대 11회), 못 찾았을 때 시리얼 되찾기만 앱 DB(합치려면 `readStockAssetsFields` 에 자산번호 거르기를 더해야 함 — M3).
+- **★ ④단계(시트 끄기) 때 같이 풀 것 — `isInventorySheetConfigured()` 가드 네 곳**: `homeDashboard.loadInventoryCard` · `app/asset-history/page.tsx` · `app/receiving/statsActions.ts` · `lib/assetOutboundSource.ts`. 지금은 운영에 시트가 설정돼 있어 동작이 같지만, **환경값을 지우면 그 화면들이 통째로 빕니다.**
+- 안 바뀐 것: `sheets.ts`·`sheetCellPlan.ts`·`lib/stockExport/*`·`app/globals.css`·`lib/assetOutboundSource.ts`·`app/page.tsx`·`app/actions.ts`·`stocktake`·`withdrawal`·`overhaulSpec`·`stockForecast` **diff 0**. 새 `revalidatePath`·`setInterval`·폴링 0. First Load 는 재고 현황판만 +1kB(띠).
+
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

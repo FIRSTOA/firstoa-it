@@ -4,7 +4,8 @@ import { findAsRecords, isAsSheetConfigured, type AsRecord } from '@/lib/as/shee
 import { computeRentalTerm, groupRentalRows, rowToBillingLine, sumConfirmedBilling, type BillingLineRow } from '@/lib/billing';
 import { assignedRentalRowsForAsset } from '@/lib/billingAllocation';
 import { parseKoreanWon } from '@/lib/currency';
-import { getAssetFromSheets, isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { getAssetFromSheets, isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { inventoryReadWarning } from '@/lib/inventory/tabRead';
 import { rowToReceiving, type ReceivingRow } from '@/lib/receiving';
 import {
@@ -62,7 +63,8 @@ export async function getAssetLifecycle(rawQuery: string): Promise<LifecycleResu
 
   const supabase = createAdminClient();
 
-  // 1) IT재고 시트 — 자산번호로 먼저, 없으면 시리얼로(5탭 한 번에 읽기 1회).
+  // 1) IT재고 — 자산번호로 먼저(시트 한 줄 찾기), 없으면 시리얼로 전체에서(읽기 입구 1회 — ②단계 M2).
+  // 시리얼 쪽 칸 묶음은 'list'(품목·제조사·모델·위치·비고·시리얼 — 아래 asset 으로 내보내는 칸이 다 들어 있음).
   // 못 읽었으면 "IT재고에 없는 자산"으로 보이지 않게 inventoryWarning 으로 알림(예전엔 로그만 남기고 없는 것처럼 보였음).
   let asset: Asset | null = null;
   let inventoryWarning = '';
@@ -70,13 +72,13 @@ export async function getAssetLifecycle(rawQuery: string): Promise<LifecycleResu
     try {
       asset = await getAssetFromSheets(query);
       if (!asset) {
-        const read = await listAllAssets();
+        const read = await readInventoryAssets('asset-history', { fields: 'list' });
         asset = read.assets.find((a) => a.serialNo.trim().toUpperCase() === query) ?? null;
         if (!asset) inventoryWarning = inventoryReadWarning(read.failed, '그 탭에 있는 자산이면 현재 위치·상태가 안 보일 수 있어요.');
       }
     } catch (err) {
       console.error('[lifecycle] IT재고 조회 실패:', err instanceof Error ? err.message : err);
-      inventoryWarning = 'IT재고 시트를 못 읽었어요(구글시트 읽기 한도일 수 있어요) — 1분쯤 뒤 다시 조회해 주세요. 현재 위치·상태가 안 보일 수 있어요.';
+      inventoryWarning = 'IT재고를 못 읽었어요(구글시트 읽기 한도일 수 있어요) — 1분쯤 뒤 다시 조회해 주세요. 현재 위치·상태가 안 보일 수 있어요.';
     }
   }
 

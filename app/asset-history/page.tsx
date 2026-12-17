@@ -7,7 +7,8 @@ import Shell from '@/components/Shell';
 import { rowToAssetMovement, type AssetMovementRow, type HistoryRow } from '@/lib/assetMovements';
 import { isEmptyWhat, whatOf, type LiveWhatResult } from '@/lib/inventory/assetWhat';
 import { isMissingWhatColumns } from '@/lib/inventory/movements';
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { ASSET_MOVEMENTS_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 // 이력은 매 요청마다 최신 상태를 읽습니다.
@@ -37,10 +38,15 @@ function withWhatFrom(movements: ReturnType<typeof rowToAssetMovement>[]): Histo
   });
 }
 
+/**
+ * 빈 '무엇' 칸을 IT재고 **지금 값**으로 채우기 — 읽기 입구(readInventoryAssets) 하나로 갑니다(②단계 M2).
+ * 칸 묶음은 'list' — `whatOf` 가 품목·구분코드·사양·화면크기·모델을 봅니다(lib/inventory/assetWhat.ts).
+ * 못 읽으면 failed 가 다섯 탭 전부로 와서 표가 지금처럼 "못 채웠어요"로 알립니다(빈 값을 조용히 넘기지 않음).
+ */
 async function readLiveWhat(rows: HistoryRow[]): Promise<LiveWhatResult> {
   try {
     const wanted = new Set(rows.filter((r) => r.whatFrom === 'none').map((r) => r.assetNumber));
-    const { assets, failed } = await listAllAssets();
+    const { assets, failed } = await readInventoryAssets('asset-history', { fields: 'list' });
     const byAsset: Record<string, ReturnType<typeof whatOf> & { category: string }> = {};
     for (const a of assets) {
       if (!wanted.has(a.assetId)) continue;
@@ -50,7 +56,7 @@ async function readLiveWhat(rows: HistoryRow[]): Promise<LiveWhatResult> {
     return { ok: true, byAsset, failed };
   } catch (err) {
     console.error('[asset-history] IT재고 읽기 실패:', err instanceof Error ? err.message.slice(0, 120) : 'unknown');
-    return { ok: false, error: 'IT재고 시트를 읽지 못해 구분·사양의 지금 값을 못 채웠어요.' };
+    return { ok: false, error: 'IT재고를 읽지 못해 구분·사양의 지금 값을 못 채웠어요.' };
   }
 }
 

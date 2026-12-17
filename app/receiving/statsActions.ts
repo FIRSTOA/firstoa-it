@@ -4,6 +4,7 @@ import { listAllAssetsUnified } from '@/app/stocktake/actions';
 import { loadOutboundSummary } from '@/lib/assetOutboundSource';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { gubunFromLabel } from '@/lib/inventory/gubunRule';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
 import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failAllTabs, type InventoryRead } from '@/lib/inventory/tabRead';
 import { isMissingSpecLabelColumn } from '@/lib/receiving';
@@ -34,16 +35,20 @@ type PgErr = { code?: string | null; message?: string | null };
 /**
  * 📊 구매·나감 통계 — 읽기만(쓰기 0), revalidatePath 없음. range = 한국 날짜 'YYYY-MM-DD' 양끝 포함, 최대 92일.
  * 나감 = 자산 이력 '나간 기기 집계'와 같은 읽기(lib/assetOutboundSource.ts), 구매 = 입고 대장(필요한 칸만·페이지로 끝까지),
- * IT재고 = 요청당 listAllAssets 최대 1번(나감 빈 칸·구매 줄 구분·지금 내부재고가 같이 씀). 못 읽은 탭은 failed 로.
+ * IT재고 = 요청당 읽기 입구 최대 1번(나감 빈 칸·구매 줄 구분·지금 내부재고가 같이 씀). 못 읽은 탭은 failed 로.
  */
 export async function getReceivingInOutStats(range: {
   from: string;
   to: string;
 }): Promise<{ ok: true; stats: InOutStats; failed: TabReadFailure[] } | { ok: false; error: string }> {
-  // 시트는 이 요청에서 한 번만 읽음(나감 쪽이 먼저 부르든 아래에서 부르든 같은 결과를 나눠 씀)
+  // IT재고는 이 요청에서 한 번만 읽음(나감 쪽이 먼저 부르든 아래에서 부르든 같은 결과를 나눠 씀).
+  // 읽는 곳은 입구 한 곳(readInventoryAssets) — 스위치에 따라 구글시트 batchGet 1회 또는 앱 DB(2026-12-18 M2).
+  // 칸 묶음 'list' — 나감·구매 줄의 세부 구분과 '지금 내부재고'가 품목·구분코드·사양·화면크기·모델·위치·비고를 다 씁니다.
+  // (INVENTORY_DATA_SOURCE=supabase 모드는 예전 길 그대로 — 담아 둔 사본은 시트 거울이라 그 모드에서는 안 씀)
   let inventoryPromise: Promise<InventoryRead> | null = null;
   const readInventory = (): Promise<InventoryRead> => {
-    inventoryPromise ??= listAllAssetsUnified();
+    inventoryPromise ??=
+      DATA_SOURCE === 'sheets' ? readInventoryAssets('receiving-stats', { fields: 'list' }) : listAllAssetsUnified();
     return inventoryPromise;
   };
 

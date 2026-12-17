@@ -28,7 +28,8 @@ import { readConfirmPrepBadges } from '@/lib/salesConfirms/prepLink';
 import { assetHasStatus } from '@/lib/filters';
 import { getSheetsClient } from '@/lib/googleAuth';
 import { withRepairPending } from '@/lib/inventory/repairPendingSource';
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failedEveryTab, inventoryReadShortWarning } from '@/lib/inventory/tabRead';
 import {
   SALES_STATE_DELETED,
@@ -362,12 +363,19 @@ export async function loadContractsCard(): Promise<WorkCard> {
   }
 }
 
-/** IT 재고(구글시트 — 느림) — 바로 출고 가능한 상품화완료가 핵심 */
+/**
+ * IT 재고 카드 — 바로 출고 가능한 상품화완료가 핵심.
+ * 읽기는 **입구 한 곳**(lib/inventory/readSource.ts)으로 — 스위치에 따라 구글시트 batchGet 1회 또는 앱에 담아 둔 사본(2026-12-18 M2).
+ * 칸 묶음은 'count'(품목·자산번호·위치·비고) — 이 카드는 **상태별 대수와 악성 표시만** 세고 사양·모델을 안 보여 주기 때문입니다.
+ * 홈 카드는 재고가 보조라 "📦 n분 전" 띠를 달지 않습니다(못 읽으면 지금처럼 카드에 "못 읽었어요").
+ */
 export async function loadInventoryCard(): Promise<WorkCard> {
   const href = '/';
   if (!isInventorySheetConfigured()) return errorCard('inventory', 'IT 재고', '🖥️', href, '재고 시트 설정이 필요해요.');
   try {
-    const read = await listAllAssets();
+    const read = await readInventoryAssets('home-card', { fields: 'count' });
+    // 앱 DB 를 못 읽었을 때(시트로 안 되돌아감 — R4): 숫자 대신 그 까닭을 그대로(0대로 보이지 않게)
+    if (read.error) return errorCard('inventory', 'IT 재고', '🖥️', href, read.error.message);
     // 다섯 탭 다 못 읽으면 숫자 대신 "못 읽었어요"(0대로 보이지 않게), 일부만이면 숫자는 보여 주고 한 줄 경고(주황)
     if (failedEveryTab(read.failed)) {
       return errorCard('inventory', 'IT 재고', '🖥️', href, inventoryReadShortWarning(read.failed));

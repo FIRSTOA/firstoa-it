@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import InventoryReadWarning from '@/components/InventoryReadWarning';
 import StockFreshnessBand from '@/components/inventory/StockFreshnessBand';
 import SalesPage from '@/components/sales/SalesPage';
@@ -6,6 +7,7 @@ import Shell from '@/components/Shell';
 import { listAllAssetsUnified } from '@/app/stocktake/actions';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { stockFreshnessView } from '@/lib/inventory/freshness';
+import { wakeInventoryImport } from '@/lib/inventory/importFromSheets';
 import { readInventoryAssets, stockFreshnessOf, type InventoryReadResult } from '@/lib/inventory/readSource';
 import { failAllTabs } from '@/lib/inventory/tabRead';
 import { rowToSale, type SaleRow } from '@/lib/sales';
@@ -35,6 +37,10 @@ export default async function Page() {
       </Shell>
     );
   }
+
+  // 화면을 보낸 뒤 "시트 → 앱 DB 담기"를 한 번 깨웁니다(마지막 성공이 10분 안이면 아무것도 안 함).
+  // 홈을 안 거치고 바로 들어와도 값이 오래되지 않게 — 실패해도 화면은 그대로 뜹니다.
+  after(wakeInventoryImport);
 
   // "재고에서 판매로 표시된 자산"은 IT재고(구글시트 5탭 또는 앱 DB)를 읽어야 합니다. 기다리지 않고
   // 판매 기록부터 보낸 뒤, 도착하면 그 칸만 채웁니다(useStreamedValue).
