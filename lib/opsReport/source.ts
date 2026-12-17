@@ -6,7 +6,8 @@ import 'server-only';
  *   창구는 92일까지만 주므로 그보다 옛날이거나 창구를 못 읽으면 CS 에서 받아 둔 값(cs_handling)으로. CS 에 없는 누적 시트 전용 줄은 안 셈(중복 집계 방지).
  * - 그 전 = CS 에 기록이 없어 예전 방식 그대로: 흡수된 줄(merged_into)·목록 기본 숨김(앱 지움·IT 아님·시트에서 사라짐 + 처리 줄 없음)을 뺌
  *   — ITAS 목록과 같은 판정(rules.isHiddenByDefault·isOpenForIt — 사본 금지).
- * - 연락처·주소·증상 원문·사진은 안 읽음(요약 summary 는 가져올 때 전화 꼴을 가린 값). 처리여부는 jsonb 안 result 한 칸만(->>).
+ * - 연락처·주소·사진은 안 읽음(요약 summary 는 가져올 때 전화 꼴을 가린 값). 처리여부는 jsonb 안 result 한 칸만(->>).
+ * - detail = 보고서 하나를 만들 때만 증상·처리내용 원문·작업 시각·S/N 도 읽어 **다듬은 글(detail.ts)만** 내보냄 — 원문·사람 이름은 이 파일 밖으로 안 나감(목록 화면은 안 읽음).
  * - 기간 안 접수 = readOpsTickets · 전체 기간 상호 글자만 = readAllVendors(업체 등록창).
  * - Supabase 한 번 1000줄 → 페이지로(상한 20000줄 → truncated).
  * - 로그 '[ops-report]' code·건수만.
@@ -19,8 +20,9 @@ import { fetchWindowList } from '@/lib/itas/window';
 import { createAdminClient, isSupabaseConfigured, ITAS_TICKETS_TABLE, ITAS_WORK_TABLE } from '@/lib/supabase/server';
 import type { OpsTicket } from './aggregate';
 import { CS_FROM, csLabelOf, csResultOf, matchCs } from './csTickets';
+import { actionOf, holdOf, howOf, saidTimes, symptomOf, workMinutes } from './detail';
 import { periodRange } from './period';
-import type { OpsCsInfo } from './types';
+import { OPS_LINE_ACT_MAX, OPS_LINE_TEXT_MAX, type OpsCsInfo } from './types';
 
 type Supa = ReturnType<typeof createAdminClient>;
 type DbError = { code?: string | null; message?: string | null } | null | undefined;
@@ -59,12 +61,25 @@ type TicketRow = {
   cs_sheet: string | null;
   cs_open: string | null;
   sheet_result: string | null;
+  // 아래는 detail 일 때만
+  serial?: string | null;
+  symptom?: string | null;
+  cs_author?: string | null;
+  cs_handler?: string | null;
+  cs_handled?: string | null;
+  cs_start?: string | null;
+  cs_end?: string | null;
+  sheet_handler?: string | null;
+  sheet_handled?: string | null;
 };
 
 const BASE_COLS =
   'id, app_key, receipt_date, vendor, lease_no, asset_no, model, item, title, summary, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, cs_result:cs_handling->>result, cs_sheet:cs_handling->>sheetState, cs_open:cs_handling->>_open, sheet_result:sheet_handling->>result';
 
-type WorkRow = { ticket_id: string; status: string | null; result: string | null };
+const DETAIL_COLS =
+  ', serial, symptom, cs_author, cs_handler:cs_handling->>handler, cs_handled:cs_handling->>handled, cs_start:cs_handling->>start, cs_end:cs_handling->>end, sheet_handler:sheet_handling->>handler, sheet_handled:sheet_handling->>handled';
+
+type WorkRow = { ticket_id: string; status: string | null; result: string | null; handler?: string | null; handled?: string | null; start_hm?: string | null; end_hm?: string | null };
 
 const STATUSES: readonly ItasStatus[] = ['대기', '처리중', '보류', '이관', '완료'];
 function statusOf(v: unknown): ItasStatus {
@@ -79,8 +94,8 @@ function flagOf(t: FlagRow): '' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone' {
   return '';
 }
 
-async function readTicketPages(sb: Supa, from: string, to: string, withCsKey: boolean): Promise<{ rows: TicketRow[]; truncated: boolean }> {
-  const cols = withCsKey ? `${BASE_COLS}, cs_sheet_key` : BASE_COLS;
+async function readTicketPages(sb: Supa, from: string, to: string, withCsKey: boolean, detail: boolean): Promise<{ rows: TicketRow[]; truncated: boolean }> {
+  const cols = `${BASE_COLS}${detail ? DETAIL_COLS : ''}${withCsKey ? ', cs_sheet_key' : ''}`;
   const out: TicketRow[] = [];
   for (let start = 0; start < TICKETS_MAX; start += 1000) {
     const { data, error } = await sb
@@ -93,7 +108,7 @@ async function readTicketPages(sb: Supa, from: string, to: string, withCsKey: bo
       .order('id')
       .range(start, Math.min(start + 999, TICKETS_MAX - 1));
     if (error) {
-      if (withCsKey && isMissingCsSheetKeyError(error)) return readTicketPages(sb, from, to, false);
+      if (withCsKey && isMissingCsSheetKeyError(error)) return readTicketPages(sb, from, to, false, detail);
       check(error);
     }
     const rows = (data ?? []) as unknown as TicketRow[];
@@ -103,11 +118,11 @@ async function readTicketPages(sb: Supa, from: string, to: string, withCsKey: bo
   return { rows: out, truncated: true };
 }
 
-async function readWork(sb: Supa, ids: string[]): Promise<Map<string, WorkRow>> {
+async function readWork(sb: Supa, ids: string[], detail: boolean): Promise<Map<string, WorkRow>> {
   const out = new Map<string, WorkRow>();
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const part = ids.slice(i, i + ID_CHUNK);
-    const { data, error } = await sb.from(ITAS_WORK_TABLE).select('ticket_id, status, result').in('ticket_id', part);
+    const { data, error } = await sb.from(ITAS_WORK_TABLE).select(`ticket_id, status, result${detail ? ', handler, handled, start_hm, end_hm' : ''}`).in('ticket_id', part);
     check(error);
     for (const r of (data ?? []) as unknown as WorkRow[]) out.set(r.ticket_id, r);
   }
@@ -211,21 +226,63 @@ function outcomeOf(open: boolean, raw: string, transfer = false): Pick<OpsTicket
   return { outcome: kind === 'cancel' ? 'cancel' : 'done', result, resultKind: kind === 'none' && transfer ? 'transfer' : kind };
 }
 
-/** 기간 안 IT AS 접수(보고서에 셀 것만) — 결과(진행·완료·취소)는 지금 기준 */
-export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
+/** 접수 하나의 원문(이 파일 안에서만) — handled·times 는 믿는 순서대로(우리 처리 기록 → 방금 읽은 CS → 받아 둔 CS → 누적 시트) */
+type RawDetail = { serial: string; title: string; symptom: string; handled: string[]; times: [string, string][]; people: string[] };
+
+const s0 = (v: unknown): string => text(v).trim();
+
+function rawOf(r: TicketRow, w: WorkRow | undefined, hits: readonly ItasWindowRow[]): RawDetail {
+  return {
+    serial: s0(r.serial),
+    title: s0(r.title),
+    symptom: s0(r.symptom) || s0(r.summary),
+    handled: [s0(w?.handled), ...hits.map((h) => s0(h.handling.handled)), s0(r.cs_handled), s0(r.sheet_handled)],
+    times: [[s0(w?.start_hm), s0(w?.end_hm)], ...hits.map((h): [string, string] => [s0(h.handling.start), s0(h.handling.end)]), [s0(r.cs_start), s0(r.cs_end)]],
+    people: [s0(w?.handler), s0(r.cs_author), s0(r.cs_handler), s0(r.sheet_handler)],
+  };
+}
+
+/** 원문 → 부록 글·지원 방식·시간(규칙 = detail.ts). 방문은 작업 시각에 이동 시간이 섞일 수 있어 '방문 n분'이라고 적힌 것만 방문 시간으로 씀 */
+function detailOf(x: RawDetail, people: readonly string[]): NonNullable<OpsTicket['detail']> {
+  const handled = x.handled.find(Boolean) ?? '';
+  const act = actionOf(handled, people, OPS_LINE_ACT_MAX);
+  const how = howOf(handled);
+  const said = saidTimes(handled);
+  const at = x.times.find(([a, b]) => a && b);
+  const span = at ? workMinutes(at[0], at[1]) : null;
+  const work = said.work ?? span;
+  return {
+    serial: x.serial,
+    symptom: symptomOf(x.title, x.symptom, people, OPS_LINE_TEXT_MAX),
+    act,
+    hold: act ? holdOf(act) : '',
+    how,
+    remote: how === 'visit' ? null : (said.remote ?? (how === 'remote' ? work : null)),
+    visit: how === 'remote' ? null : said.visit,
+    work,
+    hm: at && span !== null ? `${at[0].slice(0, 5)}~${at[1].slice(0, 5)}` : '',
+  };
+}
+
+/** 기간 안 IT AS 접수(보고서에 셀 것만) — 결과(진행·완료·취소)는 지금 기준. detail = 부록 글까지(보고서를 만들 때만) */
+export async function readOpsTickets(period: string, opts: { detail?: boolean } = {}): Promise<OpsSourceResult> {
+  const detail = opts.detail === true;
   if (!isSupabaseConfigured()) return { ok: false, code: 'db_error', error: 'Supabase 설정이 필요해요' };
   const t0 = Date.now();
   try {
     const sb = createAdminClient();
     const { from, to } = periodRange(period);
     const today = kstYmd(Date.now());
-    const [{ rows, truncated }, live] = await Promise.all([readTicketPages(sb, from, to, true), readCsNow(from, to, today)]);
+    const [{ rows, truncated }, live] = await Promise.all([readTicketPages(sb, from, to, true, detail), readCsNow(from, to, today)]);
     const work = await readWork(
       sb,
       rows.filter((r) => r.has_work).map((r) => r.id),
+      detail,
     );
     const tickets: OpsTicket[] = [];
-    const push = (r: TicketRow, res: ReturnType<typeof outcomeOf>) =>
+    const raws: RawDetail[] = [];
+    const push = (r: TicketRow, res: ReturnType<typeof outcomeOf>, hits: readonly ItasWindowRow[] = []) => {
+      if (detail) raws.push(rawOf(r, work.get(r.id), hits));
       tickets.push({
         id: r.id,
         receiptDate: String(r.receipt_date ?? '').slice(0, 10),
@@ -238,6 +295,7 @@ export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
         summary: text(r.summary),
         ...res,
       });
+    };
 
     // ① CS 에 기록이 없던 때 — 예전 방식(우리 처리 기록 → CS → 누적 시트)
     for (const r of rows.filter((x) => x.receipt_date < CS_FROM)) {
@@ -252,7 +310,7 @@ export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
     const m = matchCs(rows.filter((x) => x.receipt_date >= CS_FROM), live?.rows ?? [], live?.goneFrom ?? '');
     for (const { row: r, hits } of m.picked) {
       const open = hits.length ? hits.every((h) => h.open) : storedOpen(r);
-      push(r, outcomeOf(open, hits.map(csResultOf).find(Boolean) || text(r.cs_result).trim() || text(r.cs_sheet)));
+      push(r, outcomeOf(open, hits.map(csResultOf).find(Boolean) || text(r.cs_result).trim() || text(r.cs_sheet)), hits);
     }
     const inPeriod = m.fresh.filter((r) => r.receiptDate >= CS_FROM && r.receiptDate >= from && r.receiptDate <= to);
     const known = inPeriod.length ? await knownKeys(sb, inPeriod) : new Set<string>();
@@ -260,8 +318,12 @@ export async function readOpsTickets(period: string): Promise<OpsSourceResult> {
     for (const r of fresh) {
       const c = ticketFromWindow(r)?.content;
       if (!c) continue;
+      if (detail) raws.push({ serial: c.serial, title: c.title, symptom: c.symptom, handled: [s0(r.handling.handled)], times: [[s0(r.handling.start), s0(r.handling.end)]], people: [s0(r.handling.handler), c.cs_author] });
       tickets.push({ id: r.key.replace(/^app:/, ''), receiptDate: r.receiptDate, vendor: c.vendor, leaseNo: c.lease_no, assetNo: c.asset_no, model: c.model, item: c.item, title: c.title, summary: summaryOf(c.title, c.symptom), ...outcomeOf(r.open, csResultOf(r)) });
     }
+
+    const people = [...new Set(raws.flatMap((x) => x.people))].filter((x) => /^[가-힣]{3,4}$/.test(x));
+    raws.forEach((x, i) => (tickets[i].detail = detailOf(x, people)));
 
     const cs: OpsCsInfo = {
       state: to < CS_FROM ? 'none' : !live ? 'stored' : live.ok ? 'live' : 'failed',

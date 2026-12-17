@@ -164,13 +164,34 @@ export type OpsTicketLine = {
   outcome: OpsOutcome;
   result: string;
   area: OpsAreaKey | 'etc';
+  /**
+   * 부록 1 칸(2026-12-17 — OpsAuto.detail 인 사본만, 규칙 = detail.ts). no = 이어진 임대리스트 자산번호(없으면 '자산 확인 필요') · by = 무엇으로 이었나 ·
+   * typed = 접수에 적힌 번호(no 와 다를 때만, 화면 안내용) · maker = 제조사 · act = 실제 조치 내용(없으면 '조치 내용 확인 필요') ·
+   * hold·held = 사내 이야기가 섞여 저절로 안 내보낸 까닭과 그 글(**화면에만** — 담당자가 고쳐 적어야 나감) ·
+   * how = 지원 방식 · remote·visit = 그 방식으로 일한 분 · work = 방식을 모르는 작업 분 · hm = 그 시간의 시작~종료
+   */
+  no?: string;
+  by?: 'no' | 'sn' | 'seq';
+  typed?: string;
+  maker?: string;
+  act?: string;
+  hold?: string;
+  held?: string;
+  how?: 'remote' | 'visit' | 'both';
+  remote?: number;
+  visit?: number;
+  work?: number;
+  hm?: string;
 };
+
+/** 관리 자산 한 대 — [이름표, 자산번호, 품목, 제조사, 모델명, 사용자·설치 위치, 관리 상태]. 이름표 앞 글자 x 현재 · y 신규 · z 회수(배열인 까닭 = 800대가 넘는 업체도 사본 한도 안에) */
+export type OpsAssetRow = [id: string, no: string, item: string, maker: string, model: string, place: string, state: string];
 
 /** 상세 이력의 갈래 — 기술지원 접수 · 현재 등록 자산 · 신규 등록 · 회수·폐기 */
 export type OpsLineKind = 'ticket' | 'now' | 'new' | 'out';
 export const OPS_LINE_KINDS: readonly OpsLineKind[] = ['ticket', 'now', 'new', 'out'];
 
-/** 관리 자산 내역 한 줄 = 같은 품목·모델 묶음(대수) — 자산번호는 안 담음(화면으로 안 보내는 값) */
+/** 예전 사본(2026-12-17 까지)의 관리 자산 내역 한 줄 = 같은 품목·모델 묶음(대수) — 읽기만 */
 export type OpsAssetLine = { id: string; kind: Exclude<OpsLineKind, 'ticket'>; item: string; model: string; qty: number };
 
 export type OpsAuto = {
@@ -189,9 +210,17 @@ export type OpsAuto = {
   assetsPrev: ({ period: string; totalOnly: boolean } & OpsAssetCounts) | null;
   /** 앞 기간 보고서와 자산번호를 견줘 늘어난·줄어든 대수(앞 보고서가 없거나 못 세면 null — 한쪽만 손으로 적은 보정이면 다른 쪽 null) */
   assetMove: { added: number | null; removed: number | null } | null;
-  /** 신규 등록·회수·폐기·현재 등록 자산의 품목·모델별 대수 — 이 칸이 있는 사본만 줄별 보정을 할 수 있음(lines.canFix) */
+  /** 부록을 한 건·한 대씩 담은 사본(2026-12-17) — 이 표시가 있어야 줄별 보정을 할 수 있음(lines.canFix). 없으면 종이도 예전 부록 모양 그대로(확정본이 안 바뀌게) */
+  detail?: true;
+  /** 관리 자산 한 대씩(현재 → 신규 → 회수) · 너무 많아 못 담은 대수 · 임대리스트에 같은 기기가 두 줄이라 한 대로 센 수 */
+  assetRows?: OpsAssetRow[];
+  assetsMore?: number;
+  assetDup?: number;
+  /** 목록을 안 담은 까닭 — name 접수의 업체명과 임대리스트 거래처명이 달라 남의 자산일 수 있음. 부록 1 을 잇다가 임대리스트를 다 못 읽었으면 linkMiss */
+  assetsHeld?: 'name';
+  linkMiss?: true;
+  /** 예전 사본만 — 품목·모델별 대수 · 자산번호들 · 번호마다 몇째 줄인지(다음 기간 비교용, **DB 에만** — store.parseAuto 가 뗌) */
   assetLines?: OpsAssetLine[];
-  /** 지금 관리 자산의 자산번호들 · 번호마다 assetLines(now) 몇째 줄인지 — 다음 기간 비교용. **DB 에만** — 화면으로는 안 보냄(store.parseAuto·query 가 뗌) */
   assetCodes?: string[];
   assetOf?: number[];
   /** 고객 환경 파악 점검 사본 */
@@ -239,10 +268,29 @@ export const OPS_ASSET_KEYS: readonly OpsAssetKey[] = ['assetTotal', 'assetNew',
 export type OpsAssetMeta = { by: string; at: string; reason: string; auto: number | null };
 
 /**
- * 상세 이력 한 줄의 값 — 기술지원 접수와 자산 내역이 같은 칸을 씀(날짜·품목·모델·내용·수량). outcome·area 는 기술지원만.
- * 자동으로 취합한 자산 줄은 날짜·내용이 비어 있음(품목·모델 묶음이라).
+ * 상세 이력 한 줄의 값 — 기술지원 접수와 자산 내역이 같은 칸을 씀(날짜·자산번호·품목·제조사·모델·내용·수량).
+ * 기술지원만: text 장애 증상 · act 실제 조치 내용 · how 지원 방식 · remote·visit 지원시간(분 — null = 미기록) · res 처리 결과 글자(outcome 과 짝) · area 관리영역.
+ * 자산만: place 사용자·설치 위치 · state 관리 상태. work(방식을 모르는 작업 분)는 원본에서만 옴 — 손으로 못 고침.
  */
-export type OpsLineVals = { date: string; item: string; model: string; text: string; qty: number; outcome?: OpsOutcome; area?: OpsAreaKey | 'etc' };
+export type OpsLineVals = {
+  date: string;
+  item: string;
+  model: string;
+  text: string;
+  qty: number;
+  outcome?: OpsOutcome;
+  area?: OpsAreaKey | 'etc';
+  code?: string;
+  maker?: string;
+  act?: string;
+  how?: 'remote' | 'visit' | 'both' | '';
+  remote?: number | null;
+  visit?: number | null;
+  work?: number | null;
+  res?: string;
+  place?: string;
+  state?: string;
+};
 export type OpsLineField = keyof OpsLineVals;
 
 /**
@@ -329,7 +377,12 @@ export const OPS_CHANGE_VALUE_MAX = 80;
 export const OPS_FIXES_MAX = 100;
 export const OPS_LINE_ITEM_MAX = 20;
 export const OPS_LINE_MODEL_MAX = 40;
+/** 장애 증상·실제 조치 내용 · 자산번호 · 사용자·설치 위치 · 지원시간(분 — 하루) */
 export const OPS_LINE_TEXT_MAX = 120;
+export const OPS_LINE_ACT_MAX = 300;
+export const OPS_LINE_CODE_MAX = 30;
+export const OPS_LINE_PLACE_MAX = 40;
+export const OPS_LINE_MIN_MAX = 1_440;
 
 /** 화면 → 서버: 자산 칸 고치기(value null = 자동 집계로 되돌림) */
 export type OpsAssetEdits = Partial<Record<OpsAssetKey, { value: number | null; reason: string }>>;

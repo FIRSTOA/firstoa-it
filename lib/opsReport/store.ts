@@ -11,9 +11,9 @@ import 'server-only';
  * - 진짜 삭제 없음.
  */
 import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
-import { type OwnedAsset } from './aggregate';
-import { cleanFix, finalOf } from './lines';
-import { fitChanges } from './sections';
+import { assetKey, type OwnedAsset } from './aggregate';
+import { cleanFix, finalOf, OPS_LOG_TEXT_MAX } from './lines';
+import { fitChanges, manualTooBig, MANUAL_CHARS_BIG } from './sections';
 import {
   OPS_AREA_KEYS,
   OPS_AREA_STATUSES,
@@ -37,6 +37,7 @@ import {
   type OpsAreaKey,
   type OpsAreaStatus,
   type OpsAssetMeta,
+  type OpsAssetRow,
   type OpsAuto,
   type OpsChange,
   type OpsEvent,
@@ -150,7 +151,8 @@ function cleanChange(v: unknown): OpsChange | null {
   const at = isoOf(c.at);
   if (!at || (c.part !== 'asset' && c.part !== 'proposal' && c.part !== 'line')) return null;
   const why = clip(c.why, OPS_REASON_MAX);
-  return { at, by: cleanName(c.by), part: c.part, on: clip(c.on, OPS_PROPOSAL_TITLE_MAX), field: clip(c.field, 20), from: clip(c.from, OPS_CHANGE_VALUE_MAX), to: clip(c.to, OPS_CHANGE_VALUE_MAX), ...(why ? { why } : {}) };
+  const max = c.part === 'line' ? OPS_LOG_TEXT_MAX : OPS_CHANGE_VALUE_MAX;
+  return { at, by: cleanName(c.by), part: c.part, on: clip(c.on, OPS_PROPOSAL_TITLE_MAX), field: clip(c.field, 20), from: clip(c.from, max), to: clip(c.to, max), ...(why ? { why } : {}) };
 }
 
 /**
@@ -233,18 +235,12 @@ export function cleanManual(v: unknown): OpsManual {
   return out;
 }
 
-/** DB 에서 읽은 auto 를 확인(모양이 다르면 null — 화면이 "다시 집계" 안내). 자산번호 목록은 떼고 돌려줌(화면으로 안 보냄) */
+/** DB 에서 읽은 auto 를 확인(모양이 다르면 null — 화면이 "다시 집계" 안내). 예전 사본의 비교용 번호 목록은 화면이 안 쓰므로 뗌 */
 function parseAuto(v: unknown): OpsAuto | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const a = v as Partial<OpsAuto>;
   if (a.v !== 2 || !a.counts || !Array.isArray(a.areas) || !Array.isArray(a.tickets) || !a.assets || !a.company || !a.env) return null;
-  return withoutCodes(a as OpsAuto);
-}
-
-export function withoutCodes(a: OpsAuto): OpsAuto {
-  const out = { ...a };
-  delete out.assetCodes;
-  delete out.assetOf;
+  const { assetCodes: _codes, assetOf: _of, ...out } = a as OpsAuto;
   return out;
 }
 
@@ -407,7 +403,8 @@ export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; l
 
 /**
  * 앞 기간 보고서들의 관리 자산(변동 비교에 쓰는 칸만). 대수 = 담당자가 적은 수(합계만 — totalOnly) → 상세 이력을 보정한 수 → 임대리스트로 센 수.
- * 자산 목록(자산번호 + 품목·모델)은 어느 쪽이든 같이 — 신규·회수는 번호로 견줌. 품목·모델을 같이 저장하기 전 사본이면 번호만(품목 '').
+ * 자산 목록(자산번호 + 품목·모델)은 어느 쪽이든 같이 — 신규·회수는 번호로 견줌. 한 대씩 담은 사본(assetRows) → 번호 목록만 있던 예전 사본(assetCodes — 품목은 묶음 줄에서).
+ * 목록을 다 못 담았거나(assetsMore) 못 읽은 달이면 null — 못 견줌.
  */
 export async function readPrevAssets(period: string, keys: readonly string[]): Promise<Map<string, PrevAssets>> {
   const out = new Map<string, PrevAssets>();
@@ -416,17 +413,22 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
     if (!part.length) continue;
     const { data, error } = await db()
       .from(OPS_REPORTS_TABLE)
-      .select('id, company_key, assets:auto->assets, codes:auto->assetCodes, of:auto->assetOf, lines:auto->assetLines, manual_total:manual->assetTotal, fixes:manual->fixes')
+      .select('id, company_key, assets:auto->assets, rows:auto->assetRows, codes:auto->assetCodes, of:auto->assetOf, lines:auto->assetLines, manual_total:manual->assetTotal, fixes:manual->fixes')
       .eq('period', period)
       .in('company_key', part);
     check(error);
-    const rows = (data ?? []) as unknown as { id: string; company_key: string; assets: unknown; codes: unknown; of: unknown; lines: unknown; manual_total: unknown; fixes: unknown }[];
+    const rows = (data ?? []) as unknown as { id: string; company_key: string; assets: unknown; rows: unknown; codes: unknown; of: unknown; lines: unknown; manual_total: unknown; fixes: unknown }[];
     const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes)).map((r) => r.id));
     for (const r of rows) {
       const mt = r.manual_total;
       const now = (Array.isArray(r.lines) ? (r.lines as NonNullable<OpsAuto['assetLines']>) : []).filter((x) => x?.kind === 'now');
       const of = Array.isArray(r.of) ? r.of : [];
-      const list = Array.isArray(r.codes) ? r.codes.map((c, j): OwnedAsset => ({ code: String(c), item: now[of[j]]?.item ?? '', model: now[of[j]]?.model ?? '' })) : null;
+      const counted = r.assets as OpsAuto['assets'] | null;
+      const each = (Array.isArray(r.rows) ? (r.rows as OpsAssetRow[]) : [])
+        .filter((x) => x?.[0]?.[0] === 'x')
+        .map(([id, no, item, maker, model, place, state]): OwnedAsset => ({ code: assetKey(no) || `#${id.slice(1)}`, id: id.slice(1), no, item, maker, model, place, state }));
+      // 센 대수와 담은 줄 수가 다르면(다 못 담음·업체명이 달라 목록을 안 담음) 못 견줌
+      const list = Array.isArray(r.rows) ? (counted?.state === 'ok' && counted.total === each.length ? each : null) : Array.isArray(r.codes) ? r.codes.map((c, j): OwnedAsset => ({ code: String(c), item: now[of[j]]?.item ?? '', model: now[of[j]]?.model ?? '' })) : null;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
         out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, list });
         continue;
@@ -507,20 +509,32 @@ export async function updateReportAuto(id: string, auto: OpsAuto, companyName: s
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
 
-/** 사람 수정(manual) — rev 같고 확정 아님일 때만. 바뀐 줄이 없으면 null */
-export async function updateReportManual(id: string, expectedRev: number, manual: OpsManual, by: string): Promise<OpsReportRecord | null> {
-  const { data, error } = await withSend((send) =>
-    db()
-      .from(OPS_REPORTS_TABLE)
-      .update({ manual: fitChanges(manual), rev: expectedRev + 1, updated_by: by })
-      .eq('id', id)
-      .eq('rev', expectedRev)
-      .neq('status', 'final')
-      .select(cols(send))
-      .maybeSingle(),
-  );
+/**
+ * 사람 수정(manual) — rev 같고 확정 아님일 때만. 바뀐 줄이 없으면 null. saved = 실제로 쓴 값(자리가 모자라 옛 이력을 뺐을 수 있음).
+ * 이력이 길면 늘린 칸(SQL 순서표 63)에 먼저 써 보고, 아직 안 늘린 DB(23514)면 예전 한도에 맞춰 옛 이력을 빼고 다시 씀.
+ */
+export async function updateReportManual(id: string, expectedRev: number, manual: OpsManual, by: string): Promise<{ report: OpsReportRecord; saved: OpsManual } | null> {
+  const write = (m: OpsManual) =>
+    withSend((send) =>
+      db()
+        .from(OPS_REPORTS_TABLE)
+        .update({ manual: m, rev: expectedRev + 1, updated_by: by })
+        .eq('id', id)
+        .eq('rev', expectedRev)
+        .neq('status', 'final')
+        .select(cols(send))
+        .maybeSingle(),
+    );
+  const small = fitChanges(manual);
+  let saved = small === manual ? manual : fitChanges(manual, MANUAL_CHARS_BIG);
+  let { data, error } = await write(saved);
+  if (error && String(error.code) === '23514' && small !== manual) {
+    if (manualTooBig(manual)) throw new OpsStoreError('23514', '손으로 적은 글과 보정이 많아 지금 DB 칸에 다 안 들어가요 — SQL 순서표 63번을 실행하면 더 저장할 수 있어요');
+    saved = small;
+    ({ data, error } = await write(saved));
+  }
   check(error);
-  return data ? toRecord(data as unknown as ReportRow) : null;
+  return data ? { report: toRecord(data as unknown as ReportRow), saved } : null;
 }
 
 /** 전송 칸 비우기(미전송·전송 대기로 갈 때) — 지난 전송은 기록 표에 남아 있음. send_tries 는 안 줄임 */

@@ -220,22 +220,23 @@ export function wonText(n: number): string {
 
 // ───────── 이력 ─────────
 
-/** DB 칸 검사(manual 글자 수 40,000 — SQL 49)보다 작게 — 들여쓴 글자 수는 DB 가 세는 수보다 늘 큼 */
+/** DB 칸 검사(manual 글자 수 40,000 — SQL 49 / 늘린 뒤 200,000 — 순서표 63)보다 작게 — 들여쓴 글자 수는 DB 가 세는 수보다 늘 큼 */
 const MANUAL_CHARS_MAX = 39_000;
+export const MANUAL_CHARS_BIG = 195_000;
 const sizeOf = (m: OpsManual): number => JSON.stringify(m, null, 1).length;
 
 /** 이력을 다 빼도 DB 칸 한도를 넘나 — 저장하기 전에 까닭을 말로 알림 */
-export function manualTooBig(m: OpsManual): boolean {
-  return sizeOf({ ...m, changes: undefined }) > MANUAL_CHARS_MAX;
+export function manualTooBig(m: OpsManual, max = MANUAL_CHARS_MAX): boolean {
+  return sizeOf({ ...m, changes: undefined }) > max;
 }
 
-/** 자리가 모자라면 오래된 이력부터 뺌(지운 수는 changesCut 에). 누가 언제 어느 칸을 저장했는지는 기록 표(it_ops_report_events)에 그대로 남음 */
-export function fitChanges(m: OpsManual): OpsManual {
-  if (!m.changes?.length || sizeOf(m) <= MANUAL_CHARS_MAX) return m;
-  const list = [...m.changes];
+/** 자리가 모자라면 오래된 이력부터 뺌(지운 수는 changesCut 에 — 안 넘으면 받은 것 그대로). 누가 언제 어느 칸을 저장했는지는 기록 표(it_ops_report_events)에 그대로 남음 */
+export function fitChanges(m: OpsManual, max = MANUAL_CHARS_MAX): OpsManual {
+  if (sizeOf(m) <= max) return m;
+  const list = [...(m.changes ?? [])];
   let gone = m.changesCut ?? 0;
-  let out = m;
-  while (list.length && sizeOf(out) > MANUAL_CHARS_MAX) {
+  let out = { ...m };
+  while (list.length && sizeOf(out) > max) {
     list.shift();
     gone += 1;
     out = { ...m, changes: [...list], changesCut: gone };

@@ -8,18 +8,22 @@ import 'server-only';
  *   ① 접수 자산번호 = works asset_code · ② 접수 순번 = works classification_number → 그 줄의 거래처
  *   ③ ①② 로 못 찾으면 상호 정리 이름(contracts/nameKey) = works 거래처명 정리 이름(그 이름의 거래처가 하나일 때만)
  *   거래처가 딱 하나면 그 거래처의 **임대 중** 데스크탑·노트북·모니터 대수, 여럿이면 'multi'(미확인), 없으면 'unlinked'(미확인).
+ * 자산 목록(부록 2)과 접수 잇기(부록 1)는 **업체명이 맞는 거래처의 줄만**(2026-12-17 "다른 고객사 자산이 섞이지 않도록") — ①②로 찾았는데 거래처명이 업체명과 아예 다르면
+ *   대수만 쓰고 목록은 안 내보냄(held 'name'). 같은 기기가 두 줄(번호·S/N 이 다 같음)이면 한 대로 셈.
  * 거래처 열쇠(코드·이름 정리)는 이 파일 밖으로 안 나감(외부AS 업체 없는 지역 gapSource 와 같은 규칙) — 업체 묶기용 거래처명 목록(companies)만 나감. 서버 캐시 없음.
  * works 를 못 읽으면 실패를 그대로(assets state 'error') — 사본(it_rental_list)으로 대신하지 않음.
  */
 import { nameKey, vendorCodeKey } from '@/lib/contracts/nameKey';
 import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
-import { WorksGapReadError, fetchWorksAssetsForGap, isWorksConfigured } from '@/lib/works/client';
+import { maskPhones } from '@/lib/itas/rules';
+import { WorksGapReadError, fetchWorksAssetsForGap, fetchWorksAssetsWhere, isWorksConfigured, type WorksAssetsFilter } from '@/lib/works/client';
 import { assetKey, type OpsTicket, type OwnedAsset } from './aggregate';
-import { nameCore, type KnownCompany } from './company';
-import type { OpsAssets } from './types';
+import { nameCore, PREFIX_MIN, type KnownCompany } from './company';
+import { assetLinker, assetNoKey, serialNoKey, type LinkAsset } from './detail';
+import type { OpsAssets, OpsAuto } from './types';
 
-const COLS = 'id,name,ecount_code,asset_code,classification_number,item_category,model_name';
+const COLS = 'id,name,ecount_code,asset_code,classification_number,item_category,model_name,device_sn,manufacturer,sales_location,rental_status';
 
 type Row = {
   id: number | null;
@@ -29,6 +33,10 @@ type Row = {
   classification_number: unknown;
   item_category: unknown;
   model_name: unknown;
+  device_sn: unknown;
+  manufacturer: unknown;
+  sales_location: unknown;
+  rental_status: unknown;
 };
 
 function clean(v: unknown, max = 120): string {
@@ -41,10 +49,14 @@ function seqKey(v: unknown): string {
   return /^[0-9A-Za-z-]{1,30}$/.test(s) ? s.toUpperCase() : '';
 }
 
-type Cat = 'desktop' | 'laptop' | 'monitor';
-const CAT_LABEL: Record<Cat, string> = { desktop: '데스크탑', laptop: '노트북', monitor: '모니터' };
-/** list = 자산 한 대씩(자산번호는 정리한 것, 없으면 '#' + works 줄 번호) — 품목·모델별 내역과 앞 기간 보고서와 견주는 용도 */
-type Counts = Record<Cat, number> & { list: OwnedAsset[] };
+const IT_ITEMS: readonly string[] = ['데스크탑', '노트북', '모니터'];
+/** 현장/지점명 — '-' 처럼 글자가 없는 칸은 '' */
+const placeOf = (v: unknown): string => {
+  const s = maskPhones(clean(v));
+  return /[\p{L}\p{N}]/u.test(s) ? s : '';
+};
+/** 고객 종이에 보이는 관리 상태 — 임대 중이 아닌 상태('소송' 등 사내 구분)는 글자를 안 내보냄 */
+const stateOf = (v: unknown): string => (clean(v).replace(/\s/g, '') === '임대중' ? '임대 중' : '확인 필요');
 
 export type OpsAssetIndex = {
   readAt: string;
@@ -55,7 +67,8 @@ export type OpsAssetIndex = {
   byCore: Map<string, Set<string>>;
   /** 업체 묶기 ②용 거래처명 목록(열쇠 = nameCore, 이름 = 처음 본 거래처명) — company.ts resolveCompanies */
   companies: KnownCompany[];
-  customers: Map<string, Counts>;
+  /** 거래처 → 임대 중 IT 기기 한 대씩 */
+  customers: Map<string, OwnedAsset[]>;
 };
 
 /** works 임대 중 IT 기기(데스크탑·노트북·모니터)를 거래처별로 — 한 번 읽어 여러 업체에 씀(초안 만들기) */
@@ -72,13 +85,12 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   }
   // 거래처 열쇠 = 코드(있으면) → 같은 이름에 코드가 하나뿐이면 그 코드 → 이름 정리(gapSource 와 같은 방식)
   const codesByName = new Map<string, Set<string>>();
-  const prepared: { row: Row; code: string; nk: string; cat: Cat | null }[] = [];
+  const prepared: { row: Row; code: string; nk: string; item: string }[] = [];
   for (const row of rows) {
-    const c = rentalItemToCategory(clean(row.item_category), clean(row.model_name));
-    const cat: Cat | null = c === '데스크탑' ? 'desktop' : c === '노트북' ? 'laptop' : c === '모니터' ? 'monitor' : null;
+    const item = rentalItemToCategory(clean(row.item_category), clean(row.model_name));
     const code = vendorCodeKey(clean(row.ecount_code, 60));
     const nk = nameKey(clean(row.name));
-    prepared.push({ row, code, nk, cat });
+    prepared.push({ row, code, nk, item });
     if (code && nk) {
       const s = codesByName.get(nk) ?? new Set<string>();
       s.add(code);
@@ -87,7 +99,7 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   }
   const index: OpsAssetIndex = { readAt: new Date().toISOString(), byAsset: new Map(), bySeq: new Map(), byName: new Map(), byCore: new Map(), companies: [], customers: new Map() };
   const coreName = new Map<string, string>();
-  for (const { row, code, nk, cat } of prepared) {
+  for (const { row, code, nk, item } of prepared) {
     let cid = '';
     if (code) cid = `c:${code}`;
     else if (nk) {
@@ -104,12 +116,13 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       s.add(cid);
       index.byCore.set(core, s);
     }
-    if (!cat) continue;
-    const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0, list: [] };
-    counts[cat] += 1;
-    const ak = assetKey(clean(row.asset_code, 40));
-    counts.list.push({ code: ak || `#${row.id ?? ''}`, item: CAT_LABEL[cat], model: clean(row.model_name, 60) });
-    index.customers.set(cid, counts);
+    if (!IT_ITEMS.includes(item)) continue;
+    const no = clean(row.asset_code, 40);
+    const ak = assetKey(no);
+    const one: OwnedAsset = { code: ak || `#${row.id ?? ''}`, item, model: clean(row.model_name, 60), id: String(row.id ?? ''), no, sn: clean(row.device_sn, 80), seq: clean(row.classification_number, 40), maker: clean(row.manufacturer, 40), place: placeOf(row.sales_location), state: stateOf(row.rental_status) };
+    const owned = index.customers.get(cid);
+    if (owned) owned.push(one);
+    else index.customers.set(cid, [one]);
     if (ak) index.byAsset.set(ak, cid);
     const sk = seqKey(row.classification_number);
     if (sk) index.bySeq.set(sk, cid);
@@ -124,29 +137,43 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   return { ok: true, index };
 }
 
-/** 관리 자산 수 + 그 자산들(자산번호 순 — 못 세면 null) */
-export type CompanyAssets = { assets: OpsAssets; list: OwnedAsset[] | null };
+/** 관리 자산 수 + 그 자산들(못 세거나 업체명이 달라 목록을 안 내보내면 null) · dup = 같은 기기라 합친 줄 수 · cids = 이 업체로 본 거래처(업체명이 맞을 때만) */
+export type CompanyAssets = { assets: OpsAssets; list: OwnedAsset[] | null; dup: number; held?: OpsAuto['assetsHeld']; cids: string[] };
 
-function sumOf(index: OpsAssetIndex, cids: Iterable<string>, via: 'asset' | 'lease' | 'name'): CompanyAssets {
-  const c = { desktop: 0, laptop: 0, monitor: 0 };
+/** 두 이름이 서로를 품나(3글자 이상) */
+const nameNear = (a: string, b: string): boolean => Math.min(Array.from(a).length, Array.from(b).length) >= PREFIX_MIN && (a.includes(b) || b.includes(a));
+
+function sumOf(index: OpsAssetIndex, ids: Iterable<string>, via: 'asset' | 'lease' | 'name', key: string): CompanyAssets {
+  const cids = [...ids];
   const list: OwnedAsset[] = [];
-  for (const id of cids) {
-    const x = index.customers.get(id);
-    if (!x) continue;
-    c.desktop += x.desktop;
-    c.laptop += x.laptop;
-    c.monitor += x.monitor;
-    for (const k of x.list) list.push(k);
+  const seen = new Map<string, OwnedAsset>();
+  let dup = 0;
+  for (const a of cids.flatMap((id) => index.customers.get(id) ?? [])) {
+    const sn = serialNoKey(a.sn);
+    const k = `${assetNoKey(a.no)}|${sn}`;
+    const same = sn ? seen.get(k) : undefined;
+    if (same) {
+      same.copies = (same.copies ?? 1) + 1;
+      dup += 1;
+      continue;
+    }
+    const one = { ...a };
+    if (sn) seen.set(k, one);
+    list.push(one);
   }
-  return { assets: { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c }, list: list.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)) };
+  const n = (item: string): number => list.filter((a) => a.item === item).length;
+  const assets: OpsAssets = { state: 'ok', via, readAt: index.readAt, total: list.length, desktop: n('데스크탑'), laptop: n('노트북'), monitor: n('모니터') };
+  // 접수에 적힌 번호로만 찾은 거래처인데 이름이 업체명과 다르면 남의 자산일 수 있음 — 대수는 예전대로, 목록은 안 내보냄
+  const sure = via === 'name' || [...index.byCore].some(([core, s]) => nameNear(core, key) && cids.some((c) => s.has(c)));
+  return sure ? { assets, list, dup, cids } : { assets, list: null, dup, held: 'name', cids: [] };
 }
 
 /** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 */
 export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): CompanyAssets {
-  const miss = (state: 'multi' | 'unlinked', code: string): CompanyAssets => ({ assets: { state, readAt: index.readAt, code }, list: null });
+  const miss = (state: 'multi' | 'unlinked', code: string): CompanyAssets => ({ assets: { state, readAt: index.readAt, code }, list: null, dup: 0, cids: [] });
   // ⓪ 업체 열쇠 = works 거래처명 정리 이름(업체 묶기 ②) → 그 이름의 거래처 **전부** 합침(현장마다 거래처 코드가 따로인 업체가 있음)
   const byKey = index.byCore.get(key);
-  if (byKey?.size) return sumOf(index, byKey, 'name');
+  if (byKey?.size) return sumOf(index, byKey, 'name', key);
   const strong = new Map<string, number>();
   let via: 'asset' | 'lease' | 'name' = 'asset';
   let byAssetHit = false;
@@ -182,9 +209,78 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
     }
   }
   if (!cid) return miss('unlinked', 'not_found');
-  return sumOf(index, [cid], via);
+  return sumOf(index, [cid], via, key);
 }
 
 export function assetsReadFailed(code: string): CompanyAssets {
-  return { assets: { state: 'error', readAt: null, code: code.slice(0, 40) }, list: null };
+  return { assets: { state: 'error', readAt: null, code: code.slice(0, 40) }, list: null, dup: 0, cids: [] };
+}
+
+// ───────── 접수 ↔ 임대리스트 줄(부록 1 의 자산번호·장비명) ─────────
+
+/** 접수에 적힌 번호·S/N·순번으로 찾은 임대리스트 줄(모든 품목 · 끝난 임대도) — 업체가 섞여 있으니 linkFor 가 그 업체 줄만 골라 씀 */
+export type OpsLinkRows = { core: string; cid: string; asset: LinkAsset }[];
+
+const chunk = <T,>(list: readonly T[], n: number): T[][] => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+
+/** 관리 자산 목록(데스크탑·노트북·모니터 임대 중)에 없는 복합기·소프트웨어·이미 회수한 기기까지 잇기 위해 한 번 더 읽음. 하나라도 못 읽으면 null(빈 것으로 보지 않음) */
+export async function loadLinkRows(tickets: readonly OpsTicket[]): Promise<OpsLinkRows | null> {
+  if (!isWorksConfigured()) return null;
+  const t0 = Date.now();
+  const up = (s: string): string => s.normalize('NFKC').toUpperCase().trim();
+  const codes = new Set<string>();
+  const serials = new Set<string>();
+  const seqs = new Set<string>();
+  for (const t of tickets) {
+    const no = up(t.assetNo);
+    if (assetNoKey(no) && /^[A-Z0-9._-]{1,30}$/.test(no)) codes.add(no);
+    for (const s of [t.detail?.serial ?? '', t.assetNo].map(serialNoKey)) if (/^[A-Z0-9]{6,60}$/.test(s)) serials.add(`%${s}%`);
+    const seq = t.leaseNo.trim();
+    if (!assetNoKey(no) && /^\d{1,12}$/.test(seq)) seqs.add(seq);
+  }
+  const filters: WorksAssetsFilter[] = [
+    ...chunk([...codes], 50).map((x) => ({ assetCodesAnyIlike: x })),
+    ...chunk([...serials], 50).map((x) => ({ serialsAnyIlike: x })),
+    ...chunk([...seqs], 200).map((x) => ({ seqs: x })),
+  ];
+  const rows: Row[] = [];
+  try {
+    for (const part of chunk(filters, 6)) for (const r of await Promise.all(part.map((f) => fetchWorksAssetsWhere<Row>(f, COLS, { limit: 1000 })))) rows.push(...r);
+  } catch {
+    console.warn(`[ops-report] works link failed calls=${filters.length} ms=${Date.now() - t0}`);
+    return null;
+  }
+  console.log(`[ops-report] works link ok calls=${filters.length} rows=${rows.length} ms=${Date.now() - t0}`);
+  return rows.map((r) => {
+    const code = vendorCodeKey(clean(r.ecount_code, 60));
+    const item = clean(r.item_category);
+    const model = clean(r.model_name, 60);
+    return {
+      core: nameCore(clean(r.name)),
+      cid: code ? `c:${code}` : '',
+      asset: { id: String(r.id ?? ''), no: clean(r.asset_code, 40), sn: clean(r.device_sn, 80), seq: clean(r.classification_number, 40), item: rentalItemToCategory(item, model) || item, maker: clean(r.manufacturer, 40), model, ended: clean(r.rental_status).replace(/\s/g, '') === '임대종료' },
+    };
+  });
+}
+
+/** 적은 자산번호 중 지금 다른 업체가 임대 중인 것 — 임대리스트에 없거나 끝난 임대뿐이면 막지 않음(고객 소유 장비일 수 있음). 못 읽으면 null. 업체 이름은 안 돌려줌 */
+export async function codesOfOthers(key: string, codes: readonly string[]): Promise<string[] | null> {
+  if (!isWorksConfigured()) return null;
+  const want = [...new Set(codes.map((c) => c.normalize('NFKC').toUpperCase().trim()))];
+  const ask = want.filter((c) => /^[A-Z0-9._-]{1,30}$/.test(c));
+  try {
+    const rows = (await Promise.all(chunk(ask, 50).map((x) => fetchWorksAssetsWhere<Row>({ assetCodesAnyIlike: x }, COLS, { limit: 1000 })))).flat().filter((r) => clean(r.rental_status).replace(/\s/g, '') !== '임대종료');
+    return want.filter((c) => {
+      const hit = rows.filter((r) => assetNoKey(r.asset_code) === assetNoKey(c)).map((r) => nameCore(clean(r.name)));
+      return hit.length > 0 && !hit.includes(key);
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** 한 업체의 접수를 잇는 함수 — 그 업체의 줄만 넣음(업체명이 같거나 업체명으로 찾은 거래처 코드가 같음) */
+export function linkFor(key: string, mine: CompanyAssets, rows: OpsLinkRows): ReturnType<typeof assetLinker> {
+  const own = (mine.list ?? []).map((a): LinkAsset => ({ id: a.id ?? '', no: a.no ?? '', sn: a.sn ?? '', seq: a.seq ?? '', item: a.item, maker: a.maker ?? '', model: a.model }));
+  return assetLinker([...own, ...rows.filter((r) => r.core === key || (r.cid && mine.cids.includes(r.cid))).map((r) => r.asset)]);
 }

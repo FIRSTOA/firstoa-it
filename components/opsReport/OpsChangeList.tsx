@@ -1,4 +1,4 @@
-import { LINE_FIELD_LABEL } from '@/lib/opsReport/lines';
+import { fieldLabel, LINE_FIELD_LABEL, LINE_KIND_LABEL } from '@/lib/opsReport/lines';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import type { OpsAssetKey, OpsChange, OpsManual } from '@/lib/opsReport/types';
 import { kstWhen } from './OpsDrawer';
@@ -20,7 +20,7 @@ const FIELD: Record<string, string> = { title: '상품명', reason: '추천 이�
 const LINE: Record<string, string> = { ...LINE_FIELD_LABEL, add: '수동 추가', drop: '제외', restore: '복원', remove: '추가 취소', keep: '원본 변경 확인' };
 
 function textOf(c: OpsChange, period: string): { what: string; detail: string } {
-  if (c.part === 'line') return { what: `${c.on} · ${LINE[c.field] ?? c.field}`, detail: [c.field === 'add' ? c.to : `${c.from || '(빈칸)'} → ${c.to || '(빈칸)'}`, c.why ? `사유: ${c.why}` : ''].filter(Boolean).join(' · ') };
+  if (c.part === 'line') return { what: `${c.on} · ${c.field === 'text' && c.on.startsWith(LINE_KIND_LABEL.ticket) ? fieldLabel('ticket', 'text') : (LINE[c.field] ?? c.field)}`, detail: [c.field === 'add' ? c.to : `${c.from || '(빈칸)'} → ${c.to || '(빈칸)'}`, c.why ? `사유: ${c.why}` : ''].filter(Boolean).join(' · ') };
   const what = c.part === 'asset' ? assetLabel(c.on as OpsAssetKey, period) : `${c.on} · ${FIELD[c.field] ?? c.field}`;
   const move = c.field === 'add' ? '추천 상품에 더함' : `${c.from || '(빈칸)'} → ${c.to || '(빈칸)'}`;
   return { what, detail: [move, c.why ? `사유: ${c.why}` : ''].filter(Boolean).join(' · ') };

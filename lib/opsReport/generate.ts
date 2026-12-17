@@ -13,7 +13,7 @@ import 'server-only';
  */
 import { codeOf, isMissingTable as envTableMissing, readBriefs, type CeAreaBrief } from '@/lib/customerEnv/store';
 import { buildAuto, emptyGroup, groupByCompany, type OpsCompanyGroup } from './aggregate';
-import { assetsForCompany, assetsReadFailed, loadOpsAssetIndex, type OpsAssetIndex } from './assets';
+import { assetsForCompany, assetsReadFailed, linkFor, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex, type OpsLinkRows } from './assets';
 import { OPS_GENERATE_MAX_COMPANIES } from './config';
 import { envOf } from './env';
 import { isValidPeriod, prevPeriod } from './period';
@@ -52,11 +52,27 @@ export function envFor(read: EnvRead, key: string): OpsEnv {
   return read.state === 'ok' ? envOf(read.byKey.get(key)) : { state: read.state };
 }
 
-/** 한 업체의 자동 집계 — index null = works 를 못 읽음(indexCode). 접수도 없고 임대리스트 거래처명으로도 못 찾으면 관리 자산은 '확인 못함' */
-export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined, env: OpsEnv): OpsAuto {
+/**
+ * 한 업체의 자동 집계 — index null = works 를 못 읽음(indexCode). 접수도 없고 임대리스트 거래처명으로도 못 찾으면 관리 자산은 '확인 못함'.
+ * rows = 접수를 이을 임대리스트 줄(assets.loadLinkRows — null = 못 읽음: 그래도 보고서는 만들고 '자산 확인 필요' + 화면 안내)
+ */
+export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined, env: OpsEnv, rows: OpsLinkRows | null): OpsAuto {
   const usable = index && (group.tickets.length || index.byCore.has(group.key)) ? index : null;
-  const { assets, list } = usable ? assetsForCompany(usable, group.key, group.tickets, group.names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
-  return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), assetList: list, prevList: prev?.list ?? null, env, nowIso: new Date().toISOString() });
+  const mine = usable ? assetsForCompany(usable, group.key, group.tickets, group.names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
+  return buildAuto({
+    period,
+    group,
+    assets: mine.assets,
+    assetsPrev: prevOf(period, prev),
+    assetList: mine.list,
+    prevList: prev?.list ?? null,
+    link: linkFor(group.key, mine, rows ?? []),
+    linkMiss: !rows && group.tickets.length > 0,
+    dup: mine.dup,
+    held: mine.held,
+    env,
+    nowIso: new Date().toISOString(),
+  });
 }
 
 export async function generateOpsDrafts(input: {
@@ -106,7 +122,7 @@ export async function generateOpsDrafts(input: {
   const errors: string[] = [];
   const assetsState: 'ok' | 'error' = 'ok';
   try {
-    const [src, idx, briefs] = await Promise.all([readOpsTickets(period), loadOpsAssetIndex(), listReportBriefs(period)]);
+    const [src, idx, briefs] = await Promise.all([readOpsTickets(period, { detail: true }), loadOpsAssetIndex(), listReportBriefs(period)]);
     if (!src.ok) {
       errors.push(src.code === 'no_table' ? 'itas_no_table' : 'itas_read');
       await finishRun(runId, 'failed', counts, errors);
@@ -127,8 +143,9 @@ export async function generateOpsDrafts(input: {
     if (usable.length > targets.length) errors.push('too_many_companies');
 
     const keys = targets.map((g) => g.key);
-    const [prev, envs] = await Promise.all([readPrevAssets(prevPeriod(period), keys), readEnvs(keys)]);
+    const [prev, envs, rows] = await Promise.all([readPrevAssets(prevPeriod(period), keys), readEnvs(keys), loadLinkRows(targets.flatMap((g) => g.tickets))]);
     if (envs.state === 'error') errors.push('env_read');
+    if (!rows) errors.push('works_link');
     const byKey = new Map(briefs.map((b) => [b.companyKey, b]));
 
     for (const g of targets) {
@@ -142,7 +159,7 @@ export async function generateOpsDrafts(input: {
         continue;
       }
       try {
-        const auto = autoFor(period, g, index, '', prev.get(g.key), envFor(envs, g.key));
+        const auto = autoFor(period, g, index, '', prev.get(g.key), envFor(envs, g.key), rows);
         if (!cur) {
           const made = await insertReport({ companyKey: g.key, companyName: g.name, period, auto, via: trigger, by });
           if (made) counts.created += 1;

@@ -7,7 +7,7 @@ import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus
 import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
-import { finalOf, LINE_STATE_LABEL } from '@/lib/opsReport/lines';
+import { canFix, finalOf, GAP_LABEL, hasGap, LINE_STATE_LABEL, type OpsGap } from '@/lib/opsReport/lines';
 import { areaAutoText, areaNextOf, areaNoteOf, autoTextOf, dateDot, envAreaOf, NO_CHECK_TEXT, textOf, type TextKey } from '@/lib/opsReport/paperText';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { keepSections } from '@/lib/opsReport/sections';
@@ -275,7 +275,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       setMsg({ kind: 'err', text: `보정한 뒤 자동 취합 원본이 바뀐 이력이 ${fin.issues}건 있어요 — [상세 이력 보정]에서 확인한 뒤 확정해 주세요` });
       return;
     }
-    if (to === 'final' && !window.confirm("확정하면 글과 숫자를 더 고칠 수 없어요(고치려면 사유를 적고 확정 풀기).\n발송 대상 업체면 전송 상태가 '전송 대기'로 바뀌어요. 고객에게 저절로 보내지는 않아요.\n\n확정할까요?")) return;
+    const gaps = (Object.keys(GAP_LABEL) as OpsGap[]).map((g) => ({ g, n: fin.lines.filter((x) => hasGap(x, g)).length })).filter((x) => x.n);
+    const left = canFix(rawAuto) && gaps.length ? `부록 1에 아직 비어 있는 칸이 있어요 — ${gaps.map((x) => `${GAP_LABEL[x.g]} ${x.n}건`).join(' · ')}. 고객 PDF 에도 '확인 필요'·'미기록'으로 나가요.\n\n` : '';
+    if (to === 'final' && !window.confirm(`${left}확정하면 글과 숫자를 더 고칠 수 없어요(고치려면 사유를 적고 확정 풀기).\n발송 대상 업체면 전송 상태가 '전송 대기'로 바뀌어요. 고객에게 저절로 보내지는 않아요.\n\n확정할까요?`)) return;
     void run('status', async () => {
       const r = await setOpsReportStatus({ id: report.id, rev: report.rev, to, by, reason });
       if (!r.ok) {
@@ -508,6 +510,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   );
   const tools: OpsPaperTools = {
     tickets: linesTool('ticket', '기술지원'),
+    assetList: linesTool('asset', '관리 자산 목록'),
     editTickets: editing && canWrite && canEdit ? (text) => editOpen('기술지원', text, () => openLines('ticket'), '눌러서 접수 이력을 추가·수정·제외해요') : undefined,
     assets: (
       <span className="opr-box-btns">

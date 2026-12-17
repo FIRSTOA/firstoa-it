@@ -6,7 +6,8 @@ import 'server-only';
  * 이 앱은 카카오톡·이메일을 보내지 않음 — 전송 결과는 사람이 보낸 뒤 적음(recordOpsSend).
  */
 import { emptyGroup, groupByCompany } from './aggregate';
-import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
+import { codesOfOthers, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex } from './assets';
+import { assetNoKey } from './detail';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
 import { applyFixes, finalOf } from './lines';
@@ -14,7 +15,7 @@ import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEN
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
 import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
-import { applyAssets, applyProposals, fitChanges, keepSections, manualTooBig, wonText, type SectionResult } from './sections';
+import { applyAssets, applyProposals, keepSections, MANUAL_CHARS_BIG, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
 import {
@@ -37,7 +38,6 @@ import {
   updateReportSend,
   updateReportStatus,
   whyOfError,
-  withoutCodes,
   type ReportBrief,
 } from './store';
 import {
@@ -252,7 +252,7 @@ const WORKS_MISS = '임대리스트(works) 거래처명을 못 읽어 이 업체
 /** 지금 데이터로 자동 집계(저장 안 함) — 목록과 같은 묶기로 업체를 찾음. 접수가 없어도 등록 업체이거나 고객 환경 파악 점검이 있으면 보고서를 만들 수 있음(found) */
 async function computeLive(period: string, companyKey: string) {
   const [src, b, regs, idx, prevMap, envs] = await Promise.all([
-    readOpsTickets(period),
+    readOpsTickets(period, { detail: true }),
     briefsOf(period),
     companiesOrNone(),
     loadOpsAssetIndex(),
@@ -267,12 +267,13 @@ async function computeLive(period: string, companyKey: string) {
   const g =
     group ??
     emptyGroup(companyKey, companyKey === NO_NAME_KEY ? '(업체명 없음)' : (reg?.name ?? index?.companies.find((c) => c.key === companyKey)?.name ?? checks[0]?.companyName) || companyKey);
+  const rows = index && g.tickets.length ? await loadLinkRows(g.tickets) : null;
   return {
     ok: true as const,
     group: g,
     found: !!group || !!reg || checks.length > 0,
     worksOk: idx.ok,
-    auto: autoFor(period, g, index, idx.ok ? '' : idx.code, prevMap?.get(companyKey), envFor(envs, companyKey)),
+    auto: autoFor(period, g, index, idx.ok ? '' : idx.code, prevMap?.get(companyKey), envFor(envs, companyKey), rows),
   };
 }
 
@@ -302,7 +303,7 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
   if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
-  return { ok: true, period, companyKey: key, report, auto: withoutCodes(live.auto), live: true, envNewer: false, reportsTable };
+  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, reportsTable };
 }
 
 /** 초안 하나 만들기(상세 `초안 만들기`·`수정` 처음) — 이미 있으면 그 보고서 */
@@ -330,7 +331,7 @@ const CONFLICT = '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 
 /** 쓴 뒤 DB 를 다시 읽어 정말 그 값인지 봄 — 다시 읽기만 안 되면 쓰면서 DB 가 돌려준 줄을 씀. 그 사이 다른 사람이 또 고쳤으면(rev 가 더 큼) 최신 줄 */
 async function confirmSaved(r: OpsReportRecord, made: OpsManual): Promise<OpsWriteResult> {
   const seen = (await readReportById(r.id).catch(() => null)) ?? r;
-  if (seen.rev === r.rev && JSON.stringify(seen.manual) !== JSON.stringify(cleanManual(fitChanges(made)))) {
+  if (seen.rev === r.rev && JSON.stringify(seen.manual) !== JSON.stringify(cleanManual(made))) {
     console.warn('[ops-report] saved value mismatch');
     return { ok: false, code: 'db_error', error: '저장한 뒤 DB 에서 다시 읽은 값이 적은 값과 달라요 — 지금 보이는 값을 확인하고 다시 저장해 주세요', report: seen };
   }
@@ -341,18 +342,18 @@ async function confirmSaved(r: OpsReportRecord, made: OpsManual): Promise<OpsWri
  * 담당자 칸을 고치는 한 길 — 지금 저장된 것을 읽어 make 로 새 manual 을 만들고, rev 가 같고 확정이 아닐 때만 쓴 뒤 다시 읽어 확인(DB 조건도 같음 — 읽은 뒤 바뀌면 conflict).
  * make 가 null 이면 바뀐 것이 없어 안 씀.
  */
-async function writeManual(id: string, expectedRev: number, by: string, what: string, make: (cur: OpsManual, auto: OpsAuto | null) => Promise<OpsManual | { error: string } | null>): Promise<OpsWriteResult> {
+async function writeManual(id: string, expectedRev: number, by: string, what: string, make: (cur: OpsManual, auto: OpsAuto | null, companyKey: string) => Promise<OpsManual | { error: string } | null>): Promise<OpsWriteResult> {
   try {
     const cur = await readReportById(id);
     if (!cur) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
     if (cur.status === 'final') return { ok: false, code: 'final', error: FINAL_NO, report: cur };
     if (cur.rev !== expectedRev) return { ok: false, code: 'conflict', error: CONFLICT, report: cur };
-    const made = await make(cur.manual, cur.auto);
+    const made = await make(cur.manual, cur.auto, cur.companyKey);
     if (!made) return { ok: true, report: cur };
     if ('error' in made) return { ok: false, code: 'invalid', error: made.error, report: cur };
-    if (manualTooBig(made)) return { ok: false, code: 'invalid', error: '이 보고서에 손으로 적은 글과 보정이 너무 많아 더 저장할 수 없어요 — 안 쓰는 보정이나 글을 줄인 뒤 다시 저장해 주세요(저장된 내용은 그대로예요)', report: cur };
+    if (manualTooBig(made, MANUAL_CHARS_BIG)) return { ok: false, code: 'invalid', error: '이 보고서에 손으로 적은 글과 보정이 너무 많아 더 저장할 수 없어요 — 안 쓰는 보정이나 글을 줄인 뒤 다시 저장해 주세요(저장된 내용은 그대로예요)', report: cur };
     const r = await updateReportManual(id, expectedRev, made, by);
-    if (r) return await confirmSaved(r, made);
+    if (r) return await confirmSaved(r.report, r.saved);
     const again = await readReportById(id);
     if (!again) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
     return again.status === 'final' ? { ok: false, code: 'final', error: FINAL_NO, report: again } : { ok: false, code: 'conflict', error: CONFLICT, report: again };
@@ -377,11 +378,19 @@ export async function saveOpsAssets(id: string, expectedRev: number, edits: OpsA
 /**
  * 상세 이력(기술지원·자산 내역) 보정 — 추가·수정·제외·복원·원본 변경 확인(규칙·이력은 lines.applyFixes). 원본 줄은 **서버가 저장된 사본에서** 읽음.
  * seenAt = 화면이 보던 자동 취합의 때 — 그 사이 다시 취합됐으면 안 본 값을 확인한 것이 되므로 저장하지 않고 새 목록을 돌려줌.
+ * 손으로 적은 자산번호가 이 업체 목록에 없으면 임대리스트에서 확인 — 지금 다른 업체가 쓰는 번호면 저장하지 않음(남의 자산이 고객 보고서에 섞이지 않게).
  */
 export async function saveOpsLines(id: string, expectedRev: number, seenAt: string, ops: readonly OpsFixOp[], by: string): Promise<OpsWriteResult> {
-  return writeManual(id, expectedRev, by, 'lines', async (cur, auto) => {
+  return writeManual(id, expectedRev, by, 'lines', async (cur, auto, companyKey) => {
     if (!auto) return NO_AUTO;
     if (auto.computedAt !== seenAt) return { error: '그 사이 자동 취합이 새로 됐어요 — 목록을 새로 읽었으니 확인한 뒤 다시 저장해 주세요(적은 내용은 그대로 있어요)' };
+    const mine = new Set([...(auto.assetRows ?? []).map((r) => r[1]), ...auto.tickets.map((t) => t.no), ...(cur.fixes ?? []).map((f) => f.vals?.code)].map(assetNoKey));
+    const typed = ops.flatMap((o) => ('vals' in o && typeof o.vals.code === 'string' ? [o.vals.code.trim()] : [])).filter((c) => assetNoKey(c) && !mine.has(assetNoKey(c)));
+    if (typed.length) {
+      const others = await codesOfOthers(companyKey, typed);
+      if (!others) return { error: '적은 자산번호가 이 업체 것인지 임대리스트에서 확인하지 못했어요 — 잠시 뒤 다시 저장해 주세요(저장한 것 없음)' };
+      if (others.length) return { error: `자산번호 ${others.join(', ')} 은(는) 임대리스트에 다른 업체가 쓰는 자산으로 올라가 있어요 — 번호를 확인해 주세요(저장한 것 없음)` };
+    }
     return madeOf(applyFixes(auto, cur, ops, by, new Date().toISOString()));
   });
 }

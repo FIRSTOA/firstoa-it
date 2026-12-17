@@ -1,7 +1,7 @@
 /**
  * IT 운영 보고서 — 집계(순수). ITAS 접수 줄(source.ts 가 읽어 다듬은 OpsTicket) → 업체별 숫자 · 한 업체의 자동 집계 사본(OpsAuto).
- * 지어내는 숫자 없음: 접수·완료·진행·취소 건수, 영역별 건수, 같은 기기 반복 접수만 셈. 처리 시간·절감 시간·절감 금액은 계산하지 않음
- * (완료 시각이 따로 저장돼 있지 않고, 금액 근거가 없음 — 사용자 요청 "임의로 계산하지 마세요").
+ * 지어내는 숫자 없음: 접수·완료·진행·취소 건수, 영역별 건수, 같은 기기 반복 접수만 셈. 절감 시간·절감 금액은 계산하지 않음(근거가 없음 — 사용자 요청
+ * "임의로 계산하지 마세요"). 지원 방식·지원시간은 ITAS 에 적힌 것만(detail.ts — 접수~완료 차이로 안 셈).
  */
 import { areaOf } from './areas';
 import {
@@ -16,14 +16,17 @@ import {
   type CompanyPick,
   type KnownCompany,
 } from './company';
+import { assetNoKey, resultOf, type LinkAsset, type LinkBy, type OpsHow } from './detail';
 import { isMonthPeriod, periodRange } from './period';
 import {
   OPS_AREA_KEYS,
   OPS_AREAS,
+  OPS_LINE_CODE_MAX,
   OPS_LINE_ITEM_MAX,
   OPS_LINE_MODEL_MAX,
+  OPS_LINE_PLACE_MAX,
   OPS_LINE_TEXT_MAX,
-  type OpsAssetLine,
+  type OpsAssetRow,
   type OpsAssets,
   type OpsAuto,
   type OpsCompanyFlag,
@@ -32,7 +35,7 @@ import {
   type OpsTicketLine,
 } from './types';
 
-/** source.ts 가 만든 접수 한 줄(목록 칸만 — 연락처·주소·증상 원문 없음) */
+/** source.ts 가 만든 접수 한 줄(연락처·주소·증상·처리내용 원문 없음 — detail 은 다듬은 글) */
 export type OpsTicket = {
   id: string;
   receiptDate: string;
@@ -49,6 +52,8 @@ export type OpsTicket = {
   result: string;
   /** 처리여부 꼴 — rules.sheetStatusKind 결과(끝난 접수만 뜻 있음) */
   resultKind: 'none' | 'open' | 'done' | 'transfer' | 'swap' | 'cancel';
+  /** 부록 1 에 쓸 것(보고서를 만들 때만 읽음 — source.detailOf) */
+  detail?: { serial: string; symptom: string; act: string; hold: string; how: OpsHow | ''; remote: number | null; visit: number | null; work: number | null; hm: string };
 };
 
 export type OpsCompanyGroup = {
@@ -128,49 +133,47 @@ export function assetKey(s: string | null | undefined): string {
   return Array.from(k).length >= 3 ? k : '';
 }
 
-/** 상세에 담는 접수 줄·자산 묶음 줄 한도. 사본 전체가 DB 칸 검사(auto 글자 수 200,000 — SQL 49)를 넘지 않게 fitAuto 가 한 번 더 줄임 */
+/** 상세에 담는 접수 줄 한도 · 자산 목록이 차지할 글자 수. 사본 전체가 DB 칸 검사(auto 글자 수 200,000 — SQL 49)를 넘지 않게 fitAuto 가 한 번 더 줄임 */
 const TICKET_LINES_MAX = 400;
-const ASSET_LINES_MAX = 120;
-/** 자산번호 목록을 저장하는 한도(넘으면 다음 달 신규·회수를 못 견줌) */
-const CODES_MAX = 5_000;
+const ASSET_CHARS_MAX = 130_000;
 const AUTO_CHARS_MAX = 190_000;
 
 function line(s: string, max: number): string {
   return Array.from(String(s ?? '').replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
 }
 
-/** 처리여부 글자(종이에 보일 것) — 끝났는데 글자가 없으면 '완료', 취소면 원문 */
-function resultText(t: OpsTicket): string {
-  if (t.outcome === 'open') return '진행 중';
-  const r = line(t.result, 20);
-  if (r) return r;
-  return t.outcome === 'cancel' ? '취소' : '완료';
-}
-
-/** 관리 자산 한 대(code = 정리한 자산번호 또는 '#'+works 줄 번호). 앞 달 보고서에서 온 것은 품목·모델을 모를 수 있음('') */
-export type OwnedAsset = { code: string; item: string; model: string };
+/**
+ * 관리 자산 한 대(code = 정리한 자산번호 또는 '#'+works 줄 번호). 앞 달 보고서에서 온 것은 품목·모델을 모를 수 있음('').
+ * id(works 줄 번호)·no(자산코드 원문) … 는 한 대씩 담은 사본부터 — 예전 사본에서 온 것엔 없음. copies = 임대리스트에 같은 기기가 여러 줄이라 합친 줄 수
+ */
+export type OwnedAsset = { code: string; item: string; model: string; id?: string; no?: string; sn?: string; seq?: string; maker?: string; place?: string; state?: string; copies?: number };
 
 /** 글자 비교용 — 띄어쓰기·기호·대소문자 무시 */
 export function squash(s: string): string {
   return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
-/** 앞 기간과 지금의 자산번호(겹친 번호도 개수대로)를 견줘 늘어난·줄어든 자산 — 늘어난 수 − 줄어든 수 = 대수 변동 */
-export function assetMoveOf(prev: readonly OwnedAsset[], now: readonly OwnedAsset[]): { added: OwnedAsset[]; removed: OwnedAsset[] } {
+/**
+ * 앞 기간과 지금의 자산번호(겹친 번호도 개수대로)를 견줘 늘어난·줄어든 자산 — 늘어난 수 − 줄어든 수 = 대수 변동.
+ * merged = 앞 사본이 두 대로 셌던 같은 기기를 이번에 한 대로 합친 것(예전 사본만 — '회수'로 보지 않고 앞 대수에서 뺌)
+ */
+export function assetMoveOf(prev: readonly OwnedAsset[], now: readonly OwnedAsset[]): { added: OwnedAsset[]; removed: OwnedAsset[]; merged: OwnedAsset[] } {
+  // 둘 다 한 대씩 담은 사본이면 번호 없는 기기('미부착')도 works 줄 번호로 하나씩 견줌
+  const each = prev.every((a) => a.id);
+  const keyOf = (a: OwnedAsset): string => (each ? assetNoKey(a.no) || `#${a.id}` : a.code);
   const left = new Map<string, OwnedAsset[]>();
   for (const a of prev) {
-    const l = left.get(a.code);
+    const l = left.get(keyOf(a));
     if (l) l.push(a);
-    else left.set(a.code, [a]);
+    else left.set(keyOf(a), [a]);
   }
-  const added: OwnedAsset[] = [];
-  for (const a of now) if (!left.get(a.code)?.pop()) added.push(a);
-  return { added, removed: [...left.values()].flat() };
+  const added = now.filter((a) => !left.get(keyOf(a))?.pop());
+  const merged = each ? [] : now.flatMap((a) => left.get(a.code)?.splice(0, (a.copies ?? 1) - 1) ?? []);
+  return { added, removed: [...left.values()].flat(), merged };
 }
 
-const KIND_CH: Record<OpsAssetLine['kind'], string> = { now: 'w', new: 'n', out: 'o' };
-/** 자산 묶음 줄의 이름표 — 품목·모델이 같으면 다시 취합해도 같음 */
-function assetLineId(kind: OpsAssetLine['kind'], key: string): string {
+/** 자산번호가 없는 옛 줄의 이름표(앞 기간 사본에서 온 것) — 글자가 같으면 다시 취합해도 같음 */
+function hashOf(key: string): string {
   let a = 2166136261;
   let b = 5381;
   for (const ch of key) {
@@ -178,29 +181,27 @@ function assetLineId(kind: OpsAssetLine['kind'], key: string): string {
     a = Math.imul(a ^ c, 16777619) >>> 0;
     b = (Math.imul(b, 33) + c) >>> 0;
   }
-  return KIND_CH[kind] + a.toString(36) + b.toString(36);
+  return a.toString(36) + b.toString(36);
 }
 
 const ITEM_ORDER = ['데스크탑', '노트북', '모니터'];
 const NO_ITEM = '품목 확인 필요';
-/** 자산들 → 품목·모델별 대수 줄. of = 자산마다 몇째 줄인지. 줄이 너무 많으면 적은 것부터 '그 밖의 기기' 한 줄로(합계는 그대로) */
-export function groupAssets(kind: OpsAssetLine['kind'], list: readonly OwnedAsset[]): { lines: OpsAssetLine[]; of: number[] } {
-  const keyOf = (x: OwnedAsset): string => `${squash(x.item)}|${squash(x.model)}`;
-  const acc = new Map<string, { item: string; model: string; qty: number }>();
-  for (const x of list) {
-    const cur = acc.get(keyOf(x));
-    if (cur) cur.qty += 1;
-    else acc.set(keyOf(x), { item: line(x.item, OPS_LINE_ITEM_MAX) || NO_ITEM, model: line(x.model, OPS_LINE_MODEL_MAX), qty: 1 });
-  }
-  const rank = (item: string): number => (ITEM_ORDER.includes(item) ? ITEM_ORDER.indexOf(item) : ITEM_ORDER.length);
-  const all = [...acc.entries()].sort(([, x], [, y]) => rank(x.item) - rank(y.item) || y.qty - x.qty || x.model.localeCompare(y.model, 'ko'));
-  const few = [...all].sort(([, x], [, y]) => y.qty - x.qty).slice(ASSET_LINES_MAX - 1);
-  const rest = all.length > ASSET_LINES_MAX ? new Set(few.map(([k]) => k)) : new Set<string>();
-  const head = all.filter(([k]) => !rest.has(k));
-  const lines = head.map(([k, v]) => ({ id: assetLineId(kind, k), kind, ...v }));
-  if (rest.size) lines.push({ id: assetLineId(kind, '*'), kind, item: '그 밖의 기기', model: `${rest.size}종`, qty: few.reduce((n, [, v]) => n + v.qty, 0) });
-  const at = new Map(head.map(([k], i) => [k, i]));
-  return { lines, of: list.map((x) => at.get(keyOf(x)) ?? lines.length - 1) };
+/** 자산들 → 한 대에 한 줄(품목 → 자산번호 순). 이름표 = 갈래 글자 + works 줄 번호 — 다시 취합해도 같음 */
+function rowsOf(ch: 'x' | 'y' | 'z', list: readonly OwnedAsset[]): OpsAssetRow[] {
+  const rank = (a: OwnedAsset): number => (ITEM_ORDER.includes(a.item) ? ITEM_ORDER.indexOf(a.item) : ITEM_ORDER.length);
+  const noOf = (a: OwnedAsset): string => {
+    const no = a.no ?? (a.code.startsWith('#') ? '' : a.code);
+    return assetNoKey(no) ? line(no, OPS_LINE_CODE_MAX) : '';
+  };
+  const used = new Map<string, number>();
+  return [...list]
+    .sort((a, b) => rank(a) - rank(b) || Number(!noOf(a)) - Number(!noOf(b)) || a.code.localeCompare(b.code))
+    .map((a): OpsAssetRow => {
+      const id = ch + (a.id ?? hashOf(a.code));
+      const n = used.get(id) ?? 0;
+      used.set(id, n + 1);
+      return [n ? `${id}d${n}` : id, noOf(a), line(a.item, OPS_LINE_ITEM_MAX) || NO_ITEM, line(a.maker ?? '', OPS_LINE_ITEM_MAX), line(a.model, OPS_LINE_MODEL_MAX), line(a.place ?? '', OPS_LINE_PLACE_MAX), line(a.state ?? '', OPS_LINE_ITEM_MAX)];
+    });
 }
 
 /** 같은 기기(자산번호) 두 번 이상 접수 — 많은 순 10대 */
@@ -219,10 +220,12 @@ export function repeatsOf(list: readonly { asset: string; label: string; qty: nu
     .map(([asset, v]) => ({ asset, label: v.label, count: v.count }));
 }
 
-/** 사본이 DB 칸 한도보다 크면 뒤쪽 접수 줄부터 뺌(건수는 ticketsMore 로 — 숫자는 안 바뀜). 들여쓴 글자 수는 DB 가 세는 수보다 늘 큼 */
+/** 사본이 DB 칸 한도보다 크면 화면에만 쓰는 글(held) → 뒤쪽 접수 줄 순으로 뺌(건수는 ticketsMore 로 — 숫자는 안 바뀜). 들여쓴 글자 수는 DB 가 세는 수보다 늘 큼 */
 function fitAuto(a: OpsAuto): OpsAuto {
+  const over = (x: OpsAuto): boolean => JSON.stringify(x, null, 1).length > AUTO_CHARS_MAX;
   let out = a;
-  while (out.tickets.length && JSON.stringify(out, null, 1).length > AUTO_CHARS_MAX) {
+  if (over(out)) out = { ...a, tickets: a.tickets.map(({ held: _held, ...t }) => t) };
+  while (out.tickets.length && over(out)) {
     const tickets = out.tickets.slice(0, -20);
     out = { ...out, tickets, ticketsMore: a.counts.received - tickets.length };
   }
@@ -232,6 +235,7 @@ function fitAuto(a: OpsAuto): OpsAuto {
 /**
  * 한 업체의 자동 집계 사본. assets = works 로 찾은 관리 자산 수·assetList = 그 자산들(assets.ts), assetsPrev·prevList = 앞 기간 보고서에 저장된 값,
  * env = 고객 환경 파악 점검 사본(env.ts).
+ * link = 접수를 이 업체의 임대리스트 줄에 잇는 함수 · linkMiss·dup·held = types.ts OpsAuto.linkMiss·assetDup·assetsHeld.
  * tickets 는 접수일 순(같으면 들어온 순) 앞 400줄 + 나머지 수.
  */
 export function buildAuto(input: {
@@ -241,10 +245,14 @@ export function buildAuto(input: {
   assetsPrev: OpsAuto['assetsPrev'];
   assetList?: readonly OwnedAsset[] | null;
   prevList?: readonly OwnedAsset[] | null;
+  link: (t: { assetNo: string; serial: string; leaseNo: string; model: string }) => { asset: LinkAsset; by: LinkBy } | null;
+  linkMiss?: boolean;
+  dup?: number;
+  held?: OpsAuto['assetsHeld'];
   env: OpsEnv;
   nowIso: string;
 }): OpsAuto {
-  const { period, group, assets, assetsPrev, assetList, prevList, env, nowIso } = input;
+  const { period, group, assets, assetList, prevList, link, linkMiss = false, dup = 0, held, env, nowIso } = input;
   const { from, to } = periodRange(period);
   const list = [...group.tickets].sort((a, b) => a.receiptDate.localeCompare(b.receiptDate) || a.id.localeCompare(b.id));
 
@@ -272,16 +280,31 @@ export function buildAuto(input: {
       else if (t.outcome === 'done') a.done += 1;
     }
     if (lines.length < TICKET_LINES_MAX) {
+      const d = t.detail;
+      const hit = link({ assetNo: t.assetNo, serial: d?.serial ?? '', leaseNo: t.leaseNo, model: t.model });
+      const no = assetNoKey(hit?.asset.no) ? line(hit!.asset.no, OPS_LINE_CODE_MAX) : '';
+      const typed = assetNoKey(t.assetNo) === assetNoKey(no) ? '' : line(t.assetNo, OPS_LINE_CODE_MAX);
+      const maker = line(hit?.asset.maker ?? '', OPS_LINE_ITEM_MAX);
       lines.push({
         id: t.id.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 32),
         asset: assetKey(t.assetNo),
         date: t.receiptDate,
-        item: line(t.item, OPS_LINE_ITEM_MAX),
-        model: line(t.model, OPS_LINE_MODEL_MAX),
-        summary: line(t.summary || t.title, OPS_LINE_TEXT_MAX),
+        item: line(hit?.asset.item || t.item, OPS_LINE_ITEM_MAX),
+        model: line(hit?.asset.model || t.model, OPS_LINE_MODEL_MAX),
+        summary: line(d?.symptom || t.summary || t.title, OPS_LINE_TEXT_MAX),
         outcome: t.outcome,
-        result: resultText(t),
+        result: resultOf(t.outcome, t.result, t.resultKind),
         area,
+        ...(hit ? { by: hit.by } : {}),
+        ...(no ? { no } : {}),
+        ...(typed ? { typed } : {}),
+        ...(maker ? { maker } : {}),
+        ...(!d?.act ? {} : d.hold ? { hold: d.hold, held: d.act } : { act: d.act }),
+        ...(d?.how ? { how: d.how } : {}),
+        ...(d?.remote ? { remote: d.remote } : {}),
+        ...(d?.visit ? { visit: d.visit } : {}),
+        ...(d?.work ? { work: d.work } : {}),
+        ...(d?.hm ? { hm: d.hm } : {}),
       });
     }
     devices.push({ asset: assetKey(t.assetNo), label: line(t.model || t.item, OPS_LINE_MODEL_MAX), qty: 1 });
@@ -303,8 +326,21 @@ export function buildAuto(input: {
     }
   }
 
-  const now = assetList ? groupAssets('now', assetList) : null;
   const move = assetList && prevList ? assetMoveOf(prevList, assetList) : null;
+  let assetsPrev = input.assetsPrev;
+  if (assetsPrev && !assetsPrev.totalOnly && move?.merged.length) {
+    const n = (item: string): number => move.merged.filter((x) => x.item === item).length;
+    assetsPrev = { ...assetsPrev, total: assetsPrev.total - move.merged.length, desktop: assetsPrev.desktop - n('데스크탑'), laptop: assetsPrev.laptop - n('노트북'), monitor: assetsPrev.monitor - n('모니터') };
+  }
+  // 신규·회수 먼저 담고 현재 목록은 자리가 남는 만큼(줄마다 들여쓰기 몫 40자) — 못 담은 대수는 assetsMore
+  const assetRows: OpsAssetRow[] = [];
+  let chars = 0;
+  for (const r of [...(move ? [...rowsOf('y', move.added), ...rowsOf('z', move.removed)] : []), ...rowsOf('x', assetList ?? [])]) {
+    chars += JSON.stringify(r).length + 40;
+    if (chars > ASSET_CHARS_MAX) break;
+    assetRows.push(r);
+  }
+  const assetsMore = (assetList?.length ?? 0) - assetRows.filter((r) => r[0][0] === 'x').length;
   return fitAuto({
     v: 2,
     computedAt: nowIso,
@@ -318,8 +354,12 @@ export function buildAuto(input: {
     assets,
     assetsPrev,
     assetMove: move ? { added: move.added.length, removed: move.removed.length } : null,
-    assetLines: [...(move ? [...groupAssets('new', move.added).lines, ...groupAssets('out', move.removed).lines] : []), ...(now?.lines ?? [])],
-    ...(assetList && now && assetList.length <= CODES_MAX ? { assetCodes: assetList.map((x) => x.code), assetOf: now.of } : {}),
+    detail: true,
+    assetRows,
+    ...(assetsMore ? { assetsMore } : {}),
+    ...(dup ? { assetDup: dup } : {}),
+    ...(held ? { assetsHeld: held } : {}),
+    ...(linkMiss ? { linkMiss: true as const } : {}),
     env,
     tickets: lines,
     ticketsMore: Math.max(0, list.length - lines.length),
