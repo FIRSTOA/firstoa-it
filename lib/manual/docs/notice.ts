@@ -2,7 +2,8 @@ import type { ManualDoc } from '../types';
 
 /**
  * 공지(/notice) — 설계 docs/tasks/2026-12-11-notice-kakao.md. 예시 글은 OO상사·홍길동만(실제 업체·사람·방 이름 쓰지 말 것).
- * 담당 돌아가기(section 'duty')는 설계 docs/tasks/2026-12-17-duty-rotation.md — 스위치 NOTICE_DUTY_ENABLED·NOTICE_DUTY_POPUP_ENABLED 가 꺼져 있는 동안은 그 section 의 첫 팁을 '준비 중'으로 둘 것.
+ * 담당 돌아가기(section 'duty')는 설계 docs/tasks/2026-12-17-duty-rotation.md — 스위치 NOTICE_DUTY_ENABLED·NOTICE_DUTY_POPUP_ENABLED 를 2026-12-17 켬.
+ *   다시 끄면 그 section 의 첫 팁을 '준비 중'(tone 'warn')으로 되돌릴 것.
  * 카톡 보내기는 2026-12-14 켬, 예약 보내기는 2026-12-15 켬(lib/notice/config.ts 스위치) — 예약을 끄면 이 글의 overview·schedule 팁과 tags 도 "꺼짐"으로 되돌릴 것.
  */
 export const NOTICE_DOCS: ManualDoc[] = [
@@ -137,8 +138,7 @@ export const NOTICE_DOCS: ManualDoc[] = [
         blocks: [
           {
             t: 'tip',
-            tone: 'warn',
-            text: '**지금은 준비 중이에요.** 담당 표를 만드는 SQL(순서표 59번)을 실행하고 담당자가 켠 뒤부터 카톡과 팝업이 나가요. 그 전에도 공지·예약은 예전과 똑같이 나가요.',
+            text: '**2026-12-17 부터 쓸 수 있어요.** 공지 상세의 `🧹 담당 돌아가기` 상자에서 구역·사람을 넣고 `켬` 으로 저장하면 그다음 예약 회차부터 카톡에 담당표가 붙고 팝업이 떠요. 담당 상자를 `끔` 으로 두면 공지·예약은 예전과 똑같이 나가요.',
           },
           {
             t: 'list',

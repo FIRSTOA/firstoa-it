@@ -51,9 +51,9 @@ export const NOTICE_SCHEDULE_ENABLED: boolean = true;
  * false 면 담당 표(it_notice_duties)를 아예 안 읽음 = 보내는 길·글이 예전과 완전히 같음. **true 커밋은 SQL 순서표 59번 실행 확인 + 사용자 승인 뒤**(C9).
  * 비상 끄기 = false 한 줄(글은 담당표 없이 계속 나감 — 글까지 멈추려면 예약을 끔).
  */
-export const NOTICE_DUTY_ENABLED: boolean = false;
+export const NOTICE_DUTY_ENABLED: boolean = true; // 2026-12-17 켬 — SQL 59번 실행함(사용자), integration-rules 뒤
 /** 담당 팝업·홈 띠(GET /api/notice/duty) — false 면 DB 를 안 읽고 빈 목록. 위와 같은 조건에서만 켬 */
-export const NOTICE_DUTY_POPUP_ENABLED: boolean = false;
+export const NOTICE_DUTY_POPUP_ENABLED: boolean = true; // 2026-12-17 켬(위와 같이)
 
 export const NOTICE_PHOTO_MAX = 10;
 export const NOTICE_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
