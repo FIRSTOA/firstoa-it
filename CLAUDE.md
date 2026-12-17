@@ -976,6 +976,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **10대 초과면 거절하지 않고 물어봄**(`askBatch` — "앞 10대를 먼저 할까요?", 나머지는 선택에 남음). `RESERVE_IT_BATCH_MAX = 10` 은 그대로(기기 한 대 = 구글 3회 → 10대 = 30회, 분당 60 아래).
 - **예약 취소 일괄** = `cancelReservations(items[])`(`app/inventoryReserveActions.ts`) — 걸기와 **같은 루프 `runBatch`** 한 곳, 기기마다 `expectBy`(화면에서 본 예약자). 단건 `cancelReservation` 은 `cancelReservations([input])` 로 위임. 쓰기 길 `lib/stockReserve/apply.ts applyReservation` 은 **한 글자도 안 바뀜**(호출 횟수만 늘어남).
 - 막대 숫자 = `selectedItems.length`(= 실제로 보낼 수 있는 수), 단추에 `일괄 예약 n대`·`예약 취소 m대`. 거르기에 가린 선택은 `hiddenSelectedCount` 로 한 줄 안내.
+- **목록 줄의 `예약`·`취소` 칩도 일괄**(2026-12-17 사용자 "그냥 여러개 선택해서 예약 누르면 일괄예약으로 되게 해줘" — 위쪽 `일괄 예약` 단추를 못 찾고 줄 칩을 누르고 있었음): `handleReserveFromRow`·`handleCancelFromRow` 가 **그 줄이 선택에 있고** 대상이 2대 이상일 때만 `handleBulkReserve`·`handleBulkCancelReservation` 로 넘김, 아니면 예전 단건 그대로(체크해 둔 것이 엉뚱하게 같이 나가지 않게). **상세 창(`AssetDetailModal`)은 단건 그대로** — 그 기기 하나를 보는 화면이라. `InventoryTable` 에 넘기는 prop 두 줄만 바뀜.
 
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 

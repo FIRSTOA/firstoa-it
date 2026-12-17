@@ -419,6 +419,28 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     });
   }
 
+  /**
+   * 목록 줄의 `예약` 칩 — **그 줄을 체크해 뒀으면 체크한 것 전부**, 아니면 그 한 대만(2026-12-17 사용자 요청
+   * "그냥 여러개 선택해서 예약 누르면 일괄예약으로 되게"). 체크 안 한 줄을 누르면 예전 그대로 한 대만이라
+   * 체크해 둔 것이 엉뚱하게 같이 예약되지 않습니다.
+   */
+  function handleReserveFromRow(item: Asset) {
+    if (selectedKeys.has(selectionKey(item)) && selectedUnreserved.length > 1) {
+      handleBulkReserve();
+      return;
+    }
+    handleReserve(item);
+  }
+
+  /** 목록 줄의 `취소` 칩 — 예약 걸기와 같은 규칙(체크해 둔 줄이면 체크한 것 전부) */
+  function handleCancelFromRow(item: Asset) {
+    if (selectedKeys.has(selectionKey(item)) && selectedReserved.length > 1) {
+      handleBulkCancelReservation();
+      return;
+    }
+    handleCancelReservation(item);
+  }
+
   function handleApplyInquiryFilter(result: InquiryResult) {
     setCategory(result.category ? [result.category] : []);
     setFilter('status', [...INTERNAL_STOCK_STATUSES]); // 재고 문의는 내부재고(상품화준비중+상품화완료)만 봐야 함
@@ -632,8 +654,8 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
           setModalOpen(true);
         }}
         onDelete={handleDelete}
-        onReserve={handleReserve}
-        onCancelReservation={handleCancelReservation}
+        onReserve={handleReserveFromRow}
+        onCancelReservation={handleCancelFromRow}
         onViewDetail={setDetailAsset}
         onRequestRepair={handleRequestRepair}
         stocktakeConfirmations={stocktakeConfirmations}
