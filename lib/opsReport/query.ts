@@ -10,10 +10,10 @@ import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
 import { applyFixes, finalOf } from './lines';
-import { canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
+import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
-import { canRegister, cleanPatch, companiesOrNone, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
+import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
 import { applyAssets, applyProposals, fitChanges, keepSections, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
@@ -22,6 +22,7 @@ import {
   cleanProposal,
   clip,
   codeOfError,
+  countReports,
   insertReport,
   isMissingTable,
   listEvents,
@@ -47,6 +48,7 @@ import {
   type OpsCandidatesResult,
   type OpsCompanyReg,
   type OpsCompanyResult,
+  type OpsDeleteResult,
   type OpsDetailResult,
   type OpsFixOp,
   type OpsHistoryResult,
@@ -198,6 +200,46 @@ export async function saveOpsCompany(key: string, rev: number, patch: unknown, b
     return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 설정을 고쳤어요 — 새로 읽은 내용을 확인한 뒤 다시 저장해 주세요', ...(now ? { company: now } : {}) };
   } catch (err) {
     return dbFail(err, 'company save', NEED_55);
+  }
+}
+
+/**
+ * 등록 업체를 지워도 되나 — 지우지 않고 보기만. 화면이 확인 창을 띄우기 전과 서버가 지우기 직전에 같은 함수로 봄.
+ * - AS 접수(전체 기간·처리완료 포함 — 등록창과 같은 묶기·세는 법)나 저장된 보고서가 하나라도 있으면 linked. AS 이력을 다 못 읽었으면 '없음'으로 보지 않고 unsure.
+ * - 관리자(그룹웨어 로그인 ADMIN)가 아니면 denied.
+ */
+export async function checkOpsCompanyDelete(key: string, role: string): Promise<OpsDeleteResult> {
+  try {
+    const cur = await readCompany(key);
+    if (!cur) return { ok: false, code: 'not_found', error: '등록한 업체가 아니에요 — 이미 지웠을 수 있어요. [조회]를 눌러 목록을 새로 읽어 주세요' };
+    const [c, reports] = await Promise.all([loadCandidates(), countReports(key)]);
+    if (!c.ok) return { ok: false, code: 'db_error', error: `AS 이력을 확인하지 못해 삭제하지 않았어요 — ${c.error}` };
+    const as = c.rows.find((r) => r.key === key);
+    if (as?.received || reports) {
+      const why = [as?.received ? `· AS 접수·처리완료 이력 ${as.received}건${as.lastDate ? `(마지막 접수 ${as.lastDate})` : ''}` : '', reports ? `· 저장된 보고서 ${reports}건` : ''].filter(Boolean);
+      return { ok: false, code: 'linked', error: `${cur.name} — 연결된 이력이 있어 삭제할 수 없어요\n\n${why.join('\n')}\n\n이력은 지우지 않았어요. 보고서를 더 만들지 않으려면 [설정]에서 [등록 중지]를 눌러 주세요.` };
+    }
+    if (!as || c.truncated || c.worksNames === 'error') return { ok: false, code: 'unsure', error: 'AS 이력을 끝까지 확인하지 못해 삭제하지 않았어요 — 잠시 뒤 다시 해 보세요' };
+    if (!canDeleteCompany(role)) return { ok: false, code: 'denied', error: '업체 삭제는 관리자만 할 수 있어요 — 오른쪽 위 [로그인]에서 그룹웨어 관리자 계정으로 로그인한 뒤 다시 눌러 주세요' };
+    return { ok: true, name: cur.name, rev: cur.rev };
+  } catch (err) {
+    return dbFail(err, 'company delete check', NEED_55, '삭제할 수 있는지 확인하지 못했어요');
+  }
+}
+
+/** 잘못 등록한 업체 지우기 — 등록 줄 하나만. ITAS 접수·보고서는 건드리지 않음. rev = 확인 창을 띄울 때 본 설정 번호 */
+export async function deleteOpsCompany(key: string, rev: number, role: string): Promise<OpsDeleteResult> {
+  const can = await checkOpsCompanyDelete(key, role);
+  if (!can.ok) return can;
+  try {
+    if (can.rev === rev && (await deleteCompany(key, rev))) {
+      console.log('[ops-report] company delete ok');
+      return can;
+    }
+    return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 업체를 고쳤어요 — 삭제하지 않았으니 확인한 뒤 다시 눌러 주세요' };
+  } catch (err) {
+    if (codeOfError(err) === '42501') return { ok: false, code: 'no_grant', error: 'DB 에서 업체 지우기 권한이 아직 꺼져 있어 삭제하지 못했어요 — Supabase SQL Editor 에서 SQL 순서표 60번을 먼저 실행해 주세요' };
+    return dbFail(err, 'company delete', NEED_55, '삭제하지 못했어요');
   }
 }
 

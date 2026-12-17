@@ -446,6 +446,13 @@ export async function readReport(companyKey: string, period: string): Promise<Op
   return data ? toRecord(data as unknown as ReportRow) : null;
 }
 
+/** 이 업체의 저장된 보고서 수(모든 기간) — 업체 삭제 전 확인 */
+export async function countReports(companyKey: string): Promise<number> {
+  const { data, error } = await db().from(OPS_REPORTS_TABLE).select('id').eq('company_key', companyKey).limit(1000);
+  check(error);
+  return (data ?? []).length;
+}
+
 export async function readReportById(id: string): Promise<OpsReportRecord | null> {
   const { data, error } = await withSend((send) => db().from(OPS_REPORTS_TABLE).select(cols(send)).eq('id', id).maybeSingle());
   check(error);

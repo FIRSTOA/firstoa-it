@@ -21,7 +21,7 @@
 --
 -- 판정 방법: 카탈로그만 — to_regclass(표) · pg_attribute(칸) · pg_indexes(색인) · pg_constraint(제약, 값 목록이
 --   바뀐 블록은 pg_get_constraintdef 에 그 글자가 들어 있는지) · pg_trigger(트리거) · to_regprocedure(함수) ·
---   pg_extension(확장 — 44번 pg_cron·pg_net·supabase_vault. 예약 일(cron.job)은 표 안의 줄이라 보지 않음).
+--   pg_class.relacl(표 권한 — 60번) · pg_extension(확장 — 44번 pg_cron·pg_net·supabase_vault. 예약 일(cron.job)은 표 안의 줄이라 보지 않음).
 --   create table 안에 같이 적힌 칸·제약은 표와 같이 생기므로 따로 보지 않습니다(add column·DO 블록으로 더한 것만 봄).
 --
 -- 새 SQL 블록을 더하면: 아래 steps 에 순서표와 같은 번호 한 줄 + want 에 그 블록이 만든 대상 전부.
@@ -90,7 +90,8 @@ steps (no, label) as (
     (56, 'overhaul_specs_schema.sql 블록 F'),
     (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)'),
     (58, 'receiving_schema.sql 블록 G (같이 등록한 묶음)'),
-    (59, 'notice_duty_schema.sql (공지 담당 돌아가기)')
+    (59, 'notice_duty_schema.sql (공지 담당 돌아가기)'),
+    (60, 'ops_report_schema.sql 블록 D (업체 지우기 권한)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -816,7 +817,9 @@ want (no, kind, tbl, item, needle) as (
     (59, 'con',   'it_notice_duties',      'it_notice_duties_base_week_monday',          null),
     (59, 'con',   'it_notice_duties',      'it_notice_duties_rev_positive',              null),
     (59, 'con',   'it_notice_duties',      'it_notice_duties_updated_by_len',            null),
-    (59, 'trg',   'it_notice_duties',      'it_notice_duties_set_updated_at',            null)
+    (59, 'trg',   'it_notice_duties',      'it_notice_duties_set_updated_at',            null),
+    -- 60 ops_report_schema.sql 블록 D (등록 업체 지우기 권한 하나 — 새 표·칸·제약 없음)
+    (60, 'grant', 'it_ops_companies',      'DELETE',                                     null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (
@@ -846,6 +849,10 @@ eval as (
                                           and not g.tgisinternal)
            when 'ext'     then exists (select 1 from pg_extension x
                                         where x.extname = w.item)
+           when 'grant'   then exists (select 1 from pg_class c, aclexplode(c.relacl) g join pg_roles r on r.oid = g.grantee
+                                        where c.oid = to_regclass('public.' || w.tbl)
+                                          and r.rolname = 'service_role'
+                                          and g.privilege_type = w.item)
          end as ok
     from want w
 ),
@@ -865,6 +872,7 @@ miss as (
            when e.kind = 'con'     then '제약 ' || e.item
            when e.kind = 'con_has' then '제약 ' || e.item || ' 에 ' || e.needle || ' 없음'
            when e.kind = 'trg'     then '트리거 ' || e.item
+           when e.kind = 'grant'   then '권한 ' || e.tbl || ' ' || e.item || '(service_role)'
          end as txt,
          case when e.kind in ('fn', 'ext', 'table') or to_regclass('public.' || e.tbl) is null then 0 else 1 end as grp
     from eval e

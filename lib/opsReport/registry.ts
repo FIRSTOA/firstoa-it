@@ -5,7 +5,8 @@ import 'server-only';
  * - 등록 목록 = ITAS 에 접수 이력이 있는 업체 전부(읽기만 — source.readAllVendors) → 보고서와 **같은 묶기**(company.ts) → 등록 여부 표시.
  *   업체명을 사람이 치지 않음. 화면이 보낸 열쇠는 서버가 목록을 다시 만들어 그 안에 있는 것만 등록.
  * - 임대리스트(works) 거래처명을 못 읽으면 등록하지 않음(글자로만 묶은 열쇠로 등록하면 나중에 다른 업체로 갈라짐 — 초안 만들기와 같은 규칙).
- * - 중지 = active false(줄·설정·지난 보고서·전송 기록 그대로). 진짜 삭제 없음. ITAS·works 에 쓰지 않음.
+ * - 중지 = active false(줄·설정·지난 보고서·전송 기록 그대로). ITAS·works 에 쓰지 않음.
+ * - 삭제 = 잘못 등록한 업체의 이 표 한 줄만(deleteCompany — 이어진 AS 이력·보고서가 없고 관리자일 때만, 판단은 query.deleteOpsCompany).
  * - recipient(고객 수신처)는 로그·목록에 넣지 않음.
  */
 import { createAdminClient, OPS_COMPANIES_TABLE } from '@/lib/supabase/server';
@@ -185,6 +186,13 @@ export async function updateCompany(cur: OpsCompanyReg, patch: OpsCompanyPatch, 
   const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).update(row).eq('company_key', cur.key).eq('rev', cur.rev).select(COLS).maybeSingle();
   check(error);
   return data ? toReg(data as unknown as Row) : null;
+}
+
+/** 등록 줄 하나 지우기 — rev 가 같을 때만. 지운 줄이 없으면 false(그 사이 바뀌었거나 이미 지움). 이 표만 지움(다른 표와 묶인 곳 없음) */
+export async function deleteCompany(key: string, rev: number): Promise<boolean> {
+  const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).delete().eq('company_key', key).eq('rev', rev).select('company_key');
+  check(error);
+  return (data ?? []).length === 1;
 }
 
 /** 등록할 수 있는 업체인가 — 업체명 없는 접수 묶음은 안 됨(이름이 불확실한 것은 사람이 골랐으면 됨) */

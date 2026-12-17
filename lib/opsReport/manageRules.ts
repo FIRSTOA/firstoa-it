@@ -33,6 +33,11 @@ export function canUnlock(input: { by: string; role: string; finalizedBy: string
   return !!by && (by === nameOf(input.finalizedBy) || by === nameOf(input.manager));
 }
 
+/** 등록 업체를 지울 수 있는 사람 — 그룹웨어로 로그인한 관리자(ADMIN)만. 화면에 적은 이름으로는 안 됨(로그인이 시험 모드여도 같음) */
+export function canDeleteCompany(role: string): boolean {
+  return role === 'ADMIN';
+}
+
 /** 한국 시각 'YYYY-MM-DDTHH:mm' → ISO(UTC). 꼴이 틀리거나 없는 날이면 '' */
 export function kstLocalToIso(v: unknown): string {
   const m = typeof v === 'string' ? /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(v) : null;

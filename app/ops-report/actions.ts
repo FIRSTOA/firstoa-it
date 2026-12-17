@@ -12,7 +12,9 @@ import { LINE_ID } from '@/lib/opsReport/lines';
 import { isValidPeriod } from '@/lib/opsReport/period';
 import { loadPriceList } from '@/lib/opsReport/prices';
 import {
+  checkOpsCompanyDelete,
   createOpsReport,
+  deleteOpsCompany,
   loadOpsCandidates,
   loadOpsCompany,
   loadOpsDetail,
@@ -39,6 +41,7 @@ import {
   type OpsAssetEdits,
   type OpsCandidatesResult,
   type OpsCompanyResult,
+  type OpsDeleteResult,
   type OpsDetailResult,
   type OpsFixOp,
   type OpsGenerateResult,
@@ -99,6 +102,16 @@ export async function saveOpsCompanySettings(input: { key: string; rev: number; 
   const by = await actorName(input?.by);
   if (!by) return NO_NAME;
   return saveOpsCompany(cleanKey(input?.key), revOf(input?.rev), input?.patch, by);
+}
+
+/** 업체 삭제 전 확인(지우지 않음) — 권한은 그룹웨어 로그인 쿠키로만 봄(화면이 보낸 이름·값을 안 믿음) */
+export async function checkOpsCompanyDeletable(input: { key: string }): Promise<OpsDeleteResult> {
+  return checkOpsCompanyDelete(cleanKey(input?.key), (await requireUser())?.role ?? '');
+}
+
+/** 잘못 등록한 업체 삭제 — 관리자 · 이어진 AS 이력과 보고서가 없을 때만(서버가 지우기 직전에 다시 봄) */
+export async function deleteOpsCompanyReg(input: { key: string; rev: number }): Promise<OpsDeleteResult> {
+  return deleteOpsCompany(cleanKey(input?.key), revOf(input?.rev), (await requireUser())?.role ?? '');
 }
 
 /** 전송 기록·변경 이력 */

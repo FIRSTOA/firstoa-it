@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
-import { createOpsReportDrafts, getOpsReportList, setOpsReportStatus } from '@/app/ops-report/actions';
+import { checkOpsCompanyDeletable, createOpsReportDrafts, deleteOpsCompanyReg, getOpsReportList, setOpsReportStatus } from '@/app/ops-report/actions';
 import { finalOf } from '@/lib/opsReport/lines';
 import { isMonthPeriod, periodLabel, periodPresets, yearOptions } from '@/lib/opsReport/period';
 import {
@@ -151,6 +151,31 @@ export default function OpsReportListView({
     }
   };
 
+  /** 잘못 등록한 업체 삭제 — 이어진 이력·권한을 서버가 먼저 보고, 지워도 될 때만 확인 창. 표 아래쪽에서 눌러도 보이게 안 되는 까닭은 알림 창으로도 */
+  const onDelete = async (row: OpsManageRow) => {
+    const stop = (text: string) => {
+      setNote({ kind: 'err', text });
+      window.alert(text);
+    };
+    setBusy(`del:${row.key}`);
+    setNote(null);
+    try {
+      const can = await checkOpsCompanyDeletable({ key: row.key });
+      if (!can.ok) return stop(can.error);
+      if (!window.confirm(`해당 업체를 삭제하시겠습니까?\n\n${can.name}\n· 업체 등록과 발송 설정이 지워지고 되돌릴 수 없어요.\n· ITAS AS 이력은 바뀌지 않아요.`)) return;
+      const r = await deleteOpsCompanyReg({ key: row.key, rev: can.rev });
+      if (!r.ok) return stop(r.error);
+      const c = company === row.key ? '' : company;
+      setCompany(c);
+      await load(loaded, c, send);
+      setNote({ kind: 'ok', text: `${r.name} 업체를 삭제했어요` });
+    } catch {
+      stop('서버에 닿지 못했어요 — [조회]를 눌러 삭제됐는지 확인해 주세요');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const onGenerate = async () => {
     const target = company ? (data?.rows.find((x) => x.key === company)?.name ?? '고른 업체') : '자동 생성을 켠 등록 업체 전부';
     if (
@@ -254,6 +279,11 @@ export default function OpsReportListView({
             {r.reg === 'active' || r.reg === 'stopped' ? (
               <button type="button" className="opr-set" onClick={() => setPanel({ kind: 'company', key: r.key, name: r.name })} aria-label={`${r.name} 설정`}>
                 설정
+              </button>
+            ) : null}
+            {r.reg === 'active' || r.reg === 'stopped' ? (
+              <button type="button" className="opr-set opr-del" disabled={busy !== ''} onClick={() => void onDelete(r)} aria-label={`${r.name} 삭제`}>
+                {busy === `del:${r.key}` ? '확인 중…' : '삭제'}
               </button>
             ) : null}
           </div>

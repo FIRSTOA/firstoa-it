@@ -379,6 +379,10 @@ export type OpsRegisterResult =
 export type OpsCompanyResult =
   | { ok: true; company: OpsCompanyReg }
   | { ok: false; code: 'no_table' | 'db_error' | 'no_name' | 'invalid' | 'not_found' | 'conflict'; error: string; company?: OpsCompanyReg };
+/** 업체 삭제(확인·실행 공용) — linked = AS 이력이나 저장된 보고서가 있어 안 지움(error 는 여러 줄) */
+export type OpsDeleteResult =
+  | { ok: true; name: string; rev: number }
+  | { ok: false; code: 'linked' | 'denied' | 'not_found' | 'conflict' | 'unsure' | 'no_grant' | 'no_table' | 'db_error'; error: string };
 
 // ───────── 변경·전송 기록(SQL 55) ─────────
 
