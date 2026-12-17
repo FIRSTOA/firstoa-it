@@ -47,7 +47,7 @@ import {
   resolveLineRef,
   resolveMissing,
 } from '@/lib/withdrawal/confirmMatch';
-import { itLines } from '@/lib/withdrawal/confirmLines';
+import { confirmNoLines, itLines } from '@/lib/withdrawal/confirmLines';
 import { entriesFromResponse, idsToLookup, specCellFor, type SpecEntry } from '@/lib/withdrawal/specView';
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
 import { buildWithdrawalMessage, correctionTarget, isValidYmd, kstToday } from '@/lib/withdrawal/message';
@@ -595,6 +595,12 @@ export default function WithdrawalForm({
   /** (2026-12-03) 📌 아직 다 안 들어온 확인서(mode 'open') — 고르기 단계를 처음 열 때 1번만(폴링 없음) */
   const [openResult, setOpenResult] = useState<ConfirmLookupResult | null>(null);
   const [openLoading, setOpenLoading] = useState(false);
+  /** (2026-12-18) 📝 보고 안 쓴 확인서(mode 'unreported') — 칩을 누를 때 1번(화면 동안 기억, 🔄 로 새로 받으면 비움). 폴링·열 때 자동 읽기 없음(전송량) */
+  const [todoOn, setTodoOn] = useState(false);
+  const [todoResult, setTodoResult] = useState<ConfirmLookupResult | null>(null);
+  const [todoLoading, setTodoLoading] = useState(false);
+  const todoOnRef = useRef(false);
+  todoOnRef.current = todoOn;
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState<Flash | null>(null);
   const [initLoading, setInitLoading] = useState(false);
@@ -716,8 +722,9 @@ export default function WithdrawalForm({
     for (const c of confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
     if (pickResult?.state === 'found') for (const c of pickResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
     if (openResult?.state === 'found') for (const c of openResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
+    if (todoResult?.state === 'found') for (const c of todoResult.confirms) for (const l of itLines(c)) if (l.assetId) ids.push(l.assetId);
     return Array.from(new Set(ids));
-  }, [confirms, pickResult, openResult]);
+  }, [confirms, pickResult, openResult, todoResult]);
   const specWantedKey = specWanted.join(',');
   useEffect(() => {
     if (idsToLookup(specWanted, specInfoRef.current, specInflight.current).length === 0) return;
@@ -1399,6 +1406,20 @@ export default function WithdrawalForm({
   const pickerVisibleRef = useRef(pickerVisible);
   pickerVisibleRef.current = pickerVisible;
 
+  /** 📝 보고 안 쓴 확인서 읽기(2026-12-18) — 칩을 누를 때만. 실패는 error 로 두고 사람이 `🔁 다시 읽기` */
+  const loadTodo = useCallback(async () => {
+    setTodoLoading(true);
+    let res: ConfirmLookupResult;
+    try {
+      res = await postConfirmLookup({ mode: 'unreported' });
+    } catch {
+      res = { state: 'error', error: '연결이 끊겨 보고 안 쓴 확인서를 못 읽었어요.' };
+    }
+    if (!alive.current) return;
+    if ((res.state === 'found' || res.state === 'none') && res.confirmColumnsMissing) setConfirmBlocked(true);
+    setTodoLoading(false);
+    setTodoResult(res);
+  }, []);
   /** 영업 확인서 다시 받기 — 기존 POST /api/sales-confirms/import(trigger 'page', 겹침 막기는 가져오기가 함). manual = `🔄` 누름 */
   const runImport = useCallback(
     async (manual: boolean) => {
@@ -1434,6 +1455,9 @@ export default function WithdrawalForm({
         const staleShown = !!r && r.state !== 'input' && !!r.fresh?.stale;
         if (json.changed > 0 || (okNow && (manual || staleShown))) {
           dayCache.current.clear();
+          // 보고 안 쓴 목록도 낡았으니 비움 — 켜져 있으면 지금 한 번만 다시 읽음
+          setTodoResult(null);
+          if (todoOnRef.current) void loadTodo();
           const req = currentPickRequest();
           if (req && pickerVisibleRef.current) void runPick(req, true);
           else pickKey.current = '';
@@ -1445,7 +1469,7 @@ export default function WithdrawalForm({
         if (alive.current) setImporting(false);
       }
     },
-    [currentPickRequest, runPick],
+    [currentPickRequest, runPick, loadTodo],
   );
 
   // 고르기 단계를 열 때 영업 가져오기 1번(P21 — 화면 한 번에 한 번)
@@ -1477,6 +1501,18 @@ export default function WithdrawalForm({
     openOnce.current = true;
     void loadOpen();
   }, [pickerVisible, loadOpen]);
+
+  const onTodoChange = useCallback(
+    (on: boolean) => {
+      setTodoOn(on);
+      if (on) {
+        setPickQuery('');
+        // 이미 읽어 둔 게 있으면(성공·없음) 다시 안 읽음 — 실패·아직 안 읽음만
+        if (!todoLoading && (!todoResult || todoResult.state === 'error')) void loadTodo();
+      }
+    },
+    [todoLoading, todoResult, loadTodo],
+  );
 
   /** 머리 칸 채우기(P15) — 사람이 이미 적은 칸은 안 덮음 */
   function fillHeadFrom(c: ReturnConfirm) {
@@ -1532,6 +1568,8 @@ export default function WithdrawalForm({
       list = list.map((x, j) => (j === i ? { ...retarget(x, null, c.id, t.line), info: '' } : x));
       moved.push(lineLabel(t.line));
     });
+    // (2026-12-18) 회수 기기가 안 적힌 확인서 — 손으로 적을 카드가 하나도 없으면 빈 카드 1장(없으면 화면이 비어 보임)
+    if (confirmNoLines(c) && !list.some((u) => !u.confirmLine)) list = [...list, blankUnit()];
     setConfirms(nextConfirms);
     setEarlier(nextEarlier);
     setEarlierMissing((prev) => mergeEarlierMissing(prev, (found.earlierMissing ?? []).filter((e) => e.confirmId === c.id)));
@@ -1548,8 +1586,8 @@ export default function WithdrawalForm({
     setTimeout(() => document.getElementById(`wd-cf-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 
-  function onPick(c: ReturnConfirmView, from: 'open' | 'list' = 'list') {
-    const r = from === 'open' ? openResult : pickResult;
+  function onPick(c: ReturnConfirmView, from: 'open' | 'list' | 'todo' = 'list') {
+    const r = from === 'open' ? openResult : from === 'todo' ? todoResult : pickResult;
     addConfirm(c, r && r.state === 'found' ? { earlier: r.earlier, earlierError: r.earlierError, earlierMissing: r.earlierMissing } : { earlier: [] });
   }
 
@@ -2573,6 +2611,7 @@ export default function WithdrawalForm({
         onDateChange={(d) => {
           setPickQuery('');
           setPickRegion('');
+          setTodoOn(false);
           setPickDate(d);
         }}
         region={pickRegion}
@@ -2588,6 +2627,11 @@ export default function WithdrawalForm({
         openResult={openResult}
         openLoading={openLoading}
         onOpenRetry={() => void loadOpen()}
+        todoOn={todoOn}
+        onTodoChange={onTodoChange}
+        todoResult={todoResult}
+        todoLoading={todoLoading}
+        onTodoRetry={() => void loadTodo()}
         onSkip={onSkip}
         onRetry={() => {
           const req = currentPickRequest();

@@ -18,6 +18,7 @@ import {
 import { WITHDRAWAL_CONFIRM_LIST_MAX, WITHDRAWAL_CONFIRM_TYPES } from './config';
 import {
   itLines,
+  confirmPickable,
   needsDocLines,
   parseReturnConfirmRow,
   readStoredMissing,
@@ -187,10 +188,25 @@ export async function listReturnConfirms(
   today: string,
 ): Promise<{ confirms: ReturnConfirmView[]; omitted: number; stats: ConfirmReadStats }> {
   const stats = newStats();
-  const list = parseRows(await readRawRows(range, stats)).filter((c) => !c.salesDeleted && itLines(c).length > 0);
+  const list = parseRows(await readRawRows(range, stats)).filter((c) => !c.salesDeleted && confirmPickable(c));
   const capped = capList(sortReturnConfirms(list, today));
   return { ...capped, confirms: await withStatus(capped.confirms), stats };
 }
+
+/**
+ * (2026-12-18 mode 'unreported' 재료) 기간 안 철수·교체 확인서 중 영업에서 안 지웠고 고를 수 있는 것 — 자르기·정렬·처리여부 없음(부르는 쪽 confirmTodo.ts 가 함).
+ * 기간이 10일이라 한 번에 읽음(머리 + 필요한 것만 doc 2차). 못 읽으면 throw(code 만).
+ */
+export async function listReturnConfirmsInRange(
+  range: { from: string; to: string },
+): Promise<{ confirms: ReturnConfirmView[]; stats: ConfirmReadStats }> {
+  const stats = newStats();
+  const confirms = parseRows(await readRawRows(range, stats)).filter((c) => !c.salesDeleted && confirmPickable(c));
+  return { confirms, stats };
+}
+
+/** ③ 처리여부(취소 흐리게·거르기용)를 붙임 — confirmTodo.ts 가 부름 */
+export const attachWorkStatus = withStatus;
 
 /** 원문 글(JSON 글자) 안에서 번호를 찾을 경로 — 철수 items·doc.units, 교체 전 replace_info.before·doc.before */
 const LINE_TEXT_PATHS = ['payload->>items', 'payload->doc->>units', 'replace_info->>before', 'payload->doc->>before'];
@@ -264,7 +280,7 @@ export async function findReturnConfirms(
   }
   const found: ReturnConfirmView[] = [];
   for (const c of parseRows(rows)) {
-    if (!itLines(c).length) continue;
+    if (!confirmPickable(c)) continue;
     const hit = findInConfirm(c, query);
     if (!hit) continue;
     found.push({ ...c, ...(hit.hits.length ? { hits: hit.hits } : {}), ...(hit.headMatch ? { headMatch: hit.headMatch } : {}) });

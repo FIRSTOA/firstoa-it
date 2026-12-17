@@ -132,6 +132,8 @@ function unitTags(u: WithdrawalMessageUnit, withConfirm: boolean): string[] {
 
 /** 확인서 줄 — '확인서 : R-000000-01 철수 (IT 3대 중 2대 들어옴)' (+ ' · 이전 보고 1대') */
 function confirmLine(c: WithdrawalMessageConfirm): string {
+  // (2026-12-18) 영업이 회수 기기를 안 적은 확인서(IT 줄 0) — 사람이 기기를 손으로 적음. 예전엔 고를 수 없어 total 0 인 보고가 없었음(옛 글 그대로)
+  if (c.total === 0) return `확인서 : ${one(c.docNo)} ${one(c.type)} (회수 기기 안 적힘 — 손으로 적음)`;
   const earlier = c.inEarlier > 0 ? ` · 이전 보고 ${c.inEarlier}대` : '';
   return `확인서 : ${one(c.docNo)} ${one(c.type)} (IT ${c.total}대 중 ${c.inNow}대 들어옴${earlier})`;
 }
@@ -165,7 +167,8 @@ function missingText(m: WithdrawalMessageMissing): string {
  */
 export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
   const confirms = input.confirms ?? [];
-  const withConfirm = confirms.length > 0;
+  // (2026-12-18) 기기 꼬리표 '(확인서 없음)' 은 줄이 있는 확인서가 하나라도 있을 때만 — 줄 0 확인서만 고른 보고는 전부 손으로 적은 기기라 꼬리표가 의미 없음
+  const withConfirm = confirms.some((c) => c.total > 0);
   // (2026-12-02 V12) 정정 — replaces 가 있을 때만 머리 두 줄이 바뀜(없으면 예전 첫 줄 그대로)
   const lines: string[] = input.replaces
     ? [

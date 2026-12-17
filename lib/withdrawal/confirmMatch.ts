@@ -13,6 +13,7 @@ import {
   WITHDRAWAL_CONFIRM_ID_PATTERN,
   WITHDRAWAL_CONFIRM_MAX,
   WITHDRAWAL_CONFIRM_PAST_DAYS,
+  WITHDRAWAL_TODO_PAST_DAYS,
   WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS,
   WITHDRAWAL_MISSING_REASONS,
 } from './config';
@@ -545,6 +546,11 @@ export function confirmWindow(today: string): { from: string; to: string } {
   return { from: addDaysYmd(today, -WITHDRAWAL_CONFIRM_PAST_DAYS), to: addDaysYmd(today, WITHDRAWAL_CONFIRM_FUTURE_DAYS) };
 }
 
+/** 📝 보고 안 쓴 것 — 오늘 −10일 ~ 오늘(앞날은 '내일' 칩 몫) */
+export function todoWindow(today: string): { from: string; to: string } {
+  return { from: addDaysYmd(today, -WITHDRAWAL_TODO_PAST_DAYS), to: today };
+}
+
 /** 고른 날짜 ±1일 */
 export function dayRange(date: string): { from: string; to: string } {
   return { from: addDaysYmd(date, -WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS), to: addDaysYmd(date, WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS) };
@@ -608,6 +614,8 @@ export function cleanConfirmLookupRequest(
   }
   // (2026-12-03) 아직 다 안 들어온 확인서 — 기간 없음(range 없음)
   if (b.mode === 'open') return { ok: true, req: { mode: 'open' } };
+  // (2026-12-18) 보고 안 쓴 확인서 — 입력 없음, 기간은 서버가 정함(todoWindow)
+  if (b.mode === 'unreported') return { ok: true, req: { mode: 'unreported' }, range: todoWindow(today) };
   return { ok: false, message: '요청이 올바르지 않아요.' };
 }
 

@@ -74,6 +74,11 @@ export const WITHDRAWAL_CONFIRM_ID_PATTERN = /^[a-z0-9]{6,32}$/;
 /** 확인서 찾기·고르기 기간(P7) — 철수일·교체일이 오늘 −60일 ~ +30일 */
 export const WITHDRAWAL_CONFIRM_PAST_DAYS = 60;
 export const WITHDRAWAL_CONFIRM_FUTURE_DAYS = 30;
+/**
+ * '📝 보고 안 쓴 것'(mode 'unreported') 이 보는 지난 날짜 수 — 오늘 −10일 ~ 오늘(앞날은 안 봄). 2026-12-18 사용자 결정(설계 추천 90일 → 10일).
+ * WITHDRAWAL_CONFIRM_PAST_DAYS(날짜칸·검색 범위)와 따로 — 이 값만 바꿔도 날짜칸·검색 읽는 양은 안 변함.
+ */
+export const WITHDRAWAL_TODO_PAST_DAYS = 10;
 /** 날짜를 고르면 그 날 ±1일(기본 = 오늘 → 어제·오늘·내일) */
 export const WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS = 1;
 /** 고르기·찾기 응답 확인서 최대(그보다 많으면 앞에서 자름 — 날짜 가까운 것 먼저) */

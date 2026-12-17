@@ -105,6 +105,7 @@ export default function ConfirmChecklist({
           </button>
         )}
       </div>
+      {progress.total > 0 && (
       <div className="wd-cf-progress">
         <b className="wd-cf-count" aria-live="polite">
           들어옴 {progress.inNow + progress.inEarlier} / {progress.total}
@@ -121,10 +122,16 @@ export default function ConfirmChecklist({
           <span className="wd-cf-sub">{progress.missing > 0 ? `안 들어온 ${progress.missing}개는 이유를 적었어요` : '남은 것 없음'}</span>
         )}
       </div>
+      )}
 
       {confirm.linesTruncated && <div className="wd-match-warn wd-cf-warn">⚠ 확인서 줄이 너무 많아 앞쪽만 보여요. 나머지는 다음 보고로 이어서 써 주세요.</div>}
 
-      {shown.length === 0 ? (
+      {progress.total === 0 ? (
+        // (2026-12-18) 영업이 회수 기기를 안 적은 확인서 — 아래 '확인서에 없는 기기'에 손으로 적음(확인서 번호는 보고에 남음)
+        <div className="wd-match-warn wd-cf-warn">
+          ⚠ 이 확인서에는 회수할 기기가 안 적혀 있어요(영업이 교체 전 기기를 안 적었어요). 아래 ‘확인서에 없는 기기’에 가져온 기기를 직접 적어 주세요 — 확인서 번호는 보고에 남아요.
+        </div>
+      ) : shown.length === 0 ? (
         <div className="wd-cf-empty">이 확인서에는 반출 보고 대상(데스크탑·노트북·모니터) 기기가 없어요.</div>
       ) : (
         <div className="wd-cf-list" role="list">

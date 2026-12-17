@@ -753,6 +753,7 @@ export type ConfirmImportFreshness = {
  * - day : 그 날 ±1일(WITHDRAWAL_CONFIRM_PICK_SPAN_DAYS). 날짜는 오늘 −60 ~ +30 안(P7). 영업에서 지운 확인서는 빼고 줌
  * - find: 자산번호·S/N·순번·글(상호·확인서 번호) 중 하나 이상(맞는 것 아무거나 — OR). 기간 −60 ~ +30. 지운 확인서도 줌(흐리게)
  * - ids : 그 확인서들(최대 WITHDRAWAL_CONFIRM_MAX) — 기간 제한 없음(`?confirm=`·다시 불러오기·나머지 보고)
+ * - unreported: (2026-12-18) 지난 WITHDRAWAL_TODO_PAST_DAYS(10)일 철수·교체 확인서 중 반출 보고(시험 아님·취소 아님)를 한 번도 안 쓴 것. 누를 때 1번(폴링 없음)
  * - open: (2026-12-03) 아직 다 안 들어온 확인서 — 이미 보낸 반출 보고(시험 아님·취소 아님)에 안 들어온 기기가 남은 것.
  *         기간 제한 없음(철수일과 상관없이 다 들어올 때까지). 새 보고 고르기 단계를 열 때 1번만(폴링 없음). 영업에서 지운 확인서도 줌(흐리게)
  */
@@ -760,7 +761,8 @@ export type ConfirmLookupRequest =
   | { mode: 'day'; date: string }
   | { mode: 'find'; assetId?: string; serial?: string; seq?: string; text?: string }
   | { mode: 'ids'; ids: string[] }
-  | { mode: 'open' };
+  | { mode: 'open' }
+  | { mode: 'unreported' };
 
 type ConfirmLookupCommon = {
   fresh: ConfirmImportFreshness;
@@ -798,6 +800,11 @@ export type ConfirmLookupResult =
        * earlier 를 읽는 같은 요청의 missing_units 로 만듦(추가 요청 0). 없으면 칸 없음.
        */
       earlierMissing?: ConfirmEarlierMissing[];
+      /**
+       * (2026-12-18) 회수 기기가 안 적힌 확인서(줄 0)가 이미 들어 있는 반출 보고 — 줄이 없어 잠금(earlier)·반출 끝 배지가 못 걸리므로
+       * 고르기 카드에 "이미 반출 보고 n건에 들어 있어요"만 보여 줌. 가장 늦게 저장된 보고 기준. earlier 를 읽는 같은 요청 결과(추가 읽기 0).
+       */
+      noLineReports?: Record<string, { reportId: string; reportDate: string; reports: number }>;
     } & ConfirmLookupCommon)
   | ({ state: 'none'; message: string; missingIds?: string[] } & ConfirmLookupCommon)
   | { state: 'input'; message: string }

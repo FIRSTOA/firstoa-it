@@ -431,6 +431,19 @@ export function itLines(c: Pick<ReturnConfirm, 'lines'>): ConfirmLine[] {
   return c.lines.filter((l) => l.selectable);
 }
 
+/** 회수 기기가 아예 안 적힌 확인서 — 줄이 통째로 0(영업이 교체 전 기기를 안 적은 경우 등, 2026-12-18) */
+export function confirmNoLines(c: Pick<ReturnConfirm, 'lines'>): boolean {
+  return c.lines.length === 0;
+}
+
+/**
+ * 반출 보고 고르기·보내기에 쓸 수 있는 확인서인가(2026-12-18 설계 §4-1) — IT 줄이 있거나 줄이 **통째로 0**(손으로 적음).
+ * 복합기 등 IT 대상 아닌 줄만 있는 확인서(lines>0 이지만 itLines 0)는 우리 일이 아니라 계속 뺌. 이 조건 사본을 다른 파일에 만들지 말 것.
+ */
+export function confirmPickable(c: Pick<ReturnConfirm, 'lines'>): boolean {
+  return confirmNoLines(c) || itLines(c).length > 0;
+}
+
 /**
  * 보낼 때 저장하는 확인서 사본(§5-2 confirms[]) — 머리 + IT 줄만. 화면 전용 칸(savedAt·workStatus·hits·headMatch)은 뺌.
  * 연락처·임대료·주소는 원래 없음.

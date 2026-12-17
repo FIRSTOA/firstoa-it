@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { WITHDRAWAL_CONFIRM_MAX } from '@/lib/withdrawal/config';
+import { WITHDRAWAL_CONFIRM_MAX, WITHDRAWAL_TODO_PAST_DAYS } from '@/lib/withdrawal/config';
 import { itLines } from '@/lib/withdrawal/confirmLines';
 import { addDaysYmd, confirmWindow, earlierByLine } from '@/lib/withdrawal/confirmMatch';
 import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
@@ -31,6 +31,8 @@ const SPEC_LINES_MAX = 4;
  * - onPick(confirm, from): 카드를 눌러 확인서를 고름(영업에서 지운 확인서는 못 누름). from = 'open'(📌 묶음) | 'list'(날짜·찾기 목록)
  * - openResult?     : (2026-12-03) mode 'open' 결과 — 맨 위 "📌 아직 다 안 들어온 확인서 n장"(검색 글이 없을 때만, 날짜·60일 창과 상관없음).
  *                     null/none = 묶음 없음, error = 작은 주황 한 줄 + onOpenRetry. openLoading = 읽는 중
+ * - todoOn / onTodoChange(on) / todoResult / todoLoading / onTodoRetry : (2026-12-18) `📝 보고 안 쓴 것` 칩 — 지난 10일 철수·교체 확인서 중 반출 보고를 한 번도
+ *                     안 쓴 것(mode 'unreported', 오래된 날짜 먼저). 칩을 누를 때만 부모가 읽음. 날짜 칩·다른 날을 누르면 onTodoChange(false)
  * - onSkip()       : `확인서 없이 쓰기`
  * - onRetry()      : 에러일 때 `다시 찾기`
  * - onRefreshImport(): `🔄 영업 확인서 다시 받기`(부모가 POST /api/sales-confirms/import trigger 'page')
@@ -62,6 +64,11 @@ export default function ConfirmPicker({
   openResult = null,
   openLoading = false,
   onOpenRetry,
+  todoOn = false,
+  onTodoChange,
+  todoResult = null,
+  todoLoading = false,
+  onTodoRetry,
 }: {
   today: string;
   date: string;
@@ -75,7 +82,7 @@ export default function ConfirmPicker({
   selectedIds: string[];
   pickDisabled?: boolean;
   refreshing?: boolean;
-  onPick: (c: ReturnConfirmView, from: 'open' | 'list') => void;
+  onPick: (c: ReturnConfirmView, from: 'open' | 'list' | 'todo') => void;
   onSkip: () => void;
   onRetry: () => void;
   onRefreshImport: () => void;
@@ -86,10 +93,17 @@ export default function ConfirmPicker({
   openResult?: ConfirmLookupResult | null;
   openLoading?: boolean;
   onOpenRetry?: () => void;
+  todoOn?: boolean;
+  onTodoChange?: (on: boolean) => void;
+  todoResult?: ConfirmLookupResult | null;
+  todoLoading?: boolean;
+  onTodoRetry?: () => void;
 }) {
   const yesterday = addDaysYmd(today, -1);
   const tomorrow = addDaysYmd(today, 1);
   const quick = [date === yesterday, date === today, date === tomorrow].some(Boolean);
+  // 'YYYY-MM-DD' 두 날짜의 차(일) — 📅 n일 지남
+  const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
   const [otherOpen, setOtherOpen] = useState(false);
   const otherOn = otherOpen || !quick;
   const win = confirmWindow(today);
@@ -113,12 +127,20 @@ export default function ConfirmPicker({
   const openFound = openResult?.state === 'found' ? openResult : null;
   const openLocks = openFound ? earlierByLine(openFound.confirms, openFound.earlier) : null;
   const openProgress: Record<string, ReturnDone> | null = openFound?.progress ?? null;
+  // ── 📝 보고 안 쓴 확인서(2026-12-18 — mode 'unreported', 검색 글이 없고 칩이 켜졌을 때 날짜 목록 자리에) ──
+  const showTodo = !searching && todoOn;
+  const todoFound = todoResult?.state === 'found' ? todoResult : null;
+  const todoLocks = todoFound ? earlierByLine(todoFound.confirms, todoFound.earlier) : null;
   const showOpen = !searching && (openLoading || !!openFound?.confirms.length || openResult?.state === 'error');
 
   const renderCard = (
     c: ReturnConfirmView,
-    from: 'open' | 'list' = 'list',
-    ctx: { locks: typeof locks; progress: Record<string, ReturnDone> | null } = { locks, progress },
+    from: 'open' | 'list' | 'todo' = 'list',
+    ctx: {
+      locks: typeof locks;
+      progress: Record<string, ReturnDone> | null;
+      noLine: NonNullable<typeof found>['noLineReports'] | null;
+    } = { locks, progress, noLine: found?.noLineReports ?? null },
   ) => {
     const it = itLines(c);
     const inCount = it.filter((l) => ctx.locks?.get(`${c.id}/${l.lineKey}`)?.locked).length;
@@ -135,12 +157,14 @@ export default function ConfirmPicker({
           <b className="wd-cf-doc">{c.docNo || '확인서'}</b>
           <span className={`wd-badge ${c.type === '교체' ? 'tone-warn' : 'tone-cat'}`}>{c.type}</span>
           {c.region && <span className="wd-badge tone-region">{c.region}</span>}
+          {c.lines.length === 0 && <span className="wd-badge tone-warn">회수 기기 안 적힘</span>}
           {picked && <span className="wd-badge tone-good">고름</span>}
         </span>
         <span className="wd-cf-card-co">{c.company || '(업체 없음)'}</span>
         <span className="wd-cf-card-meta">
           {c.date && <span>{ymdShort(c.date)}</span>}
-          <span>IT {it.length}대</span>
+          {c.lines.length > 0 && <span>IT {it.length}대</span>}
+          {from === 'todo' && c.date && daysBetween(c.date, today) > 0 && <span className="wd-cf-miss-k">📅 {daysBetween(c.date, today)}일 지남</span>}
           {p ? (
             <>
               <span className={finished ? 'wd-cf-done-k' : 'wd-cf-in-k'}>
@@ -162,6 +186,11 @@ export default function ConfirmPicker({
               </span>
             ))}
             {specLines.length > SPEC_LINES_MAX && <span className="wd-cf-spec-m">외 {specLines.length - SPEC_LINES_MAX}대</span>}
+          </span>
+        )}
+        {ctx.noLine?.[c.id] && (
+          <span className="wd-cf-card-flag info">
+            이미 반출 보고 {ctx.noLine[c.id].reports}건에 들어 있어요{ctx.noLine[c.id].reportDate ? ` (${ymdShort(ctx.noLine[c.id].reportDate)})` : ''} — 같은 건을 또 쓰지 않게 확인해 주세요
           </span>
         )}
         {from === 'open' && p && <span className="wd-cf-sub">마지막 반출 보고 {ymdShort(p.reportDate)}</span>}
@@ -205,8 +234,9 @@ export default function ConfirmPicker({
     <button
       key={label}
       type="button"
-      className={`chip${!searching && date === ymd && !otherOpen ? ' active' : ''}`}
+      className={`chip${!searching && !todoOn && date === ymd && !otherOpen ? ' active' : ''}`}
       onClick={() => {
+        onTodoChange?.(false);
         setOtherOpen(false);
         onDateChange(ymd);
       }}
@@ -222,10 +252,22 @@ export default function ConfirmPicker({
         {dateChip('어제', yesterday)}
         {dateChip('오늘', today)}
         {dateChip('내일', tomorrow)}
-        <button type="button" className={`chip${!searching && otherOn ? ' active' : ''}`} onClick={() => setOtherOpen(true)}>
+        {onTodoChange && (
+          <button type="button" className={`chip${!searching && todoOn ? ' active' : ''}`} onClick={() => onTodoChange(!todoOn)}>
+            📝 보고 안 쓴 것
+          </button>
+        )}
+        <button
+          type="button"
+          className={`chip${!searching && !todoOn && otherOn ? ' active' : ''}`}
+          onClick={() => {
+            onTodoChange?.(false);
+            setOtherOpen(true);
+          }}
+        >
           다른 날
         </button>
-        {otherOn && (
+        {otherOn && !todoOn && (
           <input
             type="date"
             className="wd-cf-date-input"
@@ -238,7 +280,7 @@ export default function ConfirmPicker({
         )}
       </div>
 
-      {regions.length > 1 && (
+      {regions.length > 1 && !showTodo && (
         <div className="wd-cf-chips" role="group" aria-label="지역">
           <button type="button" className={`chip${!region ? ' active' : ''}`} onClick={() => onRegionChange('')}>
             지역 전체
@@ -306,15 +348,46 @@ export default function ConfirmPicker({
           )}
           {openFound?.earlierError && <div className="wd-match-warn">⚠ 이미 보고된 줄을 다 못 읽었어요. 숫자가 맞지 않을 수 있어요.</div>}
           {openFound && openFound.confirms.length > 0 && (
-            <ul className="wd-cf-cards">{openFound.confirms.map((c) => renderCard(c, 'open', { locks: openLocks, progress: openProgress }))}</ul>
+            <ul className="wd-cf-cards">{openFound.confirms.map((c) => renderCard(c, 'open', { locks: openLocks, progress: openProgress, noLine: openFound.noLineReports ?? null }))}</ul>
           )}
           {openFound?.omitted ? <div className="wd-match-note">남은 확인서가 많아 {openFound.omitted}장은 안 보여요 — 검색칸에 업체·순번으로 찾아 주세요.</div> : null}
         </section>
       )}
 
-      {loading && <div className="wd-match-note wd-cf-loading">🔎 영업 확인서를 찾는 중…</div>}
+      {showTodo && (
+        <section className="wd-cf-open" aria-label="반출 보고를 안 쓴 확인서">
+          <div className="wd-cf-open-head">
+            📝 아직 반출 보고를 안 쓴 확인서{todoFound ? ` ${todoFound.confirms.length}장` : ''}
+            <small>
+              지난 {WITHDRAWAL_TODO_PAST_DAYS}일 철수·교체 확인서 중 반출 보고를 한 번도 안 쓴 것이에요. 상대방(위탁사)이 가져갔거나 직송이면 안 써도 돼요.
+            </small>
+          </div>
+          {todoLoading && !todoFound && <div className="wd-match-note wd-cf-loading">🔎 보고 안 쓴 확인서를 읽는 중…</div>}
+          {!todoLoading && todoResult?.state === 'error' && (
+            <div className="wd-match-warn" role="status">
+              ⚠ 보고 안 쓴 확인서를 못 읽었어요(날짜 목록·찾기는 그대로 돼요){' '}
+              {onTodoRetry && (
+                <button type="button" className="wd-link" onClick={onTodoRetry}>
+                  🔁 다시 읽기
+                </button>
+              )}
+            </div>
+          )}
+          {!todoLoading && todoResult?.state === 'none' && <div className="wd-cf-empty">{todoResult.message}</div>}
+          {!todoLoading && todoResult?.state === 'input' && <div className="wd-match-note">{todoResult.message}</div>}
+          {todoFound?.earlierError && <div className="wd-match-warn">⚠ 이미 보고된 줄을 다 못 읽었어요. 이미 쓴 확인서가 섞여 보일 수 있어요.</div>}
+          {todoFound && todoFound.confirms.length > 0 && (
+            <ul className="wd-cf-cards">
+              {todoFound.confirms.map((c) => renderCard(c, 'todo', { locks: todoLocks, progress: todoFound.progress ?? null, noLine: todoFound.noLineReports ?? null }))}
+            </ul>
+          )}
+          {todoFound?.omitted ? <div className="wd-match-note">많아서 {todoFound.omitted}장은 안 보여요 — 검색칸에 업체·순번으로 찾아 주세요.</div> : null}
+        </section>
+      )}
 
-      {!loading && result?.state === 'error' && (
+      {!showTodo && loading && <div className="wd-match-note wd-cf-loading">🔎 영업 확인서를 찾는 중…</div>}
+
+      {!showTodo && !loading && result?.state === 'error' && (
         <div className="wd-match bad" role="alert">
           <div>❌ 확인서를 못 읽었어요 — {result.error}</div>
           <div className="wd-match-sub">확인서가 없는 게 아니라 읽기에 실패한 거예요. 다시 찾거나 &lsquo;{skipLabel}&rsquo;로 쓸 수 있어요.</div>
@@ -324,16 +397,16 @@ export default function ConfirmPicker({
         </div>
       )}
 
-      {!loading && result?.state === 'input' && <div className="wd-match-note">{result.message}</div>}
+      {!showTodo && !loading && result?.state === 'input' && <div className="wd-match-note">{result.message}</div>}
 
-      {!loading && result?.state === 'none' && (
+      {!showTodo && !loading && result?.state === 'none' && (
         <div className="wd-cf-empty">
           {result.message || (searching ? '이 글·번호가 든 철수·교체 확인서가 없어요.' : `${ymdWithDow(date)} 앞뒤 하루에 철수·교체 확인서가 없어요.`)}
           <small>영업 확인서 메뉴의 &lsquo;철수·이전·판매&rsquo;가 비어 있다면 영업 쪽 확인이 필요해요.</small>
         </div>
       )}
 
-      {!loading && found && (
+      {!showTodo && !loading && found && (
         <>
           <div className="wd-cf-listhead">
             {searching ? '찾은 확인서' : `${ymdWithDow(date)} 앞뒤 하루`} · {list.length}장

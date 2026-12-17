@@ -44,7 +44,7 @@ import {
   pickConfirmFilesToDelete,
   type ConfirmImageBatch,
 } from '@/lib/withdrawal/confirmImageRules';
-import { confirmSnapshot, findLineByKey, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
+import { confirmPickable, confirmSnapshot, findLineByKey, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
 import {
   accessoriesFor,
   checkUnitLines,
@@ -626,7 +626,7 @@ async function checkConfirms(d: CleanDraft): Promise<{ ok: true; ctx: ConfirmCon
   for (const confirmId of d.confirmIds) {
     const c = byId.get(confirmId);
     const name = c?.docNo || '고른 확인서';
-    if (!c || !itLines(c).length) {
+    if (!c || !confirmPickable(c)) {
       problems.push({ confirmId, reason: 'gone', message: `${name}: 지금은 반출 보고에 쓸 수 없는 확인서예요(없어졌거나 반출 대상 기기가 없어요) — 빼고 다시 보내 주세요.` });
     } else if (c.salesDeleted) {
       problems.push({ confirmId, reason: 'deleted', message: `${name}: 영업에서 지운 확인서예요 — 빼고 보내 주세요(가져온 기기는 '확인서에 없는 기기'로).` });

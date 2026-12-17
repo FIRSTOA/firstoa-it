@@ -70,6 +70,7 @@ export function computeReturnProgress(
     const mine = reports.filter((r) => r.confirmIds.includes(c.id));
     if (!mine.length) continue;
     const lines = itLines(c);
+    // 줄 0 확인서(영업이 회수 기기를 안 적음)는 결과에 넣지 않음. '끝(done)'으로 만들면 영업 목록에 '반출 끝'이 떠 미회수를 못 봄 — 2026-12-18
     if (!lines.length) continue;
 
     // 들어옴 = 어느 보고든 기기가 그 줄. 안 들어온 이유는 끝 계산에 안 씀(2026-12-03 — 이유와 상관없이 미회수)

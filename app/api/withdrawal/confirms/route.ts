@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
-import { itLines } from '@/lib/withdrawal/confirmLines';
+import { confirmPickable } from '@/lib/withdrawal/confirmLines';
 import { cleanConfirmLookupRequest } from '@/lib/withdrawal/confirmMatch';
 import {
   earlierReportsByConfirm,
@@ -11,10 +11,12 @@ import {
   readReturnConfirmsByIds,
   type ConfirmReadStats,
 } from '@/lib/withdrawal/confirmSource';
+import { listUnreportedReturnConfirms } from '@/lib/withdrawal/confirmTodo';
 import { kstToday, reportDateLabel } from '@/lib/withdrawal/message';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { computeReturnProgress, earlierMissingLines, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ConfirmEarlierLine, ConfirmEarlierMissing, ConfirmLookupResult, ReturnConfirmView } from '@/lib/withdrawal/types';
+import { WITHDRAWAL_TODO_PAST_DAYS } from '@/lib/withdrawal/config';
 import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
@@ -68,6 +70,10 @@ export async function POST(req: Request) {
       const r = await listPendingReturnConfirms();
       ({ confirms, omitted, stats } = r);
       openColumnsMissing = r.columnsMissing;
+    } else if (req2.mode === 'unreported') {
+      const r = await listUnreportedReturnConfirms(clean.range!);
+      ({ confirms, omitted, stats } = r);
+      openColumnsMissing = r.columnsMissing;
     } else if (req2.mode === 'day') {
       const r = await listReturnConfirms(clean.range!, today);
       ({ confirms, omitted, stats } = r);
@@ -77,8 +83,8 @@ export async function POST(req: Request) {
     } else {
       const r = await readReturnConfirmsByIds(req2.ids);
       // 고르기에 쓸 수 없는 확인서(IT 줄 0)도 "못 찾음"으로 — 지운 확인서는 salesDeleted 로 그대로(흐리게)
-      const usable = r.confirms.filter((c) => itLines(c).length > 0);
-      missingIds = [...r.missingIds, ...r.confirms.filter((c) => !itLines(c).length).map((c) => c.id)];
+      const usable = r.confirms.filter((c) => confirmPickable(c));
+      missingIds = [...r.missingIds, ...r.confirms.filter((c) => !confirmPickable(c)).map((c) => c.id)];
       confirms = usable;
       stats = r.stats;
     }
@@ -97,6 +103,7 @@ export async function POST(req: Request) {
   let earlierError: string | undefined;
   let confirmColumnsMissing = openColumnsMissing;
   let progress: Record<string, ReturnDone> = {};
+  const noLineReports: NonNullable<Extract<ConfirmLookupResult, { state: 'found' }>['noLineReports']> = {};
   if (confirms.length) {
     try {
       const e = await earlierReportsByConfirm(confirms.map((c) => c.id));
@@ -110,6 +117,17 @@ export async function POST(req: Request) {
       earlierMissing = earlierMissingLines(e.progressReports);
       // 아직 다 안 들어온 확인서: 후보 중 지금 줄로 다시 셌을 때 정말 남은 것(일부)만 — 그 사이 다 들어온 것은 뺌
       if (req2.mode === 'open') confirms = confirms.filter((c) => progress[c.id]?.state === 'partial');
+      // (2026-12-18) 보고 안 쓴 확인서: 읽는 사이 보고가 생긴 것은 뺌 — progress 는 줄 0 확인서를 안 담으므로 보고 목록(confirmIds)으로 직접 봄
+      if (req2.mode === 'unreported') {
+        const reported = new Set(e.progressReports.flatMap((r) => r.confirmIds));
+        confirms = confirms.filter((c) => !reported.has(c.id));
+      }
+      // (2026-12-18) 줄 0 확인서가 이미 든 보고 — 가장 늦게 저장된 보고(progressReports 는 저장 순서), 고르기 카드 표시만
+      for (const c of confirms) {
+        if (c.lines.length > 0) continue;
+        const mine = e.progressReports.filter((r) => r.confirmIds.includes(c.id));
+        if (mine.length) noLineReports[c.id] = { reportId: mine[mine.length - 1].id, reportDate: mine[mine.length - 1].reportDate, reports: mine.length };
+      }
     } catch {
       earlierError = '이미 보낸 반출 보고를 못 읽어서 "이미 들어옴" 잠금을 못 셌어요 — 잠시 뒤 다시 불러 주세요.';
     }
@@ -124,7 +142,9 @@ export async function POST(req: Request) {
           ? `이 번호·글이 든 철수·교체 확인서가 없어요(${rangeLabel(clean.range!)}).`
           : req2.mode === 'open'
             ? '아직 다 안 들어온 확인서가 없어요.'
-            : '고른 확인서를 찾지 못했어요(없어졌거나 반출 보고 대상 기기가 없어요).';
+            : req2.mode === 'unreported'
+              ? `지난 ${WITHDRAWAL_TODO_PAST_DAYS}일 안에 반출 보고를 안 쓴 철수·교체 확인서가 없어요.`
+              : '고른 확인서를 찾지 못했어요(없어졌거나 반출 보고 대상 기기가 없어요).';
     body2 = {
       state: 'none',
       message,
@@ -141,6 +161,7 @@ export async function POST(req: Request) {
       ...(missingIds?.length ? { missingIds } : {}),
       ...(omitted ? { omitted } : {}),
       ...(Object.keys(progress).length ? { progress } : {}),
+      ...(Object.keys(noLineReports).length ? { noLineReports } : {}),
       ...(earlierMissing.length ? { earlierMissing: earlierMissing.filter((m) => confirms.some((c) => c.id === m.confirmId)) } : {}),
       ...common,
       ...(confirmColumnsMissing ? { confirmColumnsMissing: true as const } : {}),

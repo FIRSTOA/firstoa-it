@@ -81,6 +81,7 @@
 - **작업 끝**: 사람이 알아야 할 변화는 `lib/releases.ts` 맨 위에 쉬운 말로, 새 규칙·주의는 이 파일 해당 절에.
   커밋 본문 끝(Co-Authored-By 위)에 `투입: 이름, 이름` — **실제로 부른 직원만**(팀장 혼자 한 일이면 줄 없음). 홈 카드의 '한 일'이 이 줄로 집계됨.
 - **SQL 순서표**(2026-12-10 사용자 "순서대로 정리해 줘, 자꾸 찾아야 하잖아"): 새 SQL·블록을 만들면 `supabase/README.md` 맨 아래 새 번호 한 줄 + `supabase/check_applied.sql`(읽기만 점검 — 카탈로그만, 표 줄 읽기 금지) `steps`·`want` 에 같은 번호.
+  **SQL 을 파일로 줄 때는 바탕화면 `SQL` 폴더 안에만**(2026-12-18 사용자 "sql 바탕화면에 만들지말고 바탕화면 sql 폴더에 넣어") — 바탕화면 맨 위에 .sql 파일을 흘리지 말 것. 보통은 파일 없이 대화 코드 블록 + 클립보드로 충분함.
   사용자에게는 **그 블록만**(대화 코드 블록 + 클립보드) 주고 "순서표 n번"이라고 말함, 실행했다고 들으면 순서표 상태 ✅(날짜). 기존 .sql 파일 이름·블록 이름은 바꾸지 말 것(코드 64곳이 가리킴).
 - **명단 바꾸기**: `.claude/agents/<key>.md`(머리 name·model, 본문 첫 줄 `이름 X · 부서 Y · 캐릭터 Z`)와 `lib/agentTeam.ts`를 같이 고침.
   다르면 `npm run build`의 prebuild(`scripts/gen-commit-log.mjs`)가 빌드를 멈춤. 새 직원 파일은 Claude Code를 다시 시작해야 Agent 목록에 잡힐 수 있음.
@@ -195,6 +196,17 @@
 - 표 `supabase/withdrawal_schema.sql`(it_withdrawal_reports·it_ocr_usage). 표 없음 판정은 42P01/PGRST205 만 → 화면 "SQL 먼저" 띠.
 - **로그인 붙일 때 같이 막을 곳**: `/api/withdrawal/photo`·`/api/withdrawal/lookup`·`/api/withdrawal/ocr`·`app/withdrawal/actions.ts`(지금은 같은 사이트 요청 확인 `lib/withdrawal/requestGuard.ts` 만 — 특히 취소·되돌리기·다시 쓰기 `voidWithdrawalReport`·`restoreWithdrawalReport`·`startWithdrawalRewrite`·`getWithdrawalVoidStock`·`getWithdrawalRewriteHead`).
 - 화면 `components/withdrawal/*`, CSS `.wd-*`(PC 는 핸드폰 블록 앞, 핸드폰은 블록 끝), 홈 맨 위 `📥 반출 보고 쓰기`, 설명서 `withdrawal`. 남은 단계: ② OCR·요청자(인사DB 키 필요) ③ IT재고 회수 입고 ④ 고치기 ⑤ 출고 준비 철수 줄 연결.
+- **확인서 고르기 넓히기**(2026-12-18, 설계 `docs/tasks/2026-12-18-withdrawal-confirm-pick.md` — 맨 위 결정 표 D1~D8 이 본문보다 우선. 사용자 요청 "교체확인서도 선택할수있어야해" → 조사해 보니 교체는 원래 나왔고 **회수 기기가 안 적힌 확인서**가 빠지고 있었음 + "지난 확인서 중에 아직 처리안된건 다른날로 눌렀을때 다나오게"):
+  - **ⓒ 줄이 통째로 0 인 확인서도 고를 수 있음** — 판정은 순수 `confirmLines.ts confirmPickable(c) = confirmNoLines(c) || itLines(c).length > 0` **한 곳**(사본 금지). `itLines > 0` 를 그냥 빼면 **복합기만 있는 철수 확인서**까지 쏟아짐 — 좁은 규칙을 넓히지 말 것.
+    거르는 자리 **다섯 곳 중 넷**을 같이 고침: `confirmSource` day·find · `app/api/withdrawal/confirms/route.ts` ids · `app/withdrawal/actions.ts` 보내기 재확인. **④⑤ 를 빠뜨리면 `?confirm=` 다시 불러오기와 보고 상세가 "없어진 확인서"로 보고 보내기가 거절됨.** `open`(mode) 은 그대로(줄 0 은 `missing_units` 가 생길 수 없어 후보가 안 됨).
+    카톡 글 = `message.ts` 두 줄만 — `total===0` 이면 `확인서 : … (회수 기기 안 적힘 — 손으로 적음)`, `withConfirm` 을 `confirms.some(c => c.total > 0)` 로. **`total` = selectable(IT) 줄 수 = `itLines(c).length`** 이고 옛 보고는 전부 `total ≥ 1`(줄 0 은 지금까지 고를 수 없었음) → **옛 글은 글자까지 같음**(Node 9건 비교 0 불일치, integration-rules 통과 2026-12-18). 이 전제가 깨지면 `🔁 다시 보내기` 글이 달라짐.
+    `returnProgress.computeReturnProgress` 의 `if (!lines.length) continue;` 는 **그대로 둘 것**(줄 0 을 "다 회수함"으로 안 셈) · `ReturnDone.state` 에 새 값 넣지 말 것(배지·접기 네 곳이 같이 바뀜). `remainingLineProblems` 는 줄이 0 이면 루프가 안 돌아 보내기를 안 막음.
+    줄 0 확인서는 **잠금이 없어** 같은 건을 두 번 보고할 수 있음 — 막는 것은 카드의 `이미 반출 보고 n건에 들어 있어요`(`noLineReports` — `earlierReportsByConfirm` 결과에서 뽑아 추가 읽기 0) 하나뿐. `/confirm-form` 반출 배지는 안 띄움(사용자 답).
+  - **ⓑ `📝 보고 안 쓴 것` 칩**(내일 ↔ 다른 날 사이) = `mode:'unreported'` — 새 파일 `lib/withdrawal/confirmTodo.ts`(읽기만). **`confirmSource` 에서 `returnStateForConfirms` 를 직접 부르지 말 것** — `returnProgressSource` 가 이미 `confirmSource` 를 import 해 고리가 생김.
+    기간 = `config.ts WITHDRAWAL_TODO_PAST_DAYS = 10`(사용자 답 2026-12-18 — 설계 추천 90일을 **10일로 바꿈**). 처리여부 `취소` 제외 · 오래된 날짜 먼저 · 100장 자르기. **칩을 누를 때만 읽고 화면이 열려 있는 동안 기억** — 폴링·열 때 자동 읽기 금지(`loadTodo` 부르는 곳 셋: 칩 켤 때·🔄 뒤 켜져 있으면·다시 시도).
+    이 목록에는 **지역 거르기를 안 붙임**. 상대방이 가는 건·직송은 보고를 안 써서 10일 동안 남음(알고 감).
+  - 안 한 것: 목록에서 "이건 안 할 거예요" 치우기(사용자 답 — 새 DB 칸·SQL 이 필요해 미룸) · 영업이 나중에 회수 줄을 채워도 손으로 적은 기기와 **안 이어짐**.
+  - **근본 해결은 영업 쪽** — "교체 확인서에 회수할 기기(교체 전)를 적어 달라"(사용자가 영업에 전달).
 - **영업 철수·교체 확인서 먼저**(2026-12-01, 설계 `docs/tasks/2026-12-01-withdrawal-pull-confirm.md` — 사용자 "응 진행해" = Q1~Q4 추천안 → P1~P28 우선):
   원인 = works 임대리스트는 **순번마다 지금 기기**만 적음 → 교체로 회수한 옛 기기 번호로 찾으면 예전 다른 업체의 끝난 임대만 나옴. 그래서 찾는 순서 = ① 우리 DB `it_sales_confirms`(type 철수 = 기기 줄 `payload.items`(asset·sn·leaseNo) → 없으면 `doc.units`, 교체 = `replace_info.before` → `doc.before`) → ② works.
   - 읽기 `lib/withdrawal/confirmSource.ts`(server-only, **it_sales_* 쓰기 0**, select 는 `RETURN_CONFIRM_*_SELECT` 필요한 칸만 — 연락처·임대료·주소 안 읽음/안 보냄, doc 은 필요한 확인서만 2차), 순수 `confirmLines.ts`(줄·lineKey 지문)·`confirmMatch.ts`(자동 맞춤·남은 줄 검사 — 화면·서버 공용), API `POST /api/withdrawal/confirms`(day·find·ids).
@@ -992,6 +1004,14 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 스위치 꺼짐일 때 **DB 에 적는 code 는 `'switch_off'`**(SQL 머리 주석의 허용 목록), **함수가 돌려주는 code 는 `'import_off'`** — 두 글자가 다릅니다.
 - **로그인 붙일 때 같이 막을 곳**: `app/inventory-migration/actions.ts` 전부(이미 `requireUser`) · `/inventory-migration` 화면(자산번호·업체명이 나감).
 
+### 사용자 결정 — "시트 연동 끊어" (2026-12-18)
+
+사용자 2026-12-18: **"구글시트는 연동을 끊을거야 더이상 연연하지말고 시트연동 끊어"** → **새로 만드는 기능은 구글시트에 칸을 더하지 않고 앱 DB 로만 간다**(그날 시작한 예약 넓히기부터 적용 — 업체명·출고일을 `it_stock_reserve_marks` 에만).
+다만 **지금은 시트가 아직 원본**이라 스위치를 바로 내릴 수 없음(앱 DB 는 담기만 하고 어느 화면도 안 읽음 — 내리면 IT 재고 리스트·현황판·출고 예정·영업웹 창구 셋이 통째로 빔). 순서는 ② 읽기 → ③ 쓰기 → ④ 끄기 그대로.
+
+- **업체명(K)·종료일(L) 수식은 안 옮김**(2026-12-18 사용자 "시트에있는 업체명 종료일은 이미 자산번호 누르면 리스트로 나와 필요없어") — 이 두 칸이 "works 의 어느 칸을 보는 수식인지 기록이 없다"가 ②단계 전 마지막 매듭이었는데 **버리기로 함**.
+  근거(2026-12-18 실측): `Asset.clientName`·`endDate`(시트 K·L)를 **보여 주는 곳은 두 군데뿐** — `components/AssetDetailModal.tsx` 위쪽 `업체명`·`종료일` 두 줄(**같은 창 아래 `임대·청구` 칸이 이미 works 실시간 기록을 업체·상태·기간까지 보여 줌 → 중복**) · `components/pcLifecycle/DeviceTable.tsx` 거래처 칸(그 화면은 이미 works 를 직접 읽음).
+  `lib/excel.ts` 내려받기에 없고, 영업웹 창구 셋도 원래 안 보냄. → **끊을 때 이 두 칸은 지우고, 필요하면 works 를 실시간으로 읽을 것**(`lookupRentalByAssetId`). 앱 DB `it_stock_assets` 의 `client_name`·`end_date` 는 끊은 뒤 **갱신이 멈춘 옛값**이 되므로 화면에서 쓰지 말 것.
 ### ②단계 M0 — 준비(화면 변화 0) — 2026-12-17
 
 설계 `docs/tasks/2026-12-17-inventory-read-from-db.md`(**§7 작업 분해 M0~M4 → §4 팀장 결정 R1~R15 → §5 write-through** 가 본문보다 우선). 사용자 답(2026-12-17): **① 화면은 10분 전 재고로 봐도 됨**(앱에서 고친 값은 바로) · **② IT재고 시트는 IT 팀만 고침**(②를 켜는 날 5탭을 보기 전용으로 — 그때 다시 물을 것) · **③ 겹친 자산번호 12대는 나중에**(`🔢 자산번호 바꾸기`로).
