@@ -45,12 +45,14 @@ export function matchCs<T extends CsCopy>(copy: readonly T[], live: readonly Ita
   const ledgerOnly: T[] = [];
   // 앱 열쇠가 있는 줄 먼저 — 앱 줄과 시트 줄이 따로 남아 있으면 앱 줄로 한 번만
   for (const row of [...copy.filter((r) => r.app_key), ...copy.filter((r) => !r.app_key)]) {
-    const keys = [row.app_key, row.cs_sheet_key].filter((k): k is string => !!k);
-    if (!keys.length) {
+    if (!row.app_key && !row.cs_sheet_key) {
       ledgerOnly.push(row);
       continue;
     }
-    const found = [...new Set(keys.map((k) => byKey.get(k)).filter((r): r is ItasWindowRow => !!r))];
+    const own = row.app_key ? byKey.get(row.app_key) : undefined;
+    const sheet = row.cs_sheet_key ? byKey.get(row.cs_sheet_key) : undefined;
+    // 우리가 이어 둔 시트 줄을 CS 는 다른 앱 접수에 이었으면 CS 를 따름(그 접수를 여기서 세어 버리지 않게)
+    const found = own ? (sheet?.kind === 'sheet' ? [own, sheet] : [own]) : sheet ? [sheet] : [];
     const hits = found.filter((r) => !taken.has(r));
     for (const r of found) taken.add(r);
     if (found.length ? !hits.length || hits.every((r) => r.deleted) : row.cs_deleted || row.cs_not_it || (goneFrom && row.receipt_date >= goneFrom)) continue;
