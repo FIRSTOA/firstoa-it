@@ -10,6 +10,13 @@ export const COMMIT_LOG: CommitEntry[] = [
     "crew": []
   },
   {
+    "hash": "2a8bbf5120",
+    "date": "2026-12-17",
+    "time": "15:11",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "af8b64f9e0",
     "date": "2026-12-17",
     "time": "15:10",
