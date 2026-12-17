@@ -36,7 +36,7 @@ export default function SoldAssetsPanel({ assets: loaded }: { assets: Asset[] | 
         <div style={{ fontWeight: 700, fontSize: '14px' }}>📦 재고에서 판매로 표시된 자산 ({loading ? '불러오는 중' : `${assets.length}건`})</div>
       </div>
       <div className="sub" style={{ marginBottom: '10px' }}>
-        IT재고 시트에서 위치가 "판매"로 바로 기록된 자산이에요(정식 판매 등록과 별개). 이동 이력에
+        IT재고에서 위치가 "판매"로 바로 기록된 자산이에요(정식 판매 등록과 별개). 이동 이력에
         언제 어느 거래처로 나갔는지 남아있으니, 판매한 지 오래된 건은 교체영업 대상으로 살펴보세요.
       </div>
       <div className="search-row" style={{ marginBottom: '10px' }}>
