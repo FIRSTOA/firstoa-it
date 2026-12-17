@@ -968,6 +968,15 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - `필터 초기화`(resetAll) = 기본값으로 복귀(= 내부재고).
 - `useFilterState` 는 IT 재고 리스트만 씀. 다른 화면에서 부르면 **기본값을 안 넘기면 예전 그대로**(defaults = null).
 
+### 여러 줄 선택 — 예약·예약 취소 일괄 — 2026-12-17
+
+사용자 신고 "여러개 선택해서 예약하면 한개만되 · 예약 취소도 여러개 한번에". 원인(디버거) = `selectedItems` 를 **`visibleItems`**(지금 거르기에 보이는 줄)에서 찾아, 자산번호를 하나씩 검색해 체크하면 **마지막 검색 결과만 남아** 한 대만 보내졌음(막대 숫자는 `selectedKeys.size` 라 N건으로 보였음). `02e96ee` 이전부터 있던 오래된 줄.
+- **★ 여러 줄 선택 기능은 `selectedKeys`(전체)와 보내는 목록을 같은 값에서 계산할 것** — 거르기(`visibleItems`)로 좁히면 화면 숫자와 실제 처리 수가 달라짐. 지금은 `selectedItems` 가 **`items`**(전체)에서 고르고 `selectionKey` 로 중복을 솎음(같은 자산번호가 시트에 두 줄이면 앞 한 줄만 — 같은 기기를 두 번 보내지 않게). `🖨 선택 인쇄`도 같은 값.
+- **끝난 것만 체크를 풀음** — 서버 결과 `handled: {assetId, category}[]`(= 바뀜 + 이미 그 상태) 를 화면 `dropHandled` 가 선택에서 뺌. 예전 `clearSelection()` 은 **보내지도 않은 선택까지** 지워 사용자가 한 대만 된 것조차 모르게 했음.
+- **10대 초과면 거절하지 않고 물어봄**(`askBatch` — "앞 10대를 먼저 할까요?", 나머지는 선택에 남음). `RESERVE_IT_BATCH_MAX = 10` 은 그대로(기기 한 대 = 구글 3회 → 10대 = 30회, 분당 60 아래).
+- **예약 취소 일괄** = `cancelReservations(items[])`(`app/inventoryReserveActions.ts`) — 걸기와 **같은 루프 `runBatch`** 한 곳, 기기마다 `expectBy`(화면에서 본 예약자). 단건 `cancelReservation` 은 `cancelReservations([input])` 로 위임. 쓰기 길 `lib/stockReserve/apply.ts applyReservation` 은 **한 글자도 안 바뀜**(호출 횟수만 늘어남).
+- 막대 숫자 = `selectedItems.length`(= 실제로 보낼 수 있는 수), 단추에 `일괄 예약 n대`·`예약 취소 m대`. 거르기에 가린 선택은 `hiddenSelectedCount` 로 한 줄 안내.
+
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
 설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.

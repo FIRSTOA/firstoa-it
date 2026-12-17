@@ -10,7 +10,7 @@ import {
   resetToSeed,
   updateAsset,
 } from '@/app/actions';
-import { cancelReservation, reserveAssets, type ReserveBatchResult } from '@/app/inventoryReserveActions';
+import { cancelReservation, cancelReservations, reserveAssets, type ReserveBatchResult } from '@/app/inventoryReserveActions';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import type { DataSource } from '@/lib/dataSource';
 import {
@@ -62,13 +62,27 @@ type Props = {
 
 const NO_FAILED: string[] = [];
 
+/** 선택 열쇠 — 품목+자산번호(같은 자산번호가 다른 품목 탭에 있을 수 있음) */
+function selectionKeyOf(category: string, assetId: string): string {
+  return `${category}-${assetId}`;
+}
+
+function selectionKey(item: Asset): string {
+  return selectionKeyOf(item.category, item.assetId);
+}
+
 /** 예약·취소 결과 → 알림 문구(설계 §6-2). verb = '예약' | '취소' */
 function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): { text: string; kind: 'default' | 'warn' | 'error' } {
   if (r.error) return { text: r.error, kind: 'error' };
   const total = r.done + r.unchanged + r.failed.length;
+  const ok = r.done + r.unchanged;
   if (r.failed.length === 0) {
-    if (r.done === 0 && r.unchanged > 0) return { text: verb === '예약' ? '이미 그 이름으로 예약돼 있어요.' : '이미 예약이 없는 기기예요.', kind: 'default' };
-    return { text: verb === '예약' ? `${r.done + r.unchanged}건 예약했어요.` : '예약을 취소했어요.', kind: 'default' };
+    if (r.done === 0 && r.unchanged > 0) {
+      const already = verb === '예약' ? '이미 그 이름으로 예약돼 있어요.' : '이미 예약이 없는 기기예요.';
+      return { text: ok === 1 ? already : `${ok}건은 ${already}`, kind: 'default' };
+    }
+    if (verb === '예약') return { text: `${ok}건 예약했어요.`, kind: 'default' };
+    return { text: ok === 1 ? '예약을 취소했어요.' : `${ok}건 예약을 취소했어요.`, kind: 'default' };
   }
   if (total === 1 && r.failed.length === 1) return { text: r.failed[0].message, kind: 'error' };
   const first = r.failed.slice(0, 2).map((f) => `${f.assetId}: ${f.message}`).join(' / ');
@@ -253,10 +267,6 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     });
   }
 
-  function selectionKey(item: Asset): string {
-    return `${item.category}-${item.assetId}`;
-  }
-
   // 팝업이 열려 있는 동안 예약/수정 등으로 items가 바뀌면(서버 액션 → revalidatePath)
   // 팝업에 들고 있던 스냅샷도 최신 값으로 맞춰줍니다. 삭제돼서 더 이상 없으면 닫습니다.
   useEffect(() => {
@@ -290,11 +300,17 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     });
   }
 
+  /** 지금 보이는 줄만 켜고 끕니다 — 거르기에 가려 안 보이는 선택은 그대로 둡니다(2026-12-17) */
   function toggleSelectAll() {
     setSelectedKeys((prev) => {
-      const allSelected = visibleItems.length > 0 && visibleItems.every((it) => prev.has(selectionKey(it)));
-      if (allSelected) return new Set();
-      return new Set(visibleItems.map(selectionKey));
+      const visible = visibleItems.map(selectionKey);
+      const allSelected = visible.length > 0 && visible.every((k) => prev.has(k));
+      const next = new Set(prev);
+      for (const k of visible) {
+        if (allSelected) next.delete(k);
+        else next.add(k);
+      }
+      return next;
     });
   }
 
@@ -302,19 +318,65 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     setSelectedKeys(new Set());
   }
 
-  const selectedItems = visibleItems.filter((it) => selectedKeys.has(selectionKey(it)));
+  /**
+   * 고른 기기 — **거르기와 상관없이 전체(items)에서** 찾습니다(2026-12-17).
+   * 예전엔 visibleItems(지금 화면에 보이는 줄)에서 찾아, 자산번호를 하나씩 검색해 체크하면
+   * 마지막 검색 결과만 남아 "여러 개를 골랐는데 한 대만 예약됨"이 됐습니다.
+   * 같은 자산번호가 시트에 두 줄 있으면 열쇠가 겹치므로 앞 한 줄만 담습니다(같은 기기를 두 번 보내지 않게).
+   */
+  const selectedItems = useMemo(() => {
+    const out: Asset[] = [];
+    const seen = new Set<string>();
+    for (const it of items) {
+      const key = selectionKey(it);
+      if (!selectedKeys.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(it);
+    }
+    return out;
+  }, [items, selectedKeys]);
   const selectedUnreserved = selectedItems.filter((it) => !it.reservedBy);
+  const selectedReserved = selectedItems.filter((it) => (it.reservedBy ?? '').trim() !== '');
+  /** 고른 것 가운데 지금 거르기에 가려 안 보이는 수 — 화면 숫자와 실제 처리 수가 달라 보이지 않게 알려 줍니다 */
+  const hiddenSelectedCount = useMemo(() => {
+    const visible = new Set(visibleItems.map(selectionKey));
+    return selectedItems.filter((it) => !visible.has(selectionKey(it))).length;
+  }, [selectedItems, visibleItems]);
+
+  /** 끝난 기기만 선택에서 뺍니다 — 실패·시도 못 한 것은 남겨 다시 누를 수 있게 */
+  function dropHandled(handled: readonly { assetId: string; category: string }[]) {
+    if (handled.length === 0) return;
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const h of handled) next.delete(selectionKeyOf(h.category, h.assetId));
+      return next;
+    });
+  }
+
+  /** 한 번에 보낼 수 있는 만큼만 자르고, 넘치면 먼저 물어봅니다(나머지는 선택에 남음) */
+  function askBatch(all: Asset[], what: '예약' | '예약 취소'): Asset[] | null {
+    const batch = all.slice(0, RESERVE_IT_BATCH_MAX);
+    if (all.length === batch.length) return batch;
+    const rest = all.length - batch.length;
+    const yes = confirm(
+      `고른 ${all.length}대 가운데 한 번에 ${RESERVE_IT_BATCH_MAX}대까지만 할 수 있어요.\n\n` +
+        `앞 ${batch.length}대를 먼저 ${what}할까요? 나머지 ${rest}대는 선택에 남아 있어요.`,
+    );
+    return yes ? batch : null;
+  }
 
   function handleBulkReserve() {
     if (selectedUnreserved.length === 0) {
-      showToast('선택한 건 중에 예약 가능한(미예약) 자산이 없어요.');
+      showToast(
+        selectedReserved.length > 0
+          ? '고른 기기가 모두 이미 예약돼 있어요 — 풀려면 [예약 취소]를 눌러 주세요.'
+          : '고른 것 중에 예약할 기기가 없어요.',
+      );
       return;
     }
-    if (selectedUnreserved.length > RESERVE_IT_BATCH_MAX) {
-      showToast(`한 번에 ${RESERVE_IT_BATCH_MAX}대까지 — 나눠서 눌러 주세요.`, 'warn');
-      return;
-    }
-    const name = prompt(`선택한 ${selectedUnreserved.length}건을 예약할 이름을 입력해주세요.`);
+    const batch = askBatch(selectedUnreserved, '예약');
+    if (!batch) return;
+    const name = prompt(`고른 ${batch.length}대를 예약할 이름을 입력해주세요.`);
     if (name === null) return;
     if (!name.trim()) {
       showToast('예약자 이름을 입력해주세요.');
@@ -322,15 +384,37 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     }
     startTransition(async () => {
       const result = await reserveAssets(
-        selectedUnreserved.map((it) => ({ assetId: it.assetId, category: it.category })),
+        batch.map((it) => ({ assetId: it.assetId, category: it.category })),
         name.trim(),
       );
       if (result.error) {
         showToast(result.error, 'error'); // 거절된 요청 — 선택은 그대로 둠
         return;
       }
-      clearSelection();
+      dropHandled(result.handled); // 끝난 것만 빼고 실패·남은 것은 선택에 둠
       const m = reserveResultToast(result, '예약');
+      showToast(m.text, m.kind);
+    });
+  }
+
+  function handleBulkCancelReservation() {
+    if (selectedReserved.length === 0) {
+      showToast('고른 것 중에 예약된 기기가 없어요.');
+      return;
+    }
+    const batch = askBatch(selectedReserved, '예약 취소');
+    if (!batch) return;
+    if (batch.length === selectedReserved.length && !confirm(`고른 ${batch.length}대의 예약을 취소할까요?`)) return;
+    startTransition(async () => {
+      const result = await cancelReservations(
+        batch.map((it) => ({ assetId: it.assetId, category: it.category, expectBy: it.reservedBy ?? '' })),
+      );
+      if (result.error) {
+        showToast(result.error, 'error');
+        return;
+      }
+      dropHandled(result.handled);
+      const m = reserveResultToast(result, '취소');
       showToast(m.text, m.kind);
     });
   }
@@ -502,10 +586,31 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
       {dataSource === 'sheets' && <ScreenInchFix items={items} />}
 
       {selectedKeys.size > 0 && (
-        <div className="panel" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-          <span style={{ fontSize: '13px', fontWeight: 700 }}>{selectedKeys.size}건 선택됨</span>
-          <button type="button" className="btn btn-ghost" disabled={pending} onClick={handleBulkReserve}>
-            일괄 예약
+        <div
+          className="panel"
+          style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' }}
+        >
+          <span style={{ fontSize: '13px', fontWeight: 700 }}>{selectedItems.length}건 선택됨</span>
+          {hiddenSelectedCount > 0 && (
+            <span style={{ fontSize: '12px', color: '#6b7280' }}>
+              지금 화면에 안 보이는 {hiddenSelectedCount}건도 같이 처리돼요
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={pending || selectedUnreserved.length === 0}
+            onClick={handleBulkReserve}
+          >
+            일괄 예약 {selectedUnreserved.length}대
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={pending || selectedReserved.length === 0}
+            onClick={handleBulkCancelReservation}
+          >
+            예약 취소 {selectedReserved.length}대
           </button>
           <button type="button" className="btn btn-ghost" onClick={() => handlePrint(selectedItems)}>
             🖨 선택 인쇄
