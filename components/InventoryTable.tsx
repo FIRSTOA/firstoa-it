@@ -280,8 +280,12 @@ export default function InventoryTable({
             <th data-m="title">자산번호</th>
             <th data-m="inline">브랜드</th>
             <th data-m="inline">모델명</th>
-            <th>위치</th>
-            <th data-m="badge">상태</th>
+            {/* 좁으면 `오버홀대기` 가 한 글자씩 세로로 쪼개져서 최소 폭을 줍니다(2026-12-18) */}
+            <th style={{ minWidth: '76px' }}>위치</th>
+            {/* 아이콘 둘(상·✓)이 한 줄에 들어갈 만큼 — 악성·수리 배지가 있는 줄만 아래로 접힙니다 */}
+            <th style={{ minWidth: '58px' }} data-m="badge">
+              상태
+            </th>
             <th>이력</th>
             <th>예약 정보</th>
             <th style={{ width: '70px' }} data-m="actions" />
