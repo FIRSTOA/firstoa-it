@@ -25,7 +25,7 @@ async function ContractsBody({ tab }: { tab: ContractTab }) {
 /** 계약관리 메뉴 아래 두 화면 — 왼쪽 메뉴에서 따로 고름(주소 ?tab=sw / ?tab=pcm) */
 const TAB_SHELL = {
   sw: { menu: '소프트웨어 계약', title: '💿 소프트웨어 계약', note: '거래처별 소프트웨어 라이선스·좌석 — 거래처 목록은 firstoa-works에서 바로 읽어요' },
-  pcm: { menu: 'PC 유지보수', title: '🛠️ PC 유지보수', note: 'PC 유지보수 거래처 방문 기록 — 준비 중(2단계)' },
+  pcm: { menu: 'PC 유지보수', title: '🛠️ PC 유지보수', note: 'PC 유지보수 거래처 — firstoa-works 임대리스트(품목 PC유지보수)에서 바로 읽어요' },
 } as const;
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {

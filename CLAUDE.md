@@ -134,6 +134,7 @@
   미리보기에서 묶음째 '옮기지 않기'(target 'skip')·줄 ☑ 해제(excludeRows)·줄 [수정](rowEdits — 일반 칸만, contractSig 계산 전에 적용, source_raw 는 원문 유지).
   뺀 줄은 결과의 skippedRows/skippedGroups 로만 셈("빠진 것"과 별개). 이미 옮긴 줄은 미리보기에서 못 고침(서버가 건너뜀) — 화면에서 고침.
 - **옮긴 뒤 지우기**: 좌석 여러 개 `deleteSwSeats`(열람 중, 최대 500, 200개씩, 비밀 칸 cascade), "이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract.
+- **PC 유지보수 = 거래처 목록부터**(2026-12-17 사용자 "PC유지보수 메뉴클릭시 2단계에서 열리지마 / 우선 PC유지보수 거래처를 나열해야지"): `/contracts?tab=pcm` 은 `components/contracts/PcmClientList.tsx`(**읽기만** — 쓰기 단추 0) — 값은 서버 `buildContractsOverview('pcm')`(works 품목 'PC유지보수' 줄을 거래처별로 — 예전부터 서버는 읽고 있었고 화면만 안내문이었음). 칩 유지보수 중(처음)·계약 종료·전체, 대수 = works 줄 수. 방문 기록·주기·거래처 상세는 아직(만들 때 SwClientModal 을 쓰지 말 것 — 비밀 칸 기록이 남음).
 - 표 SQL `supabase/contracts_schema.sql`(6개 표, RLS·revoke — 예전 판(sealed 암호문)을 실행한 DB 는 다시 실행하면 value_text 로 바뀜). 화면 `components/contracts/*`, 액션 `app/contracts/{actions,secretActions,importActions}.ts`.
 
 ## 반출(회수) 기기 보고 (/withdrawal) — 2026-11-30, ①단계(시험 모드)

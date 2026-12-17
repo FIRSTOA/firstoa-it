@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getContractsOverview } from '@/app/contracts/actions';
 import type { ContractTab, ContractsOverview } from '@/lib/contracts/types';
 import SecretLogView, { formatKst } from './SecretLogView';
+import PcmClientList from './PcmClientList';
 import SheetImportModal from './SheetImportModal';
 import SwClientList from './SwClientList';
 import SwClientModal from './SwClientModal';
@@ -90,7 +91,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
 
   // 목록이 안 넘어왔으면(틀만 먼저 뜬 경우) 직접 읽음
   useEffect(() => {
-    if (!initialOverview && !overviewError && initialTab === 'sw') void load('sw', false);
+    if (!initialOverview && !overviewError) void load(initialTab, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -118,7 +119,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
             </Link>
           </nav>
           <div className="ct-status">
-            {tab === 'sw' && overview && overview.source === 'works' && (
+            {overview && overview.source === 'works' && (
               <span className="ct-source good">
                 works에서 {formatKst(overview.readAt).split(' ').slice(-1)[0]}에 읽음 · {(overview.sourceMs / 1000).toFixed(1)}초
               </span>
@@ -126,21 +127,21 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
           </div>
         </div>
 
-        {tab === 'sw' && overview?.source === 'rental_copy' && (
+        {overview?.source === 'rental_copy' && (
           <div className="ct-band warn">
             <span>firstoa-works를 못 읽어서 임대리스트 사본(마지막 &apos;반영&apos; 기준)으로 보여 드려요. 새 거래처가 안 보일 수 있어요.</span>
-            <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={() => void load('sw', true)}>
+            <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={() => void load(tab, true)}>
               다시 읽기
             </button>
           </div>
         )}
-        {tab === 'sw' && overview?.source === 'none' && (
+        {overview?.source === 'none' && (
           <div className="ct-band bad">
             <span>
               거래처 목록을 못 읽었어요. 저장해 둔 거래처만 보여요.
               {overview.sourceError ? ` (${overview.sourceError})` : ''}
             </span>
-            <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={() => void load('sw', true)}>
+            <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={() => void load(tab, true)}>
               {refreshing ? '읽는 중…' : '다시 읽기'}
             </button>
           </div>
@@ -151,14 +152,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
           </div>
         )}
 
-        {tab === 'pcm' ? (
-          <div className="empty-state">
-            <div>🛠️</div>PC 유지보수는 2단계에서 열려요.
-            <div className="ct-muted" style={{ marginTop: '6px' }}>
-              방문 기록과 방문 주기 관리가 들어올 예정이에요. 지금은 [소프트웨어 계약]을 써 주세요.
-            </div>
-          </div>
-        ) : loading && !overview ? (
+        {loading && !overview ? (
           <div className="empty-state">
             <div>⏳</div>거래처 목록을 불러오는 중…
           </div>
@@ -167,7 +161,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
             <div>⚠️</div>
             {error ?? '목록을 읽지 못했어요.'}
             <div style={{ marginTop: '12px' }}>
-              <button type="button" className="btn btn-ghost" onClick={() => void load('sw', false)}>
+              <button type="button" className="btn btn-ghost" onClick={() => void load(tab, false)}>
                 다시 읽기
               </button>
             </div>
@@ -177,11 +171,14 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
             {error && (
               <div className="ct-band bad">
                 <span>{error}</span>
-                <button type="button" className="btn btn-ghost" onClick={() => void load('sw', true)}>
+                <button type="button" className="btn btn-ghost" onClick={() => void load(tab, true)}>
                   다시 읽기
                 </button>
               </div>
             )}
+            {tab === 'pcm' ? (
+              <PcmClientList overview={overview} refreshing={refreshing} />
+            ) : (
             <SwClientList
               overview={overview}
               refreshing={refreshing}
@@ -190,6 +187,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
               onOpenLog={() => setLogOpen(true)}
               onChanged={() => void load('sw', true)}
             />
+            )}
           </>
         )}
 
