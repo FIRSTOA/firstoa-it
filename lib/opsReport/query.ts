@@ -11,11 +11,14 @@ import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
 import { canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
 import { isValidPeriod, prevPeriod } from './period';
+import { loadPriceList } from './prices';
 import { canRegister, cleanPatch, companiesOrNone, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
+import { applyAssets, applyProposals, keepSections, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
 import {
   cleanManual,
+  cleanProposal,
   clip,
   codeOfError,
   insertReport,
@@ -37,6 +40,8 @@ import {
 import {
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
+  type OpsAssetEdits,
+  type OpsAuto,
   type OpsCandidatesResult,
   type OpsCompanyReg,
   type OpsCompanyResult,
@@ -44,6 +49,8 @@ import {
   type OpsHistoryResult,
   type OpsListResult,
   type OpsManageRow,
+  type OpsManual,
+  type OpsProposalEdits,
   type OpsRegisterResult,
   type OpsReportStatus,
   type OpsSendInput,
@@ -267,18 +274,68 @@ export async function createOpsReport(companyKey: string, period: string, by: st
   }
 }
 
-/** 담당자 칸 저장 — rev 가 같고 확정이 아닐 때만 */
-export async function saveOpsManual(id: string, expectedRev: number, manual: unknown, by: string): Promise<OpsWriteResult> {
+const FINAL_NO = '확정된 보고서는 고칠 수 없어요 — 먼저 `확정 풀기`를 눌러 주세요';
+const CONFLICT = '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 내가 쓴 글은 그대로 두었으니 확인 뒤 다시 저장해 주세요';
+
+/**
+ * 담당자 칸을 고치는 한 길 — 지금 저장된 것을 읽어 make 로 새 manual 을 만들고, rev 가 같고 확정이 아닐 때만 씀(DB 조건도 같음 — 읽은 뒤 바뀌면 conflict).
+ * make 가 null 이면 바뀐 것이 없어 안 씀.
+ */
+async function writeManual(id: string, expectedRev: number, by: string, what: string, make: (cur: OpsManual, auto: OpsAuto | null) => Promise<OpsManual | { error: string } | null>): Promise<OpsWriteResult> {
   try {
-    const r = await updateReportManual(id, expectedRev, cleanManual(manual), by);
-    if (r) return { ok: true, report: r };
     const cur = await readReportById(id);
     if (!cur) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
-    if (cur.status === 'final') return { ok: false, code: 'final', error: '확정된 보고서는 고칠 수 없어요 — 먼저 `확정 풀기`를 눌러 주세요', report: cur };
-    return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 내가 쓴 글은 그대로 두었으니 확인 뒤 다시 저장해 주세요', report: cur };
+    if (cur.status === 'final') return { ok: false, code: 'final', error: FINAL_NO, report: cur };
+    if (cur.rev !== expectedRev) return { ok: false, code: 'conflict', error: CONFLICT, report: cur };
+    const made = await make(cur.manual, cur.auto);
+    if (!made) return { ok: true, report: cur };
+    if ('error' in made) return { ok: false, code: 'invalid', error: made.error, report: cur };
+    const r = await updateReportManual(id, expectedRev, made, by);
+    if (r) return { ok: true, report: r };
+    const again = await readReportById(id);
+    if (!again) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
+    return again.status === 'final' ? { ok: false, code: 'final', error: FINAL_NO, report: again } : { ok: false, code: 'conflict', error: CONFLICT, report: again };
   } catch (err) {
-    return dbFail(err, 'save');
+    return dbFail(err, what);
   }
+}
+
+/** 본문 [수정 저장] — 자산·제안·이력 칸은 저장된 것 그대로(그 칸은 아래 두 함수로만 바뀜) */
+export async function saveOpsManual(id: string, expectedRev: number, manual: unknown, by: string): Promise<OpsWriteResult> {
+  return writeManual(id, expectedRev, by, 'save', async (cur) => keepSections(cleanManual(manual), cur));
+}
+
+const NO_AUTO = { error: '저장된 자동 집계를 읽지 못했어요 — [자동 집계 다시 하기]를 먼저 눌러 주세요' };
+const madeOf = (r: SectionResult): OpsManual | { error: string } | null => (!r.ok ? { error: r.error } : r.changed ? r.manual : null);
+
+/** 관리 자산 변동 현황 고치기(편집 창) — 바뀐 칸만, 사유·이력은 sections.applyAssets */
+export async function saveOpsAssets(id: string, expectedRev: number, edits: OpsAssetEdits, by: string): Promise<OpsWriteResult> {
+  return writeManual(id, expectedRev, by, 'assets', async (cur, auto) => (auto ? madeOf(applyAssets(auto, cur, edits, by, new Date().toISOString())) : NO_AUTO));
+}
+
+/** 고객 맞춤 IT 개선 제안 고치기(편집 창) — 바뀐 상품만. 가격표에서 새로 고른 금액은 지금 가격표와 맞는지 서버가 다시 봄 */
+export async function saveOpsProposals(id: string, expectedRev: number, input: { upserts: unknown[]; removed: string[]; reset: boolean }, by: string): Promise<OpsWriteResult> {
+  return writeManual(id, expectedRev, by, 'proposals', async (cur, auto) => {
+    if (!auto) return NO_AUTO;
+    const edits: OpsProposalEdits = { upserts: [], removed: input.removed, reset: input.reset };
+    for (const [i, x] of input.upserts.entries()) {
+      const one = cleanProposal(x, `n${i + 1}`);
+      if (!one) return { error: '추천 상품명을 적어 주세요' };
+      edits.upserts.push({ ...one, priceWhy: clip((x as { priceWhy?: unknown }).priceWhy, OPS_REASON_MAX) });
+    }
+    const picked = edits.upserts.filter((u) => {
+      if (!u.priceRef) return false;
+      const old = cur.proposals?.find((p) => p.id === u.id)?.priceRef;
+      return u.price !== wonText(u.priceRef.price) || old?.name !== u.priceRef.name || old?.price !== u.priceRef.price;
+    });
+    if (picked.length) {
+      const list = await loadPriceList();
+      if (!list.ok) return { error: list.error };
+      const bad = picked.find((u) => u.price !== wonText(u.priceRef!.price) || !list.items.some((x) => x.name === u.priceRef!.name && x.price === u.priceRef!.price));
+      if (bad) return { error: `'${bad.title}'의 가격표 금액이 그 사이 바뀌었어요 — 가격표에서 다시 골라 주세요` };
+    }
+    return madeOf(applyProposals(auto, cur, edits, by, new Date().toISOString()));
+  });
 }
 
 export type OpsActor = { by: string; role: string };

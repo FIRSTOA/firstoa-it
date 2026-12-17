@@ -186,8 +186,41 @@ export type OpsAuto = {
 
 // ───────── 담당자가 쓰는 칸(manual jsonb) ─────────
 
-/** 고객 맞춤 IT 개선 제안 한 줄 — ok = 담당자가 이 상품을 승인함(승인한 것만 고객용 PDF 에 나옴) */
-export type OpsProposal = { title: string; reason: string; price: string; ok?: boolean };
+/**
+ * 고객 맞춤 IT 개선 제안 한 줄 — 글(상품명·이유·근거·제안 내용·효과·금액)과 승인(ok)은 따로. 승인한 것만 고객용 PDF 에 나옴.
+ * 고치는 길은 오른쪽 편집 창 하나(sections.applyProposals — 바뀐 칸마다 이력).
+ */
+export type OpsProposal = {
+  /** 목록 안 이름표(고칠 때 같은 상품인지) — 자동 후보는 영역 열쇠(pc·backup…), 담당자가 더한 것은 'n…', 이름표 없던 옛 저장은 'old1…' */
+  id?: string;
+  title: string;
+  /** 추천 이유 */
+  reason: string;
+  /** 고객 문제 및 확인 근거 · 제안 내용 · 예상 효과(없으면 종이에 그 줄이 안 나옴) */
+  problem?: string;
+  offer?: string;
+  effect?: string;
+  /** '별도 견적' 또는 금액 글자 */
+  price: string;
+  /** 소모품 가격표에서 고른 금액이면 그 줄(서버가 저장할 때 가격표와 다시 맞춰 봄) */
+  priceRef?: { name: string; price: number };
+  ok?: boolean;
+  okBy?: string;
+  okAt?: string;
+};
+export const OPS_PRICE_QUOTE = '별도 견적';
+
+/** 관리 자산 변동 현황 네 칸 — 담당자가 적은 값이 있으면 자동 집계 대신 나감(sections.applyAssets — 사유 필수) */
+export type OpsAssetKey = 'assetTotal' | 'assetNew' | 'assetOut' | 'assetDiff';
+export const OPS_ASSET_KEYS: readonly OpsAssetKey[] = ['assetTotal', 'assetNew', 'assetOut', 'assetDiff'];
+/** 그 칸을 손으로 적은 사람·때·사유 · auto = 그때의 자동 집계 값(null = 자동으로 못 셈) */
+export type OpsAssetMeta = { by: string; at: string; reason: string; auto: number | null };
+
+/**
+ * 자산·제안 변경 이력 한 줄 — manual 안에 같이 저장(값과 이력이 한 번에 저장되고, SQL 을 안 바꿔도 됨). **서버만 만듦**(화면이 보낸 이력은 버림).
+ * on = 자산 칸(OpsAssetKey) 또는 상품명 · field = 상품의 어느 칸(add·remove·ok·reset 은 일)
+ */
+export type OpsChange = { at: string; by: string; part: 'asset' | 'proposal'; on: string; field: string; from: string; to: string; why?: string };
 
 /**
  * 종이 모양 = 견본(2026-12-16 5차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 저절로 만든 글**(고객 환경 파악 점검 + ITAS 숫자)이 나오고,
@@ -204,11 +237,13 @@ export type OpsManual = {
   plan?: string;
   /** 관리 자산 변동 메모 */
   assetNote?: string;
-  /** 관리 자산 수를 임대리스트에서 못 찾았을 때 담당자가 적는 수 */
+  /** 담당자가 적은 현재 등록 자산·신규 등록·회수·폐기 대수·앞 기간 대비(음수 가능) — 있으면 자동 집계 대신 나감 */
   assetTotal?: number | null;
-  /** 신규 등록·회수·폐기 대수 — 앞 기간 보고서와 견줄 수 없을 때 담당자가 적는 수 */
   assetNew?: number | null;
   assetOut?: number | null;
+  assetDiff?: number | null;
+  /** 위 네 칸을 적은 사람·때·사유(사유를 받기 전 저장엔 없음) */
+  assetMeta?: Partial<Record<OpsAssetKey, OpsAssetMeta>>;
   /** 보고일('YYYY-MM-DD' — 없으면 마지막 저장일) */
   reportDate?: string;
   /** 절감 추정의 근거 — 확인된 건수 · 건당 절감시간(분) · 시간당 인건비(원). 셋 다 담당자 입력, 계산은 paperText.savingsOf */
@@ -222,7 +257,13 @@ export type OpsManual = {
   proposals?: OpsProposal[];
   /** 옛 저장(목록 전체 승인 하나) — 읽기만, 새로 저장하면 상품마다 ok 로 바뀜(store.cleanManual) */
   proposalsOk?: boolean;
+  /** 자산·제안 변경 이력(오래된 것부터) · 자리가 모자라 지운 옛 이력 수 */
+  changes?: OpsChange[];
+  changesCut?: number;
 };
+
+/** 오른쪽 편집 창으로만 고치는 칸들 — 본문 [수정 저장]은 이 칸을 건드리지 않음(서버가 저장된 값을 그대로 둠) */
+export const OPS_SECTION_KEYS = ['assetTotal', 'assetNew', 'assetOut', 'assetDiff', 'assetMeta', 'proposals', 'proposalsOk', 'changes', 'changesCut'] as const satisfies readonly (keyof OpsManual)[];
 
 export const OPS_TEXT_MAX = 2000;
 export const OPS_NOTE_MAX = 300;
@@ -235,6 +276,17 @@ export const OPS_PROPOSALS_MAX = 6;
 export const OPS_PROPOSAL_TITLE_MAX = 40;
 export const OPS_PROPOSAL_REASON_MAX = 120;
 export const OPS_PROPOSAL_PRICE_MAX = 20;
+/** 근거·제안 내용·효과 · 이력 한 줄의 앞뒤 값 글자 수 */
+export const OPS_PROPOSAL_TEXT_MAX = 300;
+export const OPS_CHANGE_VALUE_MAX = 80;
+
+/** 화면 → 서버: 자산 칸 고치기(value null = 자동 집계로 되돌림) */
+export type OpsAssetEdits = Partial<Record<OpsAssetKey, { value: number | null; reason: string }>>;
+/** 화면 → 서버: 제안 고치기 — 바뀐 상품만(priceWhy = 금액을 손으로 바꾼 사유) · 뺀 상품 이름표 · reset = 먼저 처음 후보로 되돌림 */
+export type OpsProposalEdits = { upserts: (OpsProposal & { priceWhy?: string })[]; removed: string[]; reset?: boolean };
+/** 소모품 가격표에서 고를 수 있는 줄(품목 이름·판매단가만 — 구매단가·매입처·비고는 안 보냄) */
+export type OpsPriceItem = { name: string; price: number };
+export type OpsPriceListResult = { ok: true; items: OpsPriceItem[] } | { ok: false; error: string };
 
 // ───────── 등록 업체(SQL 55) ─────────
 

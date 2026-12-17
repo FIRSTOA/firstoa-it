@@ -34,6 +34,7 @@ const FIELD_LABEL: Record<string, string> = {
   assetTotal: '관리 자산 수',
   assetNew: '신규 등록',
   assetOut: '회수·폐기',
+  assetDiff: '전월·전년 대비',
   reportDate: '보고일',
   saveCases: '절감 건수',
   saveMinutes: '건당 절감시간',
@@ -43,6 +44,8 @@ const FIELD_LABEL: Record<string, string> = {
   proposals: '개선 제안(승인)',
   proposalsOk: '개선 제안(승인)',
 };
+/** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 자산·제안 편집 창의 변경 이력에 */
+const HIDDEN_FIELDS = new Set(['assetMeta', 'changes', 'changesCut']);
 
 const statusText = (s: string): string => OPS_STATUS_LABEL[s as OpsReportStatus] ?? '미작성';
 const sendText = (s: string): string => OPS_SEND_LABEL[s as OpsSendStatus] ?? s;
@@ -50,7 +53,10 @@ const sendText = (s: string): string => OPS_SEND_LABEL[s as OpsSendStatus] ?? s;
 function eventText(e: OpsEvent): { what: string; detail: string } {
   if (e.kind === 'status') return { what: e.from ? `작성 상태 ${statusText(e.from)} → ${statusText(e.to)}` : `보고서 만듦(${statusText(e.to)})`, detail: e.note ? `사유: ${e.note}` : '' };
   if (e.kind === 'send_state') return { what: `전송 상태 ${sendText(e.from)} → ${sendText(e.to)}`, detail: e.note ? `사유: ${e.note}` : '' };
-  if (e.kind === 'edit') return { what: '담당자 글 저장', detail: e.fields.length ? `고친 칸: ${[...new Set(e.fields.map((f) => FIELD_LABEL[f] ?? f))].join(', ')}` : '' };
+  if (e.kind === 'edit') {
+    const names = [...new Set(e.fields.filter((f) => !HIDDEN_FIELDS.has(f)).map((f) => FIELD_LABEL[f] ?? f))];
+    return { what: '담당자 글 저장', detail: names.length ? `고친 칸: ${names.join(', ')}` : '' };
+  }
   const bits = [e.method ? OPS_METHOD_LABEL[e.method] : '', `전송 시각 ${kstWhen(e.happenedAt)}`, e.fail ? `실패 사유: ${e.fail}` : '', e.note];
   return { what: sendText(e.to), detail: bits.filter(Boolean).join(' · ') };
 }

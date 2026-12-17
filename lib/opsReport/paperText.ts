@@ -6,7 +6,7 @@
  */
 import { autoConclusion, autoIssues, autoPlan } from './aggregate';
 import { isMonthPeriod } from './period';
-import { OPS_AREAS, OPS_PROPOSALS_MAX, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
+import { OPS_AREAS, OPS_PRICE_QUOTE, OPS_PROPOSALS_MAX, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
 
 /** 1234 → '1,234'(서버·브라우저 같은 글자 — toLocaleString 안 씀) */
 export function fmtNum(n: number): string {
@@ -28,21 +28,25 @@ export function dateDot(ymd: string | null | undefined): string {
 
 export type AssetsNow = { total: number | null; pc: number | null; monitor: number | null; manual: boolean };
 
-/** 지금 관리 자산 — 임대리스트로 센 수 → 없으면 담당자가 적은 합계(종류는 모름) → 없으면 전부 null */
+/** 지금 관리 자산 — 합계는 담당자가 적은 수(사유와 함께) → 임대리스트로 센 수 → null. 종류(PC·모니터)는 임대리스트로 센 것만 */
 export function assetsNow(a: OpsAuto, m: OpsManual): AssetsNow {
-  if (a.assets.state === 'ok') return { total: a.assets.total, pc: a.assets.desktop + a.assets.laptop, monitor: a.assets.monitor, manual: false };
-  if (typeof m.assetTotal === 'number') return { total: m.assetTotal, pc: null, monitor: null, manual: true };
-  return { total: null, pc: null, monitor: null, manual: false };
+  const auto = a.assets.state === 'ok' ? a.assets : null;
+  const own = typeof m.assetTotal === 'number' ? m.assetTotal : null;
+  return { total: own ?? auto?.total ?? null, pc: auto ? auto.desktop + auto.laptop : null, monitor: auto ? auto.monitor : null, manual: own != null };
 }
 
-/** 신규 등록·회수 대수 — 앞 보고서와 자산번호를 견준 수 → 없으면 담당자가 적은 수 → 없으면 null */
+/** 신규 등록·회수 대수 — 담당자가 적은 수 → 앞 보고서와 자산번호를 견준 수 → null */
 export function assetMoveNow(a: OpsAuto, m: OpsManual): { added: number | null; removed: number | null } {
-  if (a.assetMove) return a.assetMove;
-  return { added: typeof m.assetNew === 'number' ? m.assetNew : null, removed: typeof m.assetOut === 'number' ? m.assetOut : null };
+  return { added: typeof m.assetNew === 'number' ? m.assetNew : (a.assetMove?.added ?? null), removed: typeof m.assetOut === 'number' ? m.assetOut : (a.assetMove?.removed ?? null) };
 }
 
-/** 앞 기간 대비 관리 자산 변동 — 앞 보고서의 합계와 비교 → 없으면 담당자가 적은 신규 − 회수 → 없으면 null */
+/** 앞 기간 대비 — 담당자가 적은 값 → 앞 보고서의 합계와 비교 → 신규 − 회수 → null */
 export function assetDiff(a: OpsAuto, m: OpsManual): number | null {
+  return typeof m.assetDiff === 'number' ? m.assetDiff : assetDiffCalc(a, m);
+}
+
+/** 앞 기간 대비를 지금 수량으로 계산한 값(담당자가 적은 '대비'는 안 봄) */
+export function assetDiffCalc(a: OpsAuto, m: OpsManual): number | null {
   const now = assetsNow(a, m).total;
   if (a.assetsPrev && now != null) return now - a.assetsPrev.total;
   const mv = assetMoveNow(a, m);
@@ -178,13 +182,22 @@ export function proposalsOf(a: OpsAuto, m: OpsManual): OpsProposal[] {
   const keys = [...new Set([...need, ...OPS_AREAS.map((x) => x.key).filter((k) => PRODUCTS[k].when)])].slice(0, OPS_PROPOSALS_MAX);
   return OPS_AREAS.filter((x) => keys.includes(x.key)).map((x) => {
     const found = need.includes(x.key) ? areaNoteOf(a, m, x.key).trim() : '';
-    return { title: PRODUCTS[x.key].title, reason: Array.from(found || PRODUCTS[x.key].when || '추가 확인 필요').slice(0, 120).join(''), price: '별도 견적' };
+    return { id: x.key, title: PRODUCTS[x.key].title, reason: Array.from(found || PRODUCTS[x.key].when || '추가 확인 필요').slice(0, 120).join(''), price: OPS_PRICE_QUOTE };
   });
 }
 
 /** 상품 이름 아래 한 줄 — '까닭 · 금액' */
 export function proposalLine(p: OpsProposal): string {
   return [p.reason, p.price].filter(Boolean).join(' · ');
+}
+
+/** 그 아래 덧붙는 줄 — 담당자가 적은 것만(안 적으면 견본대로 이름 + 한 줄) */
+export function proposalDetails(p: OpsProposal): { label: string; text: string }[] {
+  return [
+    { label: '확인 근거', text: p.problem ?? '' },
+    { label: '제안 내용', text: p.offer ?? '' },
+    { label: '예상 효과', text: p.effect ?? '' },
+  ].filter((x) => x.text.trim());
 }
 
 // ───────── 절감 추정 ─────────

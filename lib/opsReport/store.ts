@@ -11,24 +11,31 @@ import 'server-only';
  * - 진짜 삭제 없음.
  */
 import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
+import { fitChanges } from './sections';
 import {
   OPS_AREA_KEYS,
   OPS_AREA_STATUSES,
+  OPS_ASSET_KEYS,
+  OPS_CHANGE_VALUE_MAX,
   OPS_COUNT_MAX,
   OPS_MINUTES_MAX,
   OPS_NAME_MAX,
   OPS_NOTE_MAX,
   OPS_PROPOSAL_PRICE_MAX,
   OPS_PROPOSAL_REASON_MAX,
+  OPS_PROPOSAL_TEXT_MAX,
   OPS_PROPOSAL_TITLE_MAX,
   OPS_PROPOSALS_MAX,
+  OPS_REASON_MAX,
   OPS_SEND_METHODS,
   OPS_SEND_STATUSES,
   OPS_TEXT_MAX,
   OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
+  type OpsAssetMeta,
   type OpsAuto,
+  type OpsChange,
   type OpsEvent,
   type OpsManual,
   type OpsProposal,
@@ -83,6 +90,44 @@ export function cleanName(v: unknown): string {
   return /@|\d{3,4}[-\s.]?\d{4}/.test(s) ? '' : s;
 }
 
+const isoOf = (v: unknown): string => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v.slice(0, 40) : '');
+
+/** 제안 한 줄 다듬기 — 상품명·이유가 둘 다 비면 null. fallbackId = 이름표 없던 옛 저장에 붙일 것 */
+export function cleanProposal(v: unknown, fallbackId: string): OpsProposal | null {
+  const p = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const one: OpsProposal = {
+    id: typeof p.id === 'string' && /^[a-z][a-z0-9]{0,23}$/i.test(p.id) ? p.id : fallbackId,
+    title: clip(p.title, OPS_PROPOSAL_TITLE_MAX),
+    reason: clip(p.reason, OPS_PROPOSAL_REASON_MAX),
+    price: clip(p.price, OPS_PROPOSAL_PRICE_MAX),
+  };
+  if (!one.title && !one.reason) return null;
+  for (const k of ['problem', 'offer', 'effect'] as const) {
+    const s = clip(p[k], OPS_PROPOSAL_TEXT_MAX);
+    if (s) one[k] = s;
+  }
+  const ref = (p.priceRef && typeof p.priceRef === 'object' ? p.priceRef : {}) as Record<string, unknown>;
+  const name = clip(ref.name, 120);
+  if (name && typeof ref.price === 'number' && Number.isInteger(ref.price) && ref.price > 0) one.priceRef = { name, price: ref.price };
+  if (p.ok === true) {
+    one.ok = true;
+    const by = cleanName(p.okBy);
+    const at = isoOf(p.okAt);
+    if (by) one.okBy = by;
+    if (at) one.okAt = at;
+  }
+  return one;
+}
+
+/** 변경 이력 한 줄(저장된 것만 — 화면이 보낸 이력은 saveOpsManual 이 버림) */
+function cleanChange(v: unknown): OpsChange | null {
+  const c = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const at = isoOf(c.at);
+  if (!at || (c.part !== 'asset' && c.part !== 'proposal')) return null;
+  const why = clip(c.why, OPS_REASON_MAX);
+  return { at, by: cleanName(c.by), part: c.part, on: clip(c.on, OPS_PROPOSAL_TITLE_MAX), field: clip(c.field, 20), from: clip(c.from, OPS_CHANGE_VALUE_MAX), to: clip(c.to, OPS_CHANGE_VALUE_MAX), ...(why ? { why } : {}) };
+}
+
 /**
  * 화면이 보낸 manual 을 정해 둔 칸만 다시 만듦(모르는 칸 버림, 글자 수 자름).
  * 요약·관리 필요·다음 달 조치·영역 글은 **빈 글자도 남김** — 칸이 없으면 점검 내용이 나오고, 빈 글자면 '일부러 비움'(types.ts OpsManual).
@@ -106,6 +151,18 @@ export function cleanManual(v: unknown): OpsManual {
     const n = src[k];
     if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max) out[k] = n;
   }
+  const diff = src.assetDiff;
+  if (typeof diff === 'number' && Number.isInteger(diff) && Math.abs(diff) <= OPS_COUNT_MAX) out.assetDiff = diff;
+  const metaIn = (src.assetMeta && typeof src.assetMeta === 'object' && !Array.isArray(src.assetMeta) ? src.assetMeta : {}) as Record<string, unknown>;
+  const meta: NonNullable<OpsManual['assetMeta']> = {};
+  for (const k of OPS_ASSET_KEYS) {
+    const x = (metaIn[k] && typeof metaIn[k] === 'object' ? metaIn[k] : {}) as Record<string, unknown>;
+    const at = isoOf(x.at);
+    if (!at || typeof out[k] !== 'number') continue;
+    const one: OpsAssetMeta = { by: cleanName(x.by), at, reason: clip(x.reason, OPS_REASON_MAX), auto: typeof x.auto === 'number' && Number.isInteger(x.auto) ? x.auto : null };
+    meta[k] = one;
+  }
+  if (Object.keys(meta).length) out.assetMeta = meta;
   const rd = typeof src.reportDate === 'string' ? src.reportDate : '';
   const day = /^\d{4}-\d{2}-\d{2}$/.test(rd) ? new Date(`${rd}T00:00:00Z`) : null;
   if (day && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === rd) out.reportDate = rd;
@@ -126,15 +183,20 @@ export function cleanManual(v: unknown): OpsManual {
     const list: OpsProposal[] = [];
     // 승인은 상품마다 — 목록 없이 승인만 오면 버림(나중에 바뀐 점검 내용이 승인된 것처럼 나가지 않게). 옛 '전체 승인'은 상품마다로 바꿈
     const all = src.proposalsOk === true;
-    for (const x of src.proposals.slice(0, OPS_PROPOSALS_MAX)) {
-      const p = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
-      const one: OpsProposal = { title: clip(p.title, OPS_PROPOSAL_TITLE_MAX), reason: clip(p.reason, OPS_PROPOSAL_REASON_MAX), price: clip(p.price, OPS_PROPOSAL_PRICE_MAX) };
-      if (!one.title && !one.reason) continue;
-      if (all || p.ok === true) one.ok = true;
+    src.proposals.slice(0, OPS_PROPOSALS_MAX).forEach((x, i) => {
+      const one = cleanProposal(x, `old${i + 1}`);
+      if (!one) return;
+      if (all) one.ok = true;
+      if (list.some((y) => y.id === one.id)) one.id = `old${i + 1}`;
       list.push(one);
-    }
+    });
     out.proposals = list;
   }
+  if (Array.isArray(src.changes)) {
+    const list = src.changes.map(cleanChange).filter((x): x is OpsChange => !!x);
+    if (list.length) out.changes = list;
+  }
+  if (typeof src.changesCut === 'number' && Number.isInteger(src.changesCut) && src.changesCut > 0) out.changesCut = src.changesCut;
   return out;
 }
 
@@ -290,7 +352,7 @@ export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; l
 
 /**
  * 앞 기간 보고서들의 관리 자산(auto->assets · auto->assetCodes · manual->assetTotal 세 칸만 — 변동 비교).
- * 담당자가 적은 수(manual)가 있으면 그것이 우선(합계만 — totalOnly), 없으면 임대리스트로 센 수.
+ * 담당자가 적은 수(manual)가 있으면 그것이 우선(합계만 — totalOnly), 없으면 임대리스트로 센 수. 자산번호 목록은 어느 쪽이든 같이(신규·회수는 번호로 견줌).
  */
 export async function readPrevAssets(period: string, keys: readonly string[]): Promise<Map<string, PrevAssets>> {
   const out = new Map<string, PrevAssets>();
@@ -305,13 +367,14 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
     check(error);
     for (const r of (data ?? []) as unknown as { company_key: string; assets: unknown; codes: unknown; manual_total: unknown }[]) {
       const mt = r.manual_total;
+      const codes = Array.isArray(r.codes) ? r.codes.filter((x): x is string => typeof x === 'string') : null;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
-        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, codes: null });
+        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, codes });
         continue;
       }
       const a = r.assets as OpsAuto['assets'] | null;
       if (a && typeof a === 'object' && a.state === 'ok') {
-        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, codes: Array.isArray(r.codes) ? r.codes.filter((x): x is string => typeof x === 'string') : null });
+        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, codes });
       }
     }
   }
@@ -383,7 +446,7 @@ export async function updateReportManual(id: string, expectedRev: number, manual
   const { data, error } = await withSend((send) =>
     db()
       .from(OPS_REPORTS_TABLE)
-      .update({ manual, rev: expectedRev + 1, updated_by: by })
+      .update({ manual: fitChanges(manual), rev: expectedRev + 1, updated_by: by })
       .eq('id', id)
       .eq('rev', expectedRev)
       .neq('status', 'final')

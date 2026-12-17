@@ -1,0 +1,60 @@
+import { isMonthPeriod } from '@/lib/opsReport/period';
+import type { OpsAssetKey, OpsChange, OpsManual } from '@/lib/opsReport/types';
+import { kstWhen } from './OpsDrawer';
+
+/** 자산·제안 편집 창 아래의 변경 이력 — 저장된 manual.changes 에서 그 창 것만, 최근 것부터(지우는 길 없음) */
+
+export function assetLabel(key: OpsAssetKey, period: string): string {
+  if (key === 'assetTotal') return '현재 등록 자산';
+  if (key === 'assetNew') return '신규 등록';
+  if (key === 'assetOut') return '회수·폐기';
+  return `${isMonthPeriod(period) ? '전월' : '전년'} 대비`;
+}
+
+const FIELD: Record<string, string> = { title: '상품명', reason: '추천 이유', problem: '고객 문제·확인 근거', offer: '제안 내용', effect: '예상 효과', price: '금액', ok: '승인', add: '추가', remove: '제외', reset: '되돌리기' };
+
+function textOf(c: OpsChange, period: string): { what: string; detail: string } {
+  const what = c.part === 'asset' ? assetLabel(c.on as OpsAssetKey, period) : `${c.on} · ${FIELD[c.field] ?? c.field}`;
+  const move = c.field === 'add' ? '추천 상품에 더함' : `${c.from || '(빈칸)'} → ${c.to || '(빈칸)'}`;
+  return { what, detail: [move, c.why ? `사유: ${c.why}` : ''].filter(Boolean).join(' · ') };
+}
+
+/** 창 아래 단추 — 목록이 길어도 이력으로 바로 내려감 */
+export function ChangesButton({ manual, part }: { manual: OpsManual; part: OpsChange['part'] }) {
+  const n = (manual.changes ?? []).filter((c) => c.part === part).length;
+  return (
+    <button type="button" className="btn btn-ghost" onClick={() => document.getElementById('opr-changes')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+      변경 이력{n ? ` ${n}건` : ''}
+    </button>
+  );
+}
+
+export default function OpsChangeList({ manual, part, period }: { manual: OpsManual; part: OpsChange['part']; period: string }) {
+  const list = (manual.changes ?? []).filter((c) => c.part === part).reverse();
+  return (
+    <>
+      <h3 className="opr-dw-sec" id="opr-changes">
+        변경 이력 <small>최근 것부터 · 지울 수 없어요</small>
+      </h3>
+      {list.length ? (
+        <ol className="opr-ev">
+          {list.map((c, i) => {
+            const t = textOf(c, period);
+            return (
+              <li key={`${c.at}-${i}`}>
+                <b>{t.what}</b>
+                <span className="w">
+                  {kstWhen(c.at)} · {c.by || '이름 없음'}
+                </span>
+                <span className="d">{t.detail}</span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="opr-dw-wait">아직 손으로 고친 기록이 없어요</p>
+      )}
+      {manual.changesCut ? <p className="opr-run">자리가 모자라 오래된 이력 {manual.changesCut}건은 빠졌어요 — 누가 언제 저장했는지는 &apos;전송·변경 이력&apos;에 남아 있어요.</p> : null}
+    </>
+  );
+}

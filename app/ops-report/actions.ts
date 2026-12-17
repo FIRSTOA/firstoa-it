@@ -9,6 +9,7 @@
 import { requireUser } from '@/lib/auth/session';
 import { generateOpsDrafts } from '@/lib/opsReport/generate';
 import { isValidPeriod } from '@/lib/opsReport/period';
+import { loadPriceList } from '@/lib/opsReport/prices';
 import {
   createOpsReport,
   loadOpsCandidates,
@@ -19,20 +20,27 @@ import {
   recordOpsSend,
   refreshOpsAuto,
   registerOpsCompanies,
+  saveOpsAssets,
   saveOpsCompany,
   saveOpsManual,
+  saveOpsProposals,
   setOpsStatus,
   type OpsActor,
 } from '@/lib/opsReport/query';
 import { cleanName } from '@/lib/opsReport/store';
 import {
+  OPS_ASSET_KEYS,
+  OPS_PROPOSALS_MAX,
   OPS_SEND_STATUSES,
+  type OpsAssetEdits,
   type OpsCandidatesResult,
   type OpsCompanyResult,
   type OpsDetailResult,
   type OpsGenerateResult,
   type OpsHistoryResult,
   type OpsListResult,
+  type OpsPriceListResult,
+  type OpsProposalEdits,
   type OpsRegisterResult,
   type OpsReportStatus,
   type OpsSendInput,
@@ -133,6 +141,46 @@ export async function saveOpsReport(input: { id: string; rev: number; manual: un
   const rev = typeof input?.rev === 'number' && Number.isInteger(input.rev) && input.rev >= 0 ? input.rev : -1;
   if (typeof input?.id !== 'string' || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
   return saveOpsManual(input.id, rev, input.manual, by);
+}
+
+/** 관리 자산 변동 현황 고치기(편집 창) — 손으로 적은 값은 사유 필수, value null = 자동 집계로 */
+export async function saveOpsReportAssets(input: { id: string; rev: number; edits: OpsAssetEdits; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const rev = revOf(input?.rev);
+  if (typeof input?.id !== 'string' || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
+  const edits: OpsAssetEdits = {};
+  for (const k of OPS_ASSET_KEYS) {
+    const e = input.edits?.[k];
+    if (e && typeof e === 'object') edits[k] = { value: e.value === null ? null : Number(e.value ?? NaN), reason: str(e.reason) };
+  }
+  return saveOpsAssets(input.id, rev, edits, by);
+}
+
+/** 고객 맞춤 IT 개선 제안 고치기(편집 창) — 바뀐 상품·뺀 상품만 */
+export async function saveOpsReportProposals(input: { id: string; rev: number; edits: OpsProposalEdits; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const rev = revOf(input?.rev);
+  if (typeof input?.id !== 'string' || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
+  const e = input.edits;
+  const max = OPS_PROPOSALS_MAX * 2;
+  return saveOpsProposals(
+    input.id,
+    rev,
+    {
+      upserts: Array.isArray(e?.upserts) ? e.upserts.slice(0, max) : [],
+      removed: Array.isArray(e?.removed) ? e.removed.slice(0, max).filter((x): x is string => typeof x === 'string') : [],
+      reset: e?.reset === true,
+    },
+    by,
+  );
+}
+
+/** 개선 제안 금액을 고를 소모품 가격표(품목 이름·판매단가만 — 읽기만) */
+export async function getOpsPriceList(): Promise<OpsPriceListResult> {
+  await requireUser();
+  return loadPriceList();
 }
 
 /** 상태 바꾸기(검토 완료·확정·초안으로 · 확정 풀기는 reason 필수) */

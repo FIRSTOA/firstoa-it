@@ -18,6 +18,7 @@ import {
   noCheckText,
   parseItems,
   periodText,
+  proposalDetails,
   proposalLine,
   proposalsOf,
   savingsOf,
@@ -33,13 +34,13 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAuto, type O
  * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
+ * - tools: 화면 상세만 — 자산 변동·개선 제안 제목 옆 [수정](오른쪽 편집 창)과 손으로 적은 수의 '수동' 표시. 인쇄·PDF 에는 안 나옴.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
  */
 
 export type OpsPaperSlots = {
   reportDate?: ReactNode;
   conclusion?: ReactNode;
-  assetTotal?: ReactNode;
   areaNote?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaStatus?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaNext?: Partial<Record<OpsAreaKey, ReactNode>>;
@@ -47,14 +48,12 @@ export type OpsPaperSlots = {
   visitCount?: ReactNode;
   issues?: ReactNode;
   plan?: ReactNode;
-  assetNew?: ReactNode;
-  assetOut?: ReactNode;
   assetNote?: ReactNode;
   saveCases?: ReactNode;
   saveMinutes?: ReactNode;
   hourlyWage?: ReactNode;
-  proposals?: ReactNode;
 };
+export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode };
 
 type Props = {
   auto: OpsAuto;
@@ -64,6 +63,7 @@ type Props = {
   /** 보고일 기본값(한국 'YYYY-MM-DD' — 마지막 저장일, 저장 전이면 오늘). 담당자가 보고일을 적으면 그 날 */
   writtenOn: string;
   slots?: OpsPaperSlots;
+  tools?: OpsPaperTools;
   forPrint?: boolean;
   /** 확정 전 인쇄 — 쪽마다 '확정 전 — 검토용' 표시(종이 배치는 그대로) */
   draftMark?: boolean;
@@ -100,7 +100,7 @@ function Laptop() {
   );
 }
 
-export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, forPrint = false, draftMark = false }: Props) {
+export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false }: Props) {
   const month = isMonthPeriod(period);
   const thisWord = month ? '이번 달' : '올해';
   const nextWord = month ? '다음 달' : '다음 해';
@@ -116,6 +116,8 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
   const hours = count(saving.hours, '시간', '산정 전');
   const cost = count(saving.cost, '원', '산정 전');
   const change = diff != null ? diffText(diff) : '확인 필요';
+  /** 손으로 적은 수 표시(화면만) */
+  const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
 
   return (
     <article className={`opr-paper${draftMark ? ' draft' : ''}`}>
@@ -156,7 +158,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
         <div className="opr-kpi4">
           <div className="opr-kpi">
             <div className="l">관리 자산</div>
-            <div className="v">{slots?.assetTotal ?? count(now.total, '대', '확인 필요')}</div>
+            <div className="v">{count(now.total, '대', '확인 필요')}</div>
           </div>
           <div className="opr-kpi">
             <div className="l">기술지원</div>
@@ -244,22 +246,27 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
         </div>
 
         <section className="opr-box">
-          <h3>관리 자산 변동 현황</h3>
+          <div className="opr-box-top">
+            <h3>관리 자산 변동 현황</h3>
+            {tools?.assets}
+          </div>
           <div className="opr-asset4">
             <div>
-              <span>현재 등록 자산</span>
+              <span>현재 등록 자산{own(manual.assetTotal)}</span>
               <b>{count(now.total, '대', '확인 필요')}</b>
             </div>
             <div>
-              <span>신규 등록</span>
-              <b>{slots?.assetNew ?? count(move.added, '대', '확인 필요')}</b>
+              <span>신규 등록{own(manual.assetNew)}</span>
+              <b>{count(move.added, '대', '확인 필요')}</b>
             </div>
             <div>
-              <span>회수·폐기</span>
-              <b>{slots?.assetOut ?? count(move.removed, '대', '확인 필요')}</b>
+              <span>회수·폐기{own(manual.assetOut)}</span>
+              <b>{count(move.removed, '대', '확인 필요')}</b>
             </div>
             <div>
-              <span>{month ? '전월' : '전년'} 대비</span>
+              <span>
+                {month ? '전월' : '전년'} 대비{own(manual.assetDiff)}
+              </span>
               <b>{change}</b>
             </div>
           </div>
@@ -294,27 +301,33 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
           <p className="opr-hint">산식: 확인된 건수 × 건당 절감시간 ÷ 60 × 시간당 인건비. 실제 현금 절감액이 아닌 업무시간 환산 추정치입니다.</p>
         </section>
 
-        {slots?.proposals || proposals.length ? (
+        {tools?.proposals || proposals.length ? (
           <section className="opr-box">
-            <h3>고객 맞춤 IT 개선 제안</h3>
+            <div className="opr-box-top">
+              <h3>고객 맞춤 IT 개선 제안</h3>
+              {tools?.proposals}
+            </div>
             {forPrint ? null : <p className="opr-hint top">담당자가 승인한 상품만 PDF에 표시합니다.</p>}
-            {slots?.proposals ?? (
-              <ul className="opr-prop">
-                {proposals.map((p, i) => (
-                  <li key={i}>
-                    {forPrint ? null : (
-                      <i className={`opr-tick${p.ok ? ' on' : ''}`} role="img" aria-label={p.ok ? '승인함' : '승인 전'}>
-                        {p.ok ? '✓' : ''}
-                      </i>
-                    )}
-                    <div>
-                      <b>{p.title}</b>
-                      <span>{proposalLine(p)}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="opr-prop">
+              {proposals.map((p, i) => (
+                <li key={i}>
+                  {forPrint ? null : (
+                    <i className={`opr-tick${p.ok ? ' on' : ''}`} role="img" aria-label={p.ok ? '승인함' : '승인 전'}>
+                      {p.ok ? '✓' : ''}
+                    </i>
+                  )}
+                  <div>
+                    <b>{p.title}</b>
+                    <span>{proposalLine(p)}</span>
+                    {proposalDetails(p).map((d) => (
+                      <span key={d.label} className="x">
+                        <em>{d.label}</em> {d.text}
+                      </span>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
 
