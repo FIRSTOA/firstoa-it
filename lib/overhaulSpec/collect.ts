@@ -26,6 +26,7 @@ import {
   type OverhaulInboxProblem,
   type OverhaulInboxRawFormat,
 } from './config';
+import { isAutoHoldReason } from './autoRules';
 import { rawFormatOf, rawVendorOf, splitOverhaulPaste, utf8Bytes } from './paste';
 
 // ───────── ① 바이트 → 글자(§2-2) ─────────
@@ -199,6 +200,11 @@ export type CollectResultLine = {
   kind: CollectLineKind;
   /** pending·rejected 일 때 이유 코드 */
   problem: OverhaulInboxProblem | '';
+  /**
+   * 자동 처리 결과 한 마디(2026-12-18 — 예: `사양 넣음(메모리·SSD)`). **자동 스위치가 꺼져 있으면 늘 없음**(= 예전 글자 그대로).
+   * 값(자산번호·MAC·원문)은 안 넣음 — 칸 이름·쉬운 말만.
+   */
+  note?: string;
 };
 
 /** 손볼 것 이유 코드 → 쉬운 말(화면 글과 따로 — 여기는 검은 창에 한 줄) */
@@ -220,6 +226,23 @@ export function collectProblemText(problem: OverhaulInboxProblem | ''): string {
       return '앱에 저장하지 못했어요';
     case 'no_vendor_column':
       return '남의 기기를 적을 칸이 아직 없어요 - 담당자에게 SQL 51번을 알려 주세요';
+    // ── ④ 자동 처리 보류(기록은 해 뒀어요 — IT재고만 안 바꿨어요)
+    case 'dup_asset':
+      return '기록은 했어요. IT재고에 같은 번호가 2줄 이상이라 사양은 안 바꿨어요';
+    case 'not_in_stock':
+      return '기록은 했어요. IT재고에 없는 번호라 사양은 안 바꿨어요';
+    case 'not_pc':
+      return '기록은 했어요. 노트북·데스크탑이 아닌 탭의 번호라 사양은 안 바꿨어요';
+    case 'mac_other':
+      return '기록은 했어요. 번호와 MAC 이 서로 다른 기기를 가리켜 사양은 안 바꿨어요';
+    case 'mac_many':
+      return '기록은 했어요. MAC 이 여러 기기를 가리켜 사양은 안 바꿨어요';
+    case 'serial_different':
+      return '기록은 했어요. 시리얼이 IT재고와 달라 사양은 안 바꿨어요';
+    case 'auto_limit':
+      return '기록은 했어요. 한 번에 자동으로 넣는 대수(6대)를 넘어 사양은 웹앱에서 넣어 주세요';
+    case 'sheet_quota':
+      return '기록은 했어요. 구글시트가 바빠 사양은 안 바꿨어요 - 웹앱에서 다시 넣어 주세요';
     default:
       return '웹앱에서 확인해 주세요';
   }
@@ -239,7 +262,7 @@ function whoOf(line: CollectResultLine): string {
 
 function lineText(line: CollectResultLine): string {
   const who = whoOf(line);
-  if (line.kind === 'saved') return `    ${who}  기록했어요`;
+  if (line.kind === 'saved') return `    ${who}  기록했어요${line.note ? ` - ${line.note}` : ''}`;
   if (line.kind === 'already') return `    ${who}  이미 받은 원문이에요`;
   if (line.kind === 'voided') return `    ${who}  치운 글이라 안 받았어요 - 다시 받으려면 웹앱에서 되살려 주세요`;
   if (line.kind === 'rejected') return `    ${who}  못 받았어요 - ${collectProblemText(line.problem)}`;
@@ -273,10 +296,12 @@ export function buildCollectReply(lines: readonly CollectResultLine[], opts: { b
   const pending = lines.filter((l) => l.kind === 'pending').length;
   const rejected = lines.filter((l) => l.kind === 'rejected').length;
   const voided = lines.filter((l) => l.kind === 'voided').length;
-  const warn = opts.broken || voided > 0 ? 'OK(주의)' : 'OK';
+  // 자동 처리 보류(기록은 했지만 IT재고 사양은 안 넣음)도 눈에 띄게 — 자동 스위치가 꺼져 있으면 이 이유 코드가 안 나와 예전 그대로
+  const autoHold = lines.some((l) => l.kind === 'pending' && l.problem !== 'stock_read_failed' && isAutoHoldReason(l.problem));
+  const warn = opts.broken || voided > 0 || autoHold ? 'OK(주의)' : 'OK';
 
   if (lines.length === 1 && saved === 1 && !opts.broken) {
-    return `OK  ${whoOf(lines[0])} 기록했어요 (1대)`;
+    return `OK  ${whoOf(lines[0])} 기록했어요 (1대)${lines[0].note ? ` - ${lines[0].note}` : ''}`;
   }
 
   const parts: string[] = [];

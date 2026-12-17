@@ -17,6 +17,7 @@ import {
 import {
   listOverhaulInbox,
   markOverhaulInboxDone,
+  resolveOverhaulInbox,
   takeOverhaulInbox,
   restoreOverhaulInbox,
   voidOverhaulInbox,
@@ -258,6 +259,50 @@ export default function OverhaulPage() {
       setInboxError('되살리다가 끊겼어요. 🔄 로 되살아났는지 확인해 주세요.');
     } finally {
       lockInbox(ids, false);
+    }
+  };
+
+  /** [이 번호로 저장](④단계) — 보류 줄을 그 자리에서. 끝나면 목록을 다시 읽음(줄이 사라지거나 이유가 바뀜) */
+  const resolveInbox = async (id: string, assetId: string, confirmMac: boolean) => {
+    lockInbox([id], true);
+    setInboxError('');
+    try {
+      const res = await resolveOverhaulInbox({ id, assetId: assetId || undefined, confirmMac, by: worker.trim() });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        return { ok: false, message: res.error || '처리하지 못했어요' };
+      }
+      setInboxKey((k) => k + 1);
+      if (res.kind === 'done') {
+        void loadBoard();
+        return { ok: true, message: `저장했어요 — ${res.message}` };
+      }
+      return { ok: false, message: `아직 보류예요 — ${res.message}` };
+    } catch {
+      return { ok: false, message: '처리하다가 끊겼어요. 🔄 로 어떻게 됐는지 확인해 주세요.' };
+    } finally {
+      lockInbox([id], false);
+    }
+  };
+
+  /** 📍 위치 [넣기] — 기존 placeOverhaulDevices(위치만, 사양 안 씀) 한 길 */
+  const placeFromInbox = async (assetId: string, location: string) => {
+    try {
+      const res = await placeOverhaulDevices({ devices: [{ assetId, location, spec: false }] });
+      if (!res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        return { ok: false, message: res.error || '위치를 못 적었어요' };
+      }
+      const r = res.results[0];
+      const state = r?.location?.state;
+      const ok = state === 'written' || state === 'same';
+      if (ok) {
+        setPlacedCount((n) => n + 1);
+        void loadBoard();
+      }
+      return { ok, message: r?.location?.text || (ok ? '위치를 넣었어요' : '위치를 못 넣었어요') };
+    } catch {
+      return { ok: false, message: '위치를 적다가 끊겼어요. 잠시 뒤 다시 눌러 주세요.' };
     }
   };
 
@@ -655,6 +700,8 @@ export default function OverhaulPage() {
             onTake={(ids) => void takeInbox(ids)}
             onVoid={(ids) => void voidInbox(ids)}
             onRestore={(ids) => void restoreInbox(ids)}
+            onResolve={resolveInbox}
+            onPlace={placeFromInbox}
             busyIds={inboxBusy}
           />
           <OverhaulPasteBox

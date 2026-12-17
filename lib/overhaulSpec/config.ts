@@ -479,6 +479,21 @@ export const OVERHAUL_LOG_TAG = '[overhaul-spec]';
  */
 export const OVERHAUL_COLLECT_ENABLED = true;
 
+/**
+ * ④단계(2026-12-18, 설계 docs/tasks/2026-12-18-overhaul-auto-collect.md) — CMD 로 올라오면 **사람 손 없이** IT재고 사양(B) 한 칸을 바로 넣음.
+ * **2026-12-18 켠 채 배포**(사용자 Q1 "처음부터 켜서 배포" — 설계 추천 "꺼진 채 배포 → 1대 시험"을 뒤집음).
+ * 비상 끄기 = 이 줄 false 한 줄 — 그다음 올리기부터 **지금(① 단계)과 글자까지 같게**: 기록만 만들고 MAC 읽기·같은 날 바꾸기·시트 쓰기 0.
+ * 이 위에 기존 `OVERHAUL_STOCK_WRITE`(apply.ts 첫 줄)가 한 겹 더 — **둘 다 켜져야** IT재고에 씀.
+ * 쓰는 칸은 **사양(B) 하나뿐** — 위치(J)는 자동으로 절대 안 씀(사람이 목록에서).
+ */
+export const OVERHAUL_COLLECT_AUTO_STOCK = true;
+/** 한 요청에서 자동으로 IT재고에 넣는 최대 대수(넘는 분은 보류 auto_limit) — 구글 분당 60회 한도 */
+export const OVERHAUL_COLLECT_AUTO_MAX = 6;
+/** 자동으로 넣은 사양 이력 메모 꼬리(자산 이력 `사양 변경 … · 오버홀 사양(CMD)`) — 사람이 넣은 `오버홀 사양` 과 구분 */
+export const OVERHAUL_COLLECT_AUTO_MEMO_TAIL = '오버홀 사양(CMD)';
+/** 자동 처리가 시작 뒤 이 시간(ms)을 넘기면 남은 기기는 안 쓰고 멈춤(route maxDuration 120초 안) */
+export const OVERHAUL_COLLECT_AUTO_BUDGET_MS = 80_000;
+
 /** 창구 열쇠 환경값 **이름만**(값은 Vercel Production·Sensitive 에만, 32자 이상 — lib/stockExport/keyCheck.ts 가 검사) */
 export const OVERHAUL_COLLECT_KEY_ENV = 'IT_OVERHAUL_COLLECT_KEY';
 
@@ -538,6 +553,23 @@ export const OVERHAUL_INBOX_PROBLEMS = [
   'db_error',
   /** 남의 기기인데 SQL 순서표 51번(오버홀 블록 E) 전 DB — '우리 기기'로 섞이지 않게 안 넣음(남의 기기 설계 §7-2) */
   'no_vendor_column',
+  // ── 2026-12-18 ④단계(CMD 자동 처리) — 기록은 만들었지만 IT재고 사양은 자동으로 안 넣고 사람이 고를 것(SQL 없음 — 위 검사는 꼴만 봄)
+  /** IT재고 노트북·데스크탑 탭에 같은 번호가 2줄 이상 */
+  'dup_asset',
+  /** IT재고에 없는 번호 — 기록만(IT재고는 안 건드림) */
+  'not_in_stock',
+  /** 다른 탭(모니터 등)에 있는 번호 */
+  'not_pc',
+  /** 번호와 MAC 이 서로 다른 기기를 가리킴 */
+  'mac_other',
+  /** 같은 MAC 이 기기 둘 이상을 가리킴 */
+  'mac_many',
+  /** 시리얼이 IT재고와 다름 */
+  'serial_different',
+  /** 한 번에 자동으로 넣는 대수(OVERHAUL_COLLECT_AUTO_MAX)를 넘음 */
+  'auto_limit',
+  /** 구글시트 사용 한도·쓰기 실패로 멈춤 */
+  'sheet_quota',
 ] as const;
 export type OverhaulInboxProblem = (typeof OVERHAUL_INBOX_PROBLEMS)[number];
 

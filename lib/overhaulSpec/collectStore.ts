@@ -365,3 +365,30 @@ export async function restoreInboxRows(input: { ids: readonly string[] }): Promi
   if (fresh.error) throw inboxFail('update', fresh.error);
   return ((back.data ?? []) as unknown[]).length + ((fresh.data ?? []) as unknown[]).length;
 }
+
+/**
+ * 화면 [이 번호로 저장](④단계) — 한 줄의 원문·상태를 **서버 안에서** 읽음(collectRun.resolveOverhaulInboxRow 만 부름).
+ * 원문은 브라우저로 안 나감 — 부른 쪽이 기록을 만드는 데만 씀. 없으면 null.
+ */
+export async function readInboxRowForResolve(
+  id: string,
+): Promise<{ id: string; state: OverhaulInboxState; rawHash: string; text: string; assetHint: string; problem: string; updatedAt: string } | null> {
+  if (!id) return null;
+  const { data, error } = await createAdminClient()
+    .from(T)
+    .select('id,state,raw_hash,raw_text,asset_hint,problem,updated_at')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw inboxFail('read', error);
+  if (!data) return null;
+  const r = data as Record<string, unknown>;
+  return {
+    id: String(r.id ?? ''),
+    state: String(r.state ?? 'new') as OverhaulInboxState,
+    rawHash: String(r.raw_hash ?? ''),
+    text: String(r.raw_text ?? ''),
+    assetHint: String(r.asset_hint ?? ''),
+    problem: String(r.problem ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}

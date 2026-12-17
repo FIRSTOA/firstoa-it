@@ -16,7 +16,11 @@ import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
-import { OVERHAUL_COLLECT_LOG_TAG, OVERHAUL_INBOX_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import { OVERHAUL_COLLECT_AUTO_STOCK, OVERHAUL_COLLECT_LOG_TAG, OVERHAUL_FIELD_MAX, OVERHAUL_INBOX_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import { resolveOverhaulInboxRow } from '@/lib/overhaulSpec/collectRun';
+import { kstDateOf, kstTodayOf } from '@/lib/overhaulSpec/judge';
+import { parseOverhaulRaw } from '@/lib/overhaulSpec/parse';
+import { summarizeOverhaul } from '@/lib/overhaulSpec/summary';
 import {
   countInboxNew,
   isOverhaulInboxError,
@@ -27,10 +31,11 @@ import {
   voidInboxRows,
 } from '@/lib/overhaulSpec/collectStore';
 import { str } from '@/lib/overhaulSpec/prepare';
-import { isOverhaulStoreError, readOverhaulIdsByRawHash } from '@/lib/overhaulSpec/store';
+import { isOverhaulStoreError, readOverhaulByIds, readOverhaulIdsByRawHash } from '@/lib/overhaulSpec/store';
 import type {
   OverhaulInboxListResult,
   OverhaulInboxMarkResult,
+  OverhaulInboxResolveResult,
   OverhaulInboxRestoreResult,
   OverhaulInboxRowView,
   OverhaulInboxTakeResult,
@@ -99,13 +104,81 @@ export async function listOverhaulInbox(): Promise<OverhaulInboxListResult> {
     const byId = new Map<string, OverhaulInboxRowView>();
     for (const r of [...todo, ...recent]) if (r.id && !byId.has(r.id)) byId.set(r.id, r);
     const rows = [...byId.values()].sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : a.receivedAt > b.receivedAt ? -1 : 0));
-    return { ok: true, rows, newCount, readAt: new Date().toISOString() };
+    const autoToday = await decorateRows(rows);
+    return { ok: true, rows, newCount, readAt: new Date().toISOString(), autoOn: OVERHAUL_COLLECT_AUTO_STOCK, autoToday };
   } catch (err) {
     return failFrom(err, 'list');
   }
 }
 
-// ───────── ② [담기] — 원문을 붙여넣기 칸으로 ─────────
+/**
+ * 줄마다 보여 줄 값을 채움(④단계) — 요약 사양·기록 번호·IT재고에 넣은 때. 돌려주는 수 = 오늘(한국) 자동으로 IT재고 사양이 들어간 기기 수.
+ *  · 손볼 것 줄: 원문을 **서버 안에서** 읽어 6조각 글자만 뽑음(원문은 브라우저로 안 보냄 — 기존 규칙). IT재고는 안 읽음(시트 호출 0).
+ *  · 기록된 줄: 기록 표에서 번호·6조각·stock_spec_at 만 가져옴.
+ * 꾸미기가 실패해도 목록은 그대로(요약·배지만 빠짐).
+ */
+async function decorateRows(rows: OverhaulInboxRowView[]): Promise<number> {
+  try {
+    const newRows = rows.filter((r) => r.state === 'new');
+    if (newRows.length) {
+      const texts = await readInboxTexts(newRows.map((r) => r.id));
+      const byId = new Map(texts.map((t) => [t.id, t.text]));
+      for (const r of newRows) {
+        const text = byId.get(r.id) ?? '';
+        r.needsRaw = r.problem === 'unreadable';
+        if (!text) continue;
+        const parsed = parseOverhaulRaw(text);
+        if (parsed.readable) r.summary = summarizeOverhaul(parsed, '').slots.join('/');
+      }
+    }
+    const specIds = [...new Set(rows.filter((r) => r.specId).map((r) => r.specId as string))];
+    if (!specIds.length) return 0;
+    const recs = new Map((await readOverhaulByIds(specIds)).map((r) => [r.id, r]));
+    const today = kstTodayOf(Date.now());
+    let autoToday = 0;
+    for (const r of rows) {
+      const rec = r.specId ? recs.get(r.specId) : undefined;
+      if (!rec) continue;
+      r.recordAssetId = rec.asset_id;
+      r.summary = rec.spec_label || r.summary || '';
+      r.stockSpecAt = rec.stock_spec_at;
+      if (r.doneVia === 'collect' && rec.stock_spec_at && kstDateOf(rec.stock_spec_at) === today) autoToday += 1;
+    }
+    return autoToday;
+  } catch (err) {
+    console.warn(`${OVERHAUL_COLLECT_LOG_TAG} 화면 목록 꾸미기 실패`, String((err as { code?: unknown } | null)?.code ?? 'unknown'));
+    return 0;
+  }
+}
+
+// ───────── ① -2 [이 번호로 저장] — 보류 줄을 그 자리에서(④단계) ─────────
+
+/**
+ * 손볼 것 한 줄을 그 자리에서 처리 — 서버가 원문을 직접 읽어 창구와 **같은 길**로 기록 + 자동 처리(lib/overhaulSpec/collectRun.ts).
+ * 화면은 번호(고쳤으면)와 `번호가 맞아요`(MAC 보류만 넘김)만 보냄. 구글시트에 쓰는 칸은 사양(B) 하나뿐(위치는 따로 📍).
+ */
+export async function resolveOverhaulInbox(input: { id: string; assetId?: string; confirmMac?: boolean; by?: string }): Promise<OverhaulInboxResolveResult> {
+  const user = await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const id = parseUuid(input?.id);
+  if (!id) return fail('줄을 고르지 못했어요 — 🔄 로 다시 읽어 주세요.');
+  const assetId = str(input?.assetId, OVERHAUL_FIELD_MAX.asset_id + 1);
+  if (assetId.length > OVERHAUL_FIELD_MAX.asset_id) return fail(`자산번호는 ${OVERHAUL_FIELD_MAX.asset_id}자까지예요.`);
+  try {
+    return await resolveOverhaulInboxRow({
+      id,
+      assetId: assetId || undefined,
+      confirmMac: input?.confirmMac === true,
+      by: nameOf(user, input?.by, OVERHAUL_INBOX_FIELD_MAX.done_by),
+    });
+  } catch (err) {
+    return failFrom(err, 'resolve');
+  }
+}
+
+// ───────── ② [담기] — 원문을 붙여넣기 칸으로(부품을 못 읽은 줄만 남김 — 화면이 그 줄에만 보임) ─────────
 
 /**
  * 고른 줄의 원문을 돌려줌(사람이 누를 때, 고른 줄만 — **원문이 브라우저로 가는 유일한 길**).

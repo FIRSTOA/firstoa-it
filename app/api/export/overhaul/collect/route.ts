@@ -21,13 +21,15 @@ import { isSupabaseConfigured } from '@/lib/supabase/server';
  * **requireApiUser 를 안 붙이는 자리**(CLAUDE.md 예외 — 키로만 막음). 헤더 x-export-key = 환경값 IT_OVERHAUL_COLLECT_KEY(32자 이상,
  *   다른 창구 키와 같은 값이면 안 켜짐 — 503). 비상 끄기 = config OVERHAUL_COLLECT_ENABLED=false 또는 환경값 지우고 재배포.
  *
- * 이 길은 **구글시트·IT재고·네이버·카톡에 한 글자도 안 씁니다**(IT재고는 listAllAssets 읽기 1회).
+ * 이 길은 **네이버·카톡·오버홀 시트에 안 씁니다**. IT재고는 listAllAssets 읽기 1회 + (2026-12-18 ④단계, config OVERHAUL_COLLECT_AUTO_STOCK 가 켜졌을 때만)
+ * **사양(B) 한 칸**을 apply.ts 한 길로 씀 — 위치(J)·비고·수식 칸은 안 씀. 끄면 예전처럼 읽기만.
  * 응답은 읽는 쪽이 사람 눈(검은 창)이라 **text/plain 한국어** — 첫 낱말은 ASCII OK/FAIL, 기계용 신호는 HTTP 상태 + 머리 x-it-collect.
  * no-store · **CORS 헤더 없음** · POST 만(그 밖 405).
  * 로그 = `[overhaul-collect] <HTTP> <code> blocks=… saved=… …` 만(원문·자산번호·호스트네임·키 없음).
  */
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+// 2026-12-18 ④단계 — 자동 처리(IT재고 사양 쓰기 왕복)가 붙어 60 → 120초. 자동 스위치가 꺼져 있으면 예전처럼 몇 초에 끝남
+export const maxDuration = 120;
 
 function reply(text: string, status: number, code: string, extra?: Record<string, string>): Response {
   return new Response(`${text}\n`, {
@@ -136,7 +138,7 @@ export async function POST(request: Request): Promise<Response> {
     code = 'ok';
     const c = run.counts;
     // 건수만 — 업체명(foreign 은 **수만**)·자산번호·호스트네임·원문은 로그에 쓰지 않음
-    detail = `blocks=${c.blocks} saved=${c.saved} already=${c.already} pending=${c.pending} rejected=${c.rejected} foreign=${c.foreign} charset=${decoded.charset} bytes=${body.bytes.byteLength}`;
+    detail = `blocks=${c.blocks} saved=${c.saved} already=${c.already} pending=${c.pending} rejected=${c.rejected} foreign=${c.foreign} auto=${c.autoOn ? `on written=${c.autoWritten} held=${c.autoHeld}` : 'off'} charset=${decoded.charset} bytes=${body.bytes.byteLength}`;
     return reply(buildCollectReply(run.lines, { broken: decoded.broken }), http, code);
   } catch {
     // runOverhaulCollect 는 던지지 않음 — 여기는 본문 받기가 끊긴 때 등. 로그는 아래 한 줄(HTTP·code)만

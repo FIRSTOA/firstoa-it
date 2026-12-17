@@ -113,6 +113,8 @@ export type OverhaulInventory = {
   assets: Asset[];
   /** 노트북·데스크탑 — 열쇠(overhaulAssetKey) → 줄(같은 번호가 둘이면 먼저 나온 것) */
   pcByKey: Map<string, Asset>;
+  /** 노트북·데스크탑 탭에서 그 번호가 몇 줄인가(2026-12-18 자동 처리 — 겹친 번호는 보류, 같은 반복문 안에서 셈 — 읽기 0 추가) */
+  pcKeyCount: Map<string, number>;
   /** 다른 탭(모니터 등)에 있는 번호 열쇠 */
   otherKeys: Set<string>;
   failed: TabReadFailure[];
@@ -140,18 +142,20 @@ export async function readOverhaulInventory(): Promise<OverhaulInventory> {
     }
   }
   const pcByKey = new Map<string, Asset>();
+  const pcKeyCount = new Map<string, number>();
   const otherKeys = new Set<string>();
   for (const a of assets) {
     const key = overhaulAssetKey(a.assetId);
     if (!key) continue;
     if (PC_CATEGORIES.has(a.category)) {
       if (!pcByKey.has(key)) pcByKey.set(key, a);
+      pcKeyCount.set(key, (pcKeyCount.get(key) ?? 0) + 1);
     } else otherKeys.add(key);
   }
   const failedTabs = [...new Set(failed.map((f) => f.tab))];
   const pcFailed = new Set(failedTabs.filter((t) => PC_CATEGORIES.has(t)));
   if (failed.length) console.warn(`${OVERHAUL_LOG_TAG} IT재고 못 읽은 탭`, failedTabs.length, failed.some(isQuotaFailure) ? 'quota' : '');
-  return { assets, pcByKey, otherKeys, failed, failedTabs, pcFailed };
+  return { assets, pcByKey, pcKeyCount, otherKeys, failed, failedTabs, pcFailed };
 }
 
 /** 자산번호 → IT재고 찾기(V9). 노트북·데스크탑 탭을 하나라도 못 읽었으면 그 밖 번호는 read_failed */

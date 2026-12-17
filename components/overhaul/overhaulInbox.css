@@ -1,0 +1,30 @@
+/* 📥 CMD 로 받은 것(④단계 — 2026-12-18) 새 줄 모양. 접두 .oh-ib-* — app/globals.css 는 안 건드림(기존 .oh-inbox* 는 그대로 씀) */
+.oh-ib-sec{margin:10px 0 4px; font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.oh-ib-sec .oh-dim{font-weight:400;}
+.oh-ib-table{table-layout:fixed; width:100%;}
+.oh-ib-table .oh-ib-c-asset{width:150px;}
+.oh-ib-table .oh-ib-c-spec{width:auto;}
+.oh-ib-table .oh-ib-c-why{width:260px;}
+.oh-ib-table .oh-ib-c-place{width:170px;}
+.oh-ib-table .oh-ib-c-act{width:230px;}
+.oh-ib-spec{font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.oh-ib-why{font-size:12.5px; line-height:1.45; white-space:normal; overflow-wrap:anywhere;}
+.oh-ib-input{width:100%; box-sizing:border-box; min-height:32px; padding:4px 8px; border:1px solid var(--ink-200); border-radius:8px; font:inherit; font-size:13px;}
+.oh-ib-place{display:flex; gap:6px; align-items:center;}
+.oh-ib-place .oh-ib-input{min-width:0; flex:1 1 auto;}
+.oh-ib-act{display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;}
+.oh-ib-note{margin-top:4px; font-size:12px;}
+.oh-ib-msg{margin:6px 0; font-size:12.5px;}
+@media (max-width:1366px){
+  .oh-ib-table .oh-ib-c-asset{width:130px;}
+  .oh-ib-table .oh-ib-c-why{width:200px;}
+  .oh-ib-table .oh-ib-c-place{width:150px;}
+  .oh-ib-table .oh-ib-c-act{width:200px;}
+}
+@media (max-width:640px){
+  .oh-ib-table{table-layout:auto;}
+  .oh-ib-input{font-size:16px; min-height:44px;}
+  .oh-ib-act{justify-content:flex-start;}
+  .oh-ib-act .btn{min-height:44px;}
+  .oh-ib-place .btn{min-height:44px;}
+}

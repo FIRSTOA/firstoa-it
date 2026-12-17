@@ -848,6 +848,15 @@ export type OverhaulInboxRowView = {
   doneBy: string;
   /** 동시 수정 확인 — DB 가 준 글자 그대로 다시 보낼 것 */
   updatedAt: string;
+  // ── ④단계(2026-12-18 — 서버가 목록을 만들 때 채움. 원문 글자는 안 나감, 6조각 글자·번호뿐)
+  /** 요약 사양 6조각(`i5/12/16/512/X/내장` — 못 읽은 조각은 ?). 읽을 수 없으면 '' */
+  summary?: string;
+  /** 기록이 된 줄의 자산번호(기록 칸 그대로) — 없으면 assetHint */
+  recordAssetId?: string;
+  /** 기록이 IT재고 사양(B)을 바꾼 때(stock_spec_at) — 자동으로 넣었으면 값 있음 */
+  stockSpecAt?: string | null;
+  /** 보류 줄이 원문을 열어 부품 칸을 적어야만 풀리는 줄(부품을 못 읽음) — [원문 열기]를 보임 */
+  needsRaw?: boolean;
 };
 
 /** 📥 목록(열 때 1번 + 🔄) — 표가 없으면 missingTable(화면 "SQL 먼저 — 47번") */
@@ -859,7 +868,17 @@ export type OverhaulInboxListResult =
       /** 손볼 것 전체 건수(목록 한도와 상관없이) */
       newCount: number;
       readAt: string;
+      /** 자동 처리(OVERHAUL_COLLECT_AUTO_STOCK)가 켜져 있나 — 꺼져 있으면 화면이 예전 안내를 보임 */
+      autoOn: boolean;
+      /** 오늘(한국) 자동으로 IT재고에 사양이 들어간 기기 수(기록 stock_spec_at 기준) */
+      autoToday: number;
     }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/** [이 번호로 저장](④단계) — 보류 한 줄을 그 자리에서 */
+export type OverhaulInboxResolveResult =
+  | { ok: true; kind: 'done'; message: string }
+  | { ok: true; kind: 'hold'; problem: OverhaulInboxProblem; message: string }
   | { ok: false; error: string; missingTable?: boolean };
 
 /** [담기] — 고른 줄의 원문을 붙여넣기 칸으로(원문이 브라우저로 가는 **유일한 길**) */

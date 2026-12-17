@@ -105,6 +105,8 @@ export type OverhaulStockTask = {
   location?: string;
   /** B(사양)도 쓸지 */
   spec: boolean;
+  /** 사양 이력 메모 꼬리(안 주면 `오버홀 사양` 그대로 — CMD 자동 처리만 `오버홀 사양(CMD)`, 2026-12-18) */
+  memoTail?: string;
 };
 
 export type OverhaulStockOutcome = { key: string; location?: StockResult; spec?: StockResult };
@@ -257,7 +259,7 @@ export async function applyOverhaulStock(tasks: readonly OverhaulStockTask[], op
             toLocation: null,
             fromStatus: null,
             toStatus: null,
-            memo: specChangeMemoText(res.specChange, '오버홀 사양'),
+            memo: specChangeMemoText(res.specChange, t.memoTail ?? '오버홀 사양'),
             what,
           });
           if (!ok) console.warn(`${OVERHAUL_LOG_TAG} 사양 이력 못 남김(시트는 씀)`);

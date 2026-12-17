@@ -928,6 +928,19 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   수집 부르기도 `& $env:ComSpec '/c' $env:ITSELF 'COLLECT' 2>$null`(손으로 따옴표를 붙이지 않음 — 경로에 띄어쓰기가 있으면 깨짐) + 받은 줄에서 `not recognized`·`내부 또는 외부 명령` 줄을 걸러 냄(올라가는 원문에 안 섞이게). 부모·자식 양쪽에 오류를 심어 실측 확인.
   PowerShell → 네이티브 파이프는 **첫 줄이 사라짐**(쓰지 말 것). `catch` 에서 `InnerException` 을 따라가야 서버 글이 보임. `curl --fail-with-body` 는 7.76+ 라 안 씀. **열쇠가 .bat 안에 글자로 들어감**(그 열쇠로는 원문 올리기만 — 읽기·시트·카톡 불가).
 - **로그인 붙일 때**: `/api/export/*` 예외 그대로(키로만 막음). `app/overhaul/inboxActions.ts` 는 이미 `requireUser`.
+
+#### ④ CMD 로 올리면 IT재고 사양까지 저절로 — 2026-12-18 (켠 채 배포)
+
+설계 `docs/tasks/2026-12-18-overhaul-auto-collect.md`(맨 위 결정 표 → §4-3 판정 차례가 본문보다 우선). 사용자 요청 "cmd로 받은거 받아와서 처리하는거 없애고 / 맥주소가 같으면 무조건 같은기기 / 자산번호가 유일하면 기기사양에 바로 적용 / 중복이 있으면 리스트만들어서 보류 / 자산번호 요약사양 보이게 하고 옆에 위치 변경할수있는칸 / pc정보 원문 붙여넣기 칸도 그대로 / 중복된 자산번호가 들어오면 바뀐부분만 적용후 언제 누가 바꿨는지 기록" · 답 Q1 **"처음부터 켜서 배포"**(설계 추천 "꺼진 채 배포 → 1대 시험"을 뒤집음).
+- **스위치 `config.ts OVERHAUL_COLLECT_AUTO_STOCK = true`** — 비상 끄기 = 그 줄 false 한 줄(그다음 올리기부터 ①단계와 **글자까지 같게**: 기록만 만들고 MAC 읽기·같은 날 바꾸기·시트 쓰기 0, 화면도 예전 `[담기]` 모양). 그 위에 기존 `OVERHAUL_STOCK_WRITE` 가 한 겹 더 — **둘 다 켜져야** IT재고에 씀. SQL 0 · 새 표 0 · 새 환경값 0.
+- **쓰는 칸은 IT재고 사양(B) 하나뿐** — **위치(J)는 자동 길에서 절대 안 씀**(`collectRun` 이 `applyOverhaulStock` task 에 `location` 을 안 넘김. 넘기면 창고에 없는 기기의 선반이 바뀜). 시트 `오버홀사양` 거울은 12-16 부터 꺼진 그대로. 쓰는 길은 **`applyOverhaulStock` 하나** — 창구 네 파일(`collect.ts`·`collectRun.ts`·`collectStore.ts`·route)에서 `updateAssetInSheet`·`sheetMirror`·`enqueueOutbox` 를 import 하지 말 것(integration-rules 통과 2026-12-18).
+- 순수 `mac.ts`(MAC 뽑기 — 정규식은 `parse.ts MAC_RE` **import**, 가상 랜카드·랜덤 MAC 둘째 글자 2·6·A·E 제외) · `autoRules.ts`(`decideAuto`·`diffOverhaulValues`·`carryHumanFields`). 읽기 `store.readOverhaulByMacKeys` — **`oursOnly()` 를 거침(★ 불변식 F)**, 남의 기기는 자동 처리에 **안 들어감**(`autoOn && !foreign`).
+- **보류 이유 8개**(`config.ts` 에 추가): `dup_asset`(IT재고에 같은 번호 2줄↑ — 자동이 어느 줄인지 못 고름) · `not_in_stock` · `not_pc` · `mac_other` · `mac_many` · `serial_different` · `auto_limit` · `sheet_quota`. **보류여도 기록은 만들어 둠** — IT재고 사양만 안 넣음.
+- **한 요청 6대**(`OVERHAUL_COLLECT_AUTO_MAX` — 기기당 구글 2회 + batchGet 1 = 6대에 13회, 분당 60 아래) · 시간 벽 80초(`route maxDuration` 120) · 429 면 `sheet_quota` 보류(확실히 안 씀).
+- **`apply.ts` 는 `memoTail?` 선택 칸 하나만 더함**(3줄) — 안 넘기는 기존 호출자는 자산 이력 메모가 `오버홀 사양` 그대로, 자동 길만 **`오버홀 사양(CMD)`**(사람이 넣은 것과 구분).
+- 화면 `OverhaulInboxBox`(다시 만듦): 머리 "오늘 자동으로 들어간 n대 · 보류 m건" → `⏸ 보류 — 골라 주세요`(번호 입력칸·요약 사양·이유·📍 위치+[넣기]·[이 번호로 저장]·[번호가 맞아요](MAC 보류만)·[원문 열기](부품 못 읽음만)·🗑) → `✅ 바로 들어감 — 최근 24시간` → 접힌 `▸ 받은 것 전부`. CSS 따로 파일 `components/overhaul/overhaulInbox.css`(접두 `.oh-ib-`). 액션 `resolveOverhaulInbox`(첫 줄 `requireUser` + 같은 사이트).
+- 알고 감: `.bat` 를 **5~6대에서 동시에** 돌리면 분당 60회를 넘을 수 있음(그때는 `sheet_quota` 보류 — 조용히 잘못 쓰진 않음) · 같은 날 다른 원문이 오면 앞 기록을 취소로 돌리고 새로 만드는데, 새 기록 넣기가 실패하면 그날 활성 기록이 없는 채 `db_error` 보류(화면에서 복구) · MAC 으로 자산번호를 **짐작하지 않음**(번호가 없으면 `no_asset_id` 보류) · "오늘 자동으로 들어간 대수"는 화면 목록(최근 50줄) 안에서만 셈.
+
 ### 남의 기기(고객사 소유)·자산번호 손으로 넣기 — 2026-12-16
 
 설계 `docs/tasks/2026-12-16-overhaul-foreign-device.md`(맨 위 §0 사용자 답 표 → §8 불변식 F → §4 스크립트 → §9 화면 순으로 우선). 사용자 요청 "임대중이거나 우리자산이 아닌기기에서도 스크립트를 실행할수있어 … 기기이름으로 추출하는 자산번호를 따로 추가 … 우리자산 아닌경우는 업체명을 메모" + **"남의 기기여도 유지보수 계약을 맺어서 자산번호를 부여할수도있어 입력이 있다면 버리지말아"**(= 남의 기기도 자산번호를 가짐 — 버리지 않음).

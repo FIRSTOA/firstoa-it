@@ -579,6 +579,37 @@ export async function readOverhaulLatestByKeys(keys: readonly string[]): Promise
 }
 
 /**
+ * MAC 으로 지난 기록 찾기(2026-12-18 CMD 자동 처리 — 설계 §4-2·§8). 취소 안 된 **우리 기기** 기록의 (자산번호 열쇠, MAC 글자)만 — 필요한 두 칸.
+ * ★ 불변식 F — **oursOnly** 를 거침(남의 기기 MAC 이 우리 기기 판정에 섞이면 안 됨).
+ * 색인 없이 mac_address 글자 안에 그 MAC 이 들어 있는지(ilike)로 찾음 — 부른 쪽(mac.ts matchByMac)이 MAC 목록으로 한 번 더 정확히 맞춤.
+ * MAC 꼴(AA:BB:CC:DD:EE:FF 대문자)이 아닌 값은 버림(질의 글자에 넣지 않음). MAC 칸이 아직 없는 DB(SQL 45번 전)는 [].
+ */
+export async function readOverhaulByMacKeys(macs: readonly string[]): Promise<{ assetKey: string; macAddress: string }[]> {
+  const list = uniq(macs).filter((m) => /^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/.test(m));
+  if (!list.length) return [];
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    if (!hasCols(cols, 'mac')) return [];
+    const out: { assetKey: string; macAddress: string }[] = [];
+    for (const part of chunks(list, 10)) {
+      // 값에 콜론이 있어 큰따옴표로 감쌈(PostgREST 예약 글자)
+      const orFilter = part.map((m) => `mac_address.ilike."%${m}%"`).join(',');
+      const rows = await readPages<{ asset_key: string; mac_address: string }>(
+        (from, to) =>
+          oursOnly(supabase.from(T).select('id,asset_key,mac_address'), hasCols(cols, 'owner'))
+            .is('voided_at', null)
+            .or(orFilter)
+            .order('id', { ascending: true })
+            .range(from, to),
+        'read_by_mac',
+      );
+      for (const r of rows) out.push({ assetKey: String(r.asset_key ?? ''), macAddress: String(r.mac_address ?? '') });
+    }
+    return out;
+  });
+}
+
+/**
  * 최근 기록 목록(취소 안 된 것 — 날짜 → 만든 순). sinceYmd 가 있으면 그 날 이후만.
  * **일부러 안 좁힘**(oursOnly 없음) — 최근 기록 목록에는 남의 기기도 `🏢` 배지로 보여야 함(§8-2 "거르지 않는 읽기").
  */

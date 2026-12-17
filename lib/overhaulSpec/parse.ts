@@ -264,7 +264,7 @@ export function classifyGpu(name: string): ParsedGpu {
  * MAC 꼴 — `AA:BB:CC:DD:EE:FF` 또는 `AA-BB-CC-DD-EE-FF`.
  * 표 머리줄(`Name Status MAC`)·구분줄(`---- ------ ---`)에는 이 꼴이 없어서 저절로 걸러집니다.
  */
-const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/;
+export const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/;
 
 /** 줄 앞머리 끝에 붙은 상태 낱말 */
 const NIC_STATUS_RE = /\s*\b(Up|Down)\b$/i;
