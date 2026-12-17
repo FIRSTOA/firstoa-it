@@ -21,6 +21,7 @@ export const RELEASES: Release[] = [
     ],
   },
   {
+    date: '2026-12-17',
     title: 'IT 운영 보고서 — AS 접수·처리 완료를 CS 접수리스트 기준으로 세요',
     items: [
       '`AS 접수`·`처리 완료` 건수를 **FIRSTOA CS 접수리스트의 IT 접수**에서 바로 읽어요. 화면을 열거나 `조회`를 누를 때마다 최신 상태예요',
