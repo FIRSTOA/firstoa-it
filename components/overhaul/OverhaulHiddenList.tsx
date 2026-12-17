@@ -1,6 +1,6 @@
 'use client';
 
-import { OVERHAUL_HIDE_LABEL } from '@/lib/overhaulSpec/hide';
+import { OVERHAUL_HIDE_BATCH_MAX, OVERHAUL_HIDE_LABEL } from '@/lib/overhaulSpec/hide';
 import type { OverhaulHiddenView } from '@/lib/overhaulSpec/types';
 import { OhBadge } from './OverhaulRowsTable';
 import { hiddenAtLabel, type DeviceView } from './ohTypes';
@@ -40,6 +40,21 @@ export default function OverhaulHiddenList({
       <p className="oh-hint">
         치운 줄은 <b>목록에서만</b> 숨긴 거예요 — 오버홀 기록·IT재고·시트는 그대로예요. 새 오버홀 기록이 들어오거나 치운 까닭이 달라지면(사양이 또 바뀜·위치가 바뀜·확인할 것이 늘어남) 저절로 다시 떠요.
       </p>
+      <div className="oh-place-bar">
+        <span className="oh-sub">
+          치운 줄을 한 번에 되살릴 수 있어요 — 한 번에 {OVERHAUL_HIDE_BATCH_MAX}줄까지예요(더 있으면 다시 눌러 주세요).
+        </span>
+        <span className="oh-bar-btns">
+          <button
+            type="button"
+            className="btn btn-primary oh-btn"
+            disabled={busy || !!blocked}
+            onClick={() => void onUnhide(rows.slice(0, OVERHAUL_HIDE_BATCH_MAX))}
+          >
+            {busy ? '되살리는 중…' : `전부 다시 보이기 (${Math.min(rows.length, OVERHAUL_HIDE_BATCH_MAX)})`}
+          </button>
+        </span>
+      </div>
       <table className="m-cards oh-table oh-hidden-table">
         <thead>
           <tr>
