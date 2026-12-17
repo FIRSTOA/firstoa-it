@@ -91,7 +91,8 @@ steps (no, label) as (
     (57, 'stock_assets_schema.sql (IT 재고 시트 → 앱 DB 담기 ①)'),
     (58, 'receiving_schema.sql 블록 G (같이 등록한 묶음)'),
     (59, 'notice_duty_schema.sql (공지 담당 돌아가기)'),
-    (60, 'ops_report_schema.sql 블록 D (업체 지우기 권한)')
+    (60, 'ops_report_schema.sql 블록 D (업체 지우기 권한)'),
+    (61, 'asset_id_change_schema.sql (자산번호 바꾼 기록·잠금)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -819,7 +820,24 @@ want (no, kind, tbl, item, needle) as (
     (59, 'con',   'it_notice_duties',      'it_notice_duties_updated_by_len',            null),
     (59, 'trg',   'it_notice_duties',      'it_notice_duties_set_updated_at',            null),
     -- 60 ops_report_schema.sql 블록 D (등록 업체 지우기 권한 하나 — 새 표·칸·제약 없음)
-    (60, 'grant', 'it_ops_companies',      'DELETE',                                     null)
+    (60, 'grant', 'it_ops_companies',      'DELETE',                                     null),
+    -- 61 asset_id_change_schema.sql (자산번호 바꾼 기록·잠금 — 새 표 하나. 검사는 DO 블록으로 더해서 하나씩,
+    --    잠금(부분 유일 색인 one_writing)이 핵심이라 색인 이름까지 봄. 기본 열쇠는 표와 같이 생김)
+    (61, 'table', 'it_asset_id_changes',   null,                                         null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_keys_differ',            null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_key_form',               null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_asset_id_len',           null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_category_values',        null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_row_range',              null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_reason_values',          null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_state_values',           null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_lengths',                null),
+    (61, 'con',   'it_asset_id_changes',   'it_asset_id_changes_follow_shape',           null),
+    (61, 'idx',   'it_asset_id_changes',   'it_asset_id_changes_one_writing',            null),
+    (61, 'idx',   'it_asset_id_changes',   'it_asset_id_changes_old_key_idx',            null),
+    (61, 'idx',   'it_asset_id_changes',   'it_asset_id_changes_new_key_idx',            null),
+    (61, 'idx',   'it_asset_id_changes',   'it_asset_id_changes_created_idx',            null),
+    (61, 'trg',   'it_asset_id_changes',   'it_asset_id_changes_set_updated_at',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -1389,3 +1389,52 @@ export async function readOverhaulLatestForExport(assetKey: string): Promise<Ove
     createdAt: t(r.created_at),
   };
 }
+
+/**
+ * 자산번호 바꾸기(2026-12-17, 설계 docs/tasks/2026-12-17-asset-id-change.md §3-2) — 오버홀 기록의 번호를 새 번호로 **따라 옮김**.
+ * ★ 불변식 F — 옛 번호를 찾는 읽기·고치는 쓰기 모두 `oursOnly`(= device_owner='ours'). 남의 기기(foreign_key)는 한 줄도 안 건드림.
+ * - 살아 있는 기록만(voided_at 없음). 취소된 기록은 옮기지 않음.
+ * - 한 줄씩 update — 새 번호에 같은 날 기록이 이미 있으면(23505) 그 줄만 건너뜀. 그 밖 오류는 거기서 멈추고 failed 로 알림.
+ * - sheet_fingerprint·raw_asset_id 는 안 건드림(시트 줄 지문). 표 없음(SQL 전)은 OverhaulStoreError.missingTable 로 던짐.
+ */
+export async function moveOverhaulAssetKey(args: {
+  oldKey: string;
+  newKey: string;
+  newAssetId: string;
+}): Promise<{ moved: number; skipped: number; failed: number }> {
+  const oldKey = String(args.oldKey ?? '');
+  const newKey = String(args.newKey ?? '');
+  const newAssetId = String(args.newAssetId ?? '').trim();
+  if (!oldKey || !newKey || !newAssetId || oldKey === newKey) return { moved: 0, skipped: 0, failed: 0 };
+  return withMissingColumnRetry(async (cols) => {
+    const withOwner = hasCols(cols, 'owner');
+    const { data, error } = await oursOnly(admin().from(T).select('id').eq('asset_key', oldKey), withOwner)
+      .is('voided_at', null)
+      .limit(PAGE);
+    if (error) throw storeFail('read_move_key', error);
+    const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
+    let moved = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const id of ids) {
+      const { data: upd, error: uerr } = await oursOnly(
+        admin().from(T).update({ asset_key: newKey, asset_id: newAssetId }).eq('id', id).eq('asset_key', oldKey),
+        withOwner,
+      )
+        .is('voided_at', null)
+        .select('id');
+      if (uerr) {
+        if (uerr.code === '23505') {
+          skipped += 1;
+          continue;
+        }
+        const e = storeFail('move_key', uerr); // 칸 없음·표 없음은 위로(재시도·null 처리)
+        if (e instanceof OverhaulColumnError || e.missingTable) throw e;
+        failed += 1;
+        break;
+      }
+      if ((upd ?? []).length > 0) moved += 1;
+    }
+    return { moved, skipped, failed };
+  });
+}

@@ -1,0 +1,56 @@
+/* 자산번호 바꾸기 창 (접두 .aid-) — app/globals.css 는 안 건드림.
+   폭 가정: PC 창 640px(1920·1280 모두 들어감) · 핸드폰 390px 은 창 100% 폭. 핸드폰에선 여는 단추를 숨김. */
+.aid-overlay{z-index:80;}
+.aid-modal{width:640px; max-width:100%; max-height:calc(100% - 32px); overflow-y:auto;}
+.aid-lead{font-size:12.5px; color:var(--ink-500); line-height:1.55; margin-bottom:8px;}
+.aid-label{margin:14px 0 6px; font-size:12px; font-weight:700; color:var(--ink-700);}
+.aid-sub{margin-top:4px; font-size:12px; font-weight:400;}
+.aid-note{margin-top:10px; padding:9px 12px; border-radius:9px; font-size:12.5px; line-height:1.55; background:var(--ink-100); color:var(--ink-700); word-break:keep-all; overflow-wrap:anywhere;}
+.aid-note.aid-warn{background:#fffbeb; color:#92400e; border:1px solid #fcd34d;}
+.aid-note.aid-bad{background:#fef2f2; color:#991b1b; border:1px solid #fca5a5;}
+.aid-note.aid-good{background:#ecfdf5; color:#166534; border:1px solid #86efac; font-weight:700;}
+.aid-small{margin-top:6px; padding:6px 12px; min-height:34px;}
+
+.aid-one{font-size:13px; padding:9px 12px; border-radius:9px; background:var(--ink-50, #f8fafc); border:1px solid var(--ink-200); overflow-wrap:anywhere;}
+.aid-rows{display:grid; gap:6px;}
+.aid-rows-note{font-size:12px; color:var(--amber-600, #d97706);}
+.aid-row{display:grid; grid-template-columns:auto 1fr; gap:2px 10px; align-items:center; padding:9px 12px; border:1px solid var(--ink-200); border-radius:9px; cursor:pointer; font-size:13px; min-height:44px;}
+.aid-row.on{border-color:var(--indigo-600); background:var(--indigo-50, #eef2ff);}
+.aid-row input{grid-row:1 / span 2; width:18px; height:18px;}
+.aid-row-main{overflow-wrap:anywhere;}
+.aid-row-sub{font-size:12px; color:var(--ink-500); overflow-wrap:anywhere;}
+
+.aid-uses{display:flex; flex-wrap:wrap; gap:6px;}
+.aid-use{font-size:12px; padding:3px 10px; border-radius:999px; background:var(--ink-100); color:var(--ink-700); white-space:nowrap;}
+
+.aid-input{width:100%; box-sizing:border-box; border:1px solid var(--ink-200); border-radius:9px; padding:8px 10px; min-height:40px; font-size:16px; font-family:inherit;}
+.aid-gap{margin-top:8px;}
+.aid-hint{margin-top:6px; font-size:12px; color:var(--ink-500);}
+.aid-hint-bad{color:var(--red-600);}
+
+.aid-chips{display:flex; flex-wrap:wrap; gap:8px;}
+.aid-chip{border:1px solid var(--ink-200); background:#fff; color:var(--ink-700); border-radius:999px; padding:8px 16px; min-height:40px; font-size:14px; font-weight:700; cursor:pointer; font-family:inherit;}
+.aid-chip.on{background:var(--indigo-600); border-color:var(--indigo-600); color:#fff;}
+.aid-chip:disabled{opacity:.55; cursor:default;}
+
+.aid-follow{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px 12px;}
+.aid-check{display:flex; align-items:center; gap:7px; font-size:13px; min-height:32px; cursor:pointer;}
+.aid-check input{width:18px; height:18px; flex:none;}
+
+.aid-danger{background:var(--red-600, #dc2626); border-color:var(--red-600, #dc2626); color:#fff; font-weight:700;}
+.aid-danger:disabled{opacity:.45; cursor:default;}
+
+.aid-todo ul{margin:0; padding-left:18px; font-size:13px; line-height:1.8;}
+.aid-link{background:none; border:none; padding:0; color:var(--indigo-600); font-size:13px; font-weight:700; cursor:pointer; text-decoration:underline; font-family:inherit;}
+
+/* 상세 창의 여는 단추 — 핸드폰에선 숨기고 안내 한 줄 */
+.aid-open-note{display:none; font-size:12px; color:var(--ink-500);}
+
+@media (max-width:640px){
+  .aid-modal{width:100%;}
+  .aid-follow{grid-template-columns:repeat(2, minmax(0, 1fr));}
+  .aid-chip{flex:1;}
+  .aid-link{min-height:40px;}
+  .aid-open-link{display:none !important;}
+  .aid-open-note{display:inline;}
+}

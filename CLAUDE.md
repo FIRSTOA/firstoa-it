@@ -411,7 +411,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 막는 것: AS 접수 1건 이상(전체 기간·처리완료 포함, 등록창과 같은 묶기·세는 법) · 저장된 보고서 1건 이상 · AS 이력을 끝까지 못 읽음(works 실패·잘림 — '없음'으로 보지 않음) · 관리자 아님. **조건을 느슨하게 바꾸려면 먼저 물을 것**.
     - 관리자 = 그룹웨어 로그인 **ADMIN 만**(`manageRules.canDeleteCompany`) — `AUTH_MODE` 가 시험 모드여도 로그인 쿠키로만 봄, 적은 이름으로는 안 됨. 그래서 로그인이 막혀 있는 동안은 아무도 못 지움(그게 맞음).
     - 알고 감: 등록창은 **ITAS 접수 이력이 있는 업체만** 보여 주므로 등록 업체는 거의 다 '연결된 이력 있음'(2026-12-17 운영 실측 — 등록 3곳 모두, 등록창 204곳 중 0건인 업체 없음) → 실제로는 [등록 중지]를 쓰게 됨.
-    - 지우기 권한은 **SQL 순서표 60번**(블록 D — `grant delete` 한 줄)을 실행해야 생김. 전에는 42501 → "SQL 60번 먼저" 안내.
+    - 지우기 권한은 **SQL 순서표 61번**(블록 D — `grant delete` 한 줄)을 실행해야 생김. 전에는 42501 → "SQL 61번 먼저" 안내.
   - **고객 수신처(recipient)는 설정·전송 기록 창에서만** — 목록 응답·로그·오류 글에 넣지 말 것. 로그인 전에는 주소를 아는 사람이 볼 수 있다고 칸 아래에 적어 둠.
   - 확정 전 PDF 에는 쪽마다 **'확정 전 — 검토용'** 표시(배치는 그대로 — `draftMark`). 고객에게 나가는 건 확정본 기준.
 - **종이 모양 = 5차 견본**(사용자 2026-12-16 작업서 "월간 보고서 디자인 및 수정 기능 개선" + 이미지 — "기존 IT 운영 보고서 페이지의 하단 '고객 제출용 월간 보고서'만 개선". 첨부했다는 HTML 은 안 와서 이미지로 맞춤. 앞 견본 1~3차·토끼 회사 띠는 **버림**). 순서: 남색 머리(FIRST TECH · '월간 IT 운영 상태 보고서' · SMART BUSINESS IT CARE · '2026년 11월') → 고객사·보고일 → '이번 달 운영 결론' → 카드 4개(글자 모두 파란색) → 7대 IT 관리영역 상태(범례 없음) → 운영 성과 → 관리 필요사항 | 다음 달 조치 계획(하얀 칸) → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → '고객 맞춤 IT 개선 제안' → 회사 띠(노트북 선 그림) → 부록(남색 표 머리). 색은 견본 그림에서 잰 값(`opsReport.css .opr-paper` 변수). 견본의 "예시 데이터 기반 시안" 글은 시안 글이라 안 넣음.
@@ -1007,13 +1007,37 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 
 설계 `docs/tasks/2026-12-17-item-catalog-to-app.md`(맨 위 §0 사용자 답 → §3 "끊는다"의 세 뜻 → §7 단계 → §8 위험 순으로 우선). 사용자 요청 "품목항목도 웹으로 가져와 시트는 더이상 연결안할꺼야" → 답 **"보기 + 고치기까지"**(Q1) · **주사율 S·사진 T 는 시트에 그대로**(Q2).
 - **품목항목 = "모델 → 인치" 사전**이고 IT재고 **모니터 A(화면크기)·B(사양)·노트북 D** 세 칸 수식의 재료. 다른 탭·다른 시트가 이 표를 보는 곳은 **없음**. 그래서 **IT재고 이사 ②(`INVENTORY_READ_SOURCE='db'`) 전에 시트를 끊으면** 새 모니터·노트북 구분이 `(미상)` 이 되고 재고 현황판·출고 예정·엑셀·입고 📊·**영업웹 `it-device/1` 인치**까지 빔. **탭을 지우면 기존 1,600여 대가 `#REF!` — 절대 금지.**
-- 단계: **0 보기**(지금) → 1 앱에서 고치기(스위치 `ITEM_CATALOG_EDIT_ENABLED`, integration-rules 필수) → 2 읽기를 앱 DB 로 → 3 앱 DB 가 원본 + 시트 거울(SQL 59번) → **4 진짜 끊기 = 이사 ② 뒤에만**.
+- 단계: **0 보기**(지금) → 1 앱에서 고치기(스위치 `ITEM_CATALOG_EDIT_ENABLED`, integration-rules 필수) → 2 읽기를 앱 DB 로 → 3 앱 DB 가 원본 + 시트 거울(SQL 새 번호 — 만들 때 pull 뒤 마지막+1) → **4 진짜 끊기 = 이사 ② 뒤에만**.
 - **0단계는 읽기만** — 구글시트 호출 **0회** · SQL 0 · `revalidatePath` 0 · 폴링 0(열 때 1번 + `🔄`). 읽는 것은 `it_stock_model_screen`(SQL 57번으로 하루 한 번 담김, 실측 287줄) 한 표뿐.
 - 파일: 순수 `lib/inventory/modelCatalogView.ts`(겹친 모델 묶기·인치 없음·글자 인치·앞뒤 공백·집계·검색 — 열쇠는 `itemCatalog.catalogModelKey` 를 **import**, 사본 금지) · 액션 `app/model-catalog/actions.ts`(`requireUser` + 같은 사이트, **`itemCatalogSheet.ts` 를 import 하지 말 것**) · 화면 `components/modelCatalog/*` + **CSS 따로 파일** `modelCatalog.css`(접두 `.mc-*` — `app/globals.css` 안 건드림) · 메뉴 `Shell.tsx` 두 줄(위 메뉴 탭 없음).
 - **Supabase 오류 글(message·details)을 화면에 그대로 내보내지 말 것** — 표의 줄 값이 섞여 옴. code 로 갈라 고정 문구만.
 - 겹친 모델 열쇠는 `compare.ts modelKeyOf` 와 **같은 규칙**이라 이 화면 '겹친 모델' 수와 `재고 DB 옮기기` 점검의 `dup_model_key` 가 **같아야 함**. 지금은 규칙이 두 곳에 있음(이사 작업과 파일이 겹쳐 안 합침) — 합칠 때 `compare.ts` 가 `modelCatalogView` 를 부르게.
 - 알고 감: 겹친 모델 26건은 **앱이 아예 못 고침**(`itemCatalogSheet` 가 `duplicate` 로 거절) → 1단계에서 가장 먼저 쓸모 있는 일 · 글자 인치 36줄은 **저절로 안 고침**(일부러 적은 줄일 수 있음) · `T칸 =IMAGE()` 182줄 때문에 **줄을 넣거나 지우면 자리가 틀어짐**(`appendDimension` 만, 진짜 지우기 없음).
 - **로그인 붙일 때 같이 막을 곳**: `app/model-catalog/actions.ts`(이미 `requireUser`) · `/model-catalog` 화면.
+
+## 자산번호 바꾸기 (자산 상세 창 `🔢 자산번호 바꾸기`) — 2026-12-17, ①②③ 한 번에
+
+설계 `docs/tasks/2026-12-17-asset-id-change.md`(맨 위 §0 사용자 답 표 → **결정 표 A1~A18** → §3 영향 범위 → §8 작업 분해 순으로 우선). 사용자 요청 "자산번호도 중복이나 옛날 자산번호면 수정할필요가 있어 수정하면 이전 자산번호 이력은 남게 하고 수정가능하게 해줘" → 2026-12-17 "시작해"(= §0 추천안 Q1·Q2·Q3·Q4·Q6·Q7 그대로).
+**Q5(옛 번호가 어떤 꼴인가)는 답을 못 받음** → "옛 번호일 수 있어요" 자동 표시는 **안 만듦**(이유 칩 `옛 번호` 는 사람이 고름). 번호 체계를 받으면 그때 더할 것.
+- **★ 왜 위험한가**: 자산번호는 기기를 가리키는 **유일한 이름표** — 앱 DB 표 15개·구글시트 3곳·works·영업웹 창구 2개가 이 번호로 찾습니다. **저절로 따라오는 곳은 하나도 없음.** 바꾼 새 번호를 다른 기기가 이미 쓰고 있으면 "따라감" 표들이 **남의 기기 기록과 섞임** → 막는 것은 `listAllAssets` 전체 열쇠 비교(못 읽은 탭 있으면 거절)와 ③의 "새 번호 줄이 있으면 건너뜀" 둘뿐.
+- **시트에 쓰는 길은 `lib/inventory/sheets.ts` 전용 세 함수뿐** — `assetIdCols`·`readAssetIdRow`·`writeAssetIdCells`(예약 칸 길 `reservationCols`/`readReservationRow`/`writeReservation` 과 **같은 모양**: 머리줄 글자가 정확히 `자산번호`·금지 칸에서 자기 자리만 한 번 빼고 다른 칸과 안 겹칠 때만, WeakMap 으로 "방금 읽은 스냅샷으로만 쓰기"). **`forbiddenCols`·`assertWritable`·`writableCols`·`planCellWrites`·`updateAssetInSheet`·`createAssetInSheet` 본문은 0줄 수정** — 자산번호는 일반 수정 길에서 **계속 금지 칸**입니다(느슨하게 만들면 모든 저장이 번호를 쓸 수 있게 됨).
+- **줄은 번호가 아니라 `Asset.sheetRow`(진짜 시트 줄 번호)로 지정** — `parseTabValues` 가 채움(`sheetRow: i + 1`). **`readVerifiedRow` 를 쓰지 말 것**: 그 함수는 줄이 안 맞으면 색인을 새로 만들어 `rowOf(옛번호)` 로 **같은 번호의 다른 줄**을 찾습니다(= 이 기능이 고치려는 바로 그 중복). `readRowSnapshot` 을 직접 한 번 부르고 **자산번호·시리얼·모델명·수식 여부**가 다 같을 때만 씀, 다르면 **색인 재시도 없이** `row_moved`.
+  `sheetRow` 는 영업웹 창구(`stockExport/build.ts`·`deviceBuild.ts`)·앱 DB 담기·엑셀이 칸 이름을 적어 옮겨 담아 **저절로 안 나감**(펼치기를 만들지 말 것).
+- **쓰는 칸은 자산번호(M)·비고(F) 둘뿐 · 비고 먼저 → 자산번호 나중**(중간에 끊겨도 번호가 안 바뀐 채 꼬리만 남아 다시 할 수 있음, `historyHasTail` 이 두 번 안 붙임). RAW 한 칸씩, **자동 재시도 0**. 429·4xx = `failed`(확실히 안 씀) · 5xx·끊김 = `unknown`(사람이 시트를 봄).
+- **비고 꼬리 = `구번호 A0001`**(`assetIdRules.oldIdTail`) — **날짜로 시작하지 않는 글자여야 함**: `yy.mm.dd …` 꼴이면 `judge.historySegments`·`stockRules.SEG_DATE_RE` 가 출고 기록으로 읽어 ⓐ 반출 회수 입고가 "다시 나감"으로 막히고 ⓑ `새기기` 배지 ⓒ `실재고체크완료` 배지가 숨습니다. 맨 끝에 `appendTail`(import, 사본 금지)로만. 옛 번호에 `/`·`*`·제어문자가 있으면 **꼬리를 안 붙이고**(`unsafe`) 앱 DB 에만 남김.
+- **순수 규칙은 `lib/inventory/assetIdRules.ts` 한 곳** — 열쇠(`assetIdKey` = `overhaulAssetKey`)·번호 꼴(`rentalGapRules.looksLikeAssetId`·`paste.looksLikeAssetId` 를 **import**)·꼬리·메모·확인 글자 `바꾸기`. **정규식 사본을 다른 파일에 만들지 말 것.**
+  **시리얼은 뒤 4자리만 오감**(`maskSerialTail` = `…3421`) — 전체 시리얼을 브라우저로 안 보냄. 미리 보기와 줄 확인이 **같은 규칙**(`sameSerialSeen`)을 써야 함 — 어긋나면 **늘 거절**됨(2026-12-17 실제로 그래서 한 번 고침).
+- **자산 이력 두 줄**(옛 번호·새 번호) — **`fromLocation`·`toLocation` 둘 다 `null`**(안 그러면 `lib/assetOutbound.ts` 나간 기기 집계가 "오늘 나감"으로 셈). 기존 이력 줄의 번호는 **안 바꿈**(그때 그 번호가 맞음). `what` 은 안 넘김.
+- **따라 옮기는 여섯**(③ `lib/inventory/assetIdFollow.ts`, 앱 DB 만 — 화면 체크로 끌 수 있음): `it_asset_purchase_info`·`it_zone_status`·`it_rental_asset_assignments`·`it_stock_reserve_marks`·`it_overhaul_specs`·`it_sw_seats`. **새 번호 줄이 이미 있으면 그 항목은 건너뜀**(덮어쓰기 금지), 표·칸 없음은 그 항목만 `null`, **예외를 던지지 않음**(시트는 이미 바뀐 뒤). 오버홀은 `store.moveOverhaulAssetKey` — **`oursOnly()` 를 두 번 거침**(불변식 F — 남의 기기 `foreign_key` 는 한 줄도 안 건드림), 한 줄씩 update 해 23505(같은 날 기록) 나는 줄만 건너뜀, `sheet_fingerprint`·`raw_asset_id` 안 건드림.
+  **그대로 두는 것**(그때 있었던 일): 자산 이력·입고 대장·확인서 칸·반출 보고·실재고 조사·출고/판매 기록·청구 줄·works 사본·ITAS·운영보고서 사본.
+- **works 에는 한 글자도 안 씀**(A11 — 다른 팀 ERP, 우리 열쇠로 쓸 수는 있지만 지금까지 전부 읽기). 결과 화면이 "임대 담당에게 알려 주세요" + 라벨 다시 붙이기 안내.
+- **기록 표 `it_asset_id_changes`**(SQL 순서표 **60번** = `supabase/asset_id_change_schema.sql`, sql-review 통과) — 시트에 쓰기 **전에** `state='writing'` 줄을 넣어 잠금. **부분 유일 색인 `(category, row_number) where state='writing'`** 이 같은 줄 동시 바꾸기를 막음(**번호가 아니라 줄로 잠그는 것이 핵심** — 번호로 잠그면 겹친 두 줄이 같은 잠금을 씀). 90초 넘은 `writing` 은 `unknown` 으로. **표가 없으면(42P01/PGRST205) 아무것도 안 쓰고 거절**(기록 없이 시트를 바꾸면 안 됨). `done` 은 시트 응답이 성공일 때만.
+- 한 번 바꾸기 = 구글 **읽기 2**(`listAllAssets` 1 + 그 줄 1) + **쓰기 최대 2**. 한 요청 **한 대**, 끝나고 **60초 쿨다운**, 화면 폴링 0.
+- 화면 `components/inventory/AssetIdChangeDialog.tsx`(`createPortal(document.body)`) + **CSS 따로 파일** `assetIdChange.css`(접두 `.aid-*` — `app/globals.css` 안 건드림) · 단추는 `components/AssetDetailModal.tsx` · 액션 `app/inventoryAssetIdActions.ts`(둘 다 `requireUser` + 같은 사이트) · 설명서 `inventory` 꼭지 `asset-id-change`.
+  **핸드폰(≤640)은 단추를 숨김**(사용자 답 Q7 — 창고에서 잘못 누르면 되돌릴 수 없음).
+- **되돌리기 없음 — "다시 바꾸기"뿐**(A10). 시트 꼬리·이력 줄은 지우지 않음.
+- 알고 감: 번호를 바꾸면 그 줄의 **업체명(K)·종료일(L)·오버홀(O~Y)이 빔**(자산번호로 다른 탭을 찾는 수식이라 — 창에서 미리 경고, 앱이 막을 방법 없음) · 중복 기기를 찾는 길은 **`/inventory-migration` 점검 목록**(IT 재고 리스트 맨 위 빨간 띠는 아직 없음) · 미리 보기의 jsonb 표 건수(반출 보고 등)는 대소문자가 다르면 조금 적게 나올 수 있음(많게는 안 나옴).
+- **로그인 붙일 때 같이 막을 곳**: `app/inventoryAssetIdActions.ts` 전부(이미 `requireUser`).
 
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 

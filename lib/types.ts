@@ -81,6 +81,17 @@ export type Asset = {
    * **영업웹 창구(lib/stockExport/*)·앱 DB 담기(importFromSheets)·엑셀은 칸 이름을 적어 옮겨 담으므로 저절로 안 나갑니다.**
    */
   repairPending?: RepairPendingMark;
+  /**
+   * 구글시트에서 읽은 **실제 줄 번호**(머리줄이 1행이라 2부터). 시트 모드의 `parseTabValues` 만 채웁니다.
+   *
+   * 왜 필요한가: **같은 자산번호가 두 줄 이상**일 때 "어느 줄"인지 가리키는 유일한 값입니다.
+   * 쓰기용 색인(`rowByAssetId`)은 번호마다 한 줄만 기억해 중복을 못 가립니다 —
+   * 그래서 자산번호 바꾸기(`lib/inventory/assetIdChange.ts`)는 번호가 아니라 **이 줄 번호로** 줄을 지정해 읽고 확인합니다.
+   *
+   * 시트에 없는 칸이라 옵셔널 — Supabase 모드·엑셀·영업웹 창구(`lib/stockExport/*`)·앱 DB 담기(`importFromSheets`)는
+   * 칸 이름을 적어 옮겨 담으므로 저절로 안 나갑니다.
+   */
+  sheetRow?: number;
 };
 
 /** Supabase `it_assets` 테이블 행 (snake_case) */

@@ -311,7 +311,9 @@ function parseTabValues(category: string, tab: string, values: unknown[][]): { a
     const id = cell(row, header.assetIdCol);
     if (!id) continue;
     rowByAssetId.set(id, i + 1); // values[0]이 1행(머리줄)
-    assets.push(mapRowToAsset(row, header, category));
+    // sheetRow = 진짜 시트 줄 번호. 색인(rowByAssetId)은 번호마다 한 줄만 기억해 **중복 번호를 못 가리므로**,
+    // 자산번호 바꾸기가 "어느 줄"을 고칠지 이 값으로만 가립니다(lib/inventory/assetIdChange.ts).
+    assets.push({ ...mapRowToAsset(row, header, category), sheetRow: i + 1 });
   }
   return { assets, index: { header, rowByAssetId, builtAt: Date.now() } };
 }
@@ -1447,6 +1449,201 @@ export async function writeReservation(target: ReservationTarget, op: Reservatio
     }
   }
   return { date };
+}
+
+// ───────── 자산번호 칸(자산번호·비고) 읽기·쓰기 — 설계 docs/tasks/2026-12-17-asset-id-change.md A1~A6 · 검사실 1~4 ─────────
+// 부르는 곳은 lib/inventory/assetIdChange.ts 하나(잠금·기록 표·자산 이력·따라 옮기기는 거기서).
+// ★ **이 길만 자산번호(M) 칸을 씁니다.** forbiddenCols·assertWritable·writeCells·planCellWrites·updateAssetInSheet·createAssetInSheet 는
+//   그대로 자산번호를 금지 칸으로 둡니다(A1) — 일반 수정 길을 느슨하게 만들면 **모든 저장이 자산번호를 쓸 수 있게** 됩니다.
+//   방식은 예약 칸(readReservationRow·writeReservation·reservationCols)과 같은 모양: 금지 칸에서 자기 자리만 한 번 빼고,
+//   다른 금지 칸(오버홀 펼침 등)·다른 허용 칸과 안 겹치는지 보고, 그 **한 스냅샷**으로만 씀(WeakMap).
+// - 읽기(readAssetIdRow): **readVerifiedRow 를 쓰지 않음.** 그 함수는 줄이 안 맞으면 색인을 새로 만들어 rowOf(옛 번호)로
+//   **같은 번호의 다른 줄**을 찾습니다 — 이 기능이 고치려는 것이 바로 중복 번호라 엉뚱한 줄에 쓰게 됩니다.
+//   그래서 readRowSnapshot(품목, 줄 번호)을 **직접 한 번**만 부르고, 색인은 아예 안 봅니다.
+//   자산번호·시리얼·모델명이 화면이 본 값과 같은지는 **부른 쪽**이 이 한 스냅샷의 글자로 봅니다(A3 — 다르면 색인 재시도 없이 거절).
+// - 쓰기(writeAssetIdCells): **비고(F) 먼저 → 자산번호(M) 나중.** 중간에 끊겨도 번호는 안 바뀐 채 꼬리만 남아 다시 할 수 있고,
+//   꼬리는 planHistoryWithOldId 의 historyHasTail 판정으로 두 번 안 붙습니다. 한 칸 범위씩 RAW, 자동 다시 하기 0.
+//   429(한도)·그 밖 4xx = **확실히 안 씀**(failed) · 응답 없음·5xx·시간 초과 = **모름**(unknown) — 부른 쪽이 기록 state 로 적음.
+// - 쓰기를 한 번이라도 보냈으면 그 품목 10분 색인을 버림(옛 번호 → 그 줄이 색인에 남지 않게). forgetAssetBriefs 는 부른 쪽.
+// - 오류 문구엔 품목·칸 이름만(자산번호·모델·시리얼·비고 없음 — A18).
+
+const ASSET_ID_HEADER = '자산번호';
+const ASSET_ID_REQ: SheetReqOpts = { retry: false, timeout: 6_000 };
+/** 칸에 넣을 수 있는 길이 — **마지막 방어**. 진짜 번호 꼴 검사는 lib/inventory/assetIdRules.ts checkNewAssetId(부르는 쪽) */
+const ASSET_ID_CELL_MAX = 30;
+const ASSET_ID_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** 비고 칸 길이 — 시트 한 칸 한도(5만 자)보다 넉넉히 앞에서 멈춤 */
+const ASSET_ID_REMARK_MAX = 20_000;
+
+/** 자산번호 바꾸기 길이 읽은 줄 하나(쓰기 전 모습). 쓰기는 이 값을 그대로 writeAssetIdCells 에 넘겨야 함 */
+export type AssetIdTarget = {
+  readonly category: string;
+  readonly rowNumber: number;
+  /** 시트 자산번호 칸 글자(앞뒤 공백 뗌) — 부른 쪽이 화면이 본 옛 번호와 견줌(A3) */
+  readonly assetId: string;
+  readonly serialNo: string;
+  readonly model: string;
+  /** 비고 칸 글자 — 꼬리 `구번호 …` 계획의 재료(planHistoryWithOldId) */
+  readonly history: string;
+  readonly assetIdFormula: boolean;
+  readonly remarkFormula: boolean;
+};
+
+type AssetIdInternal = { snap: RowSnapshot; idCol: number; remarkCol: number };
+const assetIdSnaps = new WeakMap<AssetIdTarget, AssetIdInternal>();
+
+/**
+ * 자산번호·비고 두 칸 위치 — 머리줄 글자가 trim 뒤 **정확히 '자산번호'인 칸이 딱 하나**이고 목록 읽기가 보는 칸(header.assetIdCol)과 같음,
+ * 비고는 허용 칸 writableCols().remark 이고 header.remarkCol 과 같음, 둘이 서로 다름,
+ * 남은 금지 칸(오버홀 펼침·예약·수식 칸 …)·다른 허용 칸과 안 겹침. 하나라도 어긋나면 null(아무것도 안 씀).
+ */
+function assetIdCols(snap: RowSnapshot): { idCol: number; remarkCol: number } | null {
+  const idCol = exactHeaderCol(snap.headerTexts, ASSET_ID_HEADER);
+  if (idCol < 0 || snap.header.assetIdCol !== idCol) return null;
+  const allowed = writableCols(snap.header, snap.category);
+  const remarkCol = allowed.remark;
+  if (typeof remarkCol !== 'number' || remarkCol < 0 || snap.header.remarkCol !== remarkCol) return null;
+  if (idCol === remarkCol) return null;
+  // forbiddenCols 는 자산번호 자기 자리도 넣음 → 그 자리를 한 번만 빼고, 남은 금지 칸과 겹치면 안 됨
+  const others = forbiddenCols(snap.header, snap.category);
+  const own = others.indexOf(snap.header.assetIdCol);
+  if (own >= 0) others.splice(own, 1);
+  // 허용 칸도 비고 자기 자리만 한 번 빼고 전부 "겹치면 안 되는 칸"(머리줄이 이상해 비고가 모델명 칸이면 거절)
+  const otherAllowed = Object.values(allowed).filter((c): c is number => typeof c === 'number' && c >= 0);
+  const ownRemark = otherAllowed.indexOf(snap.header.remarkCol);
+  if (ownRemark >= 0) otherAllowed.splice(ownRemark, 1);
+  others.push(...otherAllowed);
+  if (others.includes(idCol) || others.includes(remarkCol)) return null;
+  return { idCol, remarkCol };
+}
+
+/**
+ * 자산번호 바꾸기 길의 줄 읽기 — **줄 번호로만**(자산번호로 줄을 찾지 않음 — 중복 번호 때문에 A3).
+ * 읽기 1번(readRowSnapshot = 머리줄 + 그 줄), 색인은 안 보고 안 고침.
+ * 던지는 것: SheetWriteRefused invalid(머리줄에서 자산번호·비고 칸을 정확히 못 찾음) / 그 밖 = 구글 오류(plainSheetError — status 만).
+ */
+export async function readAssetIdRow(category: string, rowNumber: number): Promise<AssetIdTarget> {
+  try {
+    const snap = await readRowSnapshot(category, rowNumber, ASSET_ID_REQ);
+    const cols = assetIdCols(snap);
+    if (!cols) {
+      throw new SheetWriteRefused(
+        'invalid',
+        `IT재고 시트 ${category} 탭 머리줄에서 자산번호·비고 칸을 정확히 찾지 못했어요 — 아무것도 안 썼어요.`,
+        { field: ASSET_ID_HEADER },
+      );
+    }
+    const target: AssetIdTarget = {
+      category,
+      rowNumber: snap.rowNumber,
+      assetId: snapText(snap, cols.idCol),
+      serialNo: snapText(snap, snap.header.serialCol),
+      model: snapText(snap, snap.header.modelCol),
+      history: snapText(snap, cols.remarkCol),
+      assetIdFormula: snap.cells[cols.idCol]?.formula ?? false,
+      remarkFormula: snap.cells[cols.remarkCol]?.formula ?? false,
+    };
+    assetIdSnaps.set(target, { snap, idCol: cols.idCol, remarkCol: cols.remarkCol });
+    return target;
+  } catch (err) {
+    throw plainSheetError(err);
+  }
+}
+
+/** 자산번호 쓰기 결과 — 구글 쪽 실패는 던지지 않고 이 값으로(부른 쪽이 기록 표 state 에 그대로 적음) */
+export type AssetIdWriteResult =
+  | { ok: true; wroteHistory: boolean }
+  | {
+      ok: false;
+      /** failed = 자산번호를 **확실히 안 씀**(429·그 밖 4xx·비고에서 먼저 멈춤) · unknown = 썼는지 모름(5xx·끊김·시간 초과) */
+      state: 'failed' | 'unknown';
+      /** 이 실패 전에 끝난 쓰기 수(0·1) */
+      wrote: number;
+      status: number | null;
+      quota: boolean;
+    };
+
+/**
+ * 자산번호(M)·비고(F) 두 칸 쓰기 — readAssetIdRow 가 돌려준 줄로만.
+ * 쓰기 전에 **아무것도 안 쓰고 멈추는 것**(SheetWriteRefused): 칸 위치가 그 스냅샷 머리줄과 다름(invalid) ·
+ *   두 칸 중 하나라도 수식(formula) · 새 번호가 비었거나 길거나 제어 문자·'='로 시작(invalid) · 지금 번호와 같음(invalid) ·
+ *   비고가 너무 긺(invalid).
+ * next.history 가 null 이면 비고를 안 씀(꼬리를 못 붙이거나 이미 있음 — A6).
+ */
+export async function writeAssetIdCells(
+  target: AssetIdTarget,
+  next: { newAssetId: string; history: string | null },
+): Promise<AssetIdWriteResult> {
+  const inner = assetIdSnaps.get(target);
+  if (!inner) throw new Error('자산번호 칸 쓰기는 readAssetIdRow 가 방금 읽은 줄로만 해요.');
+  const { snap } = inner;
+  const cols = assetIdCols(snap);
+  if (!cols || cols.idCol !== inner.idCol || cols.remarkCol !== inner.remarkCol) {
+    throw new SheetWriteRefused('invalid', `IT재고 시트 ${target.category} 탭 자산번호 칸 위치를 확인하지 못해 아무것도 안 썼어요.`, {
+      field: ASSET_ID_HEADER,
+    });
+  }
+  const { idCol, remarkCol } = cols;
+  if ((snap.cells[idCol]?.formula ?? false) || (snap.cells[remarkCol]?.formula ?? false)) {
+    throw new SheetWriteRefused('formula', '자산번호·비고 칸이 시트 자동 계산(수식)이라 앱에서 못 써요 — 아무것도 안 썼어요.', {
+      field: ASSET_ID_HEADER,
+    });
+  }
+  const id = String(next.newAssetId ?? '').trim();
+  if (!id || id.length > ASSET_ID_CELL_MAX || ASSET_ID_CONTROL.test(next.newAssetId ?? '') || id.startsWith('=')) {
+    throw new SheetWriteRefused('invalid', '새 자산번호가 비었거나 시트 칸에 넣을 수 없는 글자예요 — 아무것도 안 썼어요.', {
+      field: ASSET_ID_HEADER,
+    });
+  }
+  const curId = snapText(snap, idCol);
+  if (curId.toUpperCase() === id.toUpperCase()) {
+    throw new SheetWriteRefused('invalid', '지금 자산번호와 같아 아무것도 안 썼어요.', { field: ASSET_ID_HEADER });
+  }
+  const curHistory = snapText(snap, remarkCol);
+  const history = next.history === null ? null : String(next.history);
+  if (history !== null && history.length > ASSET_ID_REMARK_MAX) {
+    throw new SheetWriteRefused('invalid', '비고가 너무 길어 아무것도 안 썼어요.', { field: ROLE_LABELS.remark });
+  }
+
+  // 비고 먼저 → 자산번호 나중(끊겨도 번호는 그대로 — 다시 하면 꼬리는 historyHasTail 로 두 번 안 붙음)
+  const steps: { col: number; value: string }[] = [];
+  if (history !== null && history !== curHistory) steps.push({ col: remarkCol, value: history });
+  steps.push({ col: idCol, value: id });
+
+  let sent = 0;
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      try {
+        await getSheetsClient().spreadsheets.values.batchUpdate(
+          {
+            spreadsheetId: requireSheetId(),
+            requestBody: {
+              valueInputOption: 'RAW',
+              data: [{ range: `${quoteTab(snap.tab)}!${columnLetter(steps[i].col)}${snap.rowNumber}`, values: [[steps[i].value]] }],
+            },
+          },
+          ASSET_ID_REQ,
+        );
+        sent += 1;
+      } catch (err) {
+        const plain = plainSheetError(err) as Error & { status?: unknown };
+        const status = typeof plain.status === 'number' ? plain.status : null;
+        const quota = status === 429 || /quota|rate ?limit/i.test(plain.message);
+        const onAssetId = steps[i].col === idCol;
+        // 자산번호 요청을 보내기 전에 멈췄거나(비고에서 실패) 확실한 거절(4xx)이면 번호는 **안 바뀜**
+        const sure = !onAssetId || quota || (status !== null && status >= 400 && status < 500);
+        console.error(
+          `[asset-id-change] sheet write code=${sure ? 'failed' : 'unknown'} category=${target.category} row=${target.rowNumber} status=${status ?? '-'} sent=${sent}`,
+        );
+        return { ok: false, state: sure ? 'failed' : 'unknown', wrote: sent, status, quota };
+      }
+    }
+    return { ok: true, wroteHistory: steps.length > 1 };
+  } finally {
+    // 쓰기를 한 번이라도 보냈으면 옛 번호 → 그 줄 색인이 틀림(결과를 모를 때도) — 그 품목 10분 색인만 버림.
+    // 보내기 전 거절(위 SheetWriteRefused)은 여기까지 오지 않음. forgetAssetBriefs 는 부른 쪽(assetIdChange.ts).
+    cacheByCategory.delete(target.category);
+  }
 }
 
 // ───────── 앱이 방금 만든 새 줄에 시트 수식 넣기 — 설계 docs/tasks/2026-12-03-receiving-gubun-stats.md F1~F10 · 연동 규칙 기준 1~9 ─────────

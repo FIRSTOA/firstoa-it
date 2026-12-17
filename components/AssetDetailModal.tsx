@@ -11,6 +11,7 @@ import { formatWon, parseKoreanWon } from '@/lib/currency';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import type { Asset } from '@/lib/types';
 import SpecChangeDialog from './inventory/SpecChangeDialog';
+import AssetIdChangeDialog from './inventory/AssetIdChangeDialog';
 
 type Props = {
   open: boolean;
@@ -56,6 +57,7 @@ export default function AssetDetailModal({
   onPrint,
 }: Props) {
   const [specOpen, setSpecOpen] = useState(false);
+  const [idChangeOpen, setIdChangeOpen] = useState(false);
   const [savedSpec, setSavedSpec] = useState<{ id: string; from: string; label: string } | null>(null);
   const [movements, setMovements] = useState<AssetNoteEntry[]>([]);
   const [noteText, setNoteText] = useState('');
@@ -245,6 +247,8 @@ export default function AssetDetailModal({
                   ✎ 사양 바꾸기
                 </button>
               )}
+              <button type="button" className="spec-edit-link aid-open-link" disabled={pending} onClick={() => setIdChangeOpen(true)}>🔢 자산번호 바꾸기</button>
+              <span className="aid-open-note">자산번호 바꾸기는 PC 에서 해 주세요.</span>
             </div>
             <div className="sub">
               {item.model} · {item.category}
@@ -552,6 +556,9 @@ export default function AssetDetailModal({
             닫기
           </button>
         </div>
+        {idChangeOpen && (
+          <AssetIdChangeDialog assetId={assetId} categoryHint={category} onClose={() => setIdChangeOpen(false)} />
+        )}
         {specOpen && (
           <SpecChangeDialog
             assetId={assetId}

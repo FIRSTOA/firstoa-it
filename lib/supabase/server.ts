@@ -105,6 +105,8 @@ export const OVERHAUL_INBOX_TABLE = 'it_overhaul_inbox';
 export const STOCK_RESERVE_LOG_TABLE = 'it_stock_reserve_log';
 /** 지금 걸린 예약 중 앱이 건 것의 표식(자산번호마다 한 줄) — lib/stockReserve/store.ts 만 읽고 씀 */
 export const STOCK_RESERVE_MARKS_TABLE = 'it_stock_reserve_marks';
+/** 자산번호 바꾼 기록·잠금(SQL 59 — supabase/asset_id_change_schema.sql, 설계 docs/tasks/2026-12-17-asset-id-change.md §4-1) — lib/inventory/assetIdChange.ts 만 읽고 씀 */
+export const IT_ASSET_ID_CHANGES_TABLE = 'it_asset_id_changes';
 /** 그룹웨어 로그인 기록(SQL 42 — supabase/auth_schema.sql, 설계 docs/tasks/2026-12-11-groupware-login.md §7) — lib/auth/sessionStore.ts 만 읽고 씀 */
 export const AUTH_SESSIONS_TABLE = 'it_auth_sessions';
 /** 공지·카톡 예약(SQL 43 — supabase/notice_schema.sql, 설계 docs/tasks/2026-12-11-notice-kakao.md §4) — 공지·규칙은 lib/notice/store.ts, 보낸 기록은 lib/notice/sendStore.ts·dispatch.ts */
