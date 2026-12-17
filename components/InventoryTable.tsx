@@ -173,7 +173,7 @@ function StatusCell({
     ? `실재고체크완료 — ${formatKstDateTime(confirmed.scannedAt)} (${confirmed.location})`
     : STOCKTAKE_ICON.label;
   return (
-    <>
+    <span className="sti-cell">
       {icon ? (
         <span className={`sti-icon sti-${icon.tone}`} title={icon.label} aria-label={icon.label}>
           {icon.mark}
@@ -187,11 +187,7 @@ function StatusCell({
       {item.repairPending && (
         <span
           className="badge badge-수리중"
-          style={
-            item.repairPending.stale
-              ? { marginLeft: '4px', background: 'var(--red-600)', color: '#fff' }
-              : { marginLeft: '4px' }
-          }
+          style={item.repairPending.stale ? { background: 'var(--red-600)', color: '#fff' } : undefined}
           title={repairBadgeTitle(item.repairPending)}
         >
           🔧 수리 보냄{item.repairPending.days !== null ? ` ${item.repairPending.days}일` : ''}
@@ -208,7 +204,7 @@ function StatusCell({
           {STOCKTAKE_ICON.mark}
         </button>
       )}
-    </>
+    </span>
   );
 }
 

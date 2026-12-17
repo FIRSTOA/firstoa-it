@@ -54,3 +54,18 @@
 @media (max-width: 640px) {
   .sti-legend { gap: 4px 10px; font-size: 11.5px; }
 }
+
+/* 상태 칸 — 아이콘·배지를 가로로 나란히. 칸이 좁아도 배지 안 글자가 쪼개지지 않게
+   (2026-12-18 배포 화면에서 `악성` 이 '악'/'성' 으로 세로로 쪼개진 것을 보고 고침) */
+.sti-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.sti-cell > * {
+  white-space: nowrap;
+  /* globals.css 의 .badge-악성 · .sti-btn 왼쪽 여백은 gap 과 겹쳐서 끔 */
+  margin-left: 0;
+}
