@@ -9,11 +9,12 @@ import { emptyGroup, groupByCompany } from './aggregate';
 import { loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
+import { applyFixes, finalOf } from './lines';
 import { canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
 import { canRegister, cleanPatch, companiesOrNone, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
-import { applyAssets, applyProposals, fitChanges, keepSections, wonText, type SectionResult } from './sections';
+import { applyAssets, applyProposals, fitChanges, keepSections, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
 import {
@@ -47,6 +48,7 @@ import {
   type OpsCompanyReg,
   type OpsCompanyResult,
   type OpsDetailResult,
+  type OpsFixOp,
   type OpsHistoryResult,
   type OpsListResult,
   type OpsManageRow,
@@ -121,7 +123,7 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
       names: g?.names ?? [],
       reg: regs.state !== 'ok' ? 'unknown' : !r ? 'none' : r.active ? 'active' : 'stopped',
       live: { received: g?.received ?? 0, done: g?.done ?? 0, open: g?.open ?? 0 },
-      report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, send: rep.send } : null,
+      report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, autoCounts: rep.autoCounts, send: rep.send } : null,
     };
   });
   rows.sort((x, y) => (y.report?.counts ?? y.live).received - (x.report?.counts ?? x.live).received || x.name.localeCompare(y.name, 'ko'));
@@ -305,6 +307,7 @@ async function writeManual(id: string, expectedRev: number, by: string, what: st
     const made = await make(cur.manual, cur.auto);
     if (!made) return { ok: true, report: cur };
     if ('error' in made) return { ok: false, code: 'invalid', error: made.error, report: cur };
+    if (manualTooBig(made)) return { ok: false, code: 'invalid', error: '이 보고서에 손으로 적은 글과 보정이 너무 많아 더 저장할 수 없어요 — 안 쓰는 보정이나 글을 줄인 뒤 다시 저장해 주세요(저장된 내용은 그대로예요)', report: cur };
     const r = await updateReportManual(id, expectedRev, made, by);
     if (r) return await confirmSaved(r, made);
     const again = await readReportById(id);
@@ -325,7 +328,19 @@ const madeOf = (r: SectionResult): OpsManual | { error: string } | null => (!r.o
 
 /** 관리 자산 변동 현황 고치기(편집 창) — 바뀐 칸만, 사유·이력은 sections.applyAssets */
 export async function saveOpsAssets(id: string, expectedRev: number, edits: OpsAssetEdits, by: string): Promise<OpsWriteResult> {
-  return writeManual(id, expectedRev, by, 'assets', async (cur, auto) => (auto ? madeOf(applyAssets(auto, cur, edits, by, new Date().toISOString())) : NO_AUTO));
+  return writeManual(id, expectedRev, by, 'assets', async (cur, auto) => (auto ? madeOf(applyAssets(finalOf(auto, cur).auto, cur, edits, by, new Date().toISOString())) : NO_AUTO));
+}
+
+/**
+ * 상세 이력(기술지원·자산 내역) 보정 — 추가·수정·제외·복원·원본 변경 확인(규칙·이력은 lines.applyFixes). 원본 줄은 **서버가 저장된 사본에서** 읽음.
+ * seenAt = 화면이 보던 자동 취합의 때 — 그 사이 다시 취합됐으면 안 본 값을 확인한 것이 되므로 저장하지 않고 새 목록을 돌려줌.
+ */
+export async function saveOpsLines(id: string, expectedRev: number, seenAt: string, ops: readonly OpsFixOp[], by: string): Promise<OpsWriteResult> {
+  return writeManual(id, expectedRev, by, 'lines', async (cur, auto) => {
+    if (!auto) return NO_AUTO;
+    if (auto.computedAt !== seenAt) return { error: '그 사이 자동 취합이 새로 됐어요 — 목록을 새로 읽었으니 확인한 뒤 다시 저장해 주세요(적은 내용은 그대로 있어요)' };
+    return madeOf(applyFixes(auto, cur, ops, by, new Date().toISOString()));
+  });
 }
 
 /** 고객 맞춤 IT 개선 제안 고치기(편집 창) — 바뀐 상품만. 가격표에서 새로 고른 금액은 지금 가격표와 맞는지 서버가 다시 봄 */
@@ -349,7 +364,7 @@ export async function saveOpsProposals(id: string, expectedRev: number, input: {
       const bad = picked.find((u) => u.price !== wonText(u.priceRef!.price) || !list.items.some((x) => x.name === u.priceRef!.name && x.price === u.priceRef!.price));
       if (bad) return { error: `'${bad.title}'의 가격표 금액이 그 사이 바뀌었어요 — 가격표에서 다시 골라 주세요` };
     }
-    return madeOf(applyProposals(auto, cur, edits, by, new Date().toISOString()));
+    return madeOf(applyProposals(finalOf(auto, cur).auto, cur, edits, by, new Date().toISOString()));
   });
 }
 
@@ -357,7 +372,7 @@ export type OpsActor = { by: string; role: string };
 
 /**
  * 작성 상태 바꾸기 — 초안 → 검토 완료 → 확정(건너뛰지 않음), 확정 → 검토 완료(확정 풀기).
- * - 확정: 등록 업체가 발송 대상이면 전송 상태도 같이 '전송 대기'로.
+ * - 확정: 등록 업체가 발송 대상이면 전송 상태도 같이 '전송 대기'로. 보정한 뒤 원본이 바뀐 상세 이력을 담당자가 확인하기 전에는 안 됨.
  * - 확정 풀기: 사유 필수 + 확정한 사람·담당자(또는 로그인 관리자)만(manageRules.canUnlock). 전송 상태는 '미전송'으로(지난 전송은 기록에 남음).
  */
 export async function setOpsStatus(id: string, expectedRev: number, to: OpsReportStatus, actor: OpsActor, reason: string): Promise<OpsWriteResult> {
@@ -368,6 +383,8 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
     if (!OPS_NEXT_STATUS[cur.status].includes(to)) {
       return { ok: false, code: 'invalid', error: cur.status === 'draft' && to === 'final' ? '검토 완료를 먼저 눌러 주세요 — 초안 → 검토 완료 → 확정 순서예요' : '그 상태로는 바로 바꿀 수 없어요', report: cur };
     }
+    const open = to === 'final' && cur.auto ? finalOf(cur.auto, cur.manual).issues : 0;
+    if (open) return { ok: false, code: 'invalid', error: `보정한 뒤 자동 취합 원본이 바뀐 이력이 ${open}건 있어요 — 보고서의 [상세 이력 보정]에서 [내 보정 유지]나 [원본 따르기]를 고른 뒤 확정해 주세요`, report: cur };
     const regs = cur.status === 'final' || to === 'final' ? await companiesOrNone() : null;
     const reg = regs?.list.find((r) => r.key === cur.companyKey);
     let send: 'waiting' | 'none' | undefined;

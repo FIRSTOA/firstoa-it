@@ -55,8 +55,8 @@ export function envFor(read: EnvRead, key: string): OpsEnv {
 /** 한 업체의 자동 집계 — index null = works 를 못 읽음(indexCode). 접수도 없고 임대리스트 거래처명으로도 못 찾으면 관리 자산은 '확인 못함' */
 export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined, env: OpsEnv): OpsAuto {
   const usable = index && (group.tickets.length || index.byCore.has(group.key)) ? index : null;
-  const { assets, codes } = usable ? assetsForCompany(usable, group.key, group.tickets, group.names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
-  return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), assetCodes: codes, prevCodes: prev?.codes ?? null, env, nowIso: new Date().toISOString() });
+  const { assets, list } = usable ? assetsForCompany(usable, group.key, group.tickets, group.names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
+  return buildAuto({ period, group, assets, assetsPrev: prevOf(period, prev), assetList: list, prevList: prev?.list ?? null, env, nowIso: new Date().toISOString() });
 }
 
 export async function generateOpsDrafts(input: {

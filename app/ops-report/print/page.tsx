@@ -3,6 +3,7 @@ import Link from 'next/link';
 import OpsPrintOnOpen from '@/components/opsReport/OpsPrintOnOpen';
 import OpsReportPaper from '@/components/opsReport/OpsReportPaper';
 import { kstYmd } from '@/lib/itas/normalize';
+import { finalOf } from '@/lib/opsReport/lines';
 import { periodLabel, reportFileName } from '@/lib/opsReport/period';
 import { loadOpsDetail } from '@/lib/opsReport/query';
 import { OPS_STATUS_LABEL } from '@/lib/opsReport/types';
@@ -44,6 +45,9 @@ export default async function OpsReportPrintPage({ searchParams }: { searchParam
   const fileName = reportFileName(companyName, d.period);
   const updated = d.report?.updatedAt ? kstYmd(Date.parse(d.report.updatedAt)) : '';
   const status = d.report?.status ?? null;
+  const manual = d.report?.manual ?? {};
+  // 상세 이력 보정까지 반영한 값 — 화면 상세와 같은 함수라 카드·부록·PDF 가 같음
+  const fin = finalOf(d.auto, manual);
   return (
     <div className="opr-print-page">
       <div className="opr-print-bar">
@@ -58,7 +62,7 @@ export default async function OpsReportPrintPage({ searchParams }: { searchParam
         </p>
       ) : null}
       <div className="opr-paper-wrap">
-        <OpsReportPaper auto={d.auto} manual={d.report?.manual ?? {}} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint draftMark={status !== 'final'} />
+        <OpsReportPaper auto={fin.auto} lines={fin.lines} manual={manual} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint draftMark={status !== 'final'} />
       </div>
       <p className="opr-print-hint">
         인쇄 창에서 대상을 &apos;PDF로 저장&apos;으로 고르면 파일로 저장돼요(파일 이름: {fileName}.pdf). &apos;머리글과 바닥글&apos;을 끄고 &apos;배경 그래픽&apos;을 켜면 화면과 같은 색으로

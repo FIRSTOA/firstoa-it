@@ -44,8 +44,9 @@ const FIELD_LABEL: Record<string, string> = {
   visitCount: '방문처리',
   proposals: '개선 제안(승인)',
   proposalsOk: '개선 제안(승인)',
+  fixes: '상세 이력 보정',
 };
-/** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 위쪽 '자산·제안 값 변경 이력'에 */
+/** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 위쪽 '자산·제안·상세 이력 변경 이력'에 */
 const HIDDEN_FIELDS = new Set(['assetMeta', 'changes', 'changesCut']);
 
 const statusText = (s: string): string => OPS_STATUS_LABEL[s as OpsReportStatus] ?? '미작성';

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
 import { createOpsReportDrafts, getOpsReportList, setOpsReportStatus } from '@/app/ops-report/actions';
+import { finalOf } from '@/lib/opsReport/lines';
 import { isMonthPeriod, periodLabel, periodPresets, yearOptions } from '@/lib/opsReport/period';
 import {
   OPS_SEND_LABEL,
@@ -120,7 +121,7 @@ export default function OpsReportListView({
                       id: r.id,
                       status: r.status,
                       rev: r.rev,
-                      counts: r.auto ? { received: r.auto.counts.received, done: r.auto.counts.done } : x.report.counts,
+                      ...(r.auto ? { counts: finalOf(r.auto, r.manual).auto.counts, autoCounts: r.auto.counts } : { counts: x.report.counts, autoCounts: x.report.autoCounts }),
                       send: { status: r.send.status, at: r.send.at, tries: r.send.tries },
                     },
                   }
@@ -200,7 +201,9 @@ export default function OpsReportListView({
     const status = rep?.status;
     const n = rep?.counts ?? r.live;
     /** 저장된 숫자와 지금 ITAS 가 다르면(확정 전) 알림 */
-    const now = rep?.counts && status !== 'final' && (rep.counts.received !== r.live.received || rep.counts.done !== r.live.done);
+    const was = rep?.autoCounts;
+    const now = was && status !== 'final' && (was.received !== r.live.received || was.done !== r.live.done);
+    const fixed = was && rep.counts && (was.received !== rep.counts.received || was.done !== rep.counts.done);
     const st = sendOf(r);
     return (
       <tr key={r.key}>
@@ -212,7 +215,8 @@ export default function OpsReportListView({
         </td>
         <td>{periodLabel(loaded)}</td>
         <td>
-          {n.received}건{now ? <span className="opr-co-sub warn">지금 ITAS {r.live.received}건</span> : null}
+          {n.received}건{fixed ? <span className="opr-co-sub">보정 반영</span> : null}
+          {now ? <span className="opr-co-sub warn">지금 ITAS {r.live.received}건</span> : null}
         </td>
         <td>
           {n.done}건{now ? <span className="opr-co-sub warn">지금 ITAS {r.live.done}건</span> : null}

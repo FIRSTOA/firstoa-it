@@ -38,7 +38,7 @@ export function keepSections(target: OpsManual, from: OpsManual): OpsManual {
   return out;
 }
 
-function withChanges(m: OpsManual, add: OpsChange[]): OpsManual {
+export function withChanges(m: OpsManual, add: OpsChange[]): OpsManual {
   return add.length ? { ...m, changes: [...(m.changes ?? []), ...add] } : m;
 }
 
@@ -223,6 +223,11 @@ export function wonText(n: number): string {
 /** DB 칸 검사(manual 글자 수 40,000 — SQL 49)보다 작게 — 들여쓴 글자 수는 DB 가 세는 수보다 늘 큼 */
 const MANUAL_CHARS_MAX = 39_000;
 const sizeOf = (m: OpsManual): number => JSON.stringify(m, null, 1).length;
+
+/** 이력을 다 빼도 DB 칸 한도를 넘나 — 저장하기 전에 까닭을 말로 알림 */
+export function manualTooBig(m: OpsManual): boolean {
+  return sizeOf({ ...m, changes: undefined }) > MANUAL_CHARS_MAX;
+}
 
 /** 자리가 모자라면 오래된 이력부터 뺌(지운 수는 changesCut 에). 누가 언제 어느 칸을 저장했는지는 기록 표(it_ops_report_events)에 그대로 남음 */
 export function fitChanges(m: OpsManual): OpsManual {

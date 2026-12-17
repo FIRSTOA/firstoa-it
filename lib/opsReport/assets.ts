@@ -15,7 +15,7 @@ import { nameKey, vendorCodeKey } from '@/lib/contracts/nameKey';
 import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
 import { WorksGapReadError, fetchWorksAssetsForGap, isWorksConfigured } from '@/lib/works/client';
-import { assetKey, type OpsTicket } from './aggregate';
+import { assetKey, type OpsTicket, type OwnedAsset } from './aggregate';
 import { nameCore, type KnownCompany } from './company';
 import type { OpsAssets } from './types';
 
@@ -42,10 +42,9 @@ function seqKey(v: unknown): string {
 }
 
 type Cat = 'desktop' | 'laptop' | 'monitor';
-/** codes = 자산번호(정리한 것, 없으면 '#' + works 줄 번호) — 앞 기간 보고서와 견주는 용도 */
-type Counts = Record<Cat, number> & { codes: string[] };
-/** 자산번호 목록을 저장하는 한도(보고서 한 줄 크기) */
-const CODES_MAX = 5_000;
+const CAT_LABEL: Record<Cat, string> = { desktop: '데스크탑', laptop: '노트북', monitor: '모니터' };
+/** list = 자산 한 대씩(자산번호는 정리한 것, 없으면 '#' + works 줄 번호) — 품목·모델별 내역과 앞 기간 보고서와 견주는 용도 */
+type Counts = Record<Cat, number> & { list: OwnedAsset[] };
 
 export type OpsAssetIndex = {
   readAt: string;
@@ -106,10 +105,10 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
       index.byCore.set(core, s);
     }
     if (!cat) continue;
-    const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0, codes: [] };
+    const counts = index.customers.get(cid) ?? { desktop: 0, laptop: 0, monitor: 0, list: [] };
     counts[cat] += 1;
     const ak = assetKey(clean(row.asset_code, 40));
-    counts.codes.push(ak || `#${row.id ?? ''}`);
+    counts.list.push({ code: ak || `#${row.id ?? ''}`, item: CAT_LABEL[cat], model: clean(row.model_name, 60) });
     index.customers.set(cid, counts);
     if (ak) index.byAsset.set(ak, cid);
     const sk = seqKey(row.classification_number);
@@ -125,26 +124,26 @@ export async function loadOpsAssetIndex(): Promise<{ ok: true; index: OpsAssetIn
   return { ok: true, index };
 }
 
-/** 관리 자산 수 + 자산번호 목록(codes — 너무 많으면 null) */
-export type CompanyAssets = { assets: OpsAssets; codes: string[] | null };
+/** 관리 자산 수 + 그 자산들(자산번호 순 — 못 세면 null) */
+export type CompanyAssets = { assets: OpsAssets; list: OwnedAsset[] | null };
 
 function sumOf(index: OpsAssetIndex, cids: Iterable<string>, via: 'asset' | 'lease' | 'name'): CompanyAssets {
   const c = { desktop: 0, laptop: 0, monitor: 0 };
-  const codes: string[] = [];
+  const list: OwnedAsset[] = [];
   for (const id of cids) {
     const x = index.customers.get(id);
     if (!x) continue;
     c.desktop += x.desktop;
     c.laptop += x.laptop;
     c.monitor += x.monitor;
-    for (const k of x.codes) codes.push(k);
+    for (const k of x.list) list.push(k);
   }
-  return { assets: { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c }, codes: codes.length <= CODES_MAX ? codes.sort() : null };
+  return { assets: { state: 'ok', via, readAt: index.readAt, total: c.desktop + c.laptop + c.monitor, ...c }, list: list.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)) };
 }
 
 /** 한 업체(업체 열쇠 + 그 업체 접수들 + 상호 글자들)의 관리 자산 */
 export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: readonly OpsTicket[], names: readonly string[]): CompanyAssets {
-  const miss = (state: 'multi' | 'unlinked', code: string): CompanyAssets => ({ assets: { state, readAt: index.readAt, code }, codes: null });
+  const miss = (state: 'multi' | 'unlinked', code: string): CompanyAssets => ({ assets: { state, readAt: index.readAt, code }, list: null });
   // ⓪ 업체 열쇠 = works 거래처명 정리 이름(업체 묶기 ②) → 그 이름의 거래처 **전부** 합침(현장마다 거래처 코드가 따로인 업체가 있음)
   const byKey = index.byCore.get(key);
   if (byKey?.size) return sumOf(index, byKey, 'name');
@@ -187,5 +186,5 @@ export function assetsForCompany(index: OpsAssetIndex, key: string, tickets: rea
 }
 
 export function assetsReadFailed(code: string): CompanyAssets {
-  return { assets: { state: 'error', readAt: null, code: code.slice(0, 40) }, codes: null };
+  return { assets: { state: 'error', readAt: null, code: code.slice(0, 40) }, list: null };
 }

@@ -11,6 +11,8 @@ import 'server-only';
  * - 진짜 삭제 없음.
  */
 import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
+import { type OwnedAsset } from './aggregate';
+import { cleanFix, finalOf } from './lines';
 import { fitChanges } from './sections';
 import {
   OPS_AREA_KEYS,
@@ -18,6 +20,7 @@ import {
   OPS_ASSET_KEYS,
   OPS_CHANGE_VALUE_MAX,
   OPS_COUNT_MAX,
+  OPS_FIXES_MAX,
   OPS_MINUTES_MAX,
   OPS_NAME_MAX,
   OPS_NOTE_MAX,
@@ -37,6 +40,7 @@ import {
   type OpsAuto,
   type OpsChange,
   type OpsEvent,
+  type OpsFix,
   type OpsManual,
   type OpsProposal,
   type OpsReportRecord,
@@ -144,7 +148,7 @@ export function cleanProposal(v: unknown, fallbackId: string): OpsProposal | nul
 function cleanChange(v: unknown): OpsChange | null {
   const c = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const at = isoOf(c.at);
-  if (!at || (c.part !== 'asset' && c.part !== 'proposal')) return null;
+  if (!at || (c.part !== 'asset' && c.part !== 'proposal' && c.part !== 'line')) return null;
   const why = clip(c.why, OPS_REASON_MAX);
   return { at, by: cleanName(c.by), part: c.part, on: clip(c.on, OPS_PROPOSAL_TITLE_MAX), field: clip(c.field, 20), from: clip(c.from, OPS_CHANGE_VALUE_MAX), to: clip(c.to, OPS_CHANGE_VALUE_MAX), ...(why ? { why } : {}) };
 }
@@ -213,6 +217,14 @@ export function cleanManual(v: unknown): OpsManual {
     });
     out.proposals = list;
   }
+  if (Array.isArray(src.fixes)) {
+    const list: OpsFix[] = [];
+    for (const x of src.fixes.slice(0, OPS_FIXES_MAX)) {
+      const one = cleanFix(x, cleanName);
+      if (one && !list.some((y) => y.id === one.id)) list.push(one);
+    }
+    if (list.length) out.fixes = list;
+  }
   if (Array.isArray(src.changes)) {
     const list = src.changes.map(cleanChange).filter((x): x is OpsChange => !!x);
     if (list.length) out.changes = list;
@@ -232,8 +244,25 @@ function parseAuto(v: unknown): OpsAuto | null {
 export function withoutCodes(a: OpsAuto): OpsAuto {
   const out = { ...a };
   delete out.assetCodes;
+  delete out.assetOf;
   return out;
 }
+
+/** 고른 보고서들의 최종 값(상세 이력 보정 반영) — 보정이 있는 보고서만 통째로 읽음 */
+async function finalsOf(ids: readonly string[]): Promise<Map<string, OpsAuto>> {
+  const out = new Map<string, OpsAuto>();
+  for (let i = 0; i < ids.length; i += 20) {
+    const { data, error } = await db().from(OPS_REPORTS_TABLE).select('id, auto, manual').in('id', ids.slice(i, i + 20));
+    check(error);
+    for (const r of (data ?? []) as unknown as Pick<ReportRow, 'id' | 'auto' | 'manual'>[]) {
+      const auto = parseAuto(r.auto);
+      if (auto) out.set(r.id, finalOf(auto, cleanManual(r.manual)).auto);
+    }
+  }
+  return out;
+}
+const hasFixes = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
+
 // ───────── 보고서 ─────────
 
 type ReportRow = {
@@ -332,35 +361,40 @@ export type ReportBrief = {
   companyName: string;
   status: OpsReportStatus;
   rev: number;
-  /** 그 보고서에 저장된 접수·완료 수(없으면 null) */
+  /** 그 보고서에 나가는 접수·완료 수(상세 이력 보정 반영, 없으면 null) · 보정 전 자동 취합 수 */
   counts: { received: number; done: number } | null;
+  autoCounts: { received: number; done: number } | null;
   send: { status: OpsSendStatus; at: string | null; tries: number };
 };
 
-type BriefRow = Pick<ReportRow, 'id' | 'company_key' | 'company_name' | 'status' | 'rev' | 'send_status' | 'send_at' | 'send_tries'> & { received: unknown; done: unknown };
+type BriefRow = Pick<ReportRow, 'id' | 'company_key' | 'company_name' | 'status' | 'rev' | 'send_status' | 'send_at' | 'send_tries'> & { received: unknown; done: unknown; fixes: unknown };
 
-/** 기간 안 보고서 짧게(목록·초안 만들기용 — auto 는 접수·완료 수 두 칸만, manual 안 읽음) */
+/** 기간 안 보고서 짧게(목록·초안 만들기용 — auto 는 접수·완료 수 두 칸, manual 은 보정 칸만). 보정이 있는 보고서만 한 번 더 읽어 최종 수를 셈 */
 export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
   const out: ReportBrief[] = [];
   for (let start = 0; start < 10_000; start += 1000) {
     const { data, error } = await withSend((send) =>
       db()
         .from(OPS_REPORTS_TABLE)
-        .select(`id, company_key, company_name, status, rev, received:auto->counts->received, done:auto->counts->done${send ? ', send_status, send_at, send_tries' : ''}`)
+        .select(`id, company_key, company_name, status, rev, received:auto->counts->received, done:auto->counts->done, fixes:manual->fixes${send ? ', send_status, send_at, send_tries' : ''}`)
         .eq('period', period)
         .order('company_key')
         .range(start, start + 999),
     );
     check(error);
     const rows = (data ?? []) as unknown as BriefRow[];
+    const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes)).map((r) => r.id));
     for (const r of rows) {
+      const autoCounts = typeof r.received === 'number' && typeof r.done === 'number' ? { received: r.received, done: r.done } : null;
+      const fin = finals.get(r.id)?.counts;
       out.push({
         id: r.id,
         companyKey: r.company_key,
         companyName: r.company_name ?? '',
         status: statusOf(r.status),
         rev: Number(r.rev) || 0,
-        counts: typeof r.received === 'number' && typeof r.done === 'number' ? { received: r.received, done: r.done } : null,
+        counts: fin ? { received: fin.received, done: fin.done } : autoCounts,
+        autoCounts,
         send: { status: sendStatusOf(r.send_status), at: r.send_at ?? null, tries: Number(r.send_tries) || 0 },
       });
     }
@@ -369,11 +403,11 @@ export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
   return out;
 }
 
-export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number; codes: string[] | null };
+export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number; list: OwnedAsset[] | null };
 
 /**
- * 앞 기간 보고서들의 관리 자산(auto->assets · auto->assetCodes · manual->assetTotal 세 칸만 — 변동 비교).
- * 담당자가 적은 수(manual)가 있으면 그것이 우선(합계만 — totalOnly), 없으면 임대리스트로 센 수. 자산번호 목록은 어느 쪽이든 같이(신규·회수는 번호로 견줌).
+ * 앞 기간 보고서들의 관리 자산(변동 비교에 쓰는 칸만). 대수 = 담당자가 적은 수(합계만 — totalOnly) → 상세 이력을 보정한 수 → 임대리스트로 센 수.
+ * 자산 목록(자산번호 + 품목·모델)은 어느 쪽이든 같이 — 신규·회수는 번호로 견줌. 품목·모델을 같이 저장하기 전 사본이면 번호만(품목 '').
  */
 export async function readPrevAssets(period: string, keys: readonly string[]): Promise<Map<string, PrevAssets>> {
   const out = new Map<string, PrevAssets>();
@@ -382,20 +416,24 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
     if (!part.length) continue;
     const { data, error } = await db()
       .from(OPS_REPORTS_TABLE)
-      .select('company_key, assets:auto->assets, codes:auto->assetCodes, manual_total:manual->assetTotal')
+      .select('id, company_key, assets:auto->assets, codes:auto->assetCodes, of:auto->assetOf, lines:auto->assetLines, manual_total:manual->assetTotal, fixes:manual->fixes')
       .eq('period', period)
       .in('company_key', part);
     check(error);
-    for (const r of (data ?? []) as unknown as { company_key: string; assets: unknown; codes: unknown; manual_total: unknown }[]) {
+    const rows = (data ?? []) as unknown as { id: string; company_key: string; assets: unknown; codes: unknown; of: unknown; lines: unknown; manual_total: unknown; fixes: unknown }[];
+    const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes)).map((r) => r.id));
+    for (const r of rows) {
       const mt = r.manual_total;
-      const codes = Array.isArray(r.codes) ? r.codes.filter((x): x is string => typeof x === 'string') : null;
+      const now = (Array.isArray(r.lines) ? (r.lines as NonNullable<OpsAuto['assetLines']>) : []).filter((x) => x?.kind === 'now');
+      const of = Array.isArray(r.of) ? r.of : [];
+      const list = Array.isArray(r.codes) ? r.codes.map((c, j): OwnedAsset => ({ code: String(c), item: now[of[j]]?.item ?? '', model: now[of[j]]?.model ?? '' })) : null;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
-        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, codes });
+        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, list });
         continue;
       }
-      const a = r.assets as OpsAuto['assets'] | null;
+      const a = finals.get(r.id)?.assets ?? (r.assets as OpsAuto['assets'] | null);
       if (a && typeof a === 'object' && a.state === 'ok') {
-        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, codes });
+        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, list });
       }
     }
   }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { saveOpsReportAssets } from '@/app/ops-report/actions';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { applyAssets, assetMismatch, assetRows, assetText } from '@/lib/opsReport/sections';
-import { OPS_ASSET_KEYS, OPS_COUNT_MAX, OPS_REASON_MAX, type OpsAssetEdits, type OpsAssetKey, type OpsAuto, type OpsManual, type OpsReportRecord, type OpsWriteResult } from '@/lib/opsReport/types';
+import { OPS_ASSET_KEYS, OPS_COUNT_MAX, OPS_REASON_MAX, type OpsAssetEdits, type OpsAssetKey, type OpsAuto, type OpsLineKind, type OpsManual, type OpsReportRecord, type OpsWriteResult } from '@/lib/opsReport/types';
 import OpsChangeList, { assetLabel, ChangesButton } from './OpsChangeList';
 import OpsDrawer, { kstWhen, NameField, reachFail, type DrawerMsg } from './OpsDrawer';
 
@@ -32,6 +32,7 @@ type Props = {
   report: OpsReportRecord | null;
   company: string;
   period: string;
+  /** 상세 이력 보정까지 반영한 값(lines.finalOf) — 서버도 같은 값으로 저장 */
   auto: OpsAuto;
   /** 먼저 갈 칸(본문의 숫자를 눌러 열었을 때) */
   at?: OpsAssetKey;
@@ -154,10 +155,12 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
   };
 
   const last = isMonthPeriod(period) ? '앞 달' : '앞 해';
+  /** 상세 이력을 줄별로 보정했으면 '자동' 값에 그 보정이 들어 있음(auto = lines.finalOf) */
+  const fixed = (kind: OpsLineKind): string => (manual.fixes?.some((f) => f.kind === kind) ? ' · 상세 이력 보정 반영' : '');
   const autoWhy = (key: OpsAssetKey): string => {
-    if (key === 'assetTotal') return auto.assets.state === 'ok' ? '임대리스트에서 센 대수' : '임대리스트에서 이 업체를 못 찾음';
+    if (key === 'assetTotal') return (auto.assets.state !== 'ok' ? '임대리스트에서 이 업체를 못 찾음' : auto.assets.via === 'hand' ? '임대리스트에 없어 손으로 더한 것만' : '임대리스트에서 센 대수') + fixed('now');
     if (key === 'assetDiff') return auto.assetsPrev ? `${last} 보고서 ${assetText('assetTotal', auto.assetsPrev.total)}와 견줌` : `${last} 보고서가 없어 신규 − 회수로 셈`;
-    return auto.assetMove ? `${last} 보고서와 자산번호를 견줌` : `${last} 보고서가 없어 견줄 수 없음`;
+    return (auto.assetMove ? `${last} 보고서와 자산번호를 견줌` : `${last} 보고서가 없어 견줄 수 없음`) + fixed(key === 'assetNew' ? 'new' : 'out');
   };
 
   return (

@@ -7,6 +7,7 @@ import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus
 import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
+import { finalOf, LINE_STATE_LABEL } from '@/lib/opsReport/lines';
 import { areaAutoText, areaNextOf, areaNoteOf, autoTextOf, dateDot, envAreaOf, NO_CHECK_TEXT, textOf, type TextKey } from '@/lib/opsReport/paperText';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { keepSections } from '@/lib/opsReport/sections';
@@ -34,6 +35,7 @@ import {
 import OpsAssetDrawer from './OpsAssetDrawer';
 import { assetLabel } from './OpsChangeList';
 import { NameField, reachFail, useRememberedBy } from './OpsDrawer';
+import OpsLinesDrawer, { type LinesTab } from './OpsLinesDrawer';
 import OpsProposalDrawer from './OpsProposalDrawer';
 import OpsReportPaper, { type OpsPaperSlots, type OpsPaperTools } from './OpsReportPaper';
 import OpsSendDrawer from './OpsSendDrawer';
@@ -47,6 +49,8 @@ import './opsReport.css';
  *   자동 숫자(ITAS·임대리스트)는 그대로 보임.
  * - 관리 자산 변동 현황·고객 맞춤 IT 개선 제안은 그 상자의 [수정] → 오른쪽 편집 창에서만 고침(사유·변경 이력 — 2026-12-17). 본문을 수정하는 중에도 열 수 있고 쓰던 글은 그대로(그때는 자산 숫자를 눌러도 열림).
  *   창은 누르면 바로 열리고, 저장된 보고서가 없으면 [저장]할 때 초안부터 만듦(여는 것만으로는 아무것도 안 씀).
+ * - 상세 이력 보정(2026-12-17): 자동으로 취합한 접수·자산 줄에 추가·수정·제외·복원하는 창. 화면의 숫자와 글은 모두 보정을 반영한 값(auto = finalOf(rawAuto, 보정)) —
+ *   보정한 뒤 원본이 바뀐 줄이 있으면 띠로 알리고, 확인하기 전에는 확정이 안 됨(서버도 막음).
  * - 보고서가 바뀌면 router.refresh() — 목록에 갔다가 '뒤로' 왔을 때 브라우저가 기억한 옛 값이 나오지 않게.
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
@@ -103,7 +107,8 @@ function withArea(m: OpsManual, key: OpsAreaKey, patch: { status?: OpsAreaStatus
 
 export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, reportsTable, startEdit, today }: Props) {
   const [report, setReport] = useState<OpsReportRecord | null>(initialReport);
-  const [auto, setAuto] = useState<OpsAuto>(initialAuto);
+  /** 자동 취합 사본 그대로(보정 전) — 화면에는 아래 auto(보정 반영)를 씀 */
+  const [rawAuto, setAuto] = useState<OpsAuto>(initialAuto);
   const [live, setLive] = useState(initialLive);
   const [envNewer, setEnvNewer] = useState(initialEnvNewer);
   const [editing, setEditing] = useState(false);
@@ -117,10 +122,15 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   /** 열린 편집 창(자산 변동 · 개선 제안)과 자산 창에서 먼저 갈 칸 */
   const [section, setSection] = useState<'assets' | 'proposals' | null>(null);
   const [assetAt, setAssetAt] = useState<OpsAssetKey | undefined>(undefined);
+  /** 열린 상세 이력 보정 창의 갈래 */
+  const [lines, setLines] = useState<LinesTab | null>(null);
   /** 이름이 없어 거절된 횟수(이름 칸으로 옮김) */
   const [needName, setNeedName] = useState(0);
   const msgBox = useRef<HTMLDivElement>(null);
   const router = useRouter();
+
+  const fin = useMemo(() => finalOf(rawAuto, report?.manual ?? {}), [rawAuto, report]);
+  const { auto } = fin;
 
   const tableReady = reportsTable === 'ok';
   const noName = companyKey === NO_NAME_KEY;
@@ -229,6 +239,11 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     setSection(k);
   };
 
+  const openLines = (t: LinesTab) => {
+    setMsg(null);
+    setLines(t);
+  };
+
   const onSave = () =>
     run('save', async () => {
       if (!report || !tableReady) return;
@@ -256,6 +271,10 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       setMsg({ kind: 'err', text: '고친 내용을 먼저 저장하거나 취소해 주세요' });
       return;
     }
+    if (to === 'final' && fin.issues) {
+      setMsg({ kind: 'err', text: `보정한 뒤 자동 취합 원본이 바뀐 이력이 ${fin.issues}건 있어요 — [상세 이력 보정]에서 확인한 뒤 확정해 주세요` });
+      return;
+    }
     if (to === 'final' && !window.confirm("확정하면 글과 숫자를 더 고칠 수 없어요(고치려면 사유를 적고 확정 풀기).\n발송 대상 업체면 전송 상태가 '전송 대기'로 바뀌어요. 고객에게 저절로 보내지는 않아요.\n\n확정할까요?")) return;
     void run('status', async () => {
       const r = await setOpsReportStatus({ id: report.id, rev: report.rev, to, by, reason });
@@ -271,17 +290,21 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     });
   };
 
+  const refresh = async (id: string): Promise<OpsWriteResult> => {
+    const r = await refreshOpsReport({ id });
+    if (r.report) takeReport(r.report);
+    if (r.ok) setEnvNewer(false);
+    return r;
+  };
   const onRefresh = () =>
     run('refresh', async () => {
       if (!report) return;
-      const r = await refreshOpsReport({ id: report.id });
+      const r = await refresh(report.id);
       if (!r.ok) {
         failed(r);
         return;
       }
-      takeReport(r.report);
-      setEnvNewer(false);
-      setMsg({ kind: 'ok', text: '지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채웠어요(담당자 글은 그대로)' });
+      setMsg({ kind: 'ok', text: `지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채웠어요(담당자 글${r.report.manual.fixes ? '과 상세 이력 보정' : ''}은 그대로)` });
     });
 
   const printHref = `/ops-report/print?c=${encodeURIComponent(companyKey)}&p=${encodeURIComponent(period)}&print=1`;
@@ -472,19 +495,38 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       {status === 'final' ? '변경 이력' : '수정'}
     </button>
   );
+  const linesTool = (t: LinesTab, label: string) => (
+    <button type="button" className="opr-mini opr-noprint" aria-label={`${label} 상세 이력 ${status === 'final' ? '보정 내역' : '보정'}`} disabled={isBusy || !canWrite} onClick={() => openLines(t)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : '빠진 이력은 추가하고 틀린 것은 수정·제외해요(원본은 그대로)'}>
+      {status === 'final' ? '보정 내역' : '상세 이력 보정'}
+    </button>
+  );
+  const editOpen = (label: string, text: string, onClick: () => void, title: string) => (
+    <button type="button" className="opr-edit-open" aria-label={`${label} ${text} — 고치기`} disabled={isBusy} onClick={onClick} title={title}>
+      {text}
+      <small>수정</small>
+    </button>
+  );
   const tools: OpsPaperTools = {
-    assets: tool('assets', '관리 자산 변동 현황'),
+    tickets: linesTool('ticket', '기술지원'),
+    editTickets: editing && canWrite && canEdit ? (text) => editOpen('기술지원', text, () => openLines('ticket'), '눌러서 접수 이력을 추가·수정·제외해요') : undefined,
+    assets: (
+      <span className="opr-box-btns">
+        {linesTool('asset', '관리 자산')}
+        {tool('assets', '관리 자산 변동 현황')}
+      </span>
+    ),
     proposals: tool('proposals', '고객 맞춤 IT 개선 제안'),
     edit:
       editing && canWrite && canEdit
-        ? (key, text) => (
-            <button type="button" className="opr-edit-open" aria-label={`${assetLabel(key, period)} ${text} — 고치기`} disabled={isBusy} onClick={() => openSection('assets', key)} title="눌러서 수량과 사유를 적어요">
-              {text}
-              <small>수정</small>
-            </button>
-          )
+        ? (key, text) => editOpen(assetLabel(key, period), text, () => openSection('assets', key), '눌러서 수량과 사유를 적어요')
         : undefined,
   };
+
+  const fixText = (['add', 'edit', 'drop'] as const)
+    .map((s) => [LINE_STATE_LABEL[s], fin.lines.filter((x) => x.state === s).length] as const)
+    .filter(([, n]) => n)
+    .map(([label, n]) => `${label} ${n}`)
+    .join(' · ');
 
   return (
     <div className="opr-page">
@@ -497,7 +539,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         </h2>
         <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '저장 전'}</span>
         {report?.manageReady && (status === 'final' || report.send.tries > 0) ? <span className={`opr-pill send-${report.send.status}`}>{OPS_SEND_LABEL[report.send.status]}</span> : null}
-        {canWrite ? <NameField by={by} onBy={rememberBy} need={section ? 0 : needName} /> : null}
+        {canWrite ? <NameField by={by} onBy={rememberBy} need={section || lines ? 0 : needName} /> : null}
       </div>
 
       <section className="opr-view-box">
@@ -549,6 +591,12 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
                 확정 풀기
               </button>
             ) : null}
+            {canWrite ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => openLines('ticket')} title="자동으로 취합한 접수·자산 이력에 추가·수정·제외·복원 — 원본은 그대로">
+                {status === 'final' ? '상세 이력 보정 내역' : '상세 이력 보정'}
+                {fin.issues && status !== 'final' ? `(확인 ${fin.issues})` : ''}
+              </button>
+            ) : null}
             {report && status !== 'final' ? (
               <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채움 — 담당자 글은 그대로">
                 {busy === 'refresh' ? '세는 중…' : '자동 집계 다시 하기'}
@@ -596,6 +644,14 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
             </button>
           </div>
         ) : null}
+        {fin.issues && status !== 'final' ? (
+          <div className="opr-band warn">
+            보정한 뒤 자동 취합 원본이 바뀐 이력이 {fin.issues}건 있어요 — 내 보정을 유지할지 원본을 따를지 고르기 전에는 확정할 수 없어요.{' '}
+            <button type="button" className="opr-mini" disabled={isBusy} onClick={() => openLines(fin.lines.find((x) => x.issue)?.kind === 'ticket' ? 'ticket' : 'asset')}>
+              확인하기
+            </button>
+          </div>
+        ) : null}
         {envNewer && status !== 'final' ? (
           <div className="opr-band info">
             이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
@@ -614,6 +670,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           </div>
         ) : null}
         {auto.company.names.length > 1 ? <div className="opr-detail-meta">같은 업체로 묶은 이름: {auto.company.names.join(' · ')}</div> : null}
+        {fixText ? <div className="opr-detail-meta">상세 이력 보정: {fixText} — 카드 숫자와 부록에 반영돼 있어요</div> : null}
         {report ? (
           <div className="opr-detail-meta">
             만든 사람 {report.createdBy || '—'}
@@ -624,11 +681,26 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         ) : null}
 
         <div className="opr-paper-wrap">
-          <OpsReportPaper auto={auto} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} tools={tools} />
+          <OpsReportPaper auto={auto} lines={fin.lines} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} tools={tools} />
         </div>
       </section>
       {section === 'assets' ? <OpsAssetDrawer report={report} company={companyName} period={period} auto={auto} at={assetAt} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
       {section === 'proposals' ? <OpsProposalDrawer report={report} company={companyName} period={period} auto={auto} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
+      {lines ? (
+        <OpsLinesDrawer
+          report={report}
+          company={companyName}
+          period={period}
+          auto={rawAuto}
+          tab={lines}
+          by={by}
+          onBy={rememberBy}
+          prepare={prepare}
+          onRefresh={() => refresh(report!.id)}
+          onClose={() => setLines(null)}
+          onChanged={takeReport}
+        />
+      ) : null}
       {history && report ? <OpsSendDrawer reportId={report.id} by={by} onBy={rememberBy} onClose={() => setHistory(false)} onChanged={takeReport} /> : null}
     </div>
   );

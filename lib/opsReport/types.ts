@@ -78,12 +78,14 @@ export type OpsManageRow = {
   reg: 'active' | 'stopped' | 'none' | 'unknown';
   /** 지금 ITAS 에서 센 수(이 기간) */
   live: { received: number; done: number; open: number };
-  /** 저장된 보고서 — counts 는 그 보고서에 저장된 숫자(못 읽으면 null) */
+  /** 저장된 보고서 — counts 는 그 보고서에 나가는 숫자(상세 이력 보정 반영, 못 읽으면 null) */
   report: {
     id: string;
     status: OpsReportStatus;
     rev: number;
     counts: { received: number; done: number } | null;
+    /** 보정하기 전 자동 취합 숫자 — 지금 ITAS 와 견줄 때만. 보정이 없으면 counts 와 같음 */
+    autoCounts: { received: number; done: number } | null;
     send: { status: OpsSendStatus; at: string | null; tries: number };
   } | null;
 };
@@ -126,7 +128,7 @@ export type OpsListResult =
 export type OpsAssetCounts = { total: number; desktop: number; laptop: number; monitor: number };
 
 export type OpsAssets =
-  | ({ state: 'ok'; via: 'asset' | 'lease' | 'name'; readAt: string } & OpsAssetCounts)
+  | ({ state: 'ok'; via: 'asset' | 'lease' | 'name' | 'hand'; readAt: string | null } & OpsAssetCounts)
   | { state: 'unlinked' | 'multi' | 'error'; readAt: string | null; code: string };
 
 /** 고객 환경 파악 점검에서 가져온 영역 하나(lib/opsReport/env.ts) — 상태·글은 그대로, 장비·사진·사유는 안 가져옴 */
@@ -145,6 +147,9 @@ export type OpsEnvArea = {
 export type OpsEnv = { state: 'ok'; updatedAt: string; areas: OpsEnvArea[] } | { state: 'none' | 'no_table' | 'error' };
 
 export type OpsTicketLine = {
+  /** ITAS 접수를 가리키는 이름표(줄별 보정이 이걸로 이어짐) · 정리한 자산번호(반복 접수 셈) — 2026-12-17 전에 저장한 사본엔 둘 다 없음 */
+  id?: string;
+  asset?: string;
   date: string;
   item: string;
   model: string;
@@ -153,6 +158,13 @@ export type OpsTicketLine = {
   result: string;
   area: OpsAreaKey | 'etc';
 };
+
+/** 상세 이력의 갈래 — 기술지원 접수 · 현재 등록 자산 · 신규 등록 · 회수·폐기 */
+export type OpsLineKind = 'ticket' | 'now' | 'new' | 'out';
+export const OPS_LINE_KINDS: readonly OpsLineKind[] = ['ticket', 'now', 'new', 'out'];
+
+/** 관리 자산 내역 한 줄 = 같은 품목·모델 묶음(대수) — 자산번호는 안 담음(화면으로 안 보내는 값) */
+export type OpsAssetLine = { id: string; kind: Exclude<OpsLineKind, 'ticket'>; item: string; model: string; qty: number };
 
 export type OpsAuto = {
   v: 2;
@@ -168,10 +180,13 @@ export type OpsAuto = {
   assets: OpsAssets;
   /** 바로 앞 기간 보고서에 저장된 관리 자산 수(없으면 null — 비교 불가). totalOnly = 담당자가 적은 합계만 있음(종류별 비교 안 함) */
   assetsPrev: ({ period: string; totalOnly: boolean } & OpsAssetCounts) | null;
-  /** 앞 기간 보고서와 자산번호를 견줘 늘어난·줄어든 대수(앞 보고서가 없거나 못 세면 null) */
-  assetMove: { added: number; removed: number } | null;
-  /** 지금 관리 자산의 자산번호들 — 다음 기간 비교용. **DB 에만** — 화면으로는 안 보냄(store.parseAuto·query 가 뗌) */
+  /** 앞 기간 보고서와 자산번호를 견줘 늘어난·줄어든 대수(앞 보고서가 없거나 못 세면 null — 한쪽만 손으로 적은 보정이면 다른 쪽 null) */
+  assetMove: { added: number | null; removed: number | null } | null;
+  /** 신규 등록·회수·폐기·현재 등록 자산의 품목·모델별 대수 — 이 칸이 있는 사본만 줄별 보정을 할 수 있음(lines.canFix) */
+  assetLines?: OpsAssetLine[];
+  /** 지금 관리 자산의 자산번호들 · 번호마다 assetLines(now) 몇째 줄인지 — 다음 기간 비교용. **DB 에만** — 화면으로는 안 보냄(store.parseAuto·query 가 뗌) */
   assetCodes?: string[];
+  assetOf?: number[];
   /** 고객 환경 파악 점검 사본 */
   env: OpsEnv;
   tickets: OpsTicketLine[];
@@ -217,10 +232,32 @@ export const OPS_ASSET_KEYS: readonly OpsAssetKey[] = ['assetTotal', 'assetNew',
 export type OpsAssetMeta = { by: string; at: string; reason: string; auto: number | null };
 
 /**
- * 자산·제안 변경 이력 한 줄 — manual 안에 같이 저장(값과 이력이 한 번에 저장되고, SQL 을 안 바꿔도 됨). **서버만 만듦**(화면이 보낸 이력은 버림).
- * on = 자산 칸(OpsAssetKey) 또는 상품명 · field = 상품의 어느 칸(add·remove·ok·reset 은 일)
+ * 상세 이력 한 줄의 값 — 기술지원 접수와 자산 내역이 같은 칸을 씀(날짜·품목·모델·내용·수량). outcome·area 는 기술지원만.
+ * 자동으로 취합한 자산 줄은 날짜·내용이 비어 있음(품목·모델 묶음이라).
  */
-export type OpsChange = { at: string; by: string; part: 'asset' | 'proposal'; on: string; field: string; from: string; to: string; why?: string };
+export type OpsLineVals = { date: string; item: string; model: string; text: string; qty: number; outcome?: OpsOutcome; area?: OpsAreaKey | 'etc' };
+export type OpsLineField = keyof OpsLineVals;
+
+/**
+ * 상세 이력 보정 하나(manual.fixes — 줄마다 하나). 자동 취합 사본(auto)은 안 바꾸고 이것만 얹어 최종 값을 만듦(lines.finalOf).
+ * add = 손으로 더한 줄(vals 전부) · edit = 자동 줄에서 고친 칸만(vals) · drop = 자동 줄을 보고서에서 뺌.
+ * src = 보정할 때의 자동 줄 — 다시 취합한 뒤 원본이 달라졌는지 견줌. twin = 비슷한 자동 줄이지만 다른 건이라고 확인한 이름표(add).
+ */
+export type OpsFix = { id: string; kind: OpsLineKind; act: 'add' | 'edit' | 'drop'; vals?: Partial<OpsLineVals>; src?: OpsLineVals; why: string; by: string; at: string; twin?: string };
+
+/** 화면 → 서버: 상세 이력 보정(한 번에 여럿). restore = 자동 취합 상태로(손으로 더한 줄은 뺌) · keep = 원본이 바뀐 것을 보고도 내 보정 유지 */
+export type OpsFixOp =
+  | { op: 'add'; id: string; kind: OpsLineKind; vals: Partial<OpsLineVals>; why: string; twin?: boolean }
+  | { op: 'edit'; id: string; vals: Partial<OpsLineVals>; why: string }
+  | { op: 'drop'; id: string; why: string }
+  | { op: 'restore'; id: string; why: string }
+  | { op: 'keep'; id: string; why: string };
+
+/**
+ * 자산·제안·상세 이력 변경 이력 한 줄 — manual 안에 같이 저장(값과 이력이 한 번에 저장되고, SQL 을 안 바꿔도 됨). **서버만 만듦**(화면이 보낸 이력은 버림).
+ * on = 자산 칸(OpsAssetKey) · 상품명 · 상세 이력 줄 이름 · field = 어느 칸(add·remove·ok·reset·drop·restore·keep 은 일)
+ */
+export type OpsChange = { at: string; by: string; part: 'asset' | 'proposal' | 'line'; on: string; field: string; from: string; to: string; why?: string };
 
 /**
  * 종이 모양 = 견본(2026-12-16 5차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 저절로 만든 글**(고객 환경 파악 점검 + ITAS 숫자)이 나오고,
@@ -257,13 +294,15 @@ export type OpsManual = {
   proposals?: OpsProposal[];
   /** 옛 저장(목록 전체 승인 하나) — 읽기만, 새로 저장하면 상품마다 ok 로 바뀜(store.cleanManual) */
   proposalsOk?: boolean;
-  /** 자산·제안 변경 이력(오래된 것부터) · 자리가 모자라 지운 옛 이력 수 */
+  /** 상세 이력(기술지원·자산) 줄별 보정 — 자동 취합을 다시 해도 그대로 남음 */
+  fixes?: OpsFix[];
+  /** 자산·제안·상세 이력 변경 이력(오래된 것부터) · 자리가 모자라 지운 옛 이력 수 */
   changes?: OpsChange[];
   changesCut?: number;
 };
 
 /** 오른쪽 편집 창으로만 고치는 칸들 — 본문 [수정 저장]은 이 칸을 건드리지 않음(서버가 저장된 값을 그대로 둠) */
-export const OPS_SECTION_KEYS = ['assetTotal', 'assetNew', 'assetOut', 'assetDiff', 'assetMeta', 'proposals', 'proposalsOk', 'changes', 'changesCut'] as const satisfies readonly (keyof OpsManual)[];
+export const OPS_SECTION_KEYS = ['assetTotal', 'assetNew', 'assetOut', 'assetDiff', 'assetMeta', 'proposals', 'proposalsOk', 'fixes', 'changes', 'changesCut'] as const satisfies readonly (keyof OpsManual)[];
 
 export const OPS_TEXT_MAX = 2000;
 export const OPS_NOTE_MAX = 300;
@@ -279,6 +318,11 @@ export const OPS_PROPOSAL_PRICE_MAX = 20;
 /** 근거·제안 내용·효과 · 이력 한 줄의 앞뒤 값 글자 수 */
 export const OPS_PROPOSAL_TEXT_MAX = 300;
 export const OPS_CHANGE_VALUE_MAX = 80;
+/** 상세 이력 보정 — 한 보고서에 얹을 수 있는 줄 수 · 칸 글자 수(자동 취합 줄과 같음) */
+export const OPS_FIXES_MAX = 100;
+export const OPS_LINE_ITEM_MAX = 20;
+export const OPS_LINE_MODEL_MAX = 40;
+export const OPS_LINE_TEXT_MAX = 120;
 
 /** 화면 → 서버: 자산 칸 고치기(value null = 자동 집계로 되돌림) */
 export type OpsAssetEdits = Partial<Record<OpsAssetKey, { value: number | null; reason: string }>>;

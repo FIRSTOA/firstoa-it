@@ -8,6 +8,7 @@
  */
 import { requireUser } from '@/lib/auth/session';
 import { generateOpsDrafts } from '@/lib/opsReport/generate';
+import { LINE_ID } from '@/lib/opsReport/lines';
 import { isValidPeriod } from '@/lib/opsReport/period';
 import { loadPriceList } from '@/lib/opsReport/prices';
 import {
@@ -22,6 +23,7 @@ import {
   registerOpsCompanies,
   saveOpsAssets,
   saveOpsCompany,
+  saveOpsLines,
   saveOpsManual,
   saveOpsProposals,
   setOpsStatus,
@@ -30,12 +32,15 @@ import {
 import { cleanName } from '@/lib/opsReport/store';
 import {
   OPS_ASSET_KEYS,
+  OPS_FIXES_MAX,
+  OPS_LINE_KINDS,
   OPS_PROPOSALS_MAX,
   OPS_SEND_STATUSES,
   type OpsAssetEdits,
   type OpsCandidatesResult,
   type OpsCompanyResult,
   type OpsDetailResult,
+  type OpsFixOp,
   type OpsGenerateResult,
   type OpsHistoryResult,
   type OpsListResult,
@@ -155,6 +160,31 @@ export async function saveOpsReportAssets(input: { id: string; rev: number; edit
     if (e && typeof e === 'object') edits[k] = { value: e.value === null ? null : Number(e.value ?? NaN), reason: str(e.reason) };
   }
   return saveOpsAssets(input.id, rev, edits, by);
+}
+
+function cleanFixOp(v: unknown): OpsFixOp | null {
+  const x = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const id = str(x.id);
+  if (!LINE_ID.test(id)) return null;
+  const why = str(x.why);
+  const vals = (x.vals && typeof x.vals === 'object' ? x.vals : {}) as Extract<OpsFixOp, { op: 'edit' }>['vals'];
+  if (x.op === 'drop' || x.op === 'restore' || x.op === 'keep') return { op: x.op, id, why };
+  if (x.op === 'edit') return { op: 'edit', id, vals, why };
+  const kind = OPS_LINE_KINDS.find((k) => k === x.kind);
+  // 새로 더한 줄의 이름표는 'm…' 만 — 자동 줄의 이름표를 흉내 내지 못하게
+  return x.op === 'add' && kind && id.startsWith('m') ? { op: 'add', id, kind, vals, why, twin: x.twin === true } : null;
+}
+
+/** 상세 이력 보정(추가·수정·제외·복원·원본 변경 확인) — seenAt = 화면이 보던 자동 취합의 때(auto.computedAt) */
+export async function saveOpsReportLines(input: { id: string; rev: number; seenAt: string; ops: OpsFixOp[]; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const rev = revOf(input?.rev);
+  if (typeof input?.id !== 'string' || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
+  const raw = Array.isArray(input.ops) ? input.ops : [];
+  const ops = raw.slice(0, OPS_FIXES_MAX * 2).map(cleanFixOp);
+  if (!ops.length || raw.length > ops.length || ops.some((x) => !x)) return { ok: false, code: 'invalid', error: '보정 내용이 맞지 않아요 — 창을 닫았다가 다시 열어 주세요' };
+  return saveOpsLines(input.id, rev, str(input.seenAt), ops as OpsFixOp[], by);
 }
 
 /** 고객 맞춤 IT 개선 제안 고치기(편집 창) — 바뀐 상품·뺀 상품만 */

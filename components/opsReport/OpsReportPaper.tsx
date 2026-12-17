@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { areaLabelOf } from '@/lib/opsReport/aggregate';
+import { LINE_KIND_LABEL, LINE_STATE_LABEL, type OpsLine } from '@/lib/opsReport/lines';
 import { isMonthPeriod } from '@/lib/opsReport/period';
 import {
   AREA_TONE,
@@ -30,11 +31,12 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, ty
 /**
  * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
  * 순서: 남색 머리 → 고객사·보고일 → 이번 달 운영 결론 → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과 → 관리 필요사항 | 다음 달 조치 계획
- *   → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 맞춤 IT 개선 제안 → 회사 띠 → 부록(기술지원 내역).
+ *   → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 맞춤 IT 개선 제안 → 회사 띠 → 부록(기술지원 내역 · 관리 자산 내역).
  * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
  * - tools: 화면 상세만 — 자산 변동·개선 제안 제목 옆 [수정](오른쪽 편집 창)과 손으로 적은 수의 '수동' 표시. 인쇄·PDF 에는 안 나옴.
+ * - auto·lines = 상세 이력 보정까지 반영한 최종 값(lines.finalOf) — 카드 숫자와 부록 줄이 같은 곳에서 나옴. 제외한 줄과 '취합 상태' 칸은 화면 상세(tools)에만.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
  */
 
@@ -54,10 +56,11 @@ export type OpsPaperSlots = {
   hourlyWage?: ReactNode;
 };
 /** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·운영 성과·자산 변동 세 곳 — 같은 값이라 한 창에서 고침) */
-export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode; edit?: (key: OpsAssetKey, text: string) => ReactNode };
+export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode; tickets: ReactNode; edit?: (key: OpsAssetKey, text: string) => ReactNode; editTickets?: (text: string) => ReactNode };
 
 type Props = {
   auto: OpsAuto;
+  lines: readonly OpsLine[];
   manual: OpsManual;
   companyName: string;
   period: string;
@@ -101,7 +104,7 @@ function Laptop() {
   );
 }
 
-export default function OpsReportPaper({ auto, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false }: Props) {
+export default function OpsReportPaper({ auto, lines, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false }: Props) {
   const month = isMonthPeriod(period);
   const thisWord = month ? '이번 달' : '올해';
   const nextWord = month ? '다음 달' : '다음 해';
@@ -118,6 +121,19 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
   const cost = count(saving.cost, '원', '산정 전');
   const change = diff != null ? diffText(diff) : '확인 필요';
   const asset = (key: OpsAssetKey, text: string): ReactNode => tools?.edit?.(key, text) ?? text;
+  const ticket = (text: string): ReactNode => tools?.editTickets?.(text) ?? text;
+  // 제외한 줄은 화면 상세에서만 흐리게(고객에게 나가는 PDF 엔 없음)
+  const seen = lines.filter((x) => tools || x.state !== 'drop');
+  const tickets = seen.filter((x) => x.kind === 'ticket');
+  const assetLines = seen.filter((x) => x.kind !== 'ticket');
+  const ownTickets = lines.some((x) => x.kind === 'ticket' && x.state === 'add');
+  const listed = assetLines.filter((x) => x.kind === 'now' && x.state !== 'drop').reduce((n, x) => n + x.vals.qty, 0);
+  const stateCell = (x: OpsLine) =>
+    tools ? (
+      <td className="opr-noprint">
+        <span className={`opr-src ${x.state}`}>{LINE_STATE_LABEL[x.state]}</span>
+      </td>
+    ) : null;
   /** 손으로 적은 수 표시(화면만) */
   const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
 
@@ -164,7 +180,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
           </div>
           <div className="opr-kpi">
             <div className="l">기술지원</div>
-            <div className="v">{fmtNum(c.received)}건</div>
+            <div className="v">{ticket(`${fmtNum(c.received)}건`)}</div>
           </div>
           <div className="opr-kpi sage">
             <div className="l">업무시간 절감</div>
@@ -225,9 +241,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
             </div>
             <div>
               <span>완료 / 진행</span>
-              <b>
-                {fmtNum(c.done)} / {fmtNum(c.open)}
-              </b>
+              <b>{ticket(`${fmtNum(c.done)} / ${fmtNum(c.open)}`)}</b>
             </div>
             <div>
               <span>자산 변동</span>
@@ -349,12 +363,15 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
 
         {/* ───── 부록 — 회사 띠 바로 아래부터 이어서(줄이 많으면 다음 쪽으로, 표 머리는 쪽마다) ───── */}
         <section className="opr-appendix">
-          <h2 className="opr-sh">
-            부록 · 기술지원 내역{' '}
-            <small>
-              ITAS 접수 {fmtNum(c.received)}건 · {auto.from} ~ {auto.to}
-            </small>
-          </h2>
+          <div className="opr-box-top">
+            <h2 className="opr-sh">
+              부록 · 기술지원 내역{' '}
+              <small>
+                {ownTickets ? '기술지원' : 'ITAS 접수'} {fmtNum(c.received)}건 · {auto.from} ~ {auto.to}
+              </small>
+            </h2>
+            {tools?.tickets}
+          </div>
           {auto.byMonth ? (
             <table className="opr-grid-table opr-months">
               <thead>
@@ -387,7 +404,7 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
               </tbody>
             </table>
           ) : null}
-          {auto.tickets.length === 0 ? (
+          {tickets.length === 0 ? (
             <p className="opr-dimtext">이 기간 접수된 기술지원 요청이 없습니다.</p>
           ) : (
             <table className="opr-grid-table opr-tickets">
@@ -398,16 +415,21 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
                   <th className="opr-tw-item opr-col-item">품목·모델</th>
                   <th>내용</th>
                   <th className="opr-tw-res">결과</th>
+                  {tools ? <th className="opr-tw-src opr-noprint">취합 상태</th> : null}
                 </tr>
               </thead>
               <tbody>
-                {auto.tickets.map((t, i) => (
-                  <tr key={i}>
-                    <td className="date">{t.date}</td>
-                    <td className="opr-col-area">{areaLabelOf(t.area)}</td>
-                    <td className="opr-col-item">{[t.item, t.model].filter(Boolean).join(' · ') || '—'}</td>
-                    <td>{t.summary || '—'}</td>
-                    <td>{t.result}</td>
+                {tickets.map((x, i) => (
+                  <tr key={x.id || i} className={x.state === 'drop' ? 'opr-out opr-noprint' : undefined}>
+                    <td className="date">{x.vals.date}</td>
+                    <td className="opr-col-area">{areaLabelOf(x.vals.area ?? 'etc')}</td>
+                    <td className="opr-col-item">{[x.vals.item, x.vals.model].filter(Boolean).join(' · ') || '—'}</td>
+                    <td>
+                      {x.vals.text || '—'}
+                      {x.vals.qty > 1 ? ` (${fmtNum(x.vals.qty)}건)` : ''}
+                    </td>
+                    <td>{x.result}</td>
+                    {stateCell(x)}
                   </tr>
                 ))}
               </tbody>
@@ -415,11 +437,46 @@ export default function OpsReportPaper({ auto, manual, companyName, period, writ
           )}
           {auto.ticketsMore > 0 ? (
             <p className="opr-dimtext">
-              외 {auto.ticketsMore}건(앞 {auto.tickets.length}건만 적었습니다).
+              외 {auto.ticketsMore}건은 줄로 적지 않았습니다(기술지원 건수에는 들어 있음).
             </p>
           ) : null}
           {auto.unclassified > 0 ? <p className="opr-dimtext">영역을 정하지 못한 접수 {auto.unclassified}건은 영역 표의 건수에서 빠져 있습니다(기술지원 건수에는 들어 있음).</p> : null}
         </section>
+
+        {assetLines.length ? (
+          <section className="opr-appendix">
+            <h2 className="opr-sh">
+              부록 · 관리 자산 내역 <small>품목·모델별 대수</small>
+            </h2>
+            <table className="opr-grid-table opr-assets">
+              <thead>
+                <tr>
+                  <th className="opr-tw-kind">구분</th>
+                  <th className="opr-tw-cat">품목</th>
+                  <th>모델 · 내용</th>
+                  <th className="opr-tw-qty n">수량</th>
+                  {tools ? <th className="opr-tw-src opr-noprint">취합 상태</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {assetLines.map((x, i) => (
+                  <tr key={x.id || i} className={x.state === 'drop' ? 'opr-out opr-noprint' : undefined}>
+                    <td className="date">{LINE_KIND_LABEL[x.kind]}</td>
+                    <td>{x.vals.item}</td>
+                    <td>{[x.vals.model, x.vals.text, x.vals.date].filter(Boolean).join(' · ') || '—'}</td>
+                    <td className="n">{fmtNum(x.vals.qty)}대</td>
+                    {stateCell(x)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {tools && now.total != null && now.total !== listed ? (
+              <p className="opr-dimtext opr-noprint">
+                현재 등록 자산 숫자({fmtNum(now.total)}대)와 이 표의 합({fmtNum(listed)}대)이 달라요{now.manual ? ' — 숫자를 손으로 적어 두었어요. [관리 자산 변동 현황]의 [수정]에서 자동값으로 되돌리거나 상세 이력을 맞춰 주세요.' : '.'}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </article>
   );
