@@ -426,7 +426,7 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
       const counted = r.assets as OpsAuto['assets'] | null;
       const each = (Array.isArray(r.rows) ? (r.rows as OpsAssetRow[]) : [])
         .filter((x) => x?.[0]?.[0] === 'x')
-        .map(([id, no, item, maker, model, place, state]): OwnedAsset => ({ code: assetKey(no) || `#${id.slice(1)}`, id: id.slice(1), no, item, maker, model, place, state }));
+        .map(([id, no, item, maker, model, place, state, sn]): OwnedAsset => ({ code: assetKey(no) || `#${id.slice(1)}`, id: id.slice(1), no, item, maker, model, place, state, sn }));
       // 센 대수와 담은 줄 수가 다르면(다 못 담음·업체명이 달라 목록을 안 담음) 못 견줌
       const list = Array.isArray(r.rows) ? (counted?.state === 'ok' && counted.total === each.length ? each : null) : Array.isArray(r.codes) ? r.codes.map((c, j): OwnedAsset => ({ code: String(c), item: now[of[j]]?.item ?? '', model: now[of[j]]?.model ?? '' })) : null;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
@@ -494,7 +494,7 @@ export async function insertReport(input: {
 }
 
 /**
- * 자동 집계만 새로(auto·auto_at·company_name) — 초안(draft)일 때만(조건부). allowReviewed = 사람이 상세에서 누른 [자동 집계 다시 하기]만 true.
+ * 자동 집계만 새로(auto·auto_at·company_name) — 초안(draft)일 때만(조건부). allowReviewed = 사람이 상세에서 누른 [자동 집계 다시 하기]와 예전 부록 사본을 열 때의 새로 취합(query.renewAuto)만 true.
  * 확정은 절대 안 씀. 바뀐 줄이 없으면 null.
  */
 export async function updateReportAuto(id: string, auto: OpsAuto, companyName: string, opts: { allowReviewed: boolean }): Promise<OpsReportRecord | null> {

@@ -34,6 +34,7 @@ import {
   OPS_LINE_ITEM_MAX,
   OPS_LINE_MODEL_MAX,
   OPS_LINE_PLACE_MAX,
+  OPS_LINE_SN_MAX,
   OPS_LINE_TEXT_MAX,
   OPS_REASON_MAX,
   type OpsAuto,
@@ -82,6 +83,7 @@ const formOf = (v: Partial<OpsLineVals>): Form => ({
   res: v.res ?? '',
   outcome: '',
   area: v.area ?? '',
+  sn: v.sn ?? '',
   place: v.place ?? '',
   state: v.state ?? '',
   qty: numText(v.qty),
@@ -103,7 +105,7 @@ function valsOf(f: Form, kind: OpsLineKind): Partial<OpsLineVals> {
     qty: num(f.qty, /[건대]$/),
     ...(kind === 'ticket'
       ? { act: f.act.trim(), how: f.how as OpsLineVals['how'], remote: min(f.remote), visit: min(f.visit), ...(f.res ? { res: f.res } : {}), ...(f.area ? { area: f.area as OpsLineVals['area'] } : {}) }
-      : { place: f.place.trim(), state: f.state.trim() }),
+      : { sn: f.sn.trim(), place: f.place.trim(), state: f.state.trim() }),
   };
 }
 /** 숫자로 못 읽은 칸은 빼서 lineProblem 이 '못 쓰는 값'으로 보게 */
@@ -300,7 +302,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
     (x) =>
       ops[x.id] ||
       ((show === 'all' || (show === 'issue' ? x.issue : show === 'fixed' ? x.state !== 'auto' || x.issue : hasGap(x, show))) &&
-        (!word || [x.vals.date, x.vals.code, x.vals.item, x.vals.maker, x.vals.model, x.vals.text, x.vals.act, x.vals.place, x.result].join(' ').toLowerCase().includes(word))),
+        (!word || [x.vals.date, x.vals.code, x.vals.item, x.vals.maker, x.vals.model, x.vals.text, x.vals.act, x.vals.sn, x.vals.place, x.result].join(' ').toLowerCase().includes(word))),
   );
   const seen = rows.filter((x, i) => i < limit || ops[x.id]);
   const adds = keys.filter((id) => ops[id].op === 'add' && TAB_KINDS[tab].includes(ops[id].kind));
@@ -383,6 +385,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
             {strange ? <p className="opr-ln-tip">이 업체의 임대리스트에 없는 번호예요. 고객 소유 장비면 그대로 저장해도 돼요 — 다른 업체가 쓰는 임대 자산 번호면 저장되지 않아요.</p> : null}
             {p.kind === 'ticket' ? null : (
               <>
+                {p.kind === 'now' ? inp('sn', '기기 S/N', OPS_LINE_SN_MAX) : null}
                 {p.kind === 'now' ? inp('place', '사용자·설치 위치', OPS_LINE_PLACE_MAX, '', '예: 본사 2층') : null}
                 {p.kind === 'now' ? inp('state', '관리 상태', OPS_LINE_ITEM_MAX, '', '예: 임대 중') : null}
                 {p.kind === 'now' && !p.form.text ? null : inp('text', '내용(선택)', OPS_LINE_TEXT_MAX, 'w', '예: 본사 2층 신규 입사자')}
@@ -562,8 +565,8 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
               </>
             ) : null}
           </dl>
-        ) : [x.vals.text, x.vals.place, x.vals.state].some(Boolean) ? (
-          <p className="opr-ln-text">{[x.vals.place, x.vals.state, x.vals.text].filter(Boolean).join(' · ')}</p>
+        ) : [x.vals.sn, x.vals.text, x.vals.place, x.vals.state].some(Boolean) ? (
+          <p className="opr-ln-text">{[x.vals.sn ? `S/N ${x.vals.sn}` : '', x.vals.place, x.vals.state, x.vals.text].filter(Boolean).join(' · ')}</p>
         ) : null}
         {edited.length ? (
           <p className="opr-ln-was">

@@ -275,7 +275,7 @@
 .opr-body{padding:18px 32px 28px;}
 .opr-body > * + *{margin-top:16px;}
 .opr-hint{margin:9px 0 0; font-size:11px; line-height:1.6; color:var(--opr-dim);}
-.opr-hint.top{margin:-4px 0 4px;}
+.opr-hint.top{margin:-4px 0 4px;} .opr-perf-n{margin:6px 0 0; line-height:1.5;} .opr-perf-n + .opr-perf-n{margin-top:0;}
 .opr-unk{color:var(--opr-dim);}
 .opr-sh{margin:0 0 8px; font-size:14.5px; font-weight:800; line-height:20px; color:var(--opr-title);}
 .opr-sh small{margin-left:4px; font-size:11px; font-weight:500; color:var(--opr-dim);}
@@ -392,7 +392,7 @@
 .opr-paper-wide{width:1163px;}
 .opr-ap-hd{display:flex; justify-content:space-between; gap:6px 16px; flex-wrap:wrap; padding-bottom:8px; border-bottom:2px solid var(--opr-navy); font-size:12px; color:var(--opr-dim);} .opr-ap-hd b{font-size:13px; color:var(--opr-ink);}
 .opr-ap td{vertical-align:top; color:var(--opr-ink); line-height:1.5;} .opr-ap td small{display:block; margin-top:2px; font-size:10.5px; line-height:1.45; color:var(--opr-dim);} .opr-ap td small.opr-noprint{color:#8f5d0c;}
-.opr-ap :is(.w-date, .w-kind, .w-res, .w-state){width:86px;} .opr-ap .w-no{width:96px;} .opr-ap .w-how{width:72px;} .opr-ap .w-time{width:104px;} .opr-ap .w-dev{width:14%;} .opr-ap .w-sym{width:20%;} .opr-ap .w-item{width:110px;} .opr-ap .w-place{width:26%;} .opr-ap2 .w-no, .opr-ap3 .w-no{width:120px;}
+.opr-ap :is(.w-date, .w-kind, .w-res, .w-state){width:86px;} .opr-ap .w-no{width:96px;} .opr-ap .w-how{width:72px;} .opr-ap .w-time{width:104px;} .opr-ap .w-dev{width:14%;} .opr-ap .w-sym{width:20%;} .opr-ap .w-item{width:110px;} .opr-ap .w-place{width:26%;} .opr-ap2 .w-no, .opr-ap3 .w-no{width:120px;} .opr-ap2 .w-sn{width:168px;} .opr-ap2 .w-place{width:22%;}
 /* 왼쪽 메뉴가 있는 화면은 종이가 좁아짐 — 글이 긴 두 칸(증상·조치)에 자리를 줌. 더 좁으면 표만 옆으로 밀어 봄(핸드폰은 아래 상자 모양) */
 @media screen and (max-width:1500px){
   .opr-ap1 .w-date{width:84px;} .opr-ap1 .w-no{width:80px;} .opr-ap1 .w-how{width:58px;} .opr-ap1 .w-time{width:100px;} .opr-ap1 .w-res{width:62px;} .opr-ap1 .w-dev{width:12%;} .opr-ap1 .w-sym{width:17%;} .opr-ap .opr-tw-src{width:78px;}
@@ -400,7 +400,7 @@
 }
 .opr-need-t{color:#a5620a; font-weight:600;} .opr-nb{white-space:nowrap;}
 .opr-ap-sub{margin:14px 0 8px; font-size:12.5px; font-weight:800; color:var(--opr-title);}
-.opr-sup{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) repeat(3,minmax(0,1.7fr)); margin:0; border:1px solid var(--opr-box); border-radius:6px; background:#f5faff;}
+.opr-sup{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) repeat(2,minmax(0,1.75fr)) minmax(0,1.5fr) minmax(0,1.1fr); margin:0; border:1px solid var(--opr-box); border-radius:6px; background:#f5faff;}
 .opr-sup > div{min-width:0; padding:7px 10px; border-left:1px solid #c7d8e5;} .opr-sup > div:first-child{border-left:0;}
 .opr-sup dt{font-size:11px; color:#49678c;} .opr-sup dd{margin:1px 0 0; font-size:13px; font-weight:800; line-height:1.45; color:var(--opr-blue);}
 .opr-sup + .opr-hint{margin:6px 0 10px;}

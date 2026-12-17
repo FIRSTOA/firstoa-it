@@ -184,8 +184,8 @@ export type OpsTicketLine = {
   hm?: string;
 };
 
-/** 관리 자산 한 대 — [이름표, 자산번호, 품목, 제조사, 모델명, 사용자·설치 위치, 관리 상태]. 이름표 앞 글자 x 현재 · y 신규 · z 회수(배열인 까닭 = 800대가 넘는 업체도 사본 한도 안에) */
-export type OpsAssetRow = [id: string, no: string, item: string, maker: string, model: string, place: string, state: string];
+/** 관리 자산 한 대 — [이름표, 자산번호, 품목, 제조사, 모델명, 사용자·설치 위치, 관리 상태, 기기 S/N]. 이름표 앞 글자 x 현재 · y 신규 · z 회수(배열인 까닭 = 800대가 넘는 업체도 사본 한도 안에). S/N 은 OpsAuto.assetSn 인 사본부터 */
+export type OpsAssetRow = [id: string, no: string, item: string, maker: string, model: string, place: string, state: string, sn?: string];
 
 /** 상세 이력의 갈래 — 기술지원 접수 · 현재 등록 자산 · 신규 등록 · 회수·폐기 */
 export type OpsLineKind = 'ticket' | 'now' | 'new' | 'out';
@@ -214,6 +214,8 @@ export type OpsAuto = {
   detail?: true;
   /** 관리 자산 한 대씩(현재 → 신규 → 회수) · 너무 많아 못 담은 대수 · 임대리스트에 같은 기기가 두 줄이라 한 대로 센 수 */
   assetRows?: OpsAssetRow[];
+  /** 자산 줄에 기기 S/N 까지 담은 사본 — detail 과 이것이 다 있어야 지금 부록 모양(lines.isCurrent) */
+  assetSn?: true;
   assetsMore?: number;
   assetDup?: number;
   /** 목록을 안 담은 까닭 — name 접수의 업체명과 임대리스트 거래처명이 달라 남의 자산일 수 있음. 부록 1 을 잇다가 임대리스트를 다 못 읽었으면 linkMiss */
@@ -270,7 +272,7 @@ export type OpsAssetMeta = { by: string; at: string; reason: string; auto: numbe
 /**
  * 상세 이력 한 줄의 값 — 기술지원 접수와 자산 내역이 같은 칸을 씀(날짜·자산번호·품목·제조사·모델·내용·수량).
  * 기술지원만: text 장애 증상 · act 실제 조치 내용 · how 지원 방식 · remote·visit 지원시간(분 — null = 미기록) · res 처리 결과 글자(outcome 과 짝) · area 관리영역.
- * 자산만: place 사용자·설치 위치 · state 관리 상태. work(방식을 모르는 작업 분)는 원본에서만 옴 — 손으로 못 고침.
+ * 자산만: sn 기기 S/N · place 사용자·설치 위치 · state 관리 상태. work(방식을 모르는 작업 분)는 원본에서만 옴 — 손으로 못 고침.
  */
 export type OpsLineVals = {
   date: string;
@@ -288,6 +290,7 @@ export type OpsLineVals = {
   visit?: number | null;
   work?: number | null;
   res?: string;
+  sn?: string;
   place?: string;
   state?: string;
 };
@@ -382,6 +385,7 @@ export const OPS_LINE_TEXT_MAX = 120;
 export const OPS_LINE_ACT_MAX = 300;
 export const OPS_LINE_CODE_MAX = 30;
 export const OPS_LINE_PLACE_MAX = 40;
+export const OPS_LINE_SN_MAX = 40;
 export const OPS_LINE_MIN_MAX = 1_440;
 
 /** 화면 → 서버: 자산 칸 고치기(value null = 자동 집계로 되돌림) */
@@ -512,6 +516,8 @@ export type OpsDetailResult =
       live: boolean;
       /** 저장된 보고서보다 나중에 고객 환경 파악을 고쳤나 — [자동 집계 다시 하기] 안내 */
       envNewer: boolean;
+      /** 예전 부록 모양으로 저장돼 있던 것을 여는 김에 새 부록으로 다시 취합해 저장했나 — 달라진 숫자 글('' = 숫자는 그대로), null = 안 바꿈 */
+      renewed: string | null;
       reportsTable: 'ok' | 'no_table' | 'error';
     }
   | { ok: false; code: 'bad_period' | 'not_found' | 'no_table' | 'db_error'; error: string };

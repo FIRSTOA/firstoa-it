@@ -9,7 +9,7 @@
  */
 import { areaLabelOf, repeatsOf, squash } from './aggregate';
 import { areaOf } from './areas';
-import { assetNoKey, HOW_LABEL, isResult, minText, NO_TIME, OPS_HOWS, OPS_RESULTS, supportTime, type OpsHow, type OpsResultLabel } from './detail';
+import { assetNoKey, HOW_LABEL, isResult, minText, NO_TIME, OPS_HOWS, OPS_RESULTS, supportNotes, supportSum, supportTime, type OpsHow, type OpsResultLabel, type SupportSum } from './detail';
 import { fmtNum } from './paperText';
 import { withChanges, type SectionResult } from './sections';
 import {
@@ -24,6 +24,7 @@ import {
   OPS_LINE_MIN_MAX,
   OPS_LINE_MODEL_MAX,
   OPS_LINE_PLACE_MAX,
+  OPS_LINE_SN_MAX,
   OPS_LINE_TEXT_MAX,
   OPS_PROPOSAL_TITLE_MAX,
   OPS_REASON_MAX,
@@ -58,6 +59,7 @@ export const LINE_FIELD_LABEL: Record<OpsLineField, string> = {
   outcome: '결과',
   area: '관리영역',
   qty: '수량',
+  sn: '기기 S/N',
   place: '사용자·설치 위치',
   state: '관리 상태',
 };
@@ -98,6 +100,11 @@ export function canFix(a: OpsAuto): boolean {
   return a.detail === true;
 }
 
+/** 지금 부록 모양으로 담은 사본인가 — 아니면 확정 전 보고서는 열 때 새로 취합하고(query.renewAuto), 확정본은 그때 모양 그대로 둠 */
+export function isCurrent(a: OpsAuto): boolean {
+  return canFix(a) && a.assetSn === true;
+}
+
 /** 보고서에 안 나가는 줄 — 제외했거나 · 예전 묶음 보정이거나 · 지금 원본을 못 읽어 보정만 남은 줄(숫자에도 안 들어감 — 한 대만 있는 목록처럼 보이지 않게) */
 export const isOut = (x: OpsLine): boolean => x.state === 'drop' || x.issue?.kind === 'unit' || (x.state === 'edit' && !x.src && x.issue?.kind !== 'gone');
 
@@ -109,6 +116,17 @@ export function hasGap(x: OpsLine, g: OpsGap): boolean {
   if (g === 'asset') return !x.vals.code;
   if (g === 'act') return x.vals.outcome === 'done' && !x.vals.act;
   return x.vals.outcome !== 'cancel' && (g === 'how' ? !x.vals.how : supportTime(x.vals).partial);
+}
+
+/**
+ * 지원 방식·시간 집계 — 부록 1 표와 운영 성과가 같은 값을 씀. remote·visit = 운영 성과의 원격·방문 처리 건수(혼합은 양쪽에) —
+ * 방식이 적힌 접수가 하나도 없거나 줄로 다 못 담았으면 null(미집계), notes = 그 아래 글(미확인·미기록 건수를 같이 밝힘).
+ */
+export function supportOf(a: OpsAuto, lines: readonly OpsLine[]): { sum: SupportSum; remote: number | null; visit: number | null; notes: string[] } {
+  const sum = supportSum(lines.filter((x) => x.kind === 'ticket' && !isOut(x)).map((x) => x.vals));
+  const whole = canFix(a) && a.ticketsMore === 0;
+  const known = whole && sum.total > sum.unknown;
+  return { sum, remote: known ? sum.remote + sum.both : null, visit: known ? sum.visit + sum.both : null, notes: whole ? supportNotes(sum) : [] };
 }
 
 const ROW_KIND: Record<string, OpsLineKind> = { x: 'now', y: 'new', z: 'out' };
@@ -123,7 +141,7 @@ function rawLines(a: OpsAuto): Raw[] {
     }),
   );
   const assets = a.assetRows
-    ? a.assetRows.map(([id, code, item, maker, model, place, state]): Raw => ({ id, kind: ROW_KIND[id[0]] ?? 'now', vals: { date: '', item, model, text: '', qty: 1, code, maker, place, state }, result: '', asset: '' }))
+    ? a.assetRows.map(([id, code, item, maker, model, place, state, sn]): Raw => ({ id, kind: ROW_KIND[id[0]] ?? 'now', vals: { date: '', item, model, text: '', qty: 1, code, maker, sn: sn ?? '', place, state }, result: '', asset: '' }))
     : (a.assetLines ?? []).map((x): Raw => ({ id: x.id, kind: x.kind, vals: { date: '', item: x.item, model: x.model, text: '', qty: x.qty }, result: '', asset: '' }));
   return [...tickets, ...assets];
 }
@@ -157,6 +175,7 @@ export function cleanVals(v: unknown, kind: OpsLineKind): Partial<OpsLineVals> {
   if (typeof x.code === 'string') out.code = one(x.code, OPS_LINE_CODE_MAX);
   if (typeof x.maker === 'string') out.maker = one(x.maker, OPS_LINE_ITEM_MAX);
   if (kind !== 'ticket') {
+    if (typeof x.sn === 'string') out.sn = one(x.sn, OPS_LINE_SN_MAX);
     if (typeof x.place === 'string') out.place = one(x.place, OPS_LINE_PLACE_MAX);
     if (typeof x.state === 'string') out.state = one(x.state, OPS_LINE_ITEM_MAX);
   } else {
@@ -200,7 +219,7 @@ export function cleanFix(v: unknown, cleanName: (s: unknown) => string): OpsFix 
 
 const EMPTY: OpsLineVals = { date: '', item: '', model: '', text: '', qty: 1 };
 /** 고치고 견주는 칸(outcome 은 res 와 짝이라 따로 안 봄, work 는 못 고침) */
-export const LINE_FIELDS: readonly OpsLineField[] = ['date', 'code', 'item', 'maker', 'model', 'how', 'remote', 'visit', 'text', 'act', 'res', 'area', 'place', 'state', 'qty'];
+export const LINE_FIELDS: readonly OpsLineField[] = ['date', 'code', 'item', 'maker', 'model', 'how', 'remote', 'visit', 'text', 'act', 'res', 'area', 'sn', 'place', 'state', 'qty'];
 /** 이 칸이 달라지면 제외를 다시 확인 — 결과·영역·지원 방식은 처리되면서 바뀌는 것이라 안 봄 */
 const DROP_FIELDS: readonly OpsLineField[] = ['date', 'code', 'item', 'model', 'text', 'qty'];
 /** 보정에 같이 남기는 원본 칸 — 늘 남기는 것 + 고친 칸(긴 글을 다 남기면 담당자 칸 한도가 금방 참) */
@@ -256,7 +275,7 @@ export function lineName(kind: OpsLineKind, v: OpsLineVals): string {
   return cut([LINE_KIND_LABEL[kind], v.date.slice(5), kind === 'ticket' ? '' : v.code, v.item, kind === 'ticket' ? v.text || v.model : v.model || v.text].filter(Boolean).join(' '), OPS_PROPOSAL_TITLE_MAX);
 }
 function lineAll(kind: OpsLineKind, v: OpsLineVals): string {
-  return cut([v.date, v.code, v.item, v.model, v.text, v.act, v.how ? HOW_LABEL[v.how] : '', v.place, fieldText(kind, 'qty', v), v.res].filter(Boolean).join(' · '), OPS_LOG_TEXT_MAX);
+  return cut([v.date, v.code, v.item, v.model, v.sn ? `S/N ${v.sn}` : '', v.text, v.act, v.how ? HOW_LABEL[v.how] : '', v.place, fieldText(kind, 'qty', v), v.res].filter(Boolean).join(' · '), OPS_LOG_TEXT_MAX);
 }
 /** 이력 한 줄의 앞뒤 값 글자 수 — 증상·조치 글은 통째로 남김 */
 export const OPS_LOG_TEXT_MAX = OPS_LINE_ACT_MAX;

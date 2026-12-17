@@ -16,7 +16,7 @@ import {
   type CompanyPick,
   type KnownCompany,
 } from './company';
-import { assetNoKey, resultOf, type LinkAsset, type LinkBy, type OpsHow } from './detail';
+import { assetNoKey, resultOf, serialOut, type LinkAsset, type LinkBy, type OpsHow } from './detail';
 import { isMonthPeriod, periodRange } from './period';
 import {
   OPS_AREA_KEYS,
@@ -200,7 +200,7 @@ function rowsOf(ch: 'x' | 'y' | 'z', list: readonly OwnedAsset[]): OpsAssetRow[]
       const id = ch + (a.id ?? hashOf(a.code));
       const n = used.get(id) ?? 0;
       used.set(id, n + 1);
-      return [n ? `${id}d${n}` : id, noOf(a), line(a.item, OPS_LINE_ITEM_MAX) || NO_ITEM, line(a.maker ?? '', OPS_LINE_ITEM_MAX), line(a.model, OPS_LINE_MODEL_MAX), line(a.place ?? '', OPS_LINE_PLACE_MAX), line(a.state ?? '', OPS_LINE_ITEM_MAX)];
+      return [n ? `${id}d${n}` : id, noOf(a), line(a.item, OPS_LINE_ITEM_MAX) || NO_ITEM, line(a.maker ?? '', OPS_LINE_ITEM_MAX), line(a.model, OPS_LINE_MODEL_MAX), line(a.place ?? '', OPS_LINE_PLACE_MAX), line(a.state ?? '', OPS_LINE_ITEM_MAX), serialOut(a.sn)];
     });
 }
 
@@ -356,6 +356,7 @@ export function buildAuto(input: {
     assetMove: move ? { added: move.added.length, removed: move.removed.length } : null,
     detail: true,
     assetRows,
+    assetSn: true,
     ...(assetsMore ? { assetsMore } : {}),
     ...(dup ? { assetDup: dup } : {}),
     ...(held ? { assetsHeld: held } : {}),

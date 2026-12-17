@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { areaLabelOf } from '@/lib/opsReport/aggregate';
-import { HOW_LABEL, makerModel, NEED_ACTION, NEED_ASSET, NO_TIME, sumText, supportSum, supportText, type SupportSum } from '@/lib/opsReport/detail';
-import { canFix, isOut, LINE_KIND_LABEL, LINE_STATE_LABEL, type OpsLine } from '@/lib/opsReport/lines';
+import { HOW_LABEL, makerModel, minText, NEED_ACTION, NEED_ASSET, NO_TIME, sumText, supportText, type SupportSum } from '@/lib/opsReport/detail';
+import { canFix, isOut, LINE_KIND_LABEL, LINE_STATE_LABEL, supportOf, type OpsLine } from '@/lib/opsReport/lines';
 import { isMonthPeriod } from '@/lib/opsReport/period';
 import {
   AREA_TONE,
@@ -33,7 +33,7 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, ty
  * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
  * 순서: 남색 머리 → 고객사·보고일 → 이번 달 운영 결론 → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과 → 관리 필요사항 | 다음 달 조치 계획
  *   → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 맞춤 IT 개선 제안 → 회사 띠 → 부록 1 기술지원 상세 내역 · 부록 2 관리 자산 상세 목록.
- * - 부록은 **가로 종이 따로**(2026-12-17 — 칸이 여덟이라 세로면 글자가 잘림. 본문은 세로 그대로). 부록을 나누기 전에 취합한 사본(auto.detail 없음 — 확정본)은 예전 부록 그대로(OldAppendix).
+ * - 부록은 **가로 종이 따로**(2026-12-17 — 칸이 여덟이라 세로면 글자가 잘림. 본문은 세로 그대로). 부록을 나누기 전에 취합한 사본(auto.detail 없음)은 예전 부록 그대로(OldAppendix) — 확정 전 보고서는 열 때 새로 취합하므로(query.renewAuto) 확정본만 이 모양.
  * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
@@ -168,6 +168,7 @@ function Parts({ text }: { text: string }) {
 
 /** 지원 방식·시간 집계 — 적힌 시간만 더하고 빠진 건수를 같이 밝힘. 혼합은 양쪽 시간에 들어가지만 접수로는 한 건 */
 function SupportTable({ s, more }: { s: SupportSum; more: number }) {
+  const min = s.remoteMin + s.visitMin + s.otherMin;
   const cells: [string, string][] = [
     ['원격지원', `${fmtNum(s.remote)}건`],
     ['방문지원', `${fmtNum(s.visit)}건`],
@@ -175,7 +176,8 @@ function SupportTable({ s, more }: { s: SupportSum; more: number }) {
     ['방식 미확인', `${fmtNum(s.unknown)}건`],
     ['총 원격지원 시간', sumText(s.remoteMin, s.remote + s.both, s.remoteMiss)],
     ['총 방문지원 시간', sumText(s.visitMin, s.visit + s.both, s.visitMiss)],
-    ['전체 지원시간', sumText(s.remoteMin + s.visitMin + s.otherMin, s.total, s.miss)],
+    ['전체 기록된 지원시간', min ? minText(min) : NO_TIME],
+    ['지원시간 미기록', `${fmtNum(s.miss)}건`],
   ];
   return (
     <>
@@ -225,7 +227,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
         <Months list={auto.byMonth} />
         {tickets.length ? (
           <>
-            <SupportTable s={supportSum(tickets.filter((x) => !isOut(x)).map((x) => x.vals))} more={auto.ticketsMore} />
+            <SupportTable s={supportOf(auto, tickets).sum} more={auto.ticketsMore} />
             <div className="opr-ap1-box">
               <table className="opr-grid-table opr-ap opr-ap1">
                 <thead>
@@ -300,6 +302,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                   <th className="w-no">자산번호</th>
                   <th className="w-item">품목</th>
                   <th>제조사·모델명</th>
+                  {auto.assetSn ? <th className="w-sn">기기 S/N</th> : null}
                   <th className="w-place">사용자·설치 위치</th>
                   <th className="w-state">관리 상태</th>
                   {tools ? StateHead : null}
@@ -316,6 +319,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                       {makerModel(x.vals.maker ?? '', x.vals.model) || '미등록'}
                       {x.vals.qty > 1 ? ` (${fmtNum(x.vals.qty)}대)` : ''}
                     </td>
+                    {auto.assetSn ? <td data-l="기기 S/N">{x.vals.sn || '확인 필요'}</td> : null}
                     <td data-l="사용자·설치 위치">{x.vals.place || x.vals.text || '미등록'}</td>
                     <td data-l="관리 상태">{x.vals.state || '확인 필요'}</td>
                     {tools ? <StateCell x={x} /> : null}
@@ -483,9 +487,8 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const listed = seen.filter((x) => x.kind === 'now' && !isOut(x)).reduce((n, x) => n + x.vals.qty, 0);
   const appendix: AppendixProps = { auto, lines: seen, listed, total: now.total, hand: now.manual, tools };
   const detail = canFix(auto);
-  // 원격·방문 건수 — 담당자가 적은 수 → 모든 접수의 지원 방식이 확인됐을 때만 센 수(혼합은 양쪽에) → '미집계'
-  const sup = supportSum(seen.filter((x) => x.kind === 'ticket' && !isOut(x)).map((x) => x.vals));
-  const known = detail && sup.total > 0 && sup.unknown === 0 && auto.ticketsMore === 0;
+  // 원격·방문 건수 — 담당자가 적은 수 → 처리 기록에 방식이 적힌 접수만 센 수(미확인 건수는 아래 글에 같이) → 하나도 없으면 '미집계'
+  const sup = supportOf(auto, seen);
   /** 손으로 적은 수 표시(화면만) */
   const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
 
@@ -586,11 +589,11 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             <div className="opr-perf">
               <div>
                 <span>원격처리</span>
-                <b>{slots?.remoteCount ?? count(manual.remoteCount ?? (known ? sup.remote + sup.both : null), '건', '미집계')}</b>
+                <b>{slots?.remoteCount ?? count(manual.remoteCount ?? sup.remote, '건', '미집계')}</b>
               </div>
               <div>
                 <span>방문처리</span>
-                <b>{slots?.visitCount ?? count(manual.visitCount ?? (known ? sup.visit + sup.both : null), '건', '미집계')}</b>
+                <b>{slots?.visitCount ?? count(manual.visitCount ?? sup.visit, '건', '미집계')}</b>
               </div>
               <div>
                 <span>완료 / 진행</span>
@@ -601,6 +604,11 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
                 <b>{asset('assetDiff', change)}</b>
               </div>
             </div>
+            {sup.notes.map((t) => (
+              <p key={t} className="opr-hint opr-perf-n">
+                ※ {t}
+              </p>
+            ))}
           </section>
 
           <div className="opr-pair">

@@ -10,7 +10,7 @@ import { codesOfOthers, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex } fr
 import { assetNoKey } from './detail';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
-import { applyFixes, finalOf } from './lines';
+import { applyFixes, finalOf, isCurrent } from './lines';
 import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
@@ -273,22 +273,57 @@ async function computeLive(period: string, companyKey: string) {
     group: g,
     found: !!group || !!reg || checks.length > 0,
     worksOk: idx.ok,
+    csFailed: src.cs.state === 'failed',
     auto: autoFor(period, g, index, idx.ok ? '' : idx.code, prevMap?.get(companyKey), envFor(envs, companyKey), rows),
   };
 }
 
-/** 상세 — 저장된 보고서가 있으면 그 사본(auto), 없으면 지금 계산한 미리보기 */
+/**
+ * 예전 부록 모양으로 저장된 보고서(확정 전만)를 새 모양으로 다시 취합해 저장 — 2026-12-17 "수정이 실제 화면에 반영되지 않았어"(저장된 사본을 그대로 열어 예전 부록이 나왔음).
+ * [자동 집계 다시 하기]와 같은 일이라 담당자 글·보정은 그대로. 원본을 하나라도 못 읽었으면 **안 바꿈**(멀쩡한 사본을 빈 값으로 덮지 않게) → null.
+ */
+async function renewAuto(cur: OpsReportRecord): Promise<{ report: OpsReportRecord; diff: string } | null> {
+  if (!cur.auto || cur.status === 'final') return null;
+  try {
+    const live = await computeLive(cur.period, cur.companyKey);
+    if (!live.ok || !live.found || !live.worksOk || live.csFailed || live.auto.linkMiss || live.auto.env.state === 'error') return null;
+    if (cur.auto.counts.received > 0 && live.auto.counts.received === 0) return null;
+    const report = await updateReportAuto(cur.id, live.auto, live.group.name, { allowReviewed: true });
+    if (!report?.auto) return null;
+    const [was, now] = [cur.auto, report.auto].map((a) => finalOf(a, cur.manual).auto);
+    const assets = (a: OpsAuto): number | null => (a.assets.state === 'ok' ? a.assets.total : null);
+    const diff = ([['접수', was.counts.received, now.counts.received, '건'], ['완료', was.counts.done, now.counts.done, '건'], ['관리 자산', assets(was), assets(now), '대']] as const)
+      .filter(([, a, b]) => a !== b)
+      .map(([k, a, b, unit]) => `${k} ${a === null ? '확인 필요' : `${a}${unit}`} → ${b === null ? '확인 필요' : `${b}${unit}`}`)
+      .join(' · ');
+    console.log(`[ops-report] renew ok status=${cur.status}`);
+    return { report, diff };
+  } catch (err) {
+    console.warn(`[ops-report] renew ${codeOfError(err)}`);
+    return null;
+  }
+}
+
+/** 상세·인쇄 — 저장된 보고서가 있으면 그 사본(auto — 확정 전인데 예전 부록 모양이면 먼저 새로 취합), 없으면 지금 계산한 미리보기 */
 export async function loadOpsDetail(companyKey: string, period: string): Promise<OpsDetailResult> {
   if (!isValidPeriod(period)) return { ok: false, code: 'bad_period', error: '기간이 맞지 않아요' };
   const key = String(companyKey ?? '').slice(0, 80);
   if (!key) return { ok: false, code: 'not_found', error: '업체를 고르지 않았어요' };
-  let report = null;
+  let report: OpsReportRecord | null = null;
   let reportsTable: 'ok' | 'no_table' | 'error' = 'ok';
   try {
     report = await readReport(key, period);
   } catch (err) {
     reportsTable = isMissingTable(codeOfError(err)) ? 'no_table' : 'error';
     if (reportsTable === 'error') return dbFail(err, 'detail read');
+  }
+  let renewed: string | null = null;
+  if (report?.auto && report.status !== 'final' && !isCurrent(report.auto)) {
+    const r = await renewAuto(report);
+    if (r) {
+      report = r.report;
+      renewed = r.diff;
+    }
   }
   if (report?.auto) {
     // 확정 전이면 그 뒤에 고객 환경 파악을 고쳤는지만 봄(고쳤으면 화면이 [자동 집계 다시 하기]를 안내)
@@ -298,12 +333,12 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
       const now = envs.state === 'ok' ? latestOf(envs.byKey.get(key) ?? []) : '';
       envNewer = now > (report.auto.env.state === 'ok' ? report.auto.env.updatedAt : '');
     }
-    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, reportsTable };
+    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, renewed, reportsTable };
   }
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
   if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
-  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, reportsTable };
+  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, renewed: null, reportsTable };
 }
 
 /** 초안 하나 만들기(상세 `초안 만들기`·`수정` 처음) — 이미 있으면 그 보고서 */
@@ -425,6 +460,7 @@ export type OpsActor = { by: string; role: string };
 /**
  * 작성 상태 바꾸기 — 초안 → 검토 완료 → 확정(건너뛰지 않음), 확정 → 검토 완료(확정 풀기).
  * - 확정: 등록 업체가 발송 대상이면 전송 상태도 같이 '전송 대기'로. 보정한 뒤 원본이 바뀐 상세 이력을 담당자가 확인하기 전에는 안 됨.
+ * - 예전 부록 모양의 사본은 확정 안 됨(목록에서 바로 확정하면 안 본 부록이 나가므로) — 열면 새 부록으로 바뀜.
  * - 확정 풀기: 사유 필수 + 확정한 사람·담당자(또는 로그인 관리자)만(manageRules.canUnlock). 전송 상태는 '미전송'으로(지난 전송은 기록에 남음).
  */
 export async function setOpsStatus(id: string, expectedRev: number, to: OpsReportStatus, actor: OpsActor, reason: string): Promise<OpsWriteResult> {
@@ -435,6 +471,7 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
     if (!OPS_NEXT_STATUS[cur.status].includes(to)) {
       return { ok: false, code: 'invalid', error: cur.status === 'draft' && to === 'final' ? '검토 완료를 먼저 눌러 주세요 — 초안 → 검토 완료 → 확정 순서예요' : '그 상태로는 바로 바꿀 수 없어요', report: cur };
     }
+    if (to === 'final' && cur.auto && !isCurrent(cur.auto)) return { ok: false, code: 'invalid', error: '예전 부록으로 저장된 보고서예요 — 목록의 [열기]로 한 번 열면 새 부록으로 바뀌어요. 내용을 확인한 뒤 확정해 주세요', report: cur };
     const open = to === 'final' && cur.auto ? finalOf(cur.auto, cur.manual).issues : 0;
     if (open) return { ok: false, code: 'invalid', error: `보정한 뒤 자동 취합 원본이 바뀐 이력이 ${open}건 있어요 — 보고서의 [상세 이력 보정]에서 [내 보정 유지]나 [원본 따르기]를 고른 뒤 확정해 주세요`, report: cur };
     const regs = cur.status === 'final' || to === 'final' ? await companiesOrNone() : null;
@@ -453,7 +490,8 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
       send = 'none';
     } else if (to === 'final' && reg?.active && reg.sendEnabled) send = 'waiting';
     const r = await updateReportStatus(cur, to, actor.by, { send, reason: note });
-    if (r) return { ok: true, report: r };
+    // 확정을 푼 예전 보고서도 바로 새 부록으로(못 바꿨으면 화면이 알림)
+    if (r) return { ok: true, report: (r.auto && r.status !== 'final' && !isCurrent(r.auto) ? await renewAuto(r) : null)?.report ?? r };
     const again = await readReportById(id);
     return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', ...(again ? { report: again } : {}) };
   } catch (err) {

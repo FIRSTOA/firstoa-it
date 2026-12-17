@@ -32,6 +32,17 @@ export function serialNoKey(s: unknown): string {
   return k.length >= 5 && /\d/.test(k) ? k : '';
 }
 
+/**
+ * 고객 종이에 내보낼 기기 S/N — 임대리스트 S/N 칸에 옛 번호·날짜·메모·연락처가 섞인 줄이 있어(2026-12-17 실측 3,710대 중 148대) 깨끗한 S/N 하나만 씀.
+ * 뒤에 다른 글이 붙었으면 앞 토막이 8자 이상일 때만. 아니면 ''(종이엔 '확인 필요' — 지어내지 않음)
+ */
+export function serialOut(s: unknown): string {
+  const raw = String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const head = (/^[A-Za-z0-9][A-Za-z0-9\-_./]*/.exec(raw)?.[0] ?? '').replace(/[-_./]+$/, '');
+  if (!serialNoKey(head) || head.length > 40 || /^01\d[-.]?\d{3,4}[-.]?\d{4}$/.test(head)) return '';
+  return head === raw || bare(head).length >= 8 ? head : '';
+}
+
 /** 임대리스트 한 줄에서 쓰는 값 — no = 자산코드 원문, seq(순번)·sn 은 잇기에만 쓰고 저장하지 않음. ended = 끝난 임대(지금 임대 중인 줄이 없을 때만 씀) */
 export type LinkAsset = { id: string; no: string; sn: string; seq: string; item: string; maker: string; model: string; ended?: boolean };
 export type LinkBy = 'no' | 'sn' | 'seq';
@@ -293,6 +304,19 @@ export function sumText(min: number, count: number, miss: number): string {
   if (!count) return '—';
   if (!miss) return minText(min);
   return min ? `기록된 시간 ${minText(min)} · 미기록 ${miss}건` : `${NO_TIME} ${miss}건`;
+}
+
+/** 운영 성과 아래 한두 줄 — 처리 기록에 방식이나 시간이 하나라도 적혀 있을 때만(없으면 빈 목록). 미확인·미기록 건수를 늘 같이 밝힘 */
+export function supportNotes(s: SupportSum): string[] {
+  const known = s.total - s.unknown;
+  const min = s.remoteMin + s.visitMin + s.otherMin;
+  if (!known && !min) return [];
+  const n = (x: number): string => x.toLocaleString('ko-KR');
+  const part = (label: string, count: number, sum: number, miss: number): string[] => (count ? [`${label} ${sum ? minText(sum) : NO_TIME}${sum && miss ? `(미기록 ${n(miss)}건 제외)` : ''}`] : []);
+  return [
+    `지원 방식: 원격 ${n(s.remote)}건 · 방문 ${n(s.visit)}건 · 혼합 ${n(s.both)}건${s.both ? '(접수로는 한 건, 원격·방문처리에는 양쪽 다 셈)' : ''} · 미확인 ${n(s.unknown)}건`,
+    `지원시간: ${[...part('원격', s.remote + s.both, s.remoteMin, s.remoteMiss), ...part('방문', s.visit + s.both, s.visitMin, s.visitMiss), `전체 기록된 시간 ${min ? minText(min) : '없음'}`, `미기록 ${n(s.miss)}건`].join(' · ')}`,
+  ];
 }
 
 // ───────── 처리 결과 ─────────

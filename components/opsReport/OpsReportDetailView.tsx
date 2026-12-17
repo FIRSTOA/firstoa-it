@@ -7,7 +7,7 @@ import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus
 import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
-import { canFix, finalOf, GAP_LABEL, hasGap, LINE_STATE_LABEL, type OpsGap } from '@/lib/opsReport/lines';
+import { canFix, finalOf, GAP_LABEL, hasGap, isCurrent, LINE_STATE_LABEL, supportOf, type OpsGap } from '@/lib/opsReport/lines';
 import { areaAutoText, areaNextOf, areaNoteOf, autoTextOf, dateDot, envAreaOf, NO_CHECK_TEXT, textOf, type TextKey } from '@/lib/opsReport/paperText';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { keepSections } from '@/lib/opsReport/sections';
@@ -51,6 +51,7 @@ import './opsReport.css';
  *   창은 누르면 바로 열리고, 저장된 보고서가 없으면 [저장]할 때 초안부터 만듦(여는 것만으로는 아무것도 안 씀).
  * - 상세 이력 보정(2026-12-17): 자동으로 취합한 접수·자산 줄에 추가·수정·제외·복원하는 창. 화면의 숫자와 글은 모두 보정을 반영한 값(auto = finalOf(rawAuto, 보정)) —
  *   보정한 뒤 원본이 바뀐 줄이 있으면 띠로 알리고, 확인하기 전에는 확정이 안 됨(서버도 막음).
+ * - 예전 부록 모양으로 저장된 보고서: 확정 전이면 서버가 여는 김에 새 부록으로 취합해 저장하고(initialRenewed) 띠로 알림. 못 바꿨거나 확정본이면 예전 부록이라고 띠로 밝힘(2026-12-17 — 아무 말 없이 예전 부록이 나와 '반영 안 됨'으로 보였음).
  * - 보고서가 바뀌면 router.refresh() — 목록에 갔다가 '뒤로' 왔을 때 브라우저가 기억한 옛 값이 나오지 않게.
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
@@ -68,6 +69,7 @@ type Props = {
   initialAuto: OpsAuto;
   initialLive: boolean;
   initialEnvNewer: boolean;
+  initialRenewed: string | null;
   reportsTable: 'ok' | 'no_table' | 'error';
   startEdit: boolean;
   today: string;
@@ -105,7 +107,7 @@ function withArea(m: OpsManual, key: OpsAreaKey, patch: { status?: OpsAreaStatus
   return { ...m, areas: { ...(m.areas ?? {}), [key]: { ...(m.areas?.[key] ?? {}), ...patch } } };
 }
 
-export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, reportsTable, startEdit, today }: Props) {
+export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, initialRenewed, reportsTable, startEdit, today }: Props) {
   const [report, setReport] = useState<OpsReportRecord | null>(initialReport);
   /** 자동 취합 사본 그대로(보정 전) — 화면에는 아래 auto(보정 반영)를 씀 */
   const [rawAuto, setAuto] = useState<OpsAuto>(initialAuto);
@@ -137,6 +139,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const companyName = report?.companyName || auto.company.name;
   const status: OpsReportStatus | null = report?.status ?? null;
   const dirty = editing && !sameManual(draft, report?.manual ?? {});
+  const oldForm = !!report && !live && !isCurrent(rawAuto);
+  /** 검토 완료한 뒤에 자동 집계가 새로 됐나 — 확정 전에 다시 보라고 알림 */
+  const afterReview = status === 'reviewed' && !!report?.reviewedAt && Date.parse(rawAuto.computedAt) > Date.parse(report.reviewedAt);
 
   useEffect(() => {
     if (!dirty) return;
@@ -440,6 +445,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       );
     }
 
+    const sup = supportOf(auto, fin.lines);
     const oneItem = "한 줄 = 한 항목 · 설명은 다음 줄을 '-'로 시작";
     return {
       reportDate: (
@@ -461,8 +467,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       areaStatus,
       areaNote,
       areaNext,
-      remoteCount: numInput('remoteCount', '원격처리 건수', OPS_COUNT_MAX, '미집계', '건'),
-      visitCount: numInput('visitCount', '방문처리 건수', OPS_COUNT_MAX, '미집계', '건'),
+      remoteCount: numInput('remoteCount', '원격처리 건수', OPS_COUNT_MAX, sup.remote === null ? '미집계' : String(sup.remote), '건'),
+      visitCount: numInput('visitCount', '방문처리 건수', OPS_COUNT_MAX, sup.visit === null ? '미집계' : String(sup.visit), '건'),
       issues: textBox('issues', { label: '관리 필요사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem }),
       plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem }),
       assetNote: (
@@ -479,7 +485,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       saveMinutes: numInput('saveMinutes', '건당 절감시간(분)', OPS_MINUTES_MAX, '미입력'),
       hourlyWage: numInput('hourlyWage', '시간당 인건비(원)', OPS_WAGE_MAX, '미입력'),
     };
-  }, [editing, draft, auto, writtenOn]);
+  }, [editing, draft, auto, fin.lines, writtenOn]);
 
   const env = auto.env;
   const envHref = isCompanyKey(companyKey) ? `/customer-env?${new URLSearchParams({ c: companyKey, n: companyName }).toString()}` : '';
@@ -632,6 +638,14 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         ) : null}
         {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
         {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
+        {initialRenewed !== null && !oldForm ? (
+          <div className="opr-band good">
+            예전 부록으로 저장돼 있던 보고서라 새 부록으로 다시 취합했어요(담당자 글과 보정은 그대로){initialRenewed ? ` — 숫자가 바뀌었어요: ${initialRenewed}` : ' — 카드 숫자는 그대로예요'}.
+          </div>
+        ) : null}
+        {oldForm && status !== 'final' ? <div className="opr-band warn">예전 부록으로 저장된 보고서예요 — ITAS 나 임대리스트를 지금 다 읽지 못해 새 부록으로 바꾸지 못했어요. 잠시 뒤 새로 고치거나 [자동 집계 다시 하기]를 눌러 주세요.</div> : null}
+        {oldForm && status === 'final' ? <div className="opr-band info">확정할 때의 예전 부록 모양이에요(PDF 도 같아요). 새 부록으로 바꾸려면 [확정 풀기]를 해 주세요 — 풀면 바로 새 부록으로 바뀌어요.</div> : null}
+        {afterReview ? <div className="opr-band warn">검토 완료한 뒤에 자동 집계가 새로 됐어요({kstWhen(rawAuto.computedAt)}) — 확정하기 전에 숫자와 부록을 한 번 더 확인해 주세요.</div> : null}
         {status === 'final' && unlock === null ? <div className="opr-band good">확정된 보고서예요 — 자동 집계가 바꾸지 않아요. 고치려면 [확정 풀기].</div> : null}
         {status === 'final' && unlock !== null ? (
           <div className="opr-band warn opr-unlock">
