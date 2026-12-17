@@ -328,3 +328,53 @@ comment on column public.it_notice_duties.base_week    is '기준 주의 월요�
 comment on column public.it_notice_duties.rev          is '사람이 저장할 때만 +1 — 동시 수정 검사';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 B (2026-12-17) — 돌아가기 켬/끔 칸 rotate · 순서표 62번 = 이 블록만(파일 맨 끝까지)
+--   사용자 2026-12-17 "담당자는 매일 그 구역을 담당하는거야" → 공지마다 [늘 같은 장소] / [매주 한 칸씩 돌아가기] 를 고름.
+--   rotate = true(기본) → 예전과 같음(매주 한 칸씩) · false → 적은 짝(구역 i ↔ 사람 i) 그대로.
+--   이미 저장된 줄은 기본값 true 로 채워져 예전과 똑같이 돎(담당이 바뀌지 않음). 데이터를 바꾸는 문장 없음(insert·update·delete 없음).
+--   먼저 있어야 하는 것: 59번(이 파일 1~330줄 — 이 표). 여러 번 실행해도 됨(칸은 if not exists, 검사는 같은 이름으로 지우고 다시 — DO 블록 하나).
+--   실행 전에도 앱은 돎 — '늘 같은 장소'로 저장할 때만 "SQL 62번 먼저"(lib/notice/dutyStore.ts 가 42703/PGRST204 + 칸 이름 rotate 로 판단).
+--   SQL Editor 가 "위험한 작업" 창을 띄우면: 검사를 같은 이름으로 지우고 바로 다시 만드는 줄과 아래 되돌리기 예시 글자 때문 — 그대로 실행.
+--   되돌리기(실행 금지 예시): alter table public.it_notice_duties drop column if exists rotate; notify pgrst, 'reload schema';
+--     → 늘 같은 장소로 저장한 담당은 다음 회차부터 매주 돌아가게 됨(검사 it_notice_duties_fixed_pairs 도 칸과 같이 지워짐).
+-- ==================================================================
+do $$
+declare
+  rel regclass := to_regclass('public.it_notice_duties');
+  bad text;
+begin
+  if rel is null then
+    raise exception '담당 표(it_notice_duties)가 아직 없어요 — 순서표 59번(이 파일 1~330줄)을 먼저 실행한 뒤 62번을 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  -- rotate 칸이 이미 다른 모양으로 있으면 멈춤(다시 실행이면 이 블록이 만든 모양이라 통과)
+  select format_type(a.atttypid, a.atttypmod)
+           || case when a.attnotnull then ' not null' else '' end
+           || case when a.atthasdef then ' default' else '' end
+    into bad
+    from pg_attribute a
+   where a.attrelid = rel and a.attname = 'rotate' and a.attnum > 0 and not a.attisdropped;
+  if bad is not null and bad <> 'boolean not null default' then
+    raise exception '담당 표에 rotate 칸이 이미 다른 모양(%)으로 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+  -- 검사 이름이 검사 아닌 것(열쇠·연결)으로 쓰였으면 멈춤(아래 drop constraint if exists 가 그것을 지우지 않게)
+  if exists (select 1 from pg_constraint k
+              where k.conrelid = rel and k.conname = 'it_notice_duties_fixed_pairs' and k.contype <> 'c') then
+    raise exception '담당 표에 it_notice_duties_fixed_pairs 라는 다른 제약이 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- 기본값 true = 이미 저장된 줄은 예전처럼 매주 돎(상수 기본값이라 표를 다시 쓰지 않음)
+  alter table public.it_notice_duties add column if not exists rotate boolean not null default true;
+
+  -- 늘 같은 장소(false)면 구역 수 = 사람 수(줄마다 짝 — 앱 cleanDuty 'pairs' 와 같은 규칙). 돌아가면(true) 안 봄
+  alter table public.it_notice_duties drop constraint if exists it_notice_duties_fixed_pairs;
+  alter table public.it_notice_duties add constraint it_notice_duties_fixed_pairs
+    check (rotate or (jsonb_typeof(zones) = 'array' and cardinality(people) = jsonb_array_length(zones)));
+end
+$$;
+
+comment on column public.it_notice_duties.rotate is 'true = 매주 한 칸씩 돌아감(기본) · false = 늘 같은 장소(구역 i ↔ 사람 i 짝 그대로, 구역 수 = 사람 수)';
+
+notify pgrst, 'reload schema';

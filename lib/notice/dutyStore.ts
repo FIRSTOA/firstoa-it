@@ -6,18 +6,21 @@ import 'server-only';
  * - 표 없음 = 42P01/PGRST205 **만**(isDutyMissingTable). 권한 오류 등 그 밖은 오류로 — "담당 없음"으로 보지 않음.
  * - 담당 결과는 저장하지 않음(계산 = duty.ts). 동시 수정 = rev(사람이 저장할 때만 +1).
  * - 로그·오류엔 code 만(이름·구역·줄 값·details 없음).
+ * - rotate 칸(늘 같은 장소 — SQL 순서표 62번 = notice_duty_schema.sql 블록 B)이 아직 없으면(42703/PGRST204 + 칸 이름) 그 칸만 빼고 한 번 다시 —
+ *   읽기는 '돌아감'으로 보고, 쓰기는 돌아감이면 칸 없이 저장 · **늘 같은 장소면 저장하지 않음**(no_rotate_column — 돌아감으로 몰래 저장되면 담당이 매주 바뀜).
  */
 import { createAdminClient, NOTICE_DUTIES_TABLE, NOTICE_RULES_TABLE, NOTICE_SENDS_TABLE, NOTICES_TABLE } from '@/lib/supabase/server';
 import { parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
 import { NOTICE_BY_MAX } from './config';
 import { cleanDuty, dutyDay, dutyPopupWindow, dutyWeekOf, dutyYmd, todayOccurrence, type DutySpec } from './duty';
-import { occKey, validateRuleSpec } from './schedule';
+import { nextOccurrence, occKey, validateRuleSpec } from './schedule';
 import { noticeStoreError } from './store';
 import type { DutyPopupItem } from './types';
 
 const T = NOTICE_DUTIES_TABLE;
-const COLS =
+const COLS_BASE =
   'notice_id,enabled,start_at,minutes,zones,people,deep_on,deep_minutes,deep_items,desk_items,lead,base_week,rev,updated_by,updated_at';
+const COLS = `${COLS_BASE},rotate`;
 /** 오늘 팝업에서 한 번에 보는 켜진 담당 수(켜진 예약 한도보다 넉넉히) */
 const TODAY_MAX = 50;
 /** 이 이유로 건너뛴 회차만 팝업도 안 띄움 — 카톡 실패·한도·스위치 꺼짐은 팝업과 상관없음(설계 §6-1) */
@@ -39,6 +42,8 @@ type DutyDb = {
   rev: number;
   updated_by: string;
   updated_at: string;
+  /** SQL 62번 전이면 없음(= 돌아감) */
+  rotate?: boolean;
 };
 
 /** 저장된 담당 설정 한 줄 — spec null = 저장된 값이 이상함(duty_invalid) */
@@ -63,6 +68,19 @@ function dutyStoreError(what: string, err: { code?: string | null } | null): Err
   return Object.assign(new Error(`${what}(${code})`), { code, dutyMissing });
 }
 
+/** rotate 칸(SQL 62번)이 아직 없다는 오류인가 — 코드 + 칸 이름 낱말로 좁게 */
+function isMissingRotate(err: { code?: string | null; message?: string | null } | null): boolean {
+  const code = String(err?.code ?? '');
+  return (code === '42703' || code === 'PGRST204') && /\brotate\b/.test(String(err?.message ?? ''));
+}
+
+type DbErr = { code?: string | null; message?: string | null };
+/** 읽기 — rotate 칸까지 읽고, 그 칸이 없으면 빼고 한 번 다시 */
+async function readCols<R extends { error: DbErr | null }>(run: (cols: string) => PromiseLike<R>): Promise<R> {
+  const r = await run(COLS);
+  return r.error && isMissingRotate(r.error) ? run(COLS_BASE) : r;
+}
+
 function rowOf(r: DutyDb): StoredDuty {
   const c = cleanDuty({
     startAt: r.start_at,
@@ -74,6 +92,7 @@ function rowOf(r: DutyDb): StoredDuty {
     deepItems: r.deep_items,
     deskItems: r.desk_items,
     lead: r.lead,
+    rotate: r.rotate !== false,
   });
   const base = String(r.base_week ?? '').slice(0, 10);
   const weekOk = base !== '' && dutyWeekOf(base) === base; // 기준 주는 꼭 월요일
@@ -93,7 +112,8 @@ function rowOf(r: DutyDb): StoredDuty {
 export async function readDuty(noticeId: string): Promise<StoredDuty | null> {
   const nid = parseUuid(noticeId);
   if (!nid) return null;
-  const { data, error } = await createAdminClient().from(T).select(COLS).eq('notice_id', nid).maybeSingle();
+  const sb = createAdminClient();
+  const { data, error } = await readCols((cols) => sb.from(T).select(cols).eq('notice_id', nid).maybeSingle());
   if (error) throw dutyStoreError('담당을 못 읽었어요', error);
   return data ? rowOf(data as unknown as DutyDb) : null;
 }
@@ -115,7 +135,7 @@ export async function readDutyForSend(noticeId: string): Promise<StoredDuty | nu
 
 // ───────── 쓰기 ─────────
 
-export type DutySaveResult = { kind: 'ok'; duty: StoredDuty } | { kind: 'conflict' } | { kind: 'not_found' };
+export type DutySaveResult = { kind: 'ok'; duty: StoredDuty } | { kind: 'conflict' } | { kind: 'not_found' } | { kind: 'no_rotate_column' };
 
 /**
  * 사람이 담당을 저장 — expectedRev null = 처음(insert, 23505 = 그 사이 다른 사람이 만듦 → conflict, 23503 = 공지가 지워짐),
@@ -140,8 +160,19 @@ export async function saveDuty(input: { noticeId: string; expectedRev: number | 
     updated_by: cutBy(input.by),
   };
   const sb = createAdminClient();
+  // rotate 칸 없음(SQL 62번 전): 돌아감이면 칸 없이 한 번 다시, 늘 같은 장소면 저장하지 않음
+  const retry = (error: DbErr | null): 'again' | 'refuse' | null => (error && isMissingRotate(error) ? (s.rotate === false ? 'refuse' : 'again') : null);
   if (input.expectedRev === null) {
-    const { data, error } = await sb.from(T).insert({ notice_id: nid, ...fields }).select(COLS).single();
+    const insertWith = (withRotate: boolean) =>
+      sb
+        .from(T)
+        .insert({ notice_id: nid, ...fields, ...(withRotate ? { rotate: s.rotate !== false } : {}) })
+        .select(withRotate ? COLS : COLS_BASE)
+        .single();
+    let { data, error } = await insertWith(true);
+    const r1 = retry(error);
+    if (r1 === 'refuse') return { kind: 'no_rotate_column' };
+    if (r1 === 'again') ({ data, error } = await insertWith(false));
     if (error) {
       if (error.code === '23505') return { kind: 'conflict' };
       if (error.code === '23503') return { kind: 'not_found' };
@@ -149,12 +180,18 @@ export async function saveDuty(input: { noticeId: string; expectedRev: number | 
     }
     return { kind: 'ok', duty: rowOf(data as unknown as DutyDb) };
   }
-  const { data, error } = await sb
-    .from(T)
-    .update({ ...fields, rev: input.expectedRev + 1 })
-    .eq('notice_id', nid)
-    .eq('rev', input.expectedRev)
-    .select(COLS);
+  const rev = input.expectedRev;
+  const updateWith = (withRotate: boolean) =>
+    sb
+      .from(T)
+      .update({ ...fields, ...(withRotate ? { rotate: s.rotate !== false } : {}), rev: rev + 1 })
+      .eq('notice_id', nid)
+      .eq('rev', rev)
+      .select(withRotate ? COLS : COLS_BASE);
+  let { data, error } = await updateWith(true);
+  const r2 = retry(error);
+  if (r2 === 'refuse') return { kind: 'no_rotate_column' };
+  if (r2 === 'again') ({ data, error } = await updateWith(false));
   if (error) throw dutyStoreError('담당을 못 저장했어요', error);
   const hit = ((data ?? []) as unknown as DutyDb[])[0];
   return hit ? { kind: 'ok', duty: rowOf(hit) } : { kind: 'conflict' };
@@ -164,12 +201,15 @@ export async function saveDuty(input: { noticeId: string; expectedRev: number | 
 export async function setDutyEnabled(input: { noticeId: string; expectedRev: number; enabled: boolean; by: string }): Promise<DutySaveResult> {
   const nid = parseUuid(input.noticeId);
   if (!nid) return { kind: 'not_found' };
-  const { data, error } = await createAdminClient()
-    .from(T)
-    .update({ enabled: input.enabled, rev: input.expectedRev + 1, updated_by: cutBy(input.by) })
-    .eq('notice_id', nid)
-    .eq('rev', input.expectedRev)
-    .select(COLS);
+  const sb = createAdminClient();
+  const { data, error } = await readCols((cols) =>
+    sb
+      .from(T)
+      .update({ enabled: input.enabled, rev: input.expectedRev + 1, updated_by: cutBy(input.by) })
+      .eq('notice_id', nid)
+      .eq('rev', input.expectedRev)
+      .select(cols),
+  );
   if (error) throw dutyStoreError('담당을 못 켜거나 껐어요', error);
   const hit = ((data ?? []) as unknown as DutyDb[])[0];
   return hit ? { kind: 'ok', duty: rowOf(hit) } : { kind: 'conflict' };
@@ -199,7 +239,7 @@ type TodayRule = {
  */
 export async function readTodayDuties(nowMs: number): Promise<DutyPopupItem[]> {
   const sb = createAdminClient();
-  const { data: dd, error: de } = await sb.from(T).select(COLS).eq('enabled', true).limit(TODAY_MAX);
+  const { data: dd, error: de } = await readCols((cols) => sb.from(T).select(cols).eq('enabled', true).limit(TODAY_MAX));
   if (de) throw dutyStoreError('오늘 담당을 못 읽었어요', de);
   const duties = ((dd ?? []) as unknown as DutyDb[]).map(rowOf);
   if (!duties.length) return [];
@@ -216,7 +256,7 @@ export async function readTodayDuties(nowMs: number): Promise<DutyPopupItem[]> {
   const rules = new Map(((rd ?? []) as unknown as TodayRule[]).map((r) => [r.notice_id, r]));
 
   const ymd = dutyYmd(nowMs);
-  const today: { spec: DutySpec; noticeId: string; occ: number; key: string }[] = [];
+  const today: { spec: DutySpec; noticeId: string; occ: number; key: string; next: string | null }[] = [];
   for (const d of duties) {
     const r = rules.get(d.noticeId);
     if (!r) continue;
@@ -232,7 +272,9 @@ export async function readTodayDuties(nowMs: number): Promise<DutyPopupItem[]> {
       console.warn('[notice-duty] 오늘 담당 건너뜀', 'duty_invalid');
       continue;
     }
-    today.push({ spec: d.spec, noticeId: d.noticeId, occ, key: occKey(r.id, occ) });
+    // 다음 회차(건너뛰기 무시) — 집중 청소를 그 달 마지막 회차로(isDeepDay)
+    const nx = nextOccurrence(v.spec, occ);
+    today.push({ spec: d.spec, noticeId: d.noticeId, occ, key: occKey(r.id, occ), next: nx === null ? null : dutyYmd(nx) });
   }
   if (!today.length) return [];
 
@@ -263,7 +305,7 @@ export async function readTodayDuties(nowMs: number): Promise<DutyPopupItem[]> {
       const title = titles.get(t.noticeId);
       if (title === undefined || skipped[i]) return [];
       const w = dutyPopupWindow(t.spec, t.occ);
-      return [{ key: `${t.noticeId}@${ymd}`, title, from: w.from, until: w.until, ...dutyDay(t.spec, ymd) }];
+      return [{ key: `${t.noticeId}@${ymd}`, title, from: w.from, until: w.until, ...dutyDay(t.spec, ymd, t.next) }];
     })
     .sort((a, b) => a.from - b.from);
 }

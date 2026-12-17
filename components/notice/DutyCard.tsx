@@ -21,6 +21,8 @@ export type DutyCardProps = {
   lead: string;
   /** 명단 전체(이름 단추용) */
   people: string[];
+  /** false = 늘 같은 장소(글에 '이번 주'를 안 붙임). 없으면 돌아감 */
+  rotate?: boolean;
   /** 이 기기에서 고른 이름 — 비었거나 명단에 없으면 "안 고른 기기" */
   me: string;
   /** '여럿이 쓰는 기기예요'를 고른 기기 — 매번 전체 담당표만 */
@@ -59,14 +61,14 @@ export default function DutyCard(p: DutyCardProps) {
               {r.todo && <div className="duty-mine-todo">{r.todo}</div>}
             </div>
           ))}
-          {myRows.length > 1 && <div className="duty-mine-todo" style={{ marginTop: 8 }}>이번 주는 구역을 {myRows.length}곳 맡았어요.</div>}
+          {myRows.length > 1 && <div className="duty-mine-todo" style={{ marginTop: 8 }}>{p.rotate === false ? '' : '이번 주는 '}구역을 {myRows.length}곳 맡았어요.</div>}
         </div>
       )}
 
       {known && myRows.length === 0 && (
         <div className="duty-mine is-rest">
           <div className="duty-mine-label">오늘 · {p.when}</div>
-          <div className="duty-mine-zone">{isRest ? '이번 주 공용 구역은 쉬는 차례예요' : '이번 주는 맡은 구역이 없어요'}</div>
+          <div className="duty-mine-zone">{p.rotate === false ? '맡은 구역이 없어요' : isRest ? '이번 주 공용 구역은 쉬는 차례예요' : '이번 주는 맡은 구역이 없어요'}</div>
           <div className="duty-mine-todo">그래도 내 자리는 같이 치워요.</div>
         </div>
       )}
@@ -98,7 +100,7 @@ export default function DutyCard(p: DutyCardProps) {
 
       {p.deep && (
         <div className="duty-deep">
-          <h3>이번 주는 이번 달 집중 청소 주예요</h3>
+          <h3>오늘은 이번 달 집중 청소예요</h3>
           {p.deepItems.length > 0 ? (
             <ul className="duty-list">
               {p.deepItems.map((t) => (

@@ -55,27 +55,25 @@
 .duty-time-row{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:6px;}
 .duty-time-row .nt-field{margin-bottom:0;}
 .duty-sub{font-size:13px; font-weight:800; margin:14px 0 6px; color:var(--ink-900);}
-.duty-grid-head{display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr); gap:8px; font-size:12px; font-weight:700; color:var(--ink-500); margin-bottom:4px;}
-.duty-grid-head span:nth-child(2){visibility:hidden;}
-.duty-grid{display:flex; flex-direction:column; gap:6px;}
-.duty-row{display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr); gap:8px; align-items:start; border-radius:10px; padding:2px;}
+/* 장소 표 — 한 줄 = [번호] 장소 → 사람 이름 [↑↓↔✕], 장소를 적으면 그 아래에 할 일 칸 */
+.duty-mode{margin:2px 0 4px;}
+.duty-next{font-size:12.5px; font-weight:700; color:var(--indigo-600); margin:10px 0 4px;}
+.duty-grid-head{display:grid; grid-template-columns:22px minmax(0,1fr) 16px minmax(0,1fr) 118px; gap:6px; padding:0 4px; font-size:12px; font-weight:700; color:var(--ink-500); margin:6px 0 2px;}
+.duty-grid{display:flex; flex-direction:column; gap:4px;}
+.duty-row{display:grid; grid-template-columns:22px minmax(0,1fr) 16px minmax(0,1fr) auto; grid-template-areas:"num zone arrow person tools" ". todo todo todo ."; gap:4px 6px; align-items:center; border-radius:10px; padding:4px;}
 .duty-row.is-active{background:var(--indigo-50);}
-.duty-cell{display:flex; flex-direction:column; gap:4px; min-width:0;}
-.duty-cell-line{display:flex; align-items:center; gap:4px; min-width:0;}
-.duty-cell-line .nt-input{flex:1 1 0;}
-.duty-num{flex:none; width:18px; font-size:12px; font-weight:700; color:var(--ink-500); text-align:center;}
-.duty-arrow{align-self:center; text-align:center; color:var(--ink-400); font-size:13px;}
-.duty-rest-label{font-size:12.5px; color:var(--ink-500); padding:9px 0 9px 22px;}
-.duty-tools{display:flex; gap:2px; flex:none;}
+.duty-num{grid-area:num; font-size:12px; font-weight:700; color:var(--ink-500); text-align:center;}
+.duty-in-zone{grid-area:zone; min-width:0;}
+.duty-arrow{grid-area:arrow; text-align:center; color:var(--ink-400); font-size:13px;}
+.duty-in-person{grid-area:person; min-width:0;}
+.duty-in-todo{grid-area:todo; min-width:0; font-size:12.5px; padding-top:5px; padding-bottom:5px;}
+.duty-row-add{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px;}
+.duty-row-add .btn{padding:8px 14px; min-height:36px;}
+.duty-tools{grid-area:tools; display:flex; gap:2px; flex:none;}
 .duty-tool{border:1px solid var(--ink-200); background:#fff; color:var(--ink-700); border-radius:7px; width:28px; height:30px; padding:0; font:inherit; font-size:12.5px; cursor:pointer; line-height:1;}
 .duty-tool:hover:not(:disabled){background:var(--ink-100);}
 .duty-tool:disabled{opacity:.35; cursor:default;}
 .duty-tool.is-on{background:var(--indigo-600); border-color:var(--indigo-600); color:#fff;}
-.duty-add{display:flex; gap:6px; align-items:center; min-width:0; margin-top:8px;}
-.duty-add .nt-input{flex:1 1 0;}
-.duty-add .btn{flex:none; padding:8px 12px; min-height:36px;}
-.duty-adds{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:6px;}
-.duty-adds > div{min-width:0;}
 .duty-textarea{min-height:84px; resize:vertical; line-height:1.5;}
 .duty-twin{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
 .duty-twin > div{min-width:0;}
@@ -100,14 +98,13 @@
   .duty-bar .duty-bar-btn{min-height:40px;}
   .duty-time-row{grid-template-columns:1fr 1fr;}
   .duty-grid-head{display:none;}
-  .duty-row{grid-template-columns:minmax(0,1fr); gap:4px; padding:6px; border:1px solid var(--ink-100);}
-  .duty-arrow{display:none;}
-  .duty-rest-label{padding:0 0 0 22px;}
-  .duty-tools{display:none;}
+  /* 핸드폰: 줄마다 카드 — 1) 번호 + 장소 2) → 사람 이름 3) 할 일 4) 단추(누른 줄만) */
+  .duty-row{grid-template-columns:22px minmax(0,1fr); grid-template-areas:"num zone" "arrow person" ". todo" ". tools"; gap:6px; padding:8px; border:1px solid var(--ink-100);}
+  .duty-tools{display:none; justify-content:flex-end;}
   .duty-row.is-active .duty-tools{display:flex;}
   .duty-tool{width:40px; height:40px; font-size:15px;}
-  .duty-adds, .duty-twin{grid-template-columns:1fr;}
-  .duty-add .btn{min-height:44px;}
+  .duty-twin{grid-template-columns:1fr;}
+  .duty-row-add .btn{min-height:44px; flex:1 1 auto;}
   .duty-input-16, .duty-editor .nt-input, .duty-editor textarea{font-size:16px;}
   .duty-col-x{display:none;}
   .duty-future tbody th{width:32%;}

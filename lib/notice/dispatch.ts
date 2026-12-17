@@ -108,7 +108,7 @@ async function decide(rule: DueRule, at: number, plan: Exclude<TickPlan, { kind:
 
   let composed: Awaited<ReturnType<typeof composeNoticeMessage>>;
   try {
-    composed = await composeNoticeMessage(notice, ctx.origin, at); // 담당표 날짜 = 읽은 next_run_at 그대로(늦게 깨도 같은 날)
+    composed = await composeNoticeMessage(notice, ctx.origin, at, rule.spec); // 담당표 날짜 = 읽은 next_run_at 그대로(늦게 깨도 같은 날), 예약 = 집중 청소 판단
   } catch (err) {
     warn('글 만들기 실패(사진 세기·담당 읽기)', codeOf(err));
     return { kind: 'skip', reason: 'read_failed', room: roomText };

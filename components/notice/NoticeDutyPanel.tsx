@@ -24,7 +24,7 @@ import {
   type DutySpec,
 } from '@/lib/notice/duty';
 import type { NoticeDutyView, NoticeRuleView } from '@/lib/notice/types';
-import DutyEditor, { type DutyEditorValue, type DutyFutureRound } from './DutyEditor';
+import DutyEditor, { dutyRowsProblem, trimDutyRows, type DutyEditorValue, type DutyFutureRound } from './DutyEditor';
 import NoticeByField from './NoticeByField';
 import { DUTY_NONE, DUTY_SHARED, dutyMeIn, readDutyMe, rememberDutyMe, subscribeDutyMe } from './dutyMe';
 import { openDuty, refreshDutyToday } from './dutyToday';
@@ -48,10 +48,13 @@ function valueOf(v: NoticeDutyView): DutyEditorValue {
     deepMinutes: s.deepMinutes,
     deepItems: [...s.deepItems],
     deskItems: [...s.deskItems],
+    rotate: s.rotate,
   };
 }
 
-function fieldsOf(v: DutyEditorValue): DutyFields {
+/** 저장·검사용 값 — 표 끝의 빈 줄은 떼고 넘김(trimDutyRows) */
+function fieldsOf(raw: DutyEditorValue): DutyFields {
+  const v = trimDutyRows(raw);
   return {
     startAt: v.startAt,
     minutes: v.minutes,
@@ -62,6 +65,7 @@ function fieldsOf(v: DutyEditorValue): DutyFields {
     deepItems: v.deepItems,
     deskItems: v.deskItems,
     lead: v.lead,
+    rotate: v.rotate,
   };
 }
 
@@ -124,7 +128,8 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
       onDuty(next);
       if (keepEdits && prevView && prevValue && !sameValue(prevValue, valueOf(prevView))) {
         if (prevView.spec.baseWeek !== next.spec.baseWeek) {
-          setValue({ ...prevValue, people: rebaseDuty({ people: prevValue.people, baseWeek: prevView.spec.baseWeek }, next.spec.baseWeek).people });
+          const kept = trimDutyRows(prevValue);
+          setValue({ ...kept, people: rebaseDuty({ people: kept.people, baseWeek: prevView.spec.baseWeek, rotate: kept.rotate }, next.spec.baseWeek).people });
         }
         return;
       }
@@ -166,8 +171,10 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
     void load();
   }, [load, reloadKey, ruleKey]);
 
-  const dirty = !!view && !!value && !sameValue(value, valueOf(view));
-  const spec: DutySpec | null = view && value ? { ...fieldsOf(value), baseWeek: view.spec.baseWeek } : null;
+  const dirty = !!view && !!value && !sameValue(trimDutyRows(value), valueOf(view));
+  // 줄 사이 빈칸이 있으면 짝이 어긋나므로 다음 회차 표를 안 그림(저장·미리 보기도 막음)
+  const rowProblem = value ? dutyRowsProblem(value) : '';
+  const spec: DutySpec | null = view && value && !rowProblem ? { ...fieldsOf(value), baseWeek: view.spec.baseWeek } : null;
 
   // 다음 4회차(건너뛰는 회차는 뺌) — 보이는 순서 그대로가 첫 회차
   const future: DutyFutureRound[] = useMemo(() => {
@@ -221,6 +228,10 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
 
   async function save() {
     if (!view || !value || saving || archived) return;
+    if (rowProblem) {
+      setError(rowProblem);
+      return;
+    }
     const c = cleanDuty(fieldsOf(value));
     if (!c.ok) {
       setError(DUTY_ERROR_TEXT[c.code]);
@@ -246,6 +257,10 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
   /** 지금 고친 값(저장 전이어도)으로 내 화면에만 팝업 — 서버·카톡 안 부름 */
   function preview() {
     if (!value || !view) return;
+    if (rowProblem) {
+      setError(`미리 보기 전에 — ${rowProblem}`);
+      return;
+    }
     const c = cleanDuty(fieldsOf(value));
     if (!c.ok) {
       setError(`미리 보기 전에 — ${DUTY_ERROR_TEXT[c.code]}`);
@@ -268,7 +283,7 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
   if (phase === 'loading') {
     return (
       <div className="panel nt-box">
-        <div className="loading-note">🧹 담당 돌아가기를 읽는 중이에요…</div>
+        <div className="loading-note">🧹 담당 구역을 읽는 중이에요…</div>
       </div>
     );
   }
@@ -276,7 +291,7 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
     return (
       <div className="panel nt-box">
         <div className="nt-note tone-bad" role="alert">
-          🧹 담당 돌아가기를 못 읽었어요{loadError ? ` — ${loadError}` : ''}{' '}
+          🧹 담당 구역을 못 읽었어요{loadError ? ` — ${loadError}` : ''}{' '}
           <button type="button" className="btn btn-ghost" onClick={() => void load()}>
             다시 읽기
           </button>
@@ -302,6 +317,7 @@ function Panel({ noticeId, title, archived, rule, reloadKey, onDuty }: Props) {
         scheduleText={rule ? rule.describe : undefined}
         future={future}
         holidayNotes={holidayNotes}
+        rowProblem={rowProblem}
         me={meText}
         onChangeMe={changeMe}
       />

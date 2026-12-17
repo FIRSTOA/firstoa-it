@@ -18,6 +18,8 @@ export type DutyEditorValue = {
   deepMinutes: number;
   deepItems: string[];
   deskItems: string[];
+  /** true = 매주 한 칸씩 돌아감 · false = 늘 같은 장소(줄마다 장소 ↔ 사람 짝 그대로) */
+  rotate: boolean;
 };
 
 /** '다음 회차' 표의 한 칸(회차) */
@@ -52,6 +54,8 @@ export type DutyEditorProps = {
   future: DutyFutureRound[];
   /** 공휴일 알림 줄들 */
   holidayNotes?: string[];
+  /** 줄 사이 빈칸 등 저장하면 짝이 어긋나는 곳(dutyRowsProblem — '' 면 없음) */
+  rowProblem?: string;
   /** 이 기기에서 고른 이름('' = 안 골랐어요) */
   me: string;
   onChangeMe: () => void;
@@ -61,11 +65,42 @@ const ZONE_MAX = 12;
 const PEOPLE_MAX = 20;
 const ITEMS_MAX = 10;
 
-function splitMany(text: string): string[] {
-  return text
-    .split(/[,，、\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+const BLANK_ZONE: DutyZoneInput = { zone: '', todo: '' };
+
+/** 길이가 len 이 될 때까지 빈 값을 붙인 사본(이미 길면 그대로 사본) */
+function padTo<T>(arr: readonly T[], len: number, blank: T): T[] {
+  const out = arr.slice();
+  while (out.length < len) out.push(blank);
+  return out;
+}
+
+const blankZone = (z: DutyZoneInput | undefined): boolean => !z || (!z.zone.trim() && !z.todo.trim());
+
+/**
+ * 끝의 빈 줄을 뗀 값 — 표는 줄마다 장소 칸과 사람 칸이 늘 같이 보여서, 입력 중엔 두 목록 끝에 빈 값이 붙어 있을 수 있음.
+ * 저장·미리 보기·'저장 안 함' 판단은 이 값으로.
+ */
+export function trimDutyRows(v: DutyEditorValue): DutyEditorValue {
+  let zn = v.zones.length;
+  while (zn > 0 && blankZone(v.zones[zn - 1])) zn--;
+  let pn = v.people.length;
+  while (pn > 0 && !v.people[pn - 1].trim()) pn--;
+  return { ...v, zones: v.zones.slice(0, zn), people: v.people.slice(0, pn) };
+}
+
+/**
+ * 저장하면 장소와 사람 짝이 어긋나는 곳 — 줄 사이에 빈 장소·빈 이름이 있으면 서버 검사가 빈칸을 빼고 당겨서 아래 줄 짝이 바뀜.
+ * 늘 같은 장소면 줄마다 장소와 사람이 둘 다 있어야 함. 문제가 없으면 ''.
+ */
+export function dutyRowsProblem(v: DutyEditorValue): string {
+  const t = trimDutyRows(v);
+  const zi = t.zones.findIndex((z) => !z.zone.trim());
+  if (zi >= 0) return `${zi + 1}번째 줄 장소를 적어 주세요 — 빈 줄은 지우거나 맨 아래로 옮겨 주세요.`;
+  const pi = t.people.findIndex((x) => !x.trim());
+  if (pi >= 0) return `${pi + 1}번째 줄 사람 이름을 적어 주세요 — 빈 줄은 지우거나 맨 아래로 옮겨 주세요.`;
+  if (!t.rotate && t.zones.length > t.people.length) return `${t.people.length + 1}번째 줄 사람 이름을 적어 주세요 — 늘 같은 장소는 줄마다 장소와 사람이 둘 다 있어야 해요.`;
+  if (!t.rotate && t.people.length > t.zones.length) return `${t.zones.length + 1}번째 줄 장소를 적어 주세요 — 늘 같은 장소는 줄마다 장소와 사람이 둘 다 있어야 해요.`;
+  return '';
 }
 
 function moved<T>(arr: T[], i: number, d: -1 | 1): T[] {
@@ -118,40 +153,67 @@ function LinesField({ id, label, hint, items, disabled, onItems }: { id: string;
 export default function DutyEditor(p: DutyEditorProps) {
   const v = p.value;
   const dis = !!p.readOnly || !!p.saving;
-  const [zoneAdd, setZoneAdd] = useState('');
-  const [peopleAdd, setPeopleAdd] = useState('');
   const [swapFrom, setSwapFrom] = useState<number | null>(null);
+  const [focusRow, setFocusRow] = useState<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const [deskOpen, setDeskOpen] = useState(false);
 
   const set = (patch: Partial<DutyEditorValue>) => p.onChange({ ...v, ...patch });
 
-  function addZones() {
-    const names = splitMany(zoneAdd);
-    if (!names.length) return;
-    set({ zones: [...v.zones, ...names.map((zone) => ({ zone, todo: '' }))].slice(0, ZONE_MAX) });
-    setZoneAdd('');
+  // 표에 보이는 줄 수 — 장소·사람 중 긴 쪽, 둘 다 비었으면 빈 줄 3개(화면에만 — 적으면 그때 값이 생김)
+  const n = Math.max(v.zones.length, v.people.length);
+  const rowCount = n === 0 ? 3 : n;
+  const maxRows = v.rotate ? PEOPLE_MAX : ZONE_MAX;
+  const filled = trimDutyRows(v);
+
+  function setZone(i: number, patch: Partial<DutyZoneInput>) {
+    set({ zones: padTo(v.zones, i + 1, BLANK_ZONE).map((z, k) => (k === i ? { ...z, ...patch } : z)) });
   }
-  function addPeople() {
-    const names = splitMany(peopleAdd).filter((n, i, a) => a.indexOf(n) === i && !v.people.includes(n));
-    if (!names.length) return;
-    set({ people: [...v.people, ...names].slice(0, PEOPLE_MAX) });
-    setPeopleAdd('');
+  function setPerson(i: number, name: string) {
+    set({ people: padTo(v.people, i + 1, '').map((x, k) => (k === i ? name : x)) });
   }
+  function addRow() {
+    const len = rowCount + 1;
+    set({ zones: padTo(v.zones, Math.min(len, ZONE_MAX), BLANK_ZONE), people: padTo(v.people, len, '') });
+    setFocusRow(len - 1);
+  }
+  /** 줄째 지움 — 아래 줄은 장소·사람이 같이 한 칸씩 올라옴(짝 그대로) */
+  function removeRow(i: number) {
+    set({ zones: v.zones.filter((_, k) => k !== i), people: v.people.filter((_, k) => k !== i) });
+    setSwapFrom(null);
+  }
+  /** 줄째 옮김 — 장소와 사람이 같이 */
+  function moveRow(i: number, d: -1 | 1) {
+    const j = i + d;
+    if (j < 0 || j >= n) return;
+    const zs = padTo(v.zones, n, BLANK_ZONE);
+    const ps = padTo(v.people, n, '');
+    [zs[i], zs[j]] = [zs[j], zs[i]];
+    [ps[i], ps[j]] = [ps[j], ps[i]];
+    set({ zones: zs, people: ps });
+  }
+  // 새 줄의 장소 칸에 바로 쓰게(장소를 못 쓰는 줄이면 사람 칸)
+  useEffect(() => {
+    if (focusRow === null) return;
+    const zoneEl = document.getElementById(`duty-zone-${focusRow}`) as HTMLInputElement | null;
+    const el = zoneEl && !zoneEl.disabled ? zoneEl : (document.getElementById(`duty-person-${focusRow}`) as HTMLInputElement | null);
+    el?.focus();
+    setFocusRow(null);
+  }, [focusRow]);
+
   function swapClick(i: number) {
     if (swapFrom === null) {
       setSwapFrom(i);
       return;
     }
     if (swapFrom !== i) {
-      const next = v.people.slice();
+      const next = padTo(v.people, Math.max(swapFrom, i) + 1, '');
       [next[swapFrom], next[i]] = [next[i], next[swapFrom]];
       set({ people: next });
     }
     setSwapFrom(null);
   }
 
-  const n = Math.max(v.zones.length, v.people.length);
   const first = p.future[0];
   const cols = p.future.slice(0, 4);
   const tableZones = first ? first.rows.map((r) => r.zone) : [];
@@ -159,11 +221,11 @@ export default function DutyEditor(p: DutyEditorProps) {
   return (
     <div className="panel nt-box duty-editor">
       <details className="nt-fold" open>
-        <summary>🧹 담당 돌아가기{v.enabled ? ' · 켜짐' : ''}</summary>
+        <summary>🧹 담당 구역{v.enabled ? ' · 켜짐' : ''}</summary>
 
         <div className="duty-head">
-          <h3>매주 한 칸씩 돌아가요</h3>
-          <div className="chip-group" role="group" aria-label="담당 돌아가기 켜기">
+          <h3>{v.rotate ? '매주 한 칸씩 돌아가요' : '늘 같은 장소를 맡아요'}</h3>
+          <div className="chip-group" role="group" aria-label="담당 구역 켜기">
             <button type="button" className={`chip${!v.enabled ? ' active' : ''}`} disabled={dis} onClick={() => set({ enabled: false })}>
               끔
             </button>
@@ -212,157 +274,124 @@ export default function DutyEditor(p: DutyEditorProps) {
           여기 시작 시각은 글·팝업에 적는 시각이에요.
         </div>
 
-        <div className="duty-sub">{first ? `다음 회차 ${first.label} — 보이는 순서 그대로 나가요` : '구역과 사람을 넣어 주세요'}</div>
+        <div className="duty-sub">장소와 담당</div>
+        <div className="chip-group duty-mode" role="group" aria-label="담당이 돌아가는지">
+          <button type="button" className={`chip${!v.rotate ? ' active' : ''}`} disabled={dis} onClick={() => set({ rotate: false })}>
+            늘 같은 장소
+          </button>
+          <button type="button" className={`chip${v.rotate ? ' active' : ''}`} disabled={dis} onClick={() => set({ rotate: true })}>
+            매주 한 칸씩 돌아가기
+          </button>
+        </div>
+        <div className="nt-hint">
+          {v.rotate
+            ? '매주 사람이 한 줄씩 아래 장소로 옮겨 가요(맨 아래 사람은 맨 위로). 아래 표는 다음 회차 그대로예요.'
+            : '적은 짝 그대로 매번 같은 장소를 맡아요. 한 분이 두 장소면 이름을 두 줄에 적어요.'}
+        </div>
+        {first && (
+          <div className="duty-next">
+            다음 회차 {first.label}
+            {v.rotate ? ' — 보이는 순서 그대로 나가요' : ''}
+          </div>
+        )}
+
         <div className="duty-grid-head" aria-hidden="true">
-          <span>구역 (이름 · 할 일)</span>
-          <span>→</span>
-          <span>사람</span>
+          <span />
+          <span>장소</span>
+          <span />
+          <span>사람 이름</span>
+          <span />
         </div>
         <div className="duty-grid">
-          {Array.from({ length: n }).map((_, i) => {
+          {Array.from({ length: rowCount }).map((_, i) => {
             const z = v.zones[i];
-            const name = v.people[i];
+            const zone = z?.zone ?? '';
+            const todo = z?.todo ?? '';
+            const name = v.people[i] ?? '';
+            const zoneOff = i >= ZONE_MAX;
+            const real = i < n; // 화면에만 있는 빈 줄이 아님
+            const zoneHint = zoneOff ? '쉬는 차례' : i === 0 ? '장소 (예: 탕비실)' : v.rotate && name && !zone && i >= filled.zones.length ? '비우면 쉬는 차례' : '장소';
             return (
               <div key={i} className={`duty-row${active === i ? ' is-active' : ''}`} onClick={() => setActive(i)} onFocus={() => setActive(i)}>
-                <div className="duty-cell">
-                  {z ? (
-                    <>
-                      <div className="duty-cell-line">
-                        <span className="duty-num">{i + 1}</span>
-                        <input
-                          className="nt-input"
-                          aria-label={`구역 ${i + 1} 이름`}
-                          maxLength={20}
-                          value={z.zone}
-                          disabled={dis}
-                          placeholder="구역 이름"
-                          onChange={(e) => set({ zones: v.zones.map((x, k) => (k === i ? { ...x, zone: e.target.value } : x)) })}
-                        />
-                        <span className="duty-tools">
-                          <button type="button" className="duty-tool" aria-label="위로" disabled={dis || i === 0} onClick={() => set({ zones: moved(v.zones, i, -1) })}>
-                            ↑
-                          </button>
-                          <button type="button" className="duty-tool" aria-label="아래로" disabled={dis || i === v.zones.length - 1} onClick={() => set({ zones: moved(v.zones, i, 1) })}>
-                            ↓
-                          </button>
-                          <button type="button" className="duty-tool" aria-label="구역 지우기" disabled={dis || v.zones.length <= 1} onClick={() => set({ zones: v.zones.filter((_, k) => k !== i) })}>
-                            ✕
-                          </button>
-                        </span>
-                      </div>
-                      <div className="duty-cell-line">
-                        <span className="duty-num" />
-                        <input
-                          className="nt-input"
-                          aria-label={`구역 ${i + 1} 할 일`}
-                          maxLength={60}
-                          value={z.todo}
-                          disabled={dis}
-                          placeholder="할 일 (비워도 돼요)"
-                          onChange={(e) => set({ zones: v.zones.map((x, k) => (k === i ? { ...x, todo: e.target.value } : x)) })}
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <div className="duty-rest-label">쉬는 차례</div>
-                  )}
-                </div>
-                <div className="duty-arrow" aria-hidden="true">
+                <span className="duty-num">{i + 1}</span>
+                <input
+                  id={`duty-zone-${i}`}
+                  className="nt-input duty-in-zone"
+                  aria-label={`${i + 1}번째 줄 장소`}
+                  maxLength={20}
+                  value={zone}
+                  disabled={dis || zoneOff}
+                  placeholder={zoneHint}
+                  onChange={(e) => setZone(i, { zone: e.target.value })}
+                />
+                <span className="duty-arrow" aria-hidden="true">
                   →
-                </div>
-                <div className="duty-cell">
-                  {name !== undefined ? (
-                    <div className="duty-cell-line">
-                      <input
-                        className="nt-input"
-                        aria-label={`사람 ${i + 1}`}
-                        maxLength={10}
-                        value={name}
-                        disabled={dis}
-                        placeholder="이름"
-                        onChange={(e) => set({ people: v.people.map((x, k) => (k === i ? e.target.value : x)) })}
-                      />
-                      <span className="duty-tools">
-                        <button type="button" className="duty-tool" aria-label="위로" disabled={dis || i === 0} onClick={() => set({ people: moved(v.people, i, -1) })}>
-                          ↑
-                        </button>
-                        <button type="button" className="duty-tool" aria-label="아래로" disabled={dis || i === v.people.length - 1} onClick={() => set({ people: moved(v.people, i, 1) })}>
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          className={`duty-tool${swapFrom === i ? ' is-on' : ''}`}
-                          aria-label="자리 바꾸기 — 두 사람을 차례로 누르세요"
-                          title="자리 바꾸기 — 두 사람을 차례로 누르세요"
-                          disabled={dis}
-                          onClick={() => swapClick(i)}
-                        >
-                          ↔
-                        </button>
-                        <button type="button" className="duty-tool" aria-label="사람 지우기" disabled={dis || v.people.length <= 1} onClick={() => set({ people: v.people.filter((_, k) => k !== i) })}>
-                          ✕
-                        </button>
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
+                </span>
+                <input
+                  id={`duty-person-${i}`}
+                  className="nt-input duty-in-person"
+                  aria-label={`${i + 1}번째 줄 사람 이름`}
+                  maxLength={10}
+                  value={name}
+                  disabled={dis}
+                  placeholder="사람 이름"
+                  onChange={(e) => setPerson(i, e.target.value)}
+                />
+                <span className="duty-tools">
+                  <button type="button" className="duty-tool" aria-label="이 줄 위로" disabled={dis || !real || i === 0} onClick={() => moveRow(i, -1)}>
+                    ↑
+                  </button>
+                  <button type="button" className="duty-tool" aria-label="이 줄 아래로" disabled={dis || !real || i >= n - 1} onClick={() => moveRow(i, 1)}>
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className={`duty-tool${swapFrom === i ? ' is-on' : ''}`}
+                    aria-label="사람만 자리 바꾸기 — 두 줄을 차례로 누르세요"
+                    title="사람만 자리 바꾸기 — 두 줄을 차례로 누르세요"
+                    disabled={dis}
+                    onClick={() => swapClick(i)}
+                  >
+                    ↔
+                  </button>
+                  <button type="button" className="duty-tool" aria-label="이 줄 지우기" disabled={dis || !real} onClick={() => removeRow(i)}>
+                    ✕
+                  </button>
+                </span>
+                {!zoneOff && (zone !== '' || todo !== '') && (
+                  <input
+                    className="nt-input duty-in-todo"
+                    aria-label={`${i + 1}번째 줄 할 일`}
+                    maxLength={60}
+                    value={todo}
+                    disabled={dis}
+                    placeholder="할 일 (비워도 돼요 · 팝업에만 보여요)"
+                    onChange={(e) => setZone(i, { todo: e.target.value })}
+                  />
+                )}
               </div>
             );
           })}
         </div>
-        {swapFrom !== null && <div className="nt-hint" style={{ marginTop: 6 }}>{v.people[swapFrom] || '이 사람'}과 바꿀 사람의 ↔ 를 눌러 주세요. 같은 걸 다시 누르면 취소돼요.</div>}
-
-        <div className="duty-adds">
-          <div>
-            <label className="nt-label" htmlFor="duty-zone-add" style={{ marginTop: 6 }}>
-              구역 더하기 ({v.zones.length}/{ZONE_MAX})
-            </label>
-            <div className="duty-add">
-              <input
-                id="duty-zone-add"
-                className="nt-input"
-                value={zoneAdd}
-                disabled={dis || v.zones.length >= ZONE_MAX}
-                placeholder="쉼표로 여러 개"
-                onChange={(e) => setZoneAdd(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addZones();
-                  }
-                }}
-              />
-              <button type="button" className="btn btn-ghost" disabled={dis || !zoneAdd.trim()} onClick={addZones}>
-                더하기
-              </button>
-            </div>
-          </div>
-          <div>
-            <label className="nt-label" htmlFor="duty-people-add" style={{ marginTop: 6 }}>
-              사람 더하기 ({v.people.length}/{PEOPLE_MAX})
-            </label>
-            <div className="duty-add">
-              <input
-                id="duty-people-add"
-                className="nt-input"
-                value={peopleAdd}
-                disabled={dis || v.people.length >= PEOPLE_MAX}
-                placeholder="쉼표로 여러 개"
-                onChange={(e) => setPeopleAdd(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addPeople();
-                  }
-                }}
-              />
-              <button type="button" className="btn btn-ghost" disabled={dis || !peopleAdd.trim()} onClick={addPeople}>
-                더하기
-              </button>
-            </div>
-          </div>
+        {swapFrom !== null && <div className="nt-hint" style={{ marginTop: 6 }}>{v.people[swapFrom] || '이 줄 사람'}과 바꿀 줄의 ↔ 를 눌러 주세요. 같은 걸 다시 누르면 취소돼요.</div>}
+        <div className="duty-row-add">
+          <button type="button" className="btn btn-ghost" disabled={dis || rowCount >= maxRows} onClick={addRow}>
+            + 한 줄 더하기
+          </button>
+          <span className="nt-hint">
+            장소 {filled.zones.length}/{ZONE_MAX} · 사람 {filled.people.length}/{v.rotate ? PEOPLE_MAX : ZONE_MAX}
+          </span>
         </div>
-        <div className="nt-hint">한 구역에 두 명이 필요하면 구역을 두 번 적어요. 이름이 같은 사람은 홍길동A처럼 구분해 주세요.</div>
+        {p.rowProblem && (
+          <div className="nt-note tone-warn" style={{ marginTop: 8 }}>
+            {p.rowProblem}
+          </div>
+        )}
+        <div className="nt-hint">
+          {v.rotate
+            ? '사람이 장소보다 많으면 맨 아래 줄은 장소를 비워 두세요(그 주 쉬는 차례). 한 장소에 두 명이면 장소를 두 줄 적어요. 이름이 같은 분은 홍길동A처럼 나눠 적어요.'
+            : '한 장소에 두 명이면 장소를 두 줄 적어요(이름은 줄마다). 이름이 같은 분은 홍길동A처럼 나눠 적어요.'}
+        </div>
 
         <div className="duty-sub">집중 청소</div>
         <div className="duty-switch-row">
@@ -401,7 +430,7 @@ export default function DutyEditor(p: DutyEditorProps) {
           <LinesField id="duty-desk-items" label="내 자리 목록" hint={`최대 ${ITEMS_MAX}개. 비우면 이 목록 없이 나가요.`} items={v.deskItems} disabled={dis} onItems={(deskItems) => set({ deskItems })} />
         </details>
 
-        {cols.length > 0 && (
+        {v.rotate && cols.length > 0 && (
           <>
             <div className="duty-sub">다음 회차 담당표</div>
             <div className={`duty-future${p.dirty ? ' is-stale' : ''}`}>

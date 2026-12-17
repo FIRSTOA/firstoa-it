@@ -1,5 +1,7 @@
 // 공지 '담당 돌아가기' 계산 — 순수 함수(값 import 는 './schedule' 만, 화면·서버 공용). 설계 docs/tasks/2026-12-17-duty-rotation.md 맨 위 OR1~OR14 → §15 C1~C11 → §3.
 // 담당 = 사람[((구역 번호 − k) mod n + n) mod n], k = (회차가 든 주의 월요일 − 기준 주 월요일) ÷ 7 — 매주 사람이 **다음 구역으로** 한 칸씩(OR3).
+// rotate=false(늘 같은 장소 — 사용자 2026-12-17 "담당자는 매일 그 구역을 담당") 면 k 는 늘 0 = 적은 짝(장소 → 사람) 그대로. 한 사람이 여러 장소를 맡을 수 있음(이름 겹침 허용).
+// 집중 청소 = 그 달 **마지막 회차** — 예약을 알면 다음 회차가 다음 달인지로, 모르면 회차 + 7일이 다음 달인지로(주 1회 예약이면 둘이 같음).
 // 달력 주로만 셈(쉰 주에도 순번은 흘러감 — OR4). 결과는 저장하지 않음. 날짜·요일·주는 전부 한국 시각(UTC+9 고정 — C2: 08:50 은 UTC 로 전날 23:50).
 // 실제 사람·구역 이름은 DB 에만 — 이 파일 예시는 홍길동.
 import { isValidYmd, kstDateWithWeekday, nextOccurrence, upcoming, type NoticeRuleSpec } from './schedule';
@@ -26,6 +28,8 @@ export type DutyFields = {
   deskItems: string[];
   /** 총괄 이름('' = 없음) */
   lead: string;
+  /** true = 매주 한 칸씩 돌아감 · false = 늘 같은 장소(zones[i] ↔ people[i] 짝 그대로, 두 목록 길이가 같음) */
+  rotate: boolean;
 };
 
 /** baseWeek = 기준 주 월요일 'YYYY-MM-DD'(한국) */
@@ -46,8 +50,10 @@ export type DutyDay = {
   deepItems: string[];
   deskItems: string[];
   lead: string;
-  /** 명단 전체(그 주 차례 순) */
+  /** 명단 전체(그 주 차례 순, 겹친 이름은 한 번) */
   people: string[];
+  /** false = 늘 같은 장소(팝업 글이 '이번 주' 대신 그냥 '맡은 구역') */
+  rotate: boolean;
 };
 
 /** '다음 회차' 표의 한 회차 */
@@ -98,6 +104,7 @@ export function dutyDefaults(): DutyFields {
     deepItems: [...DUTY_DEFAULT_DEEP_ITEMS],
     deskItems: [...DUTY_DEFAULT_DESK_ITEMS],
     lead: '',
+    rotate: true,
   };
 }
 
@@ -145,6 +152,11 @@ function weeksFrom(baseWeek: string, ymd: string): number {
   return Number.isFinite(k) ? k : 0;
 }
 
+/** 몇 칸 돌았나 — 늘 같은 장소면 0(rotate 가 없으면 돌아감) */
+function shiftOf(d: { baseWeek: string; rotate?: boolean }, ymd: string): number {
+  return d.rotate === false ? 0 : weeksFrom(d.baseWeek, ymd);
+}
+
 /** k 주째의 사람 차례 — [j] = j번째 구역 담당, 구역 수를 넘는 자리 = 쉬는 차례 */
 function orderAt(people: readonly string[], k: number): string[] {
   return people.map((_, j) => people[mod(j - k, people.length)]);
@@ -171,24 +183,37 @@ function assignAt(zones: readonly DutyZone[], people: readonly string[], k: numb
 }
 
 /** 그 날(한국 날짜)이 든 주의 담당. 이름이 같은 구역(한 구역에 두 명)은 한 줄로 합침 */
-export function assignDuty(d: Pick<DutySpec, 'zones' | 'people' | 'baseWeek'>, ymd: string): { rows: DutyRow[]; rest: string[] } {
-  return assignAt(d.zones, d.people, weeksFrom(d.baseWeek, ymd));
+export function assignDuty(d: Pick<DutySpec, 'zones' | 'people' | 'baseWeek'> & { rotate?: boolean }, ymd: string): { rows: DutyRow[]; rest: string[] } {
+  return assignAt(d.zones, d.people, shiftOf(d, ymd));
 }
 
 /**
  * 기준 주를 ymd 가 든 주로 다시 잡고 사람 차례도 그 주 순서로 돌려 놓음 — **담당은 하나도 안 바뀜**(앞뒤 어느 주든).
- * 편집 화면이 보여 주는 명단 = 이 결과(첫 사람 = 첫 구역), 저장도 "보이는 순서 + 그 주"(설계 §3-3).
+ * 편집 화면이 보여 주는 명단 = 이 결과(첫 사람 = 첫 구역), 저장도 "보이는 순서 + 그 주"(설계 §3-3). 늘 같은 장소면 명단은 그대로(주만 바뀜).
  */
-export function rebaseDuty<T extends Pick<DutySpec, 'people' | 'baseWeek'>>(d: T, ymd: string): T {
+export function rebaseDuty<T extends Pick<DutySpec, 'people' | 'baseWeek'> & { rotate?: boolean }>(d: T, ymd: string): T {
   const week = dutyWeekOf(ymd);
   if (!week) return d;
-  return { ...d, people: orderAt(d.people, weeksFrom(d.baseWeek, ymd)), baseWeek: week };
+  return { ...d, people: orderAt(d.people, shiftOf(d, ymd)), baseWeek: week };
 }
 
-/** 이번 회차가 그 달 마지막인가(회차 날짜 + 7일이 다음 달 — OR5). deepOn 이 꺼져 있으면 늘 false */
-export function isDeepDay(d: Pick<DutySpec, 'deepOn'>, ymd: string): boolean {
+/**
+ * 이번 회차가 그 달 마지막인가. deepOn 이 꺼져 있으면 늘 false.
+ * nextYmd(예약이 알려 준 다음 회차 날짜)가 있으면 그것이 다음 달인지로 — 매일·평일 예약도 그 달 마지막 회차 하나만.
+ * 없으면(예약을 모름·끝남) 회차 날짜 + 7일이 다음 달인지로(OR5 — 주 1회 예약이면 같은 답).
+ */
+export function isDeepDay(d: Pick<DutySpec, 'deepOn'>, ymd: string, nextYmd?: string | null): boolean {
   const n = dayNumOf(ymd);
-  return d.deepOn && Number.isFinite(n) && ymdOfDayNum(n + 7).slice(0, 7) !== ymd.slice(0, 7);
+  if (!d.deepOn || !Number.isFinite(n)) return false;
+  if (typeof nextYmd === 'string' && isValidYmd(nextYmd)) return nextYmd.slice(0, 7) !== ymd.slice(0, 7);
+  return ymdOfDayNum(n + 7).slice(0, 7) !== ymd.slice(0, 7);
+}
+
+/** 예약의 다음 회차 날짜(한국) — 건너뛰기 표시는 안 봄(건너뛴 회차도 그 달의 회차로 셈). 없으면 null */
+function nextYmdOf(rule: NoticeRuleSpec | undefined, occMs: number): string | null | undefined {
+  if (!rule) return undefined;
+  const n = nextOccurrence(rule, occMs);
+  return n === null ? null : dutyYmd(n);
 }
 
 // ───────── 글 ─────────
@@ -212,9 +237,9 @@ export function dutyWhenText(d: Pick<DutySpec, 'startAt' | 'minutes' | 'deepMinu
   return `${startTimeText(d.startAt)}부터 ${minutesText(deep ? d.deepMinutes : d.minutes)}`;
 }
 
-/** 그날 담당 + 글자(팝업·띠·미리 보기가 쓰는 모양) */
-export function dutyDay(d: DutySpec, ymd: string): DutyDay {
-  const deep = isDeepDay(d, ymd);
+/** 그날 담당 + 글자(팝업·띠·미리 보기가 쓰는 모양). nextYmd = 예약의 다음 회차 날짜(집중 청소 판단 — isDeepDay) */
+export function dutyDay(d: DutySpec, ymd: string, nextYmd?: string | null): DutyDay {
+  const deep = isDeepDay(d, ymd, nextYmd);
   const { rows, rest } = assignDuty(d, ymd);
   return {
     rows,
@@ -224,7 +249,8 @@ export function dutyDay(d: DutySpec, ymd: string): DutyDay {
     deepItems: [...d.deepItems],
     deskItems: [...d.deskItems],
     lead: d.lead,
-    people: rebaseDuty(d, ymd).people,
+    people: [...new Set(rebaseDuty(d, ymd).people)],
+    rotate: d.rotate !== false,
   };
 }
 
@@ -241,17 +267,17 @@ function textOf(d: DutySpec, dateLabel: string, deep: boolean, a: { rows: DutyRo
   return lines.join('\n');
 }
 
-/** 그 회차(ms — 예약이 읽은 next_run_at 그대로, C1)의 담당표 글 */
-export function dutyText(d: DutySpec, occMs: number): string {
+/** 그 회차(ms — 예약이 읽은 next_run_at 그대로, C1)의 담당표 글. rule = 그 예약(집중 청소를 그 달 마지막 회차로 — 없으면 + 7일로) */
+export function dutyText(d: DutySpec, occMs: number, rule?: NoticeRuleSpec): string {
   const ymd = dutyYmd(occMs);
-  return textOf(d, kstDateWithWeekday(occMs), isDeepDay(d, ymd), assignDuty(d, ymd));
+  return textOf(d, kstDateWithWeekday(occMs), isDeepDay(d, ymd, nextYmdOf(rule, occMs)), assignDuty(d, ymd));
 }
 
 /** 앞으로 나올 수 있는 **가장 긴** 담당표 글(C6 — 사람 수만큼의 차례 × 집중 청소 주까지, 날짜도 가장 긴 꼴) */
 export function longestDutyText(d: DutySpec): string {
   let best = '';
   let len = -1;
-  for (let k = 0; k < Math.max(1, d.people.length); k++) {
+  for (let k = 0; k < (d.rotate === false ? 1 : Math.max(1, d.people.length)); k++) {
     const a = assignAt(d.zones, d.people, k);
     for (const deep of d.deepOn ? [false, true] : [false]) {
       const t = textOf(d, '12/22(화)', deep, a);
@@ -294,7 +320,7 @@ export function dutyOccurrence(rule: NoticeRuleSpec, skipAtMs: number | null, no
 /** 지금 보내기·미리 보기의 담당표 글 — 서버(compose)와 화면 초안 미리 보기가 같이 씀. 붙일 날짜가 없으면 null(duty_no_rule) */
 export function dutyTextNow(d: DutySpec, rule: NoticeRuleSpec, skipAtMs: number | null, nowMs: number): string | null {
   const occ = dutyOccurrence(rule, skipAtMs, nowMs);
-  return occ ? dutyText(d, occ.ms) : null;
+  return occ ? dutyText(d, occ.ms, rule) : null;
 }
 
 /** 팝업이 떠 있는 때 — 안내 시각 ~ (시작 시각과 안내 시각 중 늦은 쪽) + 60분(기본 08:50~10:00) */
@@ -327,7 +353,7 @@ export function dutyRounds(d: DutySpec, rule: NoticeRuleSpec, skipAtMs: number |
   let ms = dutyEditOccurrence(rule, d, skipAtMs, nowMs);
   while (ms !== null && out.length < n) {
     const ymd = dutyYmd(ms);
-    out.push({ ms, ymd, label: kstDateWithWeekday(ms), ...dutyDay(d, ymd) });
+    out.push({ ms, ymd, label: kstDateWithWeekday(ms), ...dutyDay(d, ymd, nextYmdOf(rule, ms)) });
     ms = nextUnskipped(rule, skipAtMs, ms);
   }
   return out;
@@ -409,6 +435,7 @@ export type DutyErrorCode =
   | 'people'
   | 'person_text'
   | 'person_dup'
+  | 'pairs'
   | 'items'
   | 'item_text'
   | 'lead_text'
@@ -425,6 +452,7 @@ export const DUTY_ERROR_TEXT: Readonly<Record<DutyErrorCode, string>> = {
   people: `사람은 1~${DUTY_PEOPLE_MAX}명으로 넣어 주세요.`,
   person_text: `사람 이름은 ${DUTY_PERSON_LEN}자까지, 한 칸에 한 명씩 적어 주세요.`,
   person_dup: '같은 이름이 두 번 있어요 — 이름이 같은 분은 홍길동A처럼 나눠 적어 주세요.',
+  pairs: '늘 같은 장소로 두려면 줄마다 장소와 사람 이름을 둘 다 적어 주세요.',
   items: `할 일 목록은 ${DUTY_ITEMS_MAX}개까지예요.`,
   item_text: `할 일 한 줄은 ${DUTY_ITEM_LEN}자까지예요.`,
   lead_text: `총괄 이름은 ${DUTY_LEAD_LEN}자까지예요.`,
@@ -477,6 +505,8 @@ export function cleanDuty(
   }
   if (zones.length < 1 || zones.length > DUTY_ZONES_MAX) return bad('zones');
 
+  // 없으면 돌아감(예전 값·SQL 62번 전 줄)
+  const rotate = o.rotate !== false;
   const people: string[] = [];
   for (const p of Array.isArray(o.people) ? o.people.slice(0, 100) : []) {
     const name = oneLine(p);
@@ -484,10 +514,13 @@ export function cleanDuty(
     if (!name) continue;
     // 쉼표 = 두 사람을 한 칸에, '*' = 기기 기억 값(여럿이·담당 아님)과 겹침
     if (len(name) > DUTY_PERSON_LEN || /[,，、]/.test(name) || name.startsWith('*')) return bad('person_text');
-    if (people.includes(name)) return bad('person_dup');
+    // 늘 같은 장소면 한 사람이 여러 장소를 맡을 수 있음(돌아갈 때만 겹침 금지 — 차례가 꼬임)
+    if (rotate && people.includes(name)) return bad('person_dup');
     people.push(name);
   }
   if (people.length < 1 || people.length > DUTY_PEOPLE_MAX) return bad('people');
+  // 늘 같은 장소 = 줄마다 장소 ↔ 사람 짝 — 남는 장소·사람이 있으면 누가 어디인지 모름
+  if (!rotate && people.length !== zones.length) return bad('pairs');
 
   const lists: string[][] = [];
   for (const src of [o.deepItems, o.deskItems]) {
@@ -510,6 +543,6 @@ export function cleanDuty(
 
   return {
     ok: true,
-    duty: { startAt, minutes: o.minutes, zones, people, deepOn: o.deepOn === true, deepMinutes: o.deepMinutes, deepItems, deskItems, lead },
+    duty: { startAt, minutes: o.minutes, zones, people, deepOn: o.deepOn === true, deepMinutes: o.deepMinutes, deepItems, deskItems, lead, rotate },
   };
 }

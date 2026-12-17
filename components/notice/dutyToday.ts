@@ -22,6 +22,8 @@ export type DutyTodayItem = {
   rows: { zone: string; todo: string; names: string[] }[];
   rest: string[];
   people: string[];
+  /** false = 늘 같은 장소(팝업 글에 '이번 주'를 안 붙임). 옛 응답엔 없음 = 돌아감 */
+  rotate?: boolean;
 };
 
 /** preview = 공지 화면 미리 보기(확인해도 기록 안 함) · manual = 홈 띠에서 다시 연 것(이미 확인했어도 안 닫힘) */

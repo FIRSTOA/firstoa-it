@@ -43,8 +43,9 @@ const TEXT: Record<string, string> = {
   ...DUTY_ERROR_TEXT,
   name_needed: '쓰는 분 이름을 먼저 적어 주세요 — 누가 담당을 정했는지 기록에 남겨요(전화번호·메일 주소는 안 돼요).',
   denied: '이 앱 화면에서만 할 수 있어요.',
-  duty_off: '담당 돌아가기는 아직 준비 중이에요 — 켜지면 쓸 수 있어요.',
+  duty_off: '담당 구역은 아직 준비 중이에요 — 켜지면 쓸 수 있어요.',
   no_duty_table: '담당 표가 아직 없어요 — 순서표 59번 SQL 먼저 실행해 주세요.',
+  no_rotate_column: "'늘 같은 장소'는 순서표 62번 SQL 을 먼저 실행해야 저장돼요 — 그 전에는 '매주 한 칸씩'으로만 저장할 수 있어요.",
   no_table: '공지 표가 아직 없어요 — 순서표 43번 SQL 먼저 실행해 주세요.',
   invalid: '번호나 입력 모양이 이상해요 — 화면을 새로 고쳐 주세요.',
   not_found: '없는 공지이거나 아직 담당을 저장하지 않았어요 — 화면을 새로 고쳐 주세요.',
@@ -119,6 +120,7 @@ function viewOf(noticeId: string, have: StoredDuty | null, rule: NoticeRuleView 
 async function resultOf(noticeId: string, r: DutySaveResult, rule: NoticeRuleView | null): Promise<DutyOk | DutyFail> {
   if (r.kind === 'ok') return { ok: true, duty: viewOf(noticeId, r.duty, rule, Date.now()) };
   if (r.kind === 'not_found') return fail('not_found');
+  if (r.kind === 'no_rotate_column') return fail('no_rotate_column');
   return { ...fail('conflict'), duty: viewOf(noticeId, await readDuty(noticeId), rule, Date.now()) };
 }
 

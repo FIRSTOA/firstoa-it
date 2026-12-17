@@ -13,6 +13,7 @@ import 'server-only';
  */
 import { NOTICE_DUTY_ENABLED, NOTICE_PHOTO_MAX, noticeRoomByKey } from './config';
 import { dutyText, dutyTextNow, longestDutyText, type DutySpec } from './duty';
+import type { NoticeRuleSpec } from './schedule';
 import { readDutyForSend } from './dutyStore';
 import { buildNoticeMessage } from './message';
 import { countNoticePhotos } from './photoStore';
@@ -24,13 +25,16 @@ export type NoticeComposeResult =
   | { ok: true; message: string; photoCount: number; room: string; roomKey: string; roomLabel: string }
   | { ok: false; code: 'empty' | 'too_long' | 'room_unknown' | 'no_origin' | 'duty_no_rule' | 'duty_invalid' };
 
-/** 담당표 글 — 없으면 ''. occMs = 예약 회차(읽은 next_run_at 그대로 — C1), 없으면(지금 보내기·미리 보기) 규칙을 읽어 오늘 → 다음 회차(C3 — 예약이 꺼져 있어도 읽음) */
-async function dutyPart(noticeId: string, occMs?: number): Promise<{ ok: true; text: string } | { ok: false; code: 'duty_no_rule' | 'duty_invalid' }> {
+/**
+ * 담당표 글 — 없으면 ''. occMs = 예약 회차(읽은 next_run_at 그대로 — C1), 없으면(지금 보내기·미리 보기) 규칙을 읽어 오늘 → 다음 회차(C3 — 예약이 꺼져 있어도 읽음).
+ * occRule = 그 회차의 예약(깨움이 이미 읽은 것 — 집중 청소를 그 달 마지막 회차로 셈. 없으면 + 7일로).
+ */
+async function dutyPart(noticeId: string, occMs?: number, occRule?: NoticeRuleSpec): Promise<{ ok: true; text: string } | { ok: false; code: 'duty_no_rule' | 'duty_invalid' }> {
   if (!NOTICE_DUTY_ENABLED) return { ok: true, text: '' };
   const duty = await readDutyForSend(noticeId);
   if (!duty?.enabled) return { ok: true, text: '' };
   if (!duty.spec) return { ok: false, code: 'duty_invalid' };
-  if (occMs !== undefined) return { ok: true, text: dutyText(duty.spec, occMs) };
+  if (occMs !== undefined) return { ok: true, text: dutyText(duty.spec, occMs, occRule) };
   const rule = await readRule(noticeId);
   const text = rule ? dutyTextNow(duty.spec, rule.spec, rule.skipAt ? Date.parse(rule.skipAt) : null, Date.now()) : null;
   return text === null ? { ok: false, code: 'duty_no_rule' } : { ok: true, text };
@@ -47,7 +51,7 @@ export function fitsWithDuty(n: { title: string; body: string }, duty: DutySpec,
   return built.ok || built.code !== 'too_long';
 }
 
-export async function composeNoticeMessage(notice: NoticeComposeInput, origin: string, occMs?: number): Promise<NoticeComposeResult> {
+export async function composeNoticeMessage(notice: NoticeComposeInput, origin: string, occMs?: number, occRule?: NoticeRuleSpec): Promise<NoticeComposeResult> {
   const room = noticeRoomByKey(String(notice.roomKey ?? ''));
   if (!room) return { ok: false, code: 'room_unknown' };
   const photoCount = await countNoticePhotos(String(notice.albumId ?? ''));
@@ -55,7 +59,7 @@ export async function composeNoticeMessage(notice: NoticeComposeInput, origin: s
   // 사진이 있는데 링크 앞부분을 못 만들면 사진 줄이 빠진 글이 나가므로 보내지 않음
   if (photoCount > 0 && !/^https?:\/\/[^/\s]+$/i.test(base)) return { ok: false, code: 'no_origin' };
   const albumUrl = photoCount > 0 ? `${base}/album?id=${notice.albumId}` : '';
-  const duty = await dutyPart(String(notice.id ?? ''), occMs);
+  const duty = await dutyPart(String(notice.id ?? ''), occMs, occRule);
   if (!duty.ok) return { ok: false, code: duty.code };
   const built = buildNoticeMessage({ title: notice.title, body: notice.body, photoCount, albumUrl, dutyText: duty.text });
   if (!built.ok) return { ok: false, code: built.code };

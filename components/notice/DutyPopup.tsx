@@ -116,6 +116,7 @@ function Popup() {
           deskItems={item.deskItems}
           lead={item.lead}
           people={item.people}
+          rotate={item.rotate}
           me={me === DUTY_SHARED || me === DUTY_NONE ? '' : me}
           shared={me === DUTY_SHARED}
           onPick={rememberDutyMe}
