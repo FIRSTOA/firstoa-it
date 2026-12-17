@@ -61,11 +61,17 @@ export default function OverhaulPlaceList({
   const [topError, setTopError] = useState('');
 
   const isPlace = mode === 'place';
+  const isSpecDiff = mode === 'specDiff';
   const hideKind = canHideMode(mode) ? mode : null;
   // 치우기를 쓸 수 있는 목록인가(= 줄 앞 체크칸·치우기 단추를 보일 것인가)
   const canHide = !!onHide && !!hideKind;
   const specOf = (d: DeviceView) => spec[d.assetId] ?? d.specToStockDefault;
-  const canSave = (d: DeviceView) => !done[d.assetId] && isStockShelf(shelf[d.assetId] ?? '', d.category) && !d.serial.blocksStock;
+  const canSave = (d: DeviceView) =>
+    isSpecDiff
+      ? !done[d.assetId] && !d.serial.blocksStock && specOf(d)
+      : !done[d.assetId] && isStockShelf(shelf[d.assetId] ?? '', d.category) && !d.serial.blocksStock;
+  // 사양 다름 목록에는 선반 칸이 없음 → 위치는 빈 글자(서버는 위치를 안 쓰고 사양만 씀)
+  const locOf = (d: DeviceView) => (isSpecDiff ? '' : (shelf[d.assetId] ?? '').trim());
   const rest = useMemo(() => devices.filter((d) => !done[d.assetId]), [devices, done]);
 
   const run = async (items: PlaceItem[]) => {
@@ -84,7 +90,7 @@ export default function OverhaulPlaceList({
       const nextSpec: Record<string, { text: string; tone: Tone }> = {};
       for (const r of list) {
         if (r.ok) {
-          nextDone[r.assetId] = r.location ?? items.find((i) => i.assetId === r.assetId)?.location ?? '';
+          nextDone[r.assetId] = r.location || items.find((i) => i.assetId === r.assetId)?.location || '(사양만)';
           if (r.specNote) nextSpec[r.assetId] = r.specNote;
         } else nextFail[r.assetId] = r.reason || '저장하지 못했어요';
       }
@@ -107,12 +113,12 @@ export default function OverhaulPlaceList({
     }
   };
 
-  const saveOne = (d: DeviceView) => run([{ assetId: d.assetId, location: (shelf[d.assetId] ?? '').trim(), spec: specOf(d) }]);
+  const saveOne = (d: DeviceView) => run([{ assetId: d.assetId, location: locOf(d), spec: specOf(d) }]);
   const saveChecked = () =>
     run(
       rest
         .filter((d) => picked.has(d.assetId) && canSave(d))
-        .map((d) => ({ assetId: d.assetId, location: (shelf[d.assetId] ?? '').trim(), spec: specOf(d) })),
+        .map((d) => ({ assetId: d.assetId, location: locOf(d), spec: specOf(d) })),
     );
   const checkedReady = rest.filter((d) => picked.has(d.assetId) && canSave(d)).length;
 
@@ -161,10 +167,14 @@ export default function OverhaulPlaceList({
       ) : null}
       {topError ? <div className="oh-band is-bad">{topError}</div> : null}
       {canHide && hideBlocked ? <div className="oh-band is-warn">{hideBlocked}</div> : null}
-      {isPlace || canHide ? (
+      {isPlace || isSpecDiff || canHide ? (
         <div className="oh-place-bar">
           <span className="oh-sub">
-            {isPlace ? '선반은 재고(상품화완료) 선반만 저장돼요. 서버가 한 번 더 확인해요.' : '치우기는 이 목록에서만 숨겨요 — 기록·IT재고·시트는 그대로예요.'}
+            {isPlace
+              ? '선반은 재고(상품화완료) 선반만 저장돼요. 서버가 한 번 더 확인해요.'
+              : isSpecDiff
+                ? 'IT재고 시트의 사양 칸만 바꿔요 — 위치·비고는 안 건드려요. 치우기는 이 목록에서만 숨겨요.'
+                : '치우기는 이 목록에서만 숨겨요 — 기록·IT재고·시트는 그대로예요.'}
           </span>
           <span className="oh-bar-btns">
             {canHide ? (
@@ -182,6 +192,11 @@ export default function OverhaulPlaceList({
                 {busy ? '저장 중…' : `선택한 것 저장 (${checkedReady})`}
               </button>
             ) : null}
+            {isSpecDiff ? (
+              <button type="button" className="btn btn-primary oh-btn" disabled={busy || !stockWriteOn || checkedReady === 0} onClick={saveChecked}>
+                {busy ? '쓰는 중…' : `선택한 것 사양 쓰기 (${checkedReady})`}
+              </button>
+            ) : null}
           </span>
         </div>
       ) : null}
@@ -192,7 +207,7 @@ export default function OverhaulPlaceList({
       <table className="m-cards oh-table oh-devices">
         <thead>
           <tr>
-            {isPlace || canHide ? (
+            {isPlace || isSpecDiff || canHide ? (
               <th data-m="check" data-label="선택">
                 선택
               </th>
@@ -224,9 +239,9 @@ export default function OverhaulPlaceList({
                 선반 정하기
               </th>
             ) : null}
-            {isPlace || canHide ? (
-              <th data-m="actions" data-label={isPlace ? '저장' : '치우기'}>
-                {isPlace ? '저장' : '치우기'}
+            {isPlace || isSpecDiff || canHide ? (
+              <th data-m="actions" data-label={isPlace ? '저장' : isSpecDiff ? '사양 쓰기' : '치우기'}>
+                {isPlace ? '저장' : isSpecDiff ? '사양 쓰기 · 치우기' : '치우기'}
               </th>
             ) : null}
           </tr>
@@ -243,7 +258,7 @@ export default function OverhaulPlaceList({
             const serialBad = d.serial.blocksStock;
             return (
               <tr key={d.assetId} className={`oh-row${placed ? ' is-done' : ''}`}>
-                {isPlace || canHide ? (
+                {isPlace || isSpecDiff || canHide ? (
                   <td className="oh-td-check">
                     {placed ? null : (
                       <input
@@ -288,6 +303,18 @@ export default function OverhaulPlaceList({
                   <td>
                     <div className="oh-spec">앱 {d.specLabel || '-'}</div>
                     <div className="oh-spec oh-dim">IT재고 {d.stockSpecLabel || '-'}</div>
+                    {placed ? (
+                      <div className="oh-hint is-good">IT재고 사양: {doneSpec[d.assetId]?.text ?? '바꿈'} ✓</div>
+                    ) : (
+                      <>
+                        {serialBad ? <div className="oh-hint is-bad">시리얼이 달라서 이 기기는 IT재고에 쓰지 않아요.</div> : null}
+                        {failed[d.assetId] ? <div className="oh-hint is-bad">{failed[d.assetId]}</div> : null}
+                        <label className="oh-check">
+                          <input type="checkbox" checked={specOf(d)} onChange={(e) => setSpec((p) => ({ ...p, [d.assetId]: e.target.checked }))} />
+                          <span>IT재고 사양도 바꾸기</span>
+                        </label>
+                      </>
+                    )}
                   </td>
                 ) : null}
                 {mode === 'check' ? (
@@ -356,7 +383,7 @@ export default function OverhaulPlaceList({
                     )}
                   </td>
                 ) : null}
-                {isPlace || canHide ? (
+                {isPlace || isSpecDiff || canHide ? (
                   <td className="oh-td-act">
                     {placed ? null : (
                       <>
@@ -368,6 +395,25 @@ export default function OverhaulPlaceList({
                             onClick={() => saveOne(d)}
                           >
                             저장
+                          </button>
+                        ) : null}
+                        {isSpecDiff ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary oh-btn"
+                            disabled={busy || !stockWriteOn || !canSave(d)}
+                            title={
+                              !specOf(d)
+                                ? "'IT재고 사양도 바꾸기'를 체크해야 써요"
+                                : serialBad
+                                  ? '시리얼이 달라서 쓰지 않아요'
+                                  : !stockWriteOn
+                                    ? 'IT재고 쓰기가 꺼져 있어요'
+                                    : 'IT재고에 앱 사양을 써요'
+                            }
+                            onClick={() => saveOne(d)}
+                          >
+                            📥 IT재고에 사양 쓰기
                           </button>
                         ) : null}
                         {hideButton(d)}

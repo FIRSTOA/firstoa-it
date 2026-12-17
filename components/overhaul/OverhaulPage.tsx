@@ -391,11 +391,13 @@ export default function OverhaulPage() {
       return { error: res.error || '저장하지 못했어요' };
     }
     const out: PlaceOutcome[] = res.results.map((r) => {
-      const ok = stockOk(r.location);
+      // 위치를 안 보낸 줄(사양 다름 목록) = 사양 결과로 성공 여부를 봄
+      const specOnly = !items.find((i) => i.assetId === r.assetId)?.location;
+      const ok = specOnly ? stockOk(r.spec) : stockOk(r.location);
       return {
         assetId: r.assetId,
         ok,
-        reason: ok ? undefined : r.location.text,
+        reason: ok ? undefined : specOnly ? r.spec?.text || '사양을 쓰지 못했어요' : r.location.text,
         location: items.find((i) => i.assetId === r.assetId)?.location,
         specNote: r.spec ? stockInfo(r.spec) : undefined,
       };
@@ -774,7 +776,7 @@ export default function OverhaulPage() {
             mode={tab}
             devices={groups[tab]}
             stockWriteOn={stockWriteOn}
-            onPlace={tab === 'place' ? place : undefined}
+            onPlace={tab === 'place' || tab === 'specDiff' ? place : undefined}
             onHide={canHideMode(tab) ? (rows) => hideRows(tab, rows) : undefined}
             hideBusy={hideBusy}
             hideBlocked={hideNoColumn}
