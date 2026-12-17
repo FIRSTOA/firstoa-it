@@ -976,6 +976,21 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **표 이름 상수가 `lib/supabase/server.ts` 가 아니라 `lib/inventory/config.ts` 에** 있습니다(①에서 다른 파일을 안 고치려고). ②에서 옮겨도 됩니다.
 - 스위치 꺼짐일 때 **DB 에 적는 code 는 `'switch_off'`**(SQL 머리 주석의 허용 목록), **함수가 돌려주는 code 는 `'import_off'`** — 두 글자가 다릅니다.
 - **로그인 붙일 때 같이 막을 곳**: `app/inventory-migration/actions.ts` 전부(이미 `requireUser`) · `/inventory-migration` 화면(자산번호·업체명이 나감).
+
+### ②단계 M0 — 준비(화면 변화 0) — 2026-12-17
+
+설계 `docs/tasks/2026-12-17-inventory-read-from-db.md`(**§7 작업 분해 M0~M4 → §4 팀장 결정 R1~R15 → §5 write-through** 가 본문보다 우선). 사용자 답(2026-12-17): **① 화면은 10분 전 재고로 봐도 됨**(앱에서 고친 값은 바로) · **② IT재고 시트는 IT 팀만 고침**(②를 켜는 날 5탭을 보기 전용으로 — 그때 다시 물을 것) · **③ 겹친 자산번호 12대는 나중에**(`🔢 자산번호 바꾸기`로).
+- **M0 는 아무 화면도 안 바꿉니다** — `INVENTORY_READ_SOURCE='sheets'` 이고 **`INVENTORY_DB_SCOPES` 가 빈 배열**이라 스위치를 'db' 로 바꿔도 전부 시트입니다(되돌리기 두 겹 — R2). 입구 `readInventoryAssets` 를 **부르는 곳은 아직 0곳**.
+- **읽기 입구는 `lib/inventory/readSource.ts` 한 곳**(server-only) — 화면·서버 액션이 `INVENTORY_READ_SOURCE` 를 직접 보고 갈라지게 만들지 말 것(갈래가 45군데로 흩어짐). **`listAllAssets`·`listAllAssetsUnified` 본문은 안 고치고 부르는 쪽만 한 줄씩**(R1).
+  앱 DB 읽기가 실패해도 **시트로 안 돌아감**(ITAS M7 과 같은 생각) — 예외는 표가 아예 없을 때(42P01/PGRST205) 한 번 + 로그 `fallback_no_table`. 실패하면 `failed` 를 다섯 탭으로 채워 **"0대"로 안 보이게**.
+- **`lib/inventory/dbAsset.ts`(순수) = `sheets.ts mapRowToAsset` 의 거울** — 파생 칸(status·spec·cpuType·gubunCode·isNew·malicious·storage·screen·subItem·ram·reservedBy/At·sheetRow·repairPending)을 **기존 순수 함수를 import 해서** 계산(사본 금지). 한 칸이라도 다르면 **숫자가 조용히 갈라짐**. qa-checker 가 칸마다 견줌(2026-12-17 전부 일치).
+  `SPEC_CLASSIFIED_CATEGORIES`·`SUB_ITEM_CATEGORIES` 두 상수만 사본 — `sheets.ts` 와 **같이 고칠 것**(파일 머리 주석).
+- **담기 열쇠가 `Asset.sheetRow`(진짜 시트 줄 번호)로 바뀜** — 그 전에는 "품목 안 차례"라 시트 가운데 빈 줄이 있으면 뒤가 전부 밀렸음. **바꾼 첫 담기에서 옛 줄이 `removed_at`, 새 줄이 담김**(진짜 삭제 없음 — delete 권한 없음). `/inventory-migration` 의 `사라짐`·`새로` 숫자가 한 번 크게 나오는 것은 **정상**.
+- **홈을 열면 10분마다 저절로 담기**(`app/home/page.tsx` `after()` → `runInventoryImport({trigger:'auto'})`, 간격 `INVENTORY_IMPORT_AUTO_GAP_MS`). 새 cron·SQL·환경값 0. 겹침은 기존 `claimStockImportRun` 조건부 차지. **밤·주말엔 안 돎**(아무도 안 보는 시간에 전송량 안 씀 — 그게 맞음).
+  `trigger` 는 **DB 에 저장되지 않고 로그 글자로만** 씀(표에 trigger 칸이 없음) → SQL 변경 없이 값을 더해도 됨.
+- **칸 묶음 `STOCK_READ_SETS`(count/list/detail)는 아직 질의를 안 좁힘** — `assetStore.readStockAssets` 가 값 칸 전부를 읽음. **M1 에서 `readStockAssetsFields(cols)` 를 더해 메울 것**(안 하면 2,908줄 × 모든 칸이라 Supabase 전송량 월 250GB 통에 부담). `history`(비고)는 상태·새기기·악성·회수 판정에 필요해 `list` 에 꼭 들어감.
+- **커밋이 섞였음(2026-12-17)**: M0-A·D·F(`importFromSheets`·`assetStore`·`config`·`app/home/page.tsx`)가 `git stash pop` 이 인덱스를 되살린 탓에 **"커밋 기록 갱신(prebuild)" 커밋 `392f119` 에 딸려 들어갔음**(메시지와 내용이 다름). qa-checker 는 사후 통과. **`git commit` 을 파일 이름 없이 하지 말 것** — 이 저장소는 `git add -A` 금지 규칙과 같은 까닭.
+- 다음(M1) = `/pc-lifecycle` + `/sales` 둘만 앱 DB 로(그 화면 값으로 **아무것도 안 씀**·숫자가 밖으로 안 나감). **스위치를 켜는 커밋은 사용자 승인 뒤.** 영업웹 창구 셋(`it-stock/1`·`it-device/1`·`it-reserve/1`)은 ②에서 **한 글자도 안 건드림**.
 - 다음 단계(설계 §6): ② 화면이 앱 DB 를 읽게(**빨라짐 + 구글시트 분당 60회 한도에서 풀림**, 영업웹 창구 숫자가 바뀌므로 integration-rules 추천) → ③ 쓰기를 앱 DB 로·시트는 거울(integration-rules 필수) → ④ 시트 끄기.
   ②단계 전에 사용자에게 받아야 할 것: 시트에서 직접 고치기를 앱으로 옮길지 · **시트 K2·L2(업체명·종료일) 수식 글자 그대로**(종료일이 works 어느 칸인지 기록이 없음) · 영업웹에 미리 알릴지.
 

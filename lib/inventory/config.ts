@@ -9,8 +9,9 @@
  *   ③ INVENTORY_WRITE_SOURCE     쓰기를 어디에 하나
  *   ③~④ INVENTORY_SHEET_MIRROR   앱 DB → 시트 거울
  *
- * **②③④ 값은 아직 아무 코드도 읽지 않습니다**(지금은 ①단계 — 화면·창구·쓰기는 전부 구글시트 그대로).
- * 그 세 줄은 단계마다 비상 되돌리기가 "한 줄"이 되게 미리 자리만 잡아 둔 것입니다 — ①에서는 건드리지 마세요.
+ * **② 는 2026-12-17 부터 lib/inventory/readSource.ts 가 읽습니다** — 다만 아래 `INVENTORY_DB_SCOPES` 가 비어 있으면 전부 구글시트입니다.
+ * **③④ 값은 아직 아무 코드도 읽지 않습니다**(화면 쓰기·창구는 전부 구글시트 그대로).
+ * 그 줄들은 단계마다 비상 되돌리기가 "한 줄"이 되게 미리 자리만 잡아 둔 것입니다 — 켜는 커밋은 사용자 승인 뒤입니다.
  */
 
 /**
@@ -25,8 +26,9 @@
 export const INVENTORY_IMPORT_ENABLED = true; // 2026-12-17 켬 — 사용자 승인("둘다해")
 
 /**
- * ② 화면·창구가 재고를 어디서 읽나. **아직 아무 코드도 읽지 않는 값**(②단계에서 lib/inventory/sheets.ts 읽기 함수가 봅니다).
- * 'sheets' = 지금처럼 구글시트 / 'db' = 앱 DB. ①에서는 'sheets' 그대로 두세요.
+ * ② 화면이 재고를 어디서 읽나 — **읽는 곳은 lib/inventory/readSource.ts `readInventoryAssets` 한 곳**(2026-12-17 M0-C).
+ * 'sheets' = 지금처럼 구글시트 / 'db' = 앱 DB. **'db' 로 바꿔도 아래 `INVENTORY_DB_SCOPES` 에 적은 화면만** 앱 DB 를 읽습니다.
+ * 영업웹 창구(/api/export/*)와 쓰기 판단에 쓰는 읽기는 이 값과 상관없이 늘 구글시트입니다(설계 R7·R8).
  */
 export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'sheets';
 
@@ -190,3 +192,116 @@ export type InventoryImportCode = (typeof INVENTORY_IMPORT_CODES)[number];
 
 /** 모델 사전 탭 이름 — 로그·결과 표에서 품목(탭) 이름과 나란히 쓰는 글자 */
 export const STOCK_MODEL_TAB_LABEL = '품목항목';
+
+// ───────── ② 화면이 앱 DB 를 읽게 — 화면 목록·칸 묶음 (2026-12-17 M0-C) ─────────
+//
+// 설계 docs/tasks/2026-12-17-inventory-read-from-db.md §4-1(R2 되돌리기 두 겹) · §4-6(전송량).
+// **읽는 곳은 lib/inventory/readSource.ts `readInventoryAssets` 한 곳뿐**입니다 —
+// 화면·서버 액션이 INVENTORY_READ_SOURCE 를 직접 보고 갈라지게 만들지 마세요(갈래가 45군데로 흩어집니다).
+
+/**
+ * 앱 DB 로 읽을 수 있는 **화면 이름**(scope). 이름을 지어 두는 까닭 = 되돌리기를 **화면 하나씩** 하려고(R2).
+ * 새 화면을 옮길 때 여기에 이름을 한 줄 더하고, 그 화면이 `readInventoryAssets('<이름>')` 를 부릅니다.
+ */
+export type InventoryReadScope =
+  /** M1 — PC 세대·교체 검토 (/pc-lifecycle) */
+  | 'pc-lifecycle'
+  /** M1 — 판매리스트 (/sales) */
+  | 'sales'
+  /** M2 — 재고 현황판 (/inventory-status) */
+  | 'inventory-status'
+  /** M2 — 홈 IT재고 카드 */
+  | 'home-card'
+  /** M2 — 입고 📊 통계 */
+  | 'receiving-stats'
+  /** M2 — 입고 화면의 IT재고 칸 */
+  | 'receiving-inventory'
+  /** M2 — 자산 이력의 빈 '무엇' 칸 채우기 */
+  | 'asset-history'
+  /** M2 — 청구 "IT재고에서 시리얼로 찾기" */
+  | 'billing-serial'
+  /** M3 — IT 재고 리스트 (/) */
+  | 'inventory';
+
+/**
+ * **앱 DB 로 읽는 화면 목록** — 비어 있으면 `INVENTORY_READ_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
+ *
+ * 되돌리기 두 겹(R2): ⓐ 위 `INVENTORY_READ_SOURCE = 'sheets'` 한 줄이면 전부 시트로,
+ * ⓑ 사고가 난 화면 하나만 되돌리려면 **이 목록에서 그 이름만** 빼면 됩니다.
+ * 목록을 늘리는 커밋은 **사용자 승인 뒤**(묶음마다 배포하고 눈으로 숫자를 견준 뒤 다음 화면).
+ */
+export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [];
+
+/** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */
+type StockReadColumn = keyof typeof STOCK_FIELD_MAX | 'category' | 'sheet_row';
+
+/**
+ * **화면마다 읽을 칸 묶음**(R12 · §4-6 전송량). Supabase 전송량은 영업웹·택배와 한 통(월 250GB)을 쓰므로,
+ * 2,900줄짜리 목록을 **모든 칸**으로 읽는 길을 화면에 열어 두지 않습니다.
+ *
+ * 왜 이렇게 나눴나(한 줄): **화면에 보이거나 판정에 쓰는 칸만 `list` 에 두고, 길고 한 대만 볼 때 쓰는 상세 사양·금액은 `detail` 로 미룹니다.**
+ *  - `count`  = 상태별 대수만 셀 때. 상태는 **위치 + 비고**로 매번 계산하므로 둘은 뺄 수 없고(lib/inventory/status.ts),
+ *               `asset_id` 는 '수리 보냄'(입고 대장)과 맞추는 열쇠라 같이 둡니다(60자라 전송량에 거의 안 보탬).
+ *  - `list`   = 목록·거르기·현황판·통계·PC 세대. 표에 보이는 칸 + 구분/사양 등급 판정에 쓰는 칸까지.
+ *  - `detail` = **기기 상세 창에서 그 한 대만**. 오버홀 펼침(OS·CPU·메인보드 …)과 업체명·금액이 여기 있습니다.
+ *
+ * **`history`(비고)는 어느 묶음에서도 못 뺍니다** — 상태·'새기기'·악성·회수 토막·실재고 배지 판정이 전부 이 글자를 봅니다.
+ * `vga`·`extra` 는 `Asset` 에 자리가 없어 어느 묶음에도 없습니다(읽지 않음).
+ */
+export const STOCK_READ_SETS = {
+  count: ['category', 'asset_id', 'location', 'history'],
+  list: [
+    'category',
+    'sheet_row',
+    'asset_id',
+    'location',
+    'history',
+    'model',
+    'brand',
+    'serial_no',
+    'spec_label',
+    'gubun_code',
+    'screen',
+    'sub_item',
+    'reserved_by',
+    'reserved_at',
+  ],
+  detail: [
+    'category',
+    'sheet_row',
+    'asset_id',
+    'location',
+    'history',
+    'model',
+    'brand',
+    'serial_no',
+    'spec_label',
+    'gubun_code',
+    'screen',
+    'sub_item',
+    'reserved_by',
+    'reserved_at',
+    'os',
+    'cpu',
+    'motherboard',
+    'memory',
+    'gpu',
+    'ssd',
+    'hdd',
+    'power',
+    'case_name',
+    'manager',
+    'vendor',
+    'purchase_price',
+    'client_name',
+    'end_date',
+    'overhaul_date',
+    'usage_class',
+  ],
+} as const satisfies Record<string, readonly StockReadColumn[]>;
+
+/** 칸 묶음 이름 — `readInventoryAssets(scope, { fields })` 가 받는 값 */
+export type InventoryFieldSet = keyof typeof STOCK_READ_SETS;
+
+/** 읽기 입구 로그 머리 — code·scope·건수·ms 만(자산번호·업체명·비고 값 금지) */
+export const INVENTORY_READ_LOG_TAG = '[inventory-read]';
