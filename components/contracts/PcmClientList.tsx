@@ -19,10 +19,16 @@ type Props = {
 
 const SITE_SHOW = 3;
 
+/** works 현장 칸이 '-' 같은 빈 표시면 뺌 */
+function realSites(c: ClientSummary): string[] {
+  return c.sites.map((x) => x.trim()).filter((x) => x && !/^[-–—.·\s]+$/.test(x));
+}
+
 function siteLine(c: ClientSummary): string {
-  if (!c.sites.length) return '';
-  const head = c.sites.slice(0, SITE_SHOW).join(' · ');
-  return c.sites.length > SITE_SHOW ? `${head} 외 ${c.sites.length - SITE_SHOW}곳` : head;
+  const sites = realSites(c);
+  if (!sites.length) return '';
+  const head = sites.slice(0, SITE_SHOW).join(' · ');
+  return sites.length > SITE_SHOW ? `${head} 외 ${sites.length - SITE_SHOW}곳` : head;
 }
 
 function dateLine(c: ClientSummary): string {
@@ -75,7 +81,8 @@ export default function PcmClientList({ overview, refreshing }: Props) {
                 <button
                   key={ch.key}
                   type="button"
-                  className={filter === ch.key ? 'chip active' : 'chip'}
+                  // 처음 보기(유지보수 중)는 핸드폰 '필터 n개 적용' 에 안 세게 chip-on
+                  className={filter === ch.key ? (ch.key === 'active' ? 'chip chip-on' : 'chip active') : 'chip'}
                   aria-pressed={filter === ch.key}
                   onClick={() => setFilter(ch.key)}
                 >
