@@ -3,9 +3,11 @@
 import { startTransition, useEffect, useState } from 'react';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import { showNewTag, showStocktakeCheck } from '@/lib/inventory/outboundClear';
+import { STATUS_ICON_LEGEND, STOCKTAKE_ICON, statusIconOf } from '@/lib/inventory/statusIcon';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
 import { kstTodayNow, shortYmd, ymdFromSheetText } from '@/lib/stockReserve/due';
 import type { Asset, RepairPendingMark } from '@/lib/types';
+import './inventory/statusIcon.css';
 
 // 2,800줄 가까이를 한 번에 그리면 화면이 1초쯤 멈춰서, 처음엔 앞부분만 그려 바로 보여 주고
 // 나머지는 이어서(startTransition — 그리는 동안에도 스크롤·클릭이 막히지 않게) 그립니다.
@@ -145,6 +147,71 @@ function repairBadgeTitle(mark: RepairPendingMark): string {
   return `수리 보냄(입고 대장 수리입고예정·입고대기) — ${days}${vendor}. 돌아왔으면 입고 대장에서 '입고완료 처리' 를 눌러 주세요.`;
 }
 
+/**
+ * 상태 칸 — 2026-12-18 부터 상품화완료는 파란 '상', 상품화준비중은 노란 '오',
+ * 실재고 확인은 '✓' 아이콘입니다(글자·설명은 lib/inventory/statusIcon.ts 한 곳).
+ * 그 밖 상태(임대중·수리중·판매·폐기·기타·미정)는 예전처럼 글자 배지 그대로.
+ */
+function StatusCell({
+  item,
+  stocktakeConfirmations,
+  onToast,
+}: {
+  item: Asset;
+  stocktakeConfirmations: Record<string, StocktakeConfirmation>;
+  onToast: (msg: string) => void;
+}) {
+  const icon = statusIconOf(item.status);
+  // 나간 기기(임대중·출고 뒤)는 ✓ 를 안 보여 줌 — 화면에서만, 조사 기록은 그대로(outboundClear §3-5·§6-3)
+  const confirmed = stocktakeConfirmations[item.assetId];
+  const showCheck = showStocktakeCheck({
+    location: item.location,
+    history: item.history,
+    scannedAt: confirmed?.scannedAt,
+  });
+  const checkTitle = confirmed
+    ? `실재고체크완료 — ${formatKstDateTime(confirmed.scannedAt)} (${confirmed.location})`
+    : STOCKTAKE_ICON.label;
+  return (
+    <>
+      {icon ? (
+        <span className={`sti-icon sti-${icon.tone}`} title={icon.label} aria-label={icon.label}>
+          {icon.mark}
+        </span>
+      ) : (
+        <span className={`badge badge-${item.status}`}>{item.status}</span>
+      )}
+      {item.malicious && <span className="badge badge-악성">악성</span>}
+      {/* 수리 보냄 — 입고 대장 `수리입고예정 · 입고대기`(2026-12-17). 상태 칸은 그대로 두고 덧붙인 표시라
+          임대중 기기에도 붙음. 30일 넘으면 진한 빨강. 날짜가 붙어 뜻이 통하므로 글자 배지 그대로 둡니다. */}
+      {item.repairPending && (
+        <span
+          className="badge badge-수리중"
+          style={
+            item.repairPending.stale
+              ? { marginLeft: '4px', background: 'var(--red-600)', color: '#fff' }
+              : { marginLeft: '4px' }
+          }
+          title={repairBadgeTitle(item.repairPending)}
+        >
+          🔧 수리 보냄{item.repairPending.days !== null ? ` ${item.repairPending.days}일` : ''}
+        </span>
+      )}
+      {showCheck && (
+        <button
+          type="button"
+          className={`sti-icon sti-${STOCKTAKE_ICON.tone} sti-btn`}
+          title={checkTitle}
+          aria-label={checkTitle}
+          onClick={() => onToast(checkTitle)}
+        >
+          {STOCKTAKE_ICON.mark}
+        </button>
+      )}
+    </>
+  );
+}
+
 type Props = {
   items: Asset[];
   disabled: boolean;
@@ -192,6 +259,19 @@ export default function InventoryTable({
   const rows = renderAll ? items : items.slice(0, FIRST_PAINT_ROWS);
   return (
     <div className="panel" style={{ paddingTop: '6px' }}>
+      {/* 상태 아이콘 설명 — 아이콘 글자·설명은 lib/inventory/statusIcon.ts 한 곳 */}
+      <div className="sti-legend">
+        <span>상태 표시</span>
+        {STATUS_ICON_LEGEND.map((ic) => (
+          <span key={ic.mark} className="sti-legend-item">
+            <span className={`sti-icon sti-${ic.tone}`} aria-hidden="true">
+              {ic.mark}
+            </span>
+            {ic.label}
+          </span>
+        ))}
+        <span>그 밖 상태는 글자 그대로</span>
+      </div>
       {/* 핸드폰에선 카드(m-cards) — data-m 은 components/MobileTableCards.tsx 참고 */}
       <table className="m-cards">
         <thead>
@@ -244,38 +324,7 @@ export default function InventoryTable({
               <td>{item.model}</td>
               <td>{item.location || '-'}</td>
               <td>
-                <span className={`badge badge-${item.status}`}>{item.status}</span>
-                {item.malicious && <span className="badge badge-악성">악성</span>}
-                {/* 수리 보냄 — 입고 대장 `수리입고예정 · 입고대기`(2026-12-17). 상태 칸은 그대로 두고 덧붙인 표시라
-                    임대중 기기에도 붙음. 30일 넘으면 진한 빨강. */}
-                {item.repairPending && (
-                  <span
-                    className="badge badge-수리중"
-                    style={
-                      item.repairPending.stale
-                        ? { marginLeft: '4px', background: 'var(--red-600)', color: '#fff' }
-                        : { marginLeft: '4px' }
-                    }
-                    title={repairBadgeTitle(item.repairPending)}
-                  >
-                    🔧 수리 보냄{item.repairPending.days !== null ? ` ${item.repairPending.days}일` : ''}
-                  </span>
-                )}
-                {/* 나간 기기(임대중·출고 뒤)는 ✅ 를 안 보여 줌 — 화면에서만, 조사 기록은 그대로(outboundClear §3-5·§6-3) */}
-                {showStocktakeCheck({ location: item.location, history: item.history, scannedAt: stocktakeConfirmations[item.assetId]?.scannedAt }) && (
-                  <button
-                    type="button"
-                    className="badge badge-상품화완료"
-                    style={{ cursor: 'pointer', border: 'none', marginLeft: '4px' }}
-                    onClick={() => {
-                      const c = stocktakeConfirmations[item.assetId];
-                      onToast(`실재고체크완료 — ${formatKstDateTime(c.scannedAt)} (${c.location})`);
-                    }}
-                    title="클릭하면 언제 확인됐는지 보여요"
-                  >
-                    ✅ 실재고체크완료
-                  </button>
-                )}
+                <StatusCell item={item} stocktakeConfirmations={stocktakeConfirmations} onToast={onToast} />
               </td>
               <td>
                 <HistoryCell history={item.history} />

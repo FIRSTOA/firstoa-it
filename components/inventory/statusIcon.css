@@ -1,0 +1,56 @@
+/* IT 재고 리스트 상태 아이콘 — 2026-12-18
+   app/globals.css 는 두 PC 가 늘 같이 고치는 파일이라 따로 둡니다. 접두 .sti-
+   글자(mark)·설명(label)은 lib/inventory/statusIcon.ts 한 곳. */
+
+.sti-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.sti-blue { background: var(--blue-100); color: var(--blue-600); }
+.sti-amber { background: var(--amber-100); color: var(--amber-600); }
+.sti-green { background: var(--green-100); color: var(--green-600); }
+
+/* 실재고 확인 아이콘은 누르면 언제 확인했는지 알려 줘서 단추입니다 */
+.sti-btn {
+  border: none;
+  padding: 0;
+  margin-left: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* 표 위 설명 줄 */
+.sti-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 2px 2px 8px;
+  font-size: 12px;
+  color: var(--ink-500);
+}
+
+.sti-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sti-legend .sti-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 11.5px;
+}
+
+@media (max-width: 640px) {
+  .sti-legend { gap: 4px 10px; font-size: 11.5px; }
+}
