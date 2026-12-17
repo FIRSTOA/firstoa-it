@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import {
   loadItemCatalogFor,
   registerModelInch,
@@ -344,6 +345,7 @@ export default function ScreenInchFix({ items }: { items: Asset[] }) {
         <button type="button" className="btn btn-ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
           {open ? '접기' : '✎ 인치 적기'}
         </button>
+        <Link href="/model-catalog" className="btn btn-ghost">품목항목 전체 보기 →</Link>
       </div>
 
       {open && (

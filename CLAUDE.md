@@ -981,6 +981,18 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 막대 숫자 = `selectedItems.length`(= 실제로 보낼 수 있는 수), 단추에 `일괄 예약 n대`·`예약 취소 m대`. 거르기에 가린 선택은 `hiddenSelectedCount` 로 한 줄 안내.
 - **목록 줄의 `예약`·`취소` 칩도 일괄**(2026-12-17 사용자 "그냥 여러개 선택해서 예약 누르면 일괄예약으로 되게 해줘" — 위쪽 `일괄 예약` 단추를 못 찾고 줄 칩을 누르고 있었음): `handleReserveFromRow`·`handleCancelFromRow` 가 **그 줄이 선택에 있고** 대상이 2대 이상일 때만 `handleBulkReserve`·`handleBulkCancelReservation` 로 넘김, 아니면 예전 단건 그대로(체크해 둔 것이 엉뚱하게 같이 나가지 않게). **상세 창(`AssetDetailModal`)은 단건 그대로** — 그 기기 하나를 보는 화면이라. `InventoryTable` 에 넘기는 prop 두 줄만 바뀜.
 
+## 품목항목(모델 사전)을 앱으로 (/model-catalog) — 2026-12-17, 0단계(보기만)
+
+설계 `docs/tasks/2026-12-17-item-catalog-to-app.md`(맨 위 §0 사용자 답 → §3 "끊는다"의 세 뜻 → §7 단계 → §8 위험 순으로 우선). 사용자 요청 "품목항목도 웹으로 가져와 시트는 더이상 연결안할꺼야" → 답 **"보기 + 고치기까지"**(Q1) · **주사율 S·사진 T 는 시트에 그대로**(Q2).
+- **품목항목 = "모델 → 인치" 사전**이고 IT재고 **모니터 A(화면크기)·B(사양)·노트북 D** 세 칸 수식의 재료. 다른 탭·다른 시트가 이 표를 보는 곳은 **없음**. 그래서 **IT재고 이사 ②(`INVENTORY_READ_SOURCE='db'`) 전에 시트를 끊으면** 새 모니터·노트북 구분이 `(미상)` 이 되고 재고 현황판·출고 예정·엑셀·입고 📊·**영업웹 `it-device/1` 인치**까지 빔. **탭을 지우면 기존 1,600여 대가 `#REF!` — 절대 금지.**
+- 단계: **0 보기**(지금) → 1 앱에서 고치기(스위치 `ITEM_CATALOG_EDIT_ENABLED`, integration-rules 필수) → 2 읽기를 앱 DB 로 → 3 앱 DB 가 원본 + 시트 거울(SQL 59번) → **4 진짜 끊기 = 이사 ② 뒤에만**.
+- **0단계는 읽기만** — 구글시트 호출 **0회** · SQL 0 · `revalidatePath` 0 · 폴링 0(열 때 1번 + `🔄`). 읽는 것은 `it_stock_model_screen`(SQL 57번으로 하루 한 번 담김, 실측 287줄) 한 표뿐.
+- 파일: 순수 `lib/inventory/modelCatalogView.ts`(겹친 모델 묶기·인치 없음·글자 인치·앞뒤 공백·집계·검색 — 열쇠는 `itemCatalog.catalogModelKey` 를 **import**, 사본 금지) · 액션 `app/model-catalog/actions.ts`(`requireUser` + 같은 사이트, **`itemCatalogSheet.ts` 를 import 하지 말 것**) · 화면 `components/modelCatalog/*` + **CSS 따로 파일** `modelCatalog.css`(접두 `.mc-*` — `app/globals.css` 안 건드림) · 메뉴 `Shell.tsx` 두 줄(위 메뉴 탭 없음).
+- **Supabase 오류 글(message·details)을 화면에 그대로 내보내지 말 것** — 표의 줄 값이 섞여 옴. code 로 갈라 고정 문구만.
+- 겹친 모델 열쇠는 `compare.ts modelKeyOf` 와 **같은 규칙**이라 이 화면 '겹친 모델' 수와 `재고 DB 옮기기` 점검의 `dup_model_key` 가 **같아야 함**. 지금은 규칙이 두 곳에 있음(이사 작업과 파일이 겹쳐 안 합침) — 합칠 때 `compare.ts` 가 `modelCatalogView` 를 부르게.
+- 알고 감: 겹친 모델 26건은 **앱이 아예 못 고침**(`itemCatalogSheet` 가 `duplicate` 로 거절) → 1단계에서 가장 먼저 쓸모 있는 일 · 글자 인치 36줄은 **저절로 안 고침**(일부러 적은 줄일 수 있음) · `T칸 =IMAGE()` 182줄 때문에 **줄을 넣거나 지우면 자리가 틀어짐**(`appendDimension` 만, 진짜 지우기 없음).
+- **로그인 붙일 때 같이 막을 곳**: `app/model-catalog/actions.ts`(이미 `requireUser`) · `/model-catalog` 화면.
+
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
 설계 `docs/tasks/2026-12-02-asset-history-spec-forecast.md`(맨 위 사용자 답 → A H1~H7 · B N1~N7 · C Y). 사용자 요청: 이력 줄마다 세부 구분코드·사양, "어제·이번 달 무엇이 몇 대 나갔나". C(출고 예정 반영 재고 — IT 재고 리스트에)는 따로.
