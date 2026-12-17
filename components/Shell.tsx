@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import InstallAppButton from '@/components/InstallAppButton';
 import SidebarProfile from '@/components/auth/SidebarProfile';
 import WhoAmI from '@/components/auth/WhoAmI';
 import MobileTableCards from '@/components/MobileTableCards';
 import DutyPopup from '@/components/notice/DutyPopup';
 import { WORKLOG_EXTERNAL, WORKLOG_LINKS } from '@/lib/worklog/links';
+import './sidebarMenu.css';
 
 const SIDEBAR_SECTIONS = [
   {
@@ -105,6 +106,34 @@ function tabForPath(pathname: string | null): TopTabLabel {
   return '재고관리';
 }
 
+/** 왼쪽 메뉴 묶음을 펴고 접은 것 — 기기마다(2026-12-17 사용자 "접기 펴기"). 값 = { 묶음 이름: 펴짐 } */
+const SIDEBAR_OPEN_KEY = 'it_sidebar_open';
+
+function readSidebarOpen(): Record<string, boolean> {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(SIDEBAR_OPEN_KEY) ?? '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    const names = new Set<string>(SIDEBAR_SECTIONS.map((x) => x.label));
+    return Object.fromEntries(Object.entries(v).filter(([k, b]) => names.has(k) && typeof b === 'boolean')) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+function saveSidebarOpen(v: Record<string, boolean>) {
+  try {
+    window.localStorage.setItem(SIDEBAR_OPEN_KEY, JSON.stringify(v));
+  } catch {
+    // 저장 못 해도(사생활 보호 창 등) 이 화면에서는 그대로 펴고 접힘
+  }
+}
+
+/** 지금 화면이 든 왼쪽 묶음 — 메뉴 이름으로 먼저(업무일지처럼 위 메뉴와 다른 묶음), 없으면 위 메뉴와 같은 이름의 묶음 */
+function currentSectionOf(activeMenu: string, activeTab: string): string | null {
+  for (const sec of SIDEBAR_SECTIONS) if (sec.items.some((i) => i.label === activeMenu)) return sec.label;
+  return SIDEBAR_SECTIONS.some((sec) => sec.label === activeTab) ? activeTab : null;
+}
+
 type Props = {
   children: ReactNode;
   activeMenu: SidebarItem['label'] | '통합 캘린더' | '홈' | '사용설명서';
@@ -117,6 +146,33 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
   const pathname = usePathname();
   const activeTab = tabForPath(pathname);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // 왼쪽 메뉴 묶음 접기·펴기 — 지금 화면의 묶음(forced)은 저절로 펴짐, 그 밖은 기기에 기억한 값(choices, 처음엔 접힘).
+  // 처음 그림은 서버와 같게 기억 없이 → 붙은 뒤 읽음(화면 안 이동은 그리기 전에 맞춰 깜빡임 없음)
+  const currentSection = currentSectionOf(activeMenu, activeTab);
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
+  const [forced, setForced] = useState<string | null>(currentSection);
+  useLayoutEffect(() => {
+    setChoices(readSidebarOpen());
+  }, []);
+  useEffect(() => {
+    setForced(currentSection);
+  }, [currentSection]);
+  const sectionOpen = (label: string) => label === forced || choices[label] === true;
+  function toggleSection(label: string) {
+    const next = !sectionOpen(label);
+    if (label === forced) setForced(null);
+    setChoices((c) => {
+      const n = { ...c, [label]: next };
+      saveSidebarOpen(n);
+      return n;
+    });
+  }
+  function setAllSections(open: boolean) {
+    setForced(null);
+    const n = Object.fromEntries(SIDEBAR_SECTIONS.map((sec) => [sec.label, open])) as Record<string, boolean>;
+    saveSidebarOpen(n);
+    setChoices(n);
+  }
   // 메뉴를 누른 뒤 다음 화면이 뜰 때까지(서버에서 화면을 만드느라 몇 초 걸림) 진행 막대 + 누른 메뉴 빙글 표시.
   const [pendingHref, setPendingHref] = useState<string | null>(null);
 
@@ -161,10 +217,38 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
           <br />
           자주 쓰는 메뉴를 추가하세요
         </div>
-        {SIDEBAR_SECTIONS.map((section) => (
-          <div key={section.label} className={section.label === activeTab ? 'sidebar-section current' : 'sidebar-section'}>
-            <div className="sidebar-section-label">{section.label}</div>
-            <ul className="sidebar-menu">
+        <div className="sb-all">
+          <button type="button" onClick={() => setAllSections(true)}>
+            모두 펴기
+          </button>
+          <button type="button" onClick={() => setAllSections(false)}>
+            모두 접기
+          </button>
+        </div>
+        {SIDEBAR_SECTIONS.map((section, si) => {
+          const open = sectionOpen(section.label);
+          const isCurrent = section.label === currentSection;
+          return (
+          <div
+            key={section.label}
+            className={['sidebar-section', isCurrent && 'current', !open && 'sb-closed'].filter(Boolean).join(' ')}
+          >
+            <button
+              type="button"
+              className="sidebar-section-label sb-toggle"
+              aria-expanded={open}
+              aria-controls={`sb-sec-${si}`}
+              title={open ? `${section.label} 접기` : `${section.label} 펴기`}
+              onClick={() => toggleSection(section.label)}
+            >
+              <span>{section.label}</span>
+              {!open && <span className="sb-count">{section.items.length}</span>}
+              <span className="sb-chev" aria-hidden>
+                {open ? '▾' : '▸'}
+              </span>
+            </button>
+            {open && (
+            <ul className="sidebar-menu" id={`sb-sec-${si}`}>
               {section.items.map((item) => {
                 const { label, href } = item;
                 // 다른 앱 화면(새 창) — 진행 표시·Link 없이 보통 링크로
@@ -206,8 +290,10 @@ export default function Shell({ children, activeMenu, title, note }: Props) {
                 );
               })}
             </ul>
+            )}
           </div>
-        ))}
+          );
+        })}
         <InstallAppButton />
       </aside>
 

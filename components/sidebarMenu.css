@@ -1,0 +1,33 @@
+/* 왼쪽 메뉴 묶음 접기·펴기 (components/Shell.tsx) — 2026-12-17 사용자 "큰 메뉴안에 있는데 접기 펴기로" · "왼쪽 메뉴칸이 너무 길어".
+   묶음 이름 줄이 단추. 지금 화면의 묶음은 저절로 펴지고, 그 밖 묶음을 펴고 접은 것은 기기마다 기억(localStorage it_sidebar_open).
+   globals.css 는 두 PC 가 자주 같이 고치는 파일이라 따로 둠. 접두 .sb- */
+.sidebar-section-label.sb-toggle{
+  display:flex; align-items:center; gap:6px; width:100%; min-height:30px; margin:6px 0 2px; padding:5px 10px;
+  border:0; border-radius:8px; background:none; cursor:pointer; text-align:left;
+  font-family:inherit; line-height:1.3;
+}
+.sidebar-section-label.sb-toggle:hover{background:var(--ink-100); color:var(--ink-600);}
+.sidebar-section-label.sb-toggle:focus-visible{outline:2px solid var(--indigo-600); outline-offset:1px;}
+.sidebar-section.current .sidebar-section-label.sb-toggle:hover{color:var(--indigo-600);}
+.sb-count{
+  font-size:10.5px; font-weight:700; color:var(--ink-500); background:var(--ink-100);
+  border-radius:999px; padding:0 6px; line-height:16px;
+}
+.sb-chev{margin-left:auto; font-size:12px; color:var(--ink-500); width:14px; text-align:center;}
+.sidebar-section.sb-closed .sidebar-section-label.sb-toggle{color:var(--ink-500);}
+.sidebar-section.current.sb-closed .sidebar-section-label.sb-toggle{color:var(--indigo-600);}
+.sb-all{
+  display:flex; justify-content:flex-end; gap:4px; margin:-2px 0 2px;
+}
+.sb-all button{
+  border:0; background:none; cursor:pointer; font-family:inherit; font-size:11px; font-weight:600;
+  color:var(--ink-400); padding:3px 6px; border-radius:6px;
+}
+.sb-all button:hover{background:var(--ink-100); color:var(--ink-600);}
+
+/* 핸드폰 서랍(≤860px) — 손가락으로 누르기 쉽게 */
+@media (max-width:860px){
+  .sidebar-section-label.sb-toggle{min-height:42px; font-size:12.5px;}
+  .sb-chev{font-size:14px;}
+  .sb-all button{min-height:36px; font-size:12px; padding:6px 10px;}
+}
