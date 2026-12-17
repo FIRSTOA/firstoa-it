@@ -17,6 +17,21 @@ export const COMMIT_LOG: CommitEntry[] = [
     "crew": []
   },
   {
+    "hash": "76be5e4b44",
+    "date": "2026-12-17",
+    "time": "15:07",
+    "subject": "자산번호 바꾸기 — 중복·옛 번호를 고치고 이전 번호를 이력으로 남김",
+    "crew": [
+      "db-schema",
+      "developer",
+      "ui-designer",
+      "qa-checker",
+      "sql-review",
+      "integration-rules",
+      "deploy-check"
+    ]
+  },
+  {
     "hash": "7794210071",
     "date": "2026-12-17",
     "time": "14:30",
