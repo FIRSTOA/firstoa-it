@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import StockFreshnessBand from '@/components/inventory/StockFreshnessBand';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import { worksDeliveryColumn } from '@/lib/pcLifecycle/config';
 import { genLabel } from '@/lib/pcLifecycle/gens';
@@ -142,6 +143,8 @@ export default function PcLifecyclePage({ data, initialYears, initialGen }: { da
           {pending ? '읽는 중…' : '🔄 다시 읽기'}
         </button>
       </div>
+      {/* 앱 DB(담아 둔 사본)를 읽었을 때만 — 구글시트에서 바로 읽으면 아무것도 안 그림 */}
+      <StockFreshnessBand view={data.stock} />
       {data.rental.note ? <div className={`ct-band ${data.rental.source === 'none' ? 'bad' : 'warn'}`}>⚠️ {data.rental.note}</div> : null}
       {data.rental.deliveryNote ? <div className="ct-band warn">⚠️ {data.rental.deliveryNote}</div> : null}
       {data.purchase.note ? <div className="ct-band warn">⚠️ {data.purchase.note}</div> : null}

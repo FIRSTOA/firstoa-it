@@ -19,22 +19,25 @@ import 'server-only';
  *  - **폴링 금지**(R14) — 이 입구를 `setInterval`·`useAttentivePolling` 에 붙이지 마세요. 열 때 1번 + 🔄 만.
  *  - 로그는 `[inventory-read] code=· scope=· rows=· ms=` **만**(자산번호·업체명·비고 값 금지).
  *
- * ── 아직 안 된 것(알고 쓰세요) ──
- *  **칸 묶음(`opts.fields`)이 아직 질의를 좁히지 않습니다.** 앱 DB 갈래는 `assetStore.readStockAssets`(모든 값 칸)로 읽습니다 —
- *  칸 목록을 받는 읽기 함수가 `assetStore` 에 아직 없고, 이번 묶음(M0-C)에서는 그 파일을 안 건드리기로 했기 때문입니다(M0-D 와 겹침).
- *  **처음으로 앱 DB 를 켜는 묶음(M1)에서** `assetStore` 에 "칸 목록을 받는 읽기" 하나를 더하고 아래 `readFromDb` 의 한 줄만 바꾸세요.
- *  그 전까지 `fields` 는 **"이 화면이 어떤 칸을 쓰는가"를 적어 두는 자리**입니다(§4-6 전송량 — M3 전에 실측).
+ * ── 칸 묶음(`opts.fields`) ──
+ *  앱 DB 갈래는 **그 화면이 쓰는 칸만** 읽습니다(2026-12-18 M1 — `assetStore.readStockAssetsFields` +
+ *  `config.STOCK_READ_SETS`). Supabase 전송량은 영업웹·택배와 **한 통(월 250GB)**을 쓰므로, 2,900줄짜리 목록을
+ *  **모든 칸**으로 읽는 길을 화면에 열어 두지 않습니다(R12 · §4-6). 안 읽은 칸은 시트가 빈칸일 때와 같은 값이 됩니다
+ *  → **화면이 쓰는 칸이 묶음에 다 들어 있는지** 꼭 보고 고르세요(모자라면 `STOCK_READ_SETS` 에 칸을 더함).
+ *  시트 갈래는 예전처럼 한 줄을 통째로 읽습니다(탭을 읽는 값은 어차피 한 번에 옵니다).
  */
 import { CATEGORIES, type Asset } from '@/lib/types';
-import { isStockStoreError, readStockAssets, readSyncState } from './assetStore';
+import { isStockStoreError, readStockAssetsFields, readSyncState } from './assetStore';
 import {
   INVENTORY_DB_SCOPES,
   INVENTORY_READ_LOG_TAG,
   INVENTORY_READ_SOURCE,
+  STOCK_READ_SETS,
   type InventoryFieldSet,
   type InventoryReadScope,
 } from './config';
 import { dbAssetToAsset } from './dbAsset';
+import type { StockFreshness } from './freshness';
 import { listAllAssets } from './sheets';
 import { failAllTabs, type InventoryRead } from './tabRead';
 
@@ -60,10 +63,7 @@ export type InventoryReadResult = InventoryRead & {
 export type InventoryReadOpts = {
   /** 이 품목만(안 주면 다섯 품목 전부). 시트 갈래도 **같은 결과**가 되게 읽은 뒤 걸러 줍니다 */
   categories?: readonly string[];
-  /**
-   * 읽을 칸 묶음(lib/inventory/config.ts `STOCK_READ_SETS`). 기본 'list'.
-   * ★ 위 "아직 안 된 것" 참고 — 지금은 **질의를 좁히지 않습니다**(적어 두기만 함).
-   */
+  /** 읽을 칸 묶음(lib/inventory/config.ts `STOCK_READ_SETS`). 기본 'list' — 앱 DB 갈래는 **이 칸만** 읽습니다 */
   fields?: InventoryFieldSet;
 };
 
@@ -109,15 +109,19 @@ async function lastImportAt(scope: InventoryReadScope, started: number): Promise
 
 async function readFromDb(scope: InventoryReadScope, opts: InventoryReadOpts, started: number): Promise<InventoryReadResult> {
   try {
-    // ★ 칸 묶음(opts.fields)은 아직 여기서 못 좁힙니다(머리 주석 "아직 안 된 것") — 지금은 값 칸 전부를 읽습니다.
-    const rows = await readStockAssets({ categories: opts.categories, includeRemoved: false });
+    // 그 화면이 쓰는 칸만(§4-6 전송량) — 묶음에 없는 칸은 Asset 에서 빈 글자가 됩니다
+    const rows = await readStockAssetsFields(STOCK_READ_SETS[opts.fields ?? 'list'], {
+      categories: opts.categories,
+      includeRemoved: false,
+    });
     const assets: Asset[] = rows
       // 시트에서 사라진 줄은 뺍니다(읽기가 이미 빼 주지만, 기본값이 바뀌어도 새어 나오지 않게 한 번 더)
       .filter((row) => !row.removed_at)
+      // 품목은 시트 탭 차례로, 품목 안은 시트 줄 차례로(DB 가 이미 그 차례로 주고, JS sort 는 차례를 안 흔듦)
       .sort(
         (a, b) =>
           (CATEGORY_ORDER.get(a.category) ?? CATEGORIES.length) - (CATEGORY_ORDER.get(b.category) ?? CATEGORIES.length) ||
-          a.sheet_row - b.sheet_row,
+          (a.sheet_row ?? 0) - (b.sheet_row ?? 0),
       )
       .map(dbAssetToAsset);
     const readAt = await lastImportAt(scope, started);
@@ -156,4 +160,16 @@ export async function readInventoryAssets(
   const started = Date.now();
   if (!readsFromDb(scope)) return readFromSheets(scope, opts, started, 'sheets');
   return readFromDb(scope, opts, started);
+}
+
+/**
+ * 화면 위 띠("📦 n분 전 재고 기준")에 넘길 꼬리표만 뽑아 담음 — **글자 만들기는 순수 파일**
+ * `lib/inventory/freshness.ts stockFreshnessView(여기 값, 지금)` 가 합니다(서버에서 한 번).
+ * 읽기 결과를 통째로 브라우저에 보내지 않으려고 칸 이름을 적어 옮겨 담습니다(오류 code 는 안 보냄).
+ *
+ * `read.from === 'db'` 이면 화면은 **"못 읽은 탭" 띠(시트 글)를 띄우지 말고** 이 띠 하나만 보여 주세요 —
+ * 앱 DB 는 '탭'이라는 게 없고, 못 읽었을 때도 이 띠가 빨갛게 알립니다.
+ */
+export function stockFreshnessOf(read: InventoryReadResult): StockFreshness {
+  return { from: read.from, readAt: read.readAt, error: read.error?.message ?? '' };
 }

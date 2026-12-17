@@ -399,6 +399,49 @@ export async function readStockAssets(opts: StockReadOpts & { assetIds?: readonl
   }, 'readStockAssets');
 }
 
+/**
+ * 칸 묶음으로 **좁혀** 읽을 때 고를 수 있는 칸 이름 — 값 칸 + 줄 열쇠 둘.
+ * (같은 목록이 lib/inventory/config.ts 의 `STOCK_READ_SETS` 에도 쓰입니다. 그 파일은 **import 0** 이어야 해서
+ *  타입을 거기서 따로 적어 두었습니다 — 칸을 더하면 두 곳 다 보세요.)
+ */
+export type StockReadColumn = StockValueField | 'category' | 'sheet_row';
+
+/**
+ * 칸 묶음으로 좁혀 읽은 줄 — **고른 칸만** 들어 있습니다(안 고른 칸은 `undefined`).
+ * 그대로 `lib/inventory/dbAsset.ts dbAssetToAsset` 에 넣을 수 있습니다(빈 칸 = 시트가 빈칸일 때와 같은 값).
+ */
+export type StockAssetPartialRow = Partial<StockAssetRow> & { category: string };
+
+/** 좁혀 읽어도 늘 같이 읽는 칸 — 품목(줄을 가르는 열쇠)과 사라짐 표시(한 번 더 거르는 안전핀) */
+const ALWAYS_COLS: readonly string[] = ['category', 'removed_at'];
+
+/**
+ * **화면이 쓰는 칸만** 끝까지 읽기(2026-12-18 M1) — 읽기 입구 `readSource.readInventoryAssets` 가 부릅니다.
+ *
+ * 왜 따로 만들었나: `readStockAssets` 는 값 칸을 **전부**(오버홀 펼침 OS·CPU·메인보드 … 와 금액까지) 읽어
+ * 2,900줄이면 한 번에 몇 MB 입니다. Supabase 전송량은 영업웹·택배와 **한 통(월 250GB)**을 쓰므로,
+ * 목록 화면은 `lib/inventory/config.ts STOCK_READ_SETS` 의 묶음으로 좁혀 읽습니다(설계 R12 · §4-6).
+ * `readStockAssets` 는 `/inventory-migration` 대조가 쓰므로 **그대로 둡니다.**
+ *
+ * 규칙은 다른 읽기와 같음 — `select('*')` 금지(칸 이름을 적어 보냄) · 1,000줄 페이지로 끝까지 ·
+ * 사라진 줄(removed_at)은 기본으로 뺌 · 차례는 품목 → 시트 줄 번호.
+ */
+export async function readStockAssetsFields(
+  columns: readonly StockReadColumn[],
+  opts: StockReadOpts = {},
+): Promise<StockAssetPartialRow[]> {
+  const sb = admin();
+  const cats = opts.categories;
+  const cols = [...new Set([...ALWAYS_COLS, ...columns])].join(',');
+  return readPages<StockAssetPartialRow>((from, to) => {
+    let q = sb.from(STOCK_ASSETS_TABLE).select(cols);
+    if (cats && cats.length) q = q.in('category', [...cats]);
+    if (!opts.includeRemoved) q = q.is('removed_at', null);
+    // order 는 고르지 않은 칸으로도 됩니다(sheet_row 가 'count' 묶음엔 없음)
+    return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+  }, 'readStockAssetsFields');
+}
+
 /** 모델 사전 전부(작은 표 — 담기 대조와 ③ 인치 찾기가 같이 씀). 사라진 줄도 같이 주려면 includeRemoved */
 export async function readModelScreenRows(opts: { includeRemoved?: boolean } = {}): Promise<ModelScreenRow[]> {
   const sb = admin();

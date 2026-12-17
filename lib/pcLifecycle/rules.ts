@@ -32,7 +32,8 @@ export type BuildInput = {
   today: string;
 };
 
-const PC_CATEGORIES: readonly PcCategory[] = ['노트북', '데스크탑'];
+/** 이 화면이 보는 품목(= IT재고 탭 이름) — 읽기도 이 둘로 좁힙니다(load.ts) */
+export const PC_CATEGORIES: readonly PcCategory[] = ['노트북', '데스크탑'];
 
 export function isPcCategory(c: string): c is PcCategory {
   return (PC_CATEGORIES as readonly string[]).includes(c);

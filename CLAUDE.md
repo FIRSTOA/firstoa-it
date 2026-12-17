@@ -1053,7 +1053,20 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **커밋이 섞였음(2026-12-17)**: M0-A·D·F(`importFromSheets`·`assetStore`·`config`·`app/home/page.tsx`)가 `git stash pop` 이 인덱스를 되살린 탓에 **"커밋 기록 갱신(prebuild)" 커밋 `392f119` 에 딸려 들어갔음**(메시지와 내용이 다름). qa-checker 는 사후 통과. **`git commit` 을 파일 이름 없이 하지 말 것** — 이 저장소는 `git add -A` 금지 규칙과 같은 까닭.
 - 다음(M1) = `/pc-lifecycle` + `/sales` 둘만 앱 DB 로(그 화면 값으로 **아무것도 안 씀**·숫자가 밖으로 안 나감). **스위치를 켜는 커밋은 사용자 승인 뒤.** 영업웹 창구 셋(`it-stock/1`·`it-device/1`·`it-reserve/1`)은 ②에서 **한 글자도 안 건드림**.
 - 다음 단계(설계 §6): ② 화면이 앱 DB 를 읽게(**빨라짐 + 구글시트 분당 60회 한도에서 풀림**, 영업웹 창구 숫자가 바뀌므로 integration-rules 추천) → ③ 쓰기를 앱 DB 로·시트는 거울(integration-rules 필수) → ④ 시트 끄기.
-  ②단계 전에 사용자에게 받아야 할 것: 시트에서 직접 고치기를 앱으로 옮길지 · **시트 K2·L2(업체명·종료일) 수식 글자 그대로**(종료일이 works 어느 칸인지 기록이 없음) · 영업웹에 미리 알릴지.
+  ②단계 전에 사용자에게 받아야 할 것(**2026-12-18 전부 풀림** — 업체명·종료일은 "필요없어"로 안 옮기기로, 영업웹은 ②에서 창구를 안 건드려 알릴 필요 없음, 시트 직접 고치기 막기는 ③ 때 다시 묻기로): ~~시트 K2·L2 수식~~.
+
+### ②단계 M1 — 화면 둘만 앱 DB 로 — 2026-12-18 (켠 채 배포)
+
+사용자 "시작해"(2026-12-18). **`/pc-lifecycle`·`/sales` 두 화면만** 앱 DB 를 읽습니다 — 둘 다 **아무것도 안 쓰고** 숫자가 영업웹으로 안 나가서, 틀려도 피해가 없는 화면부터 골랐습니다.
+- **스위치 두 겹**: `INVENTORY_READ_SOURCE='db'` + `INVENTORY_DB_SCOPES=['pc-lifecycle','sales']`. **되돌리기** = 앞 줄을 `'sheets'`(전부 시트) 또는 목록에서 이름 하나만 빼기(그 화면만). **목록에 없는 scope 는 늘 시트**.
+- **칸을 좁혀 읽음**: `assetStore.readStockAssetsFields(cols)`(새 함수 — 기존 `readStockAssets` 는 0줄 수정, `/inventory-migration` 대조가 씀) + `readSource.readFromDb` 가 `STOCK_READ_SETS[fields]` 를 넘김. 줄마다 약 600~900바이트 절약(Supabase 전송량은 영업웹·택배와 월 250GB 한 통).
+  **`list` 묶음에 `cpu` 를 더함** — `pcLifecycle/cpuGen.ts` 가 사양(B)과 오버홀 CPU(R)를 **견주는 것이 세대 판정의 핵심**이라, 빼면 모든 PC 가 '정보 확인 필요'가 됩니다(IT 재고 리스트 'CPU 종류' 셈·엑셀 내려받기도 `Asset.cpu` 를 봄).
+  **`history`(비고)는 어느 묶음에서도 못 뺌**(상태·새기기·악성·회수 토막 판정). **`count` 묶음은 `spec`·`cpuType`·`gubunCode` 가 빔 — 대수만 세는 곳에만**(config.ts ★ 주석).
+- **"언제 것인가" 띠**: 순수 `lib/inventory/freshness.ts stockFreshnessView(f, now)`(import 0 — Node 시험 가능) + `components/inventory/StockFreshnessBand.tsx`. `📦 n분 전 재고 기준(12-18 13:57 담음)` · 1시간↑ 주황 · 하루↑ 빨강 · 못 읽음 빨강("0대로 보일 수 있어요"). **글자는 서버에서 한 번** 만듦(브라우저가 시계로 다시 세면 되돌아 그릴 때 글자가 달라짐). CSS 는 기존 `.ct-band` 그대로 — `app/globals.css` 변경 0.
+- `/sales` 는 **`DATA_SOURCE==='sheets'` 일 때만** 입구로 보냄(`readSalesInventory` — `INVENTORY_DATA_SOURCE=supabase` 모드는 옛 길 그대로. 앱 DB 사본은 시트 거울이라 그 모드에서 쓰면 안 됨). **`listAllAssetsUnified` 본문은 0줄 수정** — 나머지 세 곳(`/inventory-status`·`receiving/inventoryActions`·`receiving/statsActions`)은 그대로 시트.
+- **안 바뀐 것**: `lib/inventory/sheets.ts`·`sheetCellPlan.ts`·`lib/stockExport/*`(영업웹 창구 셋)·`app/globals.css` diff 0. 두 화면의 구글시트 호출 = **1회 → 0회**, Supabase 읽기 = 화면당 2회(목록 페이지 + 담기 상태 줄).
+- **알고 감**: ⓐ 누가 구글시트를 직접 고치면 **다음 담기까지(보통 10분, 밤·주말엔 더) 두 화면에 안 보임** — 띠가 알림 ⓑ 담기를 깨우는 곳은 **홈(10분)과 `/inventory-migration` [지금 담기]** 뿐이라, 홈을 안 거치고 바로 들어오면 값이 오래될 수 있음(설계 M0-F "M1 화면에서도 깨우기"는 **아직 안 붙임**) ⓒ `/sales` 는 판매 기기를 찾으려고 다섯 품목 2,908줄을 다 읽음(위치로 미리 거르면 `parseLocationStatus_` 사본이 생겨 안 함).
+- 다음(M2) = 재고 현황판·홈 IT재고 카드·입고 📊·입고 화면 IT재고 칸·자산 이력 빈 칸·청구 시리얼 찾기. **묶음마다 배포하고 눈으로 숫자를 견준 뒤** 다음 화면(목록을 늘리는 커밋은 사용자 승인 뒤).
 
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 

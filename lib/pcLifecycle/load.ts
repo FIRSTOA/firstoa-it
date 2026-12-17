@@ -5,7 +5,9 @@ import 'server-only';
  * 설계 docs/tasks/2026-12-15-pc-generation-lifecycle.md §5 · 팀장 결정(works 납품/교체일 칸 이름 모름 → config null).
  *
  * 화면을 열 때·[다시 읽기](router.refresh) 때 한 번:
- *   ① IT재고 listAllAssets(batchGet 1회) → 노트북·데스크탑만. 못 읽은 탭은 failed 그대로(메시지는 'quota'/'read_failed' 로만 줄여 브라우저로).
+ *   ① IT재고 — **읽기 입구 lib/inventory/readSource.ts `readInventoryAssets('pc-lifecycle')`** 1회(노트북·데스크탑만, 칸 묶음 'list').
+ *      스위치에 따라 구글시트 batchGet 1회 또는 **앱 DB**(담아 둔 사본 — 화면 위 "📦 n분 전 재고 기준" 띠로 알림, 2026-12-17 ②단계 M1).
+ *      못 읽은 탭은 failed 그대로(메시지는 'quota'/'read_failed' 로만 줄여 브라우저로) — 앱 DB 갈래는 탭이 없어 늘 빈 목록이고 띠가 빨개집니다.
  *   ② 임대리스트 works assets(lib/works/client.ts fetchWorksAssetsForGap — 품목 조각 PC 만, 칸 = 자산번호·임대여부·거래처·품목·모델 + 납품/교체일 칸(정해졌을 때만)).
  *      칸이 null 이면 임대종료 아닌 줄만(상태 대조·거래처만 필요), 칸이 있으면 전부(처음 나간 날). 정한 칸이 works 에 없으면(400 칸 없음) 그 칸 빼고 한 번 다시.
  *      works 실패 → it_rental_list 사본(임대종료 아닌 줄 — 사본엔 납품일 칸 없음, 주황 띠) → 둘 다 실패면 상태 대조만 빠짐(화면은 뜸).
@@ -14,7 +16,8 @@ import 'server-only';
  *
  * `🔍 임대리스트 칸 점검`(diagWorksColumns) — works 노트북·데스크탑 줄 몇 개를 select=* 로 읽어 **칸 이름·날짜꼴 줄 수만** 돌려줌(값 안 돌려줌·안 남김).
  */
-import { listAllAssets } from '@/lib/inventory/sheets';
+import { stockFreshnessView, type StockFreshness } from '@/lib/inventory/freshness';
+import { readInventoryAssets, stockFreshnessOf } from '@/lib/inventory/readSource';
 import { failAllTabs, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { kstDateOf, kstTodayOf } from '@/lib/overhaulSpec/judge';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
@@ -23,7 +26,7 @@ import type { TabReadFailure } from '@/lib/stocktake';
 import type { Asset } from '@/lib/types';
 import { WorksGapReadError, fetchWorksAssetSample, fetchWorksAssetsForGap, isWorksConfigured } from '@/lib/works/client';
 import { FORBIDDEN_START_COLUMNS, worksDeliveryColumn } from './config';
-import { buildPcRows, countChecks, isPcCategory, singleAssetKey, ymdFromText, type PurchaseInfo, type RentalLine } from './rules';
+import { PC_CATEGORIES, buildPcRows, countChecks, isPcCategory, singleAssetKey, ymdFromText, type PurchaseInfo, type RentalLine } from './rules';
 import type { DeliveryState, PcLifecycleData, RentalSource, WorksDiagColumn, WorksDiagReport } from './types';
 
 /** works 품목(item_category) 글자 조각 — 노트북·데스크탑(외부AS 업체 없는 지역 점검으로 확인한 조각에서 모니터만 뺌). 고정 값 */
@@ -205,12 +208,26 @@ function pcFailed(failed: readonly TabReadFailure[]): TabReadFailure[] {
     .map((f) => ({ tab: f.tab, status: f.status, message: isQuotaFailure(f) ? 'quota' : 'read_failed' }));
 }
 
-async function readInventory(): Promise<{ assets: Asset[]; failed: TabReadFailure[] }> {
+/**
+ * IT재고 노트북·데스크탑 읽기 — **읽기 입구 한 곳**(lib/inventory/readSource.ts)으로 갑니다(②단계 M1).
+ * 스위치(INVENTORY_READ_SOURCE·INVENTORY_DB_SCOPES)에 따라 구글시트 또는 앱 DB 를 읽고, 모양은 예전과 같습니다.
+ *
+ * 쓰는 칸 = 'list' 묶음 — 품목·자산번호·위치·비고(상태·회수 판정) · 사양(B)·구분·**CPU**(세대 판정 cpuGen.ts) · 브랜드·모델.
+ * 품목을 노트북·데스크탑으로 좁혀 읽습니다(어차피 바로 아래에서 거릅니다 — 앱 DB 갈래는 그만큼 덜 읽음).
+ *
+ * 앱 DB 에서 읽었으면 '탭'이라는 게 없어 `failed` 는 늘 빈 목록입니다 — 못 읽었을 때는 시트 글로 된 띠 대신
+ * "언제 것인가" 띠(stock)가 빨갛게 알립니다(읽기 입구가 시트로 되돌아가지 않음 — 설계 R4).
+ */
+async function readInventory(): Promise<{ assets: Asset[]; failed: TabReadFailure[]; stock: StockFreshness }> {
   try {
-    const read = await listAllAssets();
-    return { assets: read.assets, failed: pcFailed(read.failed) };
+    const read = await readInventoryAssets('pc-lifecycle', { categories: PC_CATEGORIES, fields: 'list' });
+    return {
+      assets: read.assets,
+      failed: read.from === 'db' ? [] : pcFailed(read.failed),
+      stock: stockFreshnessOf(read),
+    };
   } catch {
-    return { assets: [], failed: pcFailed(failAllTabs(null, 'read_failed')) };
+    return { assets: [], failed: pcFailed(failAllTabs(null, 'read_failed')), stock: { from: 'sheets', readAt: '', error: '' } };
   }
 }
 
@@ -231,13 +248,15 @@ export async function loadPcLifecycle(): Promise<PcLifecycleData> {
   });
   const c = countChecks(rows);
   console.warn(
-    `[pc-lifecycle] load pcs=${rows.length} invFailed=${inv.failed.length} rental=${rental.source}${rental.code ? `:${rental.code}` : ''} lines=${rental.lines.length} delivery=${rental.delivery} purchase=${purchases ? purchases.size : 'fail'} gen=${(c.gen_blank ?? 0) + (c.gen_unknown ?? 0) + (c.gen_mismatch ?? 0) + (c.gen_oh_only ?? 0)} dateNone=${c.date_none ?? 0} status=${(c.status_mismatch ?? 0) + (c.not_in_rental ?? 0)} ms=${Date.now() - t0}`,
+    `[pc-lifecycle] load pcs=${rows.length} stock=${inv.stock.from}${inv.stock.error ? ':failed' : ''} invFailed=${inv.failed.length} rental=${rental.source}${rental.code ? `:${rental.code}` : ''} lines=${rental.lines.length} delivery=${rental.delivery} purchase=${purchases ? purchases.size : 'fail'} gen=${(c.gen_blank ?? 0) + (c.gen_unknown ?? 0) + (c.gen_mismatch ?? 0) + (c.gen_oh_only ?? 0)} dateNone=${c.date_none ?? 0} status=${(c.status_mismatch ?? 0) + (c.not_in_rental ?? 0)} ms=${Date.now() - t0}`,
   );
   return {
     today,
     readAtText,
     rows,
     inventoryFailed: inv.failed,
+    // "📦 n분 전 재고 기준" 띠 — 글자는 서버에서 한 번 만들어 넘김(구글시트에서 읽었으면 null = 띠 없음)
+    stock: stockFreshnessView(inv.stock, now),
     rental: { source: rental.source, note: rental.note, delivery: rental.delivery, deliveryNote: rental.deliveryNote },
     purchase: {
       ok: purchases !== null,

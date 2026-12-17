@@ -29,7 +29,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
   // 메뉴·제목은 바로 보내고, 시트·임대리스트를 읽는 동안 본문 자리에 "불러오는 중"
   return (
     <Shell activeMenu={MENU} title={TITLE} note={NOTE}>
-      <Suspense fallback={<PageLoading label="IT 재고 시트와 임대리스트를 읽는 중이에요" />}>
+      <Suspense fallback={<PageLoading label="IT 재고와 임대리스트를 읽는 중이에요" />}>
         <Content years={criteria.years} gen={criteria.gen} />
       </Suspense>
     </Shell>

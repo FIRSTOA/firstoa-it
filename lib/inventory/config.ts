@@ -30,7 +30,7 @@ export const INVENTORY_IMPORT_ENABLED = true; // 2026-12-17 켬 — 사용자 �
  * 'sheets' = 지금처럼 구글시트 / 'db' = 앱 DB. **'db' 로 바꿔도 아래 `INVENTORY_DB_SCOPES` 에 적은 화면만** 앱 DB 를 읽습니다.
  * 영업웹 창구(/api/export/*)와 쓰기 판단에 쓰는 읽기는 이 값과 상관없이 늘 구글시트입니다(설계 R7·R8).
  */
-export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'sheets';
+export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'db'; // 2026-12-18 M1 — 아래 INVENTORY_DB_SCOPES 에 적은 화면만
 
 /**
  * ③ 재고 쓰기를 어디에 하나. **아직 아무 코드도 읽지 않는 값**.
@@ -230,7 +230,12 @@ export type InventoryReadScope =
  * ⓑ 사고가 난 화면 하나만 되돌리려면 **이 목록에서 그 이름만** 빼면 됩니다.
  * 목록을 늘리는 커밋은 **사용자 승인 뒤**(묶음마다 배포하고 눈으로 숫자를 견준 뒤 다음 화면).
  */
-export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [];
+export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
+  // 2026-12-18 M1 — 읽기만 하고(시트·DB 쓰기 0) 숫자가 밖으로 안 나가는 작은 화면 둘부터.
+  // 두 화면 모두 "📦 n분 전 재고 기준" 띠로 언제 담은 값인지 보여 줍니다(lib/inventory/freshness.ts).
+  'pc-lifecycle',
+  'sales',
+];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */
 type StockReadColumn = keyof typeof STOCK_FIELD_MAX | 'category' | 'sheet_row';
@@ -247,6 +252,14 @@ type StockReadColumn = keyof typeof STOCK_FIELD_MAX | 'category' | 'sheet_row';
  *
  * **`history`(비고)는 어느 묶음에서도 못 뺍니다** — 상태·'새기기'·악성·회수 토막·실재고 배지 판정이 전부 이 글자를 봅니다.
  * `vga`·`extra` 는 `Asset` 에 자리가 없어 어느 묶음에도 없습니다(읽지 않음).
+ *
+ * ★ **좁혀 읽으면 Asset 에서 비는 칸**(2026-12-18 M1 실측 — 안 읽은 칸은 시트가 빈칸일 때와 같은 값):
+ *  - `list` 로 읽으면 — `ram`·`storage`·`ssd`·`hdd`·`os`·`motherboard`·`gpu`·`power`·`caseName`·`manager`·
+ *    `vendor`·`purchasePrice`·`clientName`·`endDate`·`overhaulDate`·`usageClass` 가 **빈 글자**가 됩니다.
+ *    (상태·새기기·악성·구분·사양 등급·CPU 종류·화면크기·예약은 `list` 로도 **전부 같습니다** — 기계로 견줌)
+ *  - `count` 로 읽으면 위에 더해 — `spec`='확인필요' · `cpuType`='미상' · `gubunCode`·`specLabel`·`model`·`brand`·
+ *    `serialNo`·`screen`·`cpu`·예약·`sheetRow` 가 빕니다(**상태는 그대로 맞습니다**). **대수만 세는 곳에만** 쓰세요.
+ * 새 화면을 옮길 때는 **그 화면이 그리거나 판정에 쓰는 칸이 묶음에 다 있는지** 보고, 모자라면 여기에 칸을 더하세요.
  */
 export const STOCK_READ_SETS = {
   count: ['category', 'asset_id', 'location', 'history'],
@@ -261,6 +274,9 @@ export const STOCK_READ_SETS = {
     'serial_no',
     'spec_label',
     'gubun_code',
+    // 오버홀 펼침 CPU(R) — 긴 칸 중 유일하게 목록에서도 씁니다: PC 세대 판정(lib/pcLifecycle/cpuGen.ts 가 사양 B 와 견줌)과
+    // IT 재고 리스트의 노트북 'CPU 종류' 셈(components/InventoryPage.tsx)·엑셀 내려받기가 Asset.cpu 를 봅니다. (2026-12-18 M1)
+    'cpu',
     'screen',
     'sub_item',
     'reserved_by',

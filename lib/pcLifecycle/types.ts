@@ -5,6 +5,7 @@
  * PcRow = 브라우저로 가는 기기 한 줄 — load.ts·rules.ts 가 **칸 이름을 적어 옮겨 담음**(Asset 펼치기 금지 — 칸이 늘어도 저절로 안 나가게).
  * 넣지 말 것: 비고 원문·시리얼·오버홀 원문·구입처·매입가·연락처·works 줄 id·거래처 코드.
  */
+import type { StockFreshnessView } from '@/lib/inventory/freshness';
 import type { TabReadFailure } from '@/lib/stocktake';
 
 export type PcCategory = '노트북' | '데스크탑';
@@ -70,8 +71,13 @@ export type PcLifecycleData = {
   /** 읽은 시각 'HH:MM'(한국) */
   readAtText: string;
   rows: PcRow[];
-  /** IT재고 못 읽은 탭(메시지는 짧은 꼴로만 — 원문 안 보냄) */
+  /** IT재고 못 읽은 탭(메시지는 짧은 꼴로만 — 원문 안 보냄). 앱 DB 에서 읽었으면 늘 빈 목록 */
   inventoryFailed: TabReadFailure[];
+  /**
+   * "이 재고는 언제 것인가" 띠 — 앱 DB(담아 둔 사본)를 읽었을 때만(null = 구글시트에서 바로 읽음 = 띠 없음).
+   * 글자·색은 서버가 만들어 넘김(lib/inventory/freshness.ts) — 담은 때(ISO) 말고 값은 들어 있지 않음.
+   */
+  stock: StockFreshnessView | null;
   rental: { source: RentalSource; note: string; delivery: DeliveryState; deliveryNote: string };
   purchase: { ok: boolean; note: string };
 };
