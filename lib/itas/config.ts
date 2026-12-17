@@ -22,3 +22,10 @@ export const ITAS_PUSH_LOCK_MS = 120_000;
 export const ITAS_PUSH_WAIT_MS = 50_000;
 /** M27·C6 — R2 본문(set+before 직렬화 UTF-8 바이트) 한도(CS 8192 보다 조금 작게) */
 export const ITAS_HANDLING_BODY_MAX = 8000;
+/**
+ * 저장 뒤 자동 보내기의 원격 시트 다시 보내기(2026-12-17 사용자 "지금 바로 고침" — 원인규 F2, 검사실 연동희 조건 5·8).
+ * 지난 결과가 "CS 앱엔 들어갔는데 시트 줄이 아직 안 이어져 시트는 건너뜀(no_sheet_row)"이고 이번 키 조회 갈 곳이 app_and_sheet 면
+ * 저장 뒤 자동 보내기도 같음 칸(비지 않은 것)을 R2 에 같이 실음 — 같은 "시트 못 씀"에 한 번만(it_itas_push.history 맨 위 autoResent).
+ * 비상 끄기 = false 한 줄(자동 길만 — 🔁 사람 단추의 다시 보내기·"보낼 것 없음"으로 주황을 덮지 않는 것은 그대로). ITAS_PUSH_MODE 와 따로.
+ */
+export const ITAS_AUTO_SHEET_RESEND: boolean = true;

@@ -79,7 +79,8 @@ const BASE_COLS =
 const DETAIL_COLS =
   ', serial, symptom, cs_author, cs_handler:cs_handling->>handler, cs_handled:cs_handling->>handled, cs_start:cs_handling->>start, cs_end:cs_handling->>end, sheet_handler:sheet_handling->>handler, sheet_handled:sheet_handling->>handled';
 
-type WorkRow = { ticket_id: string; status: string | null; result: string | null; handler?: string | null; handled?: string | null; start_hm?: string | null; end_hm?: string | null };
+// updated_by = 사람이 저장했는지만 봄(rules.isOpenForIt 의 humanSaved — 2026-12-17 F3). 이름 원문은 보고서로 안 감
+type WorkRow = { ticket_id: string; status: string | null; result: string | null; updated_by?: string | null; handler?: string | null; handled?: string | null; start_hm?: string | null; end_hm?: string | null };
 
 const STATUSES: readonly ItasStatus[] = ['대기', '처리중', '보류', '이관', '완료'];
 function statusOf(v: unknown): ItasStatus {
@@ -122,7 +123,7 @@ async function readWork(sb: Supa, ids: string[], detail: boolean): Promise<Map<s
   const out = new Map<string, WorkRow>();
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const part = ids.slice(i, i + ID_CHUNK);
-    const { data, error } = await sb.from(ITAS_WORK_TABLE).select(`ticket_id, status, result${detail ? ', handler, handled, start_hm, end_hm' : ''}`).in('ticket_id', part);
+    const { data, error } = await sb.from(ITAS_WORK_TABLE).select(`ticket_id, status, result, updated_by${detail ? ', handler, handled, start_hm, end_hm' : ''}`).in('ticket_id', part);
     check(error);
     for (const r of (data ?? []) as unknown as WorkRow[]) out.set(r.ticket_id, r);
   }
@@ -300,7 +301,7 @@ export async function readOpsTickets(period: string, opts: { detail?: boolean } 
     // ① CS 에 기록이 없던 때 — 예전 방식(우리 처리 기록 → CS → 누적 시트)
     for (const r of rows.filter((x) => x.receipt_date < CS_FROM)) {
       const w = work.get(r.id);
-      const brief = w ? { status: statusOf(w.status) } : null;
+      const brief = w ? { status: statusOf(w.status), humanSaved: text(w.updated_by) !== '' } : null;
       if (isHiddenByDefault({ flag: flagOf(r) }, brief)) continue;
       // 우리 처리 상태가 '이관'인데 글자가 없으면 이관으로 셈
       push(r, outcomeOf(isOpenForIt({ csDone: r.cs_done === true }, brief), text(w?.result).trim() || text(r.cs_result).trim() || text(r.sheet_result), brief?.status === '이관'));

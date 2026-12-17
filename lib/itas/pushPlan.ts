@@ -12,7 +12,8 @@
  *      [그래도 보내기](include) 는 화면이 본 CS 값(seen)이 지금 CS 와 같을 때만 보냄, 다르면 cs_moved.
  *      P4(2026-12-10 검사실 조건): ④ 중 처리여부만 — 앱 열쇠 + 시트 순번 없음 + 기준 빈칸 + CS 값이 9개 목록 밖이면 보냄(planPush 안 주석).
  *  - pushTargetOf: 갈 곳(M28). P6 — 앱 줄인데 CS 가 아직 원격 시트 줄을 안 이었거나(보관 표) 이은 줄 순번이 비면 '지금은 앱만'
- *  - withSheetResend·sheetResendAllowed: 원격 시트 다시 보내기(2026-12-11 검사실 X1~X6 — 사람 단추만, 같음 칸을 분류 뒤 따로 더함)
+ *  - withSheetResend·sheetMissOf: 원격 시트 다시 보내기(2026-12-11 검사실 X1~X6 — 같음 칸을 분류 뒤 따로 더함.
+ *      2026-12-17 F2: 지난 결과 칸으로만 판정(state 안 봄) · 저장 뒤 자동 보내기도 no_sheet_row 일 때 한 번만 · 보낼 칸 0 이면 주황을 안 덮음)
  *  - buildHandlingBody: R2 본문 {key, set, before, by} + 8,000바이트(본문 전체 직렬화 UTF-8 — C6). before = 키 조회 원문(null 은 '' — C1·C3)
  *  - pushOutcome: R2 응답 → state·code(§6-3 — CS 의 error·message 글은 안 씀). partial 판정은 isSheetMissed 한 곳(X8)
  *  - baseFor·nextBaseOnSave·mergeAck: 기준값(M31·C5) — 칸 단위, "더 나중" 비교는 baseFor 한 곳
@@ -208,19 +209,49 @@ export function planPush(input: PushPlanInput): PushPlan {
 // 왜: CS 접수리스트는 원격 시트에 이어진 IT 앱 접수의 상태를 **원격 시트 처리여부**로 보여 줌. 그런데 R2 는 원격 시트 줄을
 //     CS 보관 표(매시 17분)로만 찾아서, 접수 직후(아직 안 이어짐)에 보내면 CS 앱 DB 만 바뀌고 시트는 안 씀(no_sheet_row) →
 //     CS DB 는 '완료'인데 목록은 '접수'. 그 뒤엔 우리 값 == CS 앱 값이라 보통 보내기는 "보낼 것 없음"(R2 를 안 부름).
-// 그래서 사람이 🔁 를 누를 때만, 지난 결과가 "앱엔 들어갔는데 시트는 못 씀"이고 지금 갈 곳이 app_and_sheet 이면
+// 그래서 지난 결과가 "앱엔 들어갔는데 시트는 못 씀"이고 지금 갈 곳이 app_and_sheet 이면
 //     같음 칸(비지 않은 것)도 R2 에 실어 보냄 → CS DB 는 'same', CS 가 이어진 원격 시트 줄에 씀.
+// 처음(2026-12-11)엔 사람 🔁 만 했음. 2026-12-17(사용자 "지금 바로 고침" — 원인규 F2, 검사실 연동희 조건):
+//   ⓐ 판정에서 state 를 뺌 — 저장 직후 queueItasPush 가 state 만 'queued' 로 바꾸고 결과 칸은 남기므로, 예전 판정(state ok·partial)은
+//      저장 뒤 자동 보내기에서 늘 거짓이었음 → 보낼 칸이 0 이면 'nothing' 초록이 주황(시트 못 씀)을 덮고 🔁 도 사라졌음.
+//   ⓑ 저장 뒤 자동 보내기도 다시 보내기 — 단 no_sheet_row(시트에 한 번도 못 씀)일 때만, 같은 "시트 못 씀"에 한 번만
+//      (시트 failed = 쓰다가 실패 — 모름 — 는 지금처럼 🔁 사람 단추만). 자동 재시도는 여전히 0(C7) — 사람이 저장할 때만 돎.
+
+/** history 한 칸에 붙이는 표시 — 이 실행 뒤에도 시트를 못 썼고, 이 "시트 못 씀"에 자동 다시 보내기를 이미 했음(값 없음 — 참·거짓만) */
+export const AUTO_RESENT_MARK = 'autoResent';
+
+/** it_itas_push.history 맨 위 칸(가장 최근 실행)에 자동 다시 보내기 표시가 있나 */
+export function lastAutoResent(history: unknown): boolean {
+  if (!Array.isArray(history) || history.length === 0) return false;
+  const top = history[0] as unknown;
+  return typeof top === 'object' && top !== null && !Array.isArray(top) && (top as Record<string, unknown>)[AUTO_RESENT_MARK] === true;
+}
+
+/** 지난 결과 칸(잠금을 잡은 뒤 읽은 it_itas_push 줄) — state 는 일부러 없음 */
+export type SheetMissPrev = Pick<PushDbRow, 'push_key' | 'db_result' | 'sheet_result' | 'code' | 'target'> & { history: unknown };
+
+export type SheetMiss = {
+  /** 지난 결과 = "CS 앱엔 들어갔는데 원격 시트는 못 씀"(isSheetMissed — X8 한 곳). 참이면 보낼 칸 0 이어도 'nothing' 으로 덮지 않음 */
+  missed: boolean;
+  /** 이번 실행에 같음 칸을 실어도 되나(갈 곳은 따로 — 이번 키 조회로 sheetResendTargetOk) */
+  resend: boolean;
+  /** 이 "시트 못 씀"에 자동 다시 보내기를 이미 했음(history 맨 위 표시) — 끝낼 때 표시를 이어 감 */
+  autoDone: boolean;
+};
 
 /**
- * X1 — 다시 보내기를 해도 되는 지난 결과인가(서버가 **잠금을 잡은 뒤 읽은 it_itas_push 줄**로만 판정 — 화면 값 안 믿음).
- * 지난 결과 ok·partial · 앱 열쇠로 보냄 · (시트 skipped + code no_sheet_row) 또는 시트 failed.
+ * X1(2026-12-17 바뀜) — 원격 시트 다시 보내기 판정 한 곳(사람 🔁·저장 뒤 자동이 같이 씀). 서버가 **잠금을 잡은 뒤 읽은 줄**로만 — 화면 값 안 믿음.
+ *  - missed: isSheetMissed(앱 열쇠 + 시트 failed·CS 앱 들어감, 또는 시트 skipped·no_sheet_row·갈 곳 app_and_sheet·app_only_no_sheet)
+ *  - 사람(manual): missed 면 다시 보내기
+ *  - 자동(auto): 스위치 켜짐 + 시트 skipped·no_sheet_row 만(failed 는 뺌) + 아직 자동으로 안 함
  */
-export function sheetResendAllowed(r: Pick<PushDbRow, 'state' | 'push_key' | 'sheet_result' | 'code'>): boolean {
-  const s = pushStateOf(r.state);
-  if (s !== 'ok' && s !== 'partial') return false;
-  if (!(r.push_key ?? '').startsWith('app:')) return false;
-  if (r.sheet_result === 'skipped') return r.code === 'no_sheet_row';
-  return r.sheet_result === 'failed';
+export function sheetMissOf(prev: SheetMissPrev, trigger: 'auto' | 'manual', autoOn: boolean): SheetMiss {
+  const missed = isSheetMissed({ keyKind: keyKindOf(prev.push_key), db: prev.db_result ?? '', sheet: prev.sheet_result ?? '', code: prev.code ?? '', target: prev.target ?? '' });
+  const autoDone = missed && lastAutoResent(prev.history);
+  if (!missed) return { missed: false, resend: false, autoDone: false };
+  if (trigger === 'manual') return { missed, resend: true, autoDone };
+  const resend = autoOn && prev.sheet_result === 'skipped' && prev.code === 'no_sheet_row' && !autoDone;
+  return { missed, resend, autoDone };
 }
 
 /**

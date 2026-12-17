@@ -146,8 +146,10 @@ type WorkDbRow = {
   cs_base: unknown;
   first_opened_at: string | null;
   updated_at: string;
+  /** 서버 안에서만 — 사람이 저장했는지(humanSaved)만 목록으로 보냄, 이름 원문은 안 보냄(2026-12-17 F3) */
+  updated_by: string | null;
 };
-const WORK_COLS = 'ticket_id, status, handler, result, handled, start_hm, end_hm, cs_base, first_opened_at, updated_at';
+const WORK_COLS = 'ticket_id, status, handler, result, handled, start_hm, end_hm, cs_base, first_opened_at, updated_at, updated_by';
 
 type KeysOf = { app_key: string | null; sheet_key: string | null; cs_sheet_key: string | null };
 type HandlingCols = { app: unknown; sheet: unknown };
@@ -287,7 +289,9 @@ export async function loadItasList(f: ItasListFilter): Promise<
       const w = work.get(t.id);
       const hasRemote = !!t.cs_sheet_key;
       const sources: ItasListRow['sources'] = t.app_key && (t.sheet_key || hasRemote) ? 'both' : t.app_key ? 'app' : 'sheet';
-      const workBrief = w ? { status: statusOf(w.status), handler: w.handler ?? '', result: w.result ?? '', updatedAt: w.updated_at } : null;
+      const workBrief = w
+        ? { status: statusOf(w.status), handler: w.handler ?? '', result: w.result ?? '', updatedAt: w.updated_at, humanSaved: (w.updated_by ?? '') !== '' }
+        : null;
       const flag = flagOf(t);
       const p = w ? push.get(t.id) : undefined;
       const row: ItasListRowWithStall = {
@@ -446,7 +450,7 @@ export async function loadItasCounts(): Promise<
       for (const w of part) {
         const t = byId.get(w.ticket_id);
         if (!t) continue;
-        const workBrief = { status: statusOf(w.status) };
+        const workBrief = { status: statusOf(w.status), humanSaved: (w.updated_by ?? '') !== '' };
         if (!t.merged_into && isOpenForIt({ csDone: t.cs_done === true }, workBrief)) {
           openWithWork.add(t.id);
           const rd = String(t.receipt_date ?? '').slice(0, 10);

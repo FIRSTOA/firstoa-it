@@ -52,7 +52,7 @@ export function ageDays(receiptDate: string, today: string): number | null {
 
 /** 오래 멈춤 = 미처리(isOpenForIt) && 접수 D+7 이상 */
 export function isStale(
-  row: { csDone: boolean; receiptDate: string; work: { status: ItasStatus } | null },
+  row: { csDone: boolean; receiptDate: string; work: { status: ItasStatus; humanSaved: boolean } | null },
   today: string,
 ): boolean {
   if (!isOpenForIt({ csDone: row.csDone }, row.work)) return false;

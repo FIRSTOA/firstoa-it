@@ -256,7 +256,8 @@ export type ItasListRow = {
   flag: '' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone';
   isNew: boolean;
   maybeSame: string[]; // 같은 건일 수 있는 다른 접수 id(계산값 — 저장 안 함)
-  work: { status: ItasStatus; handler: string; result: string; updatedAt: string } | null;
+  // humanSaved = 사람이 [저장]한 적 있음(처리 줄 updated_by 빈칸 아님 — 이름 원문은 목록으로 안 보냄, 2026-12-17 F3 isOpenForIt)
+  work: { status: ItasStatus; handler: string; result: string; updatedAt: string; humanSaved: boolean } | null;
   compare: CsCompare; // 앱이 있으면 앱 비교, 없으면 시트 비교
   push: { state: PushState; stuck: boolean } | null; // ② CS 로 보내기 상태(목록 'CS 반영' 칸 — 값 없음)
 };

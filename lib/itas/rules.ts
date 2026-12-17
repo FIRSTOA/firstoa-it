@@ -162,21 +162,26 @@ export function workStatusOf(input: { hold: boolean; result: string; startHm: st
 
 // ───────── 목록 숨김·미처리(I12) ─────────
 
-type WorkBrief = Pick<NonNullable<ItasListRow['work']>, 'status'> | null;
+type HideBrief = Pick<NonNullable<ItasListRow['work']>, 'status'> | null;
+/** 미처리 판정에 쓰는 처리 줄 요약 — humanSaved 를 빼먹으면 tsc 가 막음(목록·상세·홈·멈춤·운영 보고서가 같은 숫자여야) */
+export type WorkBrief = Pick<NonNullable<ItasListRow['work']>, 'status' | 'humanSaved'> | null;
 
 /** 앱 지움·IT 아님·시트에서 사라짐(시트만 줄)은 기본 숨김 — 처리 줄이 있으면(IT 가 연 건) 숨기지 않음(빨갛게) */
-export function isHiddenByDefault(t: Pick<ItasListRow, 'flag'>, work: WorkBrief): boolean {
+export function isHiddenByDefault(t: Pick<ItasListRow, 'flag'>, work: HideBrief): boolean {
   return t.flag !== '' && work === null;
 }
 
 /**
  * 미처리 = 처리 줄이 처리중·보류면 미처리 · 이관·완료면 끝 ·
  * '대기'(IT 가 처리자·처리여부·시각·보류를 아무것도 안 적음 — 열기만 함)면 CS 쪽을 따름(사용자 결정 2026-12-10 — CS·시트가 끝났으면 미처리에서 뺌).
- * 처리 줄이 없으면 CS 쪽이 아직 안 끝남. (목록·상세 isNew·보기 칩·화면 ItasListView 가 이 함수 하나)
+ * 사람이 한 번도 [저장] 안 한 처리중·보류 줄(updated_by 빈칸 — 상세를 열 때 openItasWork 가 CS 처리자로 미리 채워 '처리중'이 됨)도 '대기'처럼
+ * CS 를 따름(2026-12-17 원인규 F3 — 예전엔 CS 가 끝나도 영영 미처리였음). 사람이 저장한 줄은 예전 그대로.
+ * 처리 줄이 없으면 CS 쪽이 아직 안 끝남. (목록·상세 isNew·보기 칩·화면 ItasListView·홈·멈춤·운영 보고서가 이 함수 하나)
  */
 export function isOpenForIt(t: Pick<ItasListRow, 'csDone'>, work: WorkBrief): boolean {
   if (work) {
     if (work.status === '대기') return !t.csDone;
+    if (!work.humanSaved && (work.status === '처리중' || work.status === '보류')) return !t.csDone;
     return work.status === '처리중' || work.status === '보류';
   }
   return !t.csDone;

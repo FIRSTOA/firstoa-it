@@ -366,7 +366,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
           <StallBox
             ticketId={id}
             hasWork={!!work}
-            open={isOpenForIt({ csDone: ticket.csDone }, work ? { status: work.status } : null)}
+            open={isOpenForIt({ csDone: ticket.csDone }, work ? { status: work.status, humanSaved: work.updatedBy !== '' } : null)}
             by={by}
             onByChange={changeBy}
             onRedirect={goTo}
