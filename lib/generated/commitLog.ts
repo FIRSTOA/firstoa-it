@@ -3,6 +3,46 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "d6226c9ce3",
+    "date": "2026-12-18",
+    "time": "06:59",
+    "subject": "오버홀 — CMD 로 올리면 IT재고 사양까지 저절로(헷갈리는 것만 보류)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "9f848d9a4d",
+    "date": "2026-12-18",
+    "time": "06:57",
+    "subject": "재고 리스트 — 위치·상태 칸에 최소 폭(`오버홀대기` 글자 쪼개짐)",
+    "crew": []
+  },
+  {
+    "hash": "88fcb4337f",
+    "date": "2026-12-18",
+    "time": "06:54",
+    "subject": "재고 리스트 상태 칸 — 아이콘·배지를 가로로, 배지 글자 쪼개짐 막기",
+    "crew": []
+  },
+  {
+    "hash": "f8a13abd9d",
+    "date": "2026-12-18",
+    "time": "06:49",
+    "subject": "IT 재고 리스트 상태 칸 — 파란 '상' · 노란 '오' · 초록 '✓' 아이콘",
+    "crew": []
+  },
+  {
+    "hash": "976246cb03",
+    "date": "2026-12-18",
+    "time": "06:42",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "9b70724203",
     "date": "2026-12-18",
     "time": "06:41",
