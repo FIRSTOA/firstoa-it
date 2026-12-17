@@ -10,6 +10,7 @@ import { computeRecoveryRate, computeRentalTerm, type BillingLine, type RentalHi
 import { formatWon, parseKoreanWon } from '@/lib/currency';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import type { Asset } from '@/lib/types';
+import { ymdFromSheetText } from '@/lib/stockReserve/due';
 import SpecChangeDialog from './inventory/SpecChangeDialog';
 import AssetIdChangeDialog from './inventory/AssetIdChangeDialog';
 
@@ -20,6 +21,7 @@ type Props = {
   onClose: () => void;
   onReserve: (item: Asset) => void;
   onCancelReservation: (item: Asset) => void;
+  onEditReserve: (item: Asset) => void;
   onPrint: (items: Asset[]) => void;
 };
 
@@ -54,6 +56,7 @@ export default function AssetDetailModal({
   onClose,
   onReserve,
   onCancelReservation,
+  onEditReserve,
   onPrint,
 }: Props) {
   const [specOpen, setSpecOpen] = useState(false);
@@ -263,16 +266,38 @@ export default function AssetDetailModal({
           <span className={`badge badge-${item.status}`}>{item.status}</span>
           {item.malicious && <span className="badge badge-악성">악성</span>}
           {item.reservedBy ? (
-            <button type="button" className="chip" disabled={pending} onClick={() => onCancelReservation(item)}>
-              예약됨: {item.reservedBy}
-              {item.reservedAt ? ` (${item.reservedAt})` : ''} — 취소
-            </button>
+            item.reserveDue?.state === 'overdue' && <span className="rsv-flag rsv-flag-over">⏰ 출고일 {item.reserveDue.days}일 지남</span>
           ) : (
             <button type="button" className="chip" disabled={pending} onClick={() => onReserve(item)}>
               예약
             </button>
           )}
         </div>
+
+        {/* 예약 네 줄 — 업체명 · 예약자 · 출고일 · 예약일(2026-12-18). 영업웹이 건 예약은 업체명·출고일이 비어 있어 ✎ 로 채움 */}
+        {item.reservedBy && (
+          <dl className="rsv-detail">
+            <dt>업체명</dt>
+            <dd>{item.reserveDue?.client || <span className="rsv-dash">—</span>}</dd>
+            <dt>예약자</dt>
+            <dd>{item.reservedBy}</dd>
+            <dt>출고일</dt>
+            <dd className={item.reserveDue?.state === 'overdue' ? 'rsv-over' : item.reserveDue?.state === 'today' ? 'rsv-today' : undefined}>
+              {item.reserveDue?.due || <span className="rsv-dash">—</span>}
+              {item.reserveDue?.state === 'overdue' ? ` (${item.reserveDue.days}일 지남)` : item.reserveDue?.state === 'today' ? ' (오늘)' : ''}
+            </dd>
+            <dt>예약일</dt>
+            <dd>{ymdFromSheetText(item.reservedAt) || item.reservedAt || <span className="rsv-dash">—</span>}</dd>
+            <div className="rsv-detail-actions">
+              <button type="button" className="chip" disabled={pending} onClick={() => onEditReserve(item)}>
+                ✎ 고치기
+              </button>
+              <button type="button" className="chip" disabled={pending} onClick={() => onCancelReservation(item)}>
+                예약 취소
+              </button>
+            </div>
+          </dl>
+        )}
 
         <div className="detail-grid">
           <Field label="제조사" value={item.brand} />

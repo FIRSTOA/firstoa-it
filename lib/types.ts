@@ -26,6 +26,27 @@ export type RepairPendingMark = {
   stale: boolean;
 };
 
+/**
+ * 예약 줄에 덧붙이는 "업체명·출고예상일"(2026-12-18) — 앱 DB 표식(it_stock_reserve_marks)에만 있고 구글시트엔 없습니다.
+ * 서버(page.tsx)가 lib/stockReserve/dueAttach.ts 로 채움. 시트 예약자가 비었거나 표식 이름이 다르면 값은 빈 글자(— 로 보임).
+ * 지남 계산은 서버가 그릴 때 한국 날짜로 해서 넘김(브라우저 시계를 안 씀).
+ */
+export type ReserveDueMark = {
+  /** 업체명('' = 안 적음) */
+  client: string;
+  /** 출고예상일 'YYYY-MM-DD'('' = 안 적음) */
+  due: string;
+  /** none = 날짜 없음 · overdue = 지남 · today = 오늘 · later = 앞으로 */
+  state: 'none' | 'overdue' | 'today' | 'later';
+  /** 지난 날 수(overdue 일 때만 1 이상, 그 밖 null) */
+  days: number | null;
+  /** 마지막으로 고친 사람 · 때(표시용, 없으면 '') */
+  by: string;
+  at: string;
+  /** 고치기가 "그 사이 바뀌었나"를 보려고 쓰는 표식 줄의 updated_at 글자 그대로('' = 표식 줄 없음) */
+  seenUpdatedAt: string;
+};
+
 /** 앱 안에서 쓰는 자산 형태 (camelCase) */
 export type Asset = {
   assetId: string;
@@ -81,6 +102,8 @@ export type Asset = {
    * **영업웹 창구(lib/stockExport/*)·앱 DB 담기(importFromSheets)·엑셀은 칸 이름을 적어 옮겨 담으므로 저절로 안 나갑니다.**
    */
   repairPending?: RepairPendingMark;
+  /** 예약 줄의 업체명·출고예상일(예약자가 있을 때만, 서버가 채움). 영업웹 창구·앱 DB 담기·엑셀은 칸 이름을 적어 옮겨 담아 저절로 안 나갑니다. */
+  reserveDue?: ReserveDueMark;
   /**
    * 구글시트에서 읽은 **실제 줄 번호**(머리줄이 1행이라 2부터). 시트 모드의 `parseTabValues` 만 채웁니다.
    *

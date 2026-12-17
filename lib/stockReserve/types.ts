@@ -30,6 +30,9 @@ export const RESERVE_BY_MAX_SALES = 20;
 export const RESERVE_BY_MAX_IT = 50;
 export const RESERVE_EXPECT_BY_MAX = 200;
 export const RESERVE_NOTE_MAX = 100;
+/** 업체명 글자 한도 · 출고예상일은 오늘부터 이만큼 앞까지(2026-12-18) */
+export const RESERVE_CLIENT_MAX = 60;
+export const RESERVE_DUE_MAX_AHEAD_DAYS = 365;
 export const RESERVE_SALES_ID_MAX = 64;
 export const RESERVE_REQUEST_ID_MAX = 64;
 /** 응답·실패 본문의 reservedBy 글자 한도(읽기 창구 reservedBy 와 같음) */
@@ -72,6 +75,10 @@ export type ReserveRequest = {
   note: string;
   salesId: string;
   requestId: string;
+  /** 업체명 — IT 걸기만 필수(1~60자), 그 밖은 '' */
+  client: string;
+  /** 출고예상일 'YYYY-MM-DD' — IT 걸기에서만 받음(비워도 됨), 그 밖은 '' */
+  due: string;
 };
 
 export type ReserveWarning = 'assignment_unknown' | 'log_failed';

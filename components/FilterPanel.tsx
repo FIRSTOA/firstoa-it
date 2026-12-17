@@ -6,6 +6,7 @@ import {
   cascadingFeatureOptions,
   cascadingOptions,
   cascadingScreenOptions,
+  countReserve,
   categoryVisibility,
   toggleInternalStock,
   toggleMultiValue,
@@ -102,7 +103,7 @@ export default function FilterPanel({
 
   // items/filters/filterSearchTerm이 실제로 안 바뀌었으면(예: 다른 상태로 인한 재렌더) 다시
   // 안 훑도록 메모이즈 — 4번의 전체 배열 스캔이라 글자 입력마다 그냥 돌리면 버벅거립니다.
-  const { specOptions, cpuTypeOptions, subItemOptions, brandOptions, screenOptions, featureOptions } = useMemo(() => {
+  const { specOptions, cpuTypeOptions, subItemOptions, brandOptions, screenOptions, featureOptions, reserveCounts } = useMemo(() => {
     const specPresent = new Set(cascadingOptions(items, filters, filterSearchTerm, 'spec'));
     return {
       specOptions: SPECS.filter((s) => specPresent.has(s)),
@@ -111,9 +112,18 @@ export default function FilterPanel({
       brandOptions: cascadingBrandOptions(items, filters, filterSearchTerm),
       screenOptions: cascadingScreenOptions(items, filters, filterSearchTerm),
       featureOptions: cascadingFeatureOptions(items, filters, filterSearchTerm),
+      reserveCounts: {
+        reserved: countReserve(items, filters, filterSearchTerm, 'reserved'),
+        overdue: countReserve(items, filters, filterSearchTerm, 'overdue'),
+      },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, filters, filterSearchTerm]);
+
+  const reserveLabel = {
+    reserved: `🔒 예약된 것 ${reserveCounts.reserved}`,
+    overdue: `⏰ 출고일 지남 ${reserveCounts.overdue}`,
+  };
 
   return (
     <div className="panel">
@@ -200,6 +210,17 @@ export default function FilterPanel({
         selected={filters.newDevice === 'new' ? ['새기기만'] : []}
         onToggle={() => onSetFilter('newDevice', filters.newDevice === 'new' ? null : 'new')}
         onClearAll={() => onSetFilter('newDevice', null)}
+      />
+      {/* 예약 — 단일 선택. 숫자는 그 칩만 뺀 나머지 거르기로 센 수(칩을 누르면 나오는 줄 수와 같음) */}
+      <ChipGroup
+        label="예약"
+        options={[reserveLabel.reserved, reserveLabel.overdue]}
+        selected={filters.reserveState ? [reserveLabel[filters.reserveState]] : []}
+        onToggle={(v) => {
+          const next = v === reserveLabel.reserved ? 'reserved' : 'overdue';
+          onSetFilter('reserveState', filters.reserveState === next ? null : next);
+        }}
+        onClearAll={() => onSetFilter('reserveState', null)}
       />
       {visibility.showScreen && (
         <ChipGroup

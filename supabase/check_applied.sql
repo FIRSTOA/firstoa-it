@@ -94,7 +94,8 @@ steps (no, label) as (
     (60, 'ops_report_schema.sql 블록 D (업체 지우기 권한)'),
     (61, 'asset_id_change_schema.sql (자산번호 바꾼 기록·잠금)'),
     (62, 'notice_duty_schema.sql 블록 B (공지 담당 늘 같은 장소)'),
-    (63, 'ops_report_schema.sql 블록 E (보정 저장 칸 늘리기)')
+    (63, 'ops_report_schema.sql 블록 E (보정 저장 칸 늘리기)'),
+    (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -844,7 +845,15 @@ want (no, kind, tbl, item, needle) as (
     (62, 'col',   'it_notice_duties',      'rotate',                                     null),
     (62, 'con',   'it_notice_duties',      'it_notice_duties_fixed_pairs',               null),
     -- 63 ops_report_schema.sql 블록 E (49번이 만든 검사의 숫자만 4만 → 20만 — 이름은 같아서 내용으로 봄)
-    (63, 'con_has', 'it_ops_reports',      'it_ops_reports_manual_shape',                '200000')
+    (63, 'con_has', 'it_ops_reports',      'it_ops_reports_manual_shape',                '200000'),
+    -- 64 stock_reserve_schema.sql 블록 A (예약 표식에 업체명·출고예상일)
+    (64, 'col',   'it_stock_reserve_marks', 'client_name',                             null),
+    (64, 'col',   'it_stock_reserve_marks', 'due_date',                                null),
+    (64, 'col',   'it_stock_reserve_marks', 'due_by',                                  null),
+    (64, 'col',   'it_stock_reserve_marks', 'due_at',                                  null),
+    (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_client_len',       null),
+    (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_due_range',        null),
+    (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_due_by_len',       null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

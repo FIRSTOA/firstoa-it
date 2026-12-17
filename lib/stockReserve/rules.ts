@@ -5,6 +5,8 @@
  * 쓰는 곳: apply.ts(쓰기 한 길) · build.ts(읽기 창구 reservedAt·reservedVia — developer B) · 쓰기 라우트.
  */
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
+import { kstTodayOf } from '@/lib/overhaulSpec/judge';
+import { cleanClientName, parseDueDate } from './due';
 import {
   RESERVE_ASSET_ID_MAX_IT,
   RESERVE_ASSET_ID_MAX_SALES,
@@ -111,6 +113,19 @@ export function parseReserveRequest(raw: unknown, source: ReserveSource): ParseR
   const requestId = textField(r.requestId, { max: RESERVE_REQUEST_ID_MAX, required: false });
   if (!requestId.ok) return { ok: false, field: 'requestId' };
 
+  // 업체명·출고예상일(2026-12-18) — IT 화면의 걸기에서만 받음(업체명 필수, 출고예상일은 비워도 됨).
+  // 영업웹 요청이나 풀기에 와도 조용히 버림(it-reserve/1 그대로 — 영업웹이 보내도 안 깨짐)
+  let client = '';
+  let due = '';
+  if (!sales && action === 'reserve') {
+    const c = cleanClientName(r.client);
+    if (!c.ok) return { ok: false, field: 'client' };
+    client = c.value;
+    const d = parseDueDate(r.due, kstTodayOf(Date.now()), { allowPast: false });
+    if (!d.ok) return { ok: false, field: 'due' };
+    due = d.value;
+  }
+
   return {
     ok: true,
     value: {
@@ -122,6 +137,8 @@ export function parseReserveRequest(raw: unknown, source: ReserveSource): ParseR
       note: note.value,
       salesId: salesId.value,
       requestId: requestId.value,
+      client,
+      due,
     },
   };
 }
@@ -409,12 +426,16 @@ export function reserveHistoryMemo(x: {
   prevBy: string;
   note: string;
   releasedIt: boolean;
+  /** 풀 때 표식에 있던 업체명·출고예상일(없으면 생략 — 생략하면 예전과 글자까지 같음) */
+  due?: { client: string; date: string };
 }): string {
   const where = x.source === 'sales' ? '영업웹' : 'IT 화면';
   const by = reply(x.by);
   const prev = reply(x.prevBy);
   const note = String(x.note ?? '').trim().slice(0, RESERVE_HISTORY_NOTE_MAX);
-  const tail = note ? ` · 메모: ${note}` : '';
+  const tail0 = note ? ` · 메모: ${note}` : '';
+  const planned = x.action === 'release' && x.due ? [x.due.client.trim().slice(0, 60), x.due.date.trim().slice(0, 10)].filter(Boolean).join(' ') : '';
+  const tail = planned ? `${tail0} · 예정: ${planned}` : tail0;
   if (x.action === 'reserve') return `예약 · ${by} · ${where}${tail}`;
   if (x.releasedIt) return `IT 예약 풂 · 영업웹 · 풂: ${by} · 예약자: ${prev}${tail}`;
   if (x.source === 'sales') return `예약 풂 · ${prev}(풂: ${by}) · 영업웹${tail}`;

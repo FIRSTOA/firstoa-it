@@ -249,6 +249,19 @@
 - IT 화면 일괄 예약 = 서버 액션 한 번 **최대 10대**(`RESERVE_IT_BATCH_MAX` — 쓰기 분당 한도), 차례로, quota 면 남은 건 멈춤. `app/page.tsx maxDuration 60`.
 - 읽기 창구 serve.ts 는 표식(`readMarks`)을 같이 읽고, 60초 재사용 전에 `lastChangedAt()` 이 읽기 시작보다 새로우면(10초 바닥) 다시 읽음.
 
+#### 예약에 업체명·출고예상일 더하기 — 2026-12-18
+
+사용자 요청 "예약을 할때는 업체명 예약자 출고예상일 세가지를 적게" · "예약 버튼을 눌럿을때 팝업으로 뜨는창에서 3가지 입력받아서 보여줄땐 업체명 예약자 출고일 예약일로" · 목록 앞에 `예약` 표시 · 출고일 바꾸기 · 지난 날짜 표시. 설계 `docs/tasks/2026-12-18-reserve-fields.md`(§0 결정 표 → §12 R1~R14 가 본문보다 우선).
+사용자 답(2026-12-18): **앱 DB 에만 저장**(시트에 새 칸 안 만듦) · **출고예상일은 비워도 됨** · 업체명은 **직접 치기**(+ 최근 10개 자동완성) · 영업웹 창구에는 **안 보냄**.
+- **구글시트는 `예약자`·`예약일` 두 칸 그대로** — 새 값은 앱 DB `it_stock_reserve_marks` 칸 4개(`client_name`·`due_date`·`due_by`·`due_at`, **SQL 순서표 64번** = `stock_reserve_schema.sql` 블록 A 557~594). 시트 호출 수 **한 번도 안 늘어남**(걸기 쓰기 2·풀기 1~2·일괄 10대 최대 20·`✎` 0).
+  **★ C1 유지** — 새 값은 `readMark`(시트 읽기 **앞**)에서 같이 읽고, 쓰기는 시트 쓰기가 **끝난 뒤** 기존 `upsertMark` 자리에 묻어감. `applyReservation` 의 읽기~쓰기 사이에 await 를 넣지 말 것(그 사이 시트가 바뀌면 남의 예약을 덮어씀).
+- 순수 `lib/stockReserve/due.ts`(업체명·출고일 검사·지남 판정·시트 예약일 글자 읽기) · `dueAttach.ts`(**시트 예약자가 비었거나 표식 이름과 다르면 업체명·출고일을 `—` 로 숨김** — 사람이 시트에서 예약자를 지워도 거짓말을 안 하게) · 읽기 `dueSource.ts`(목록 열 때 Supabase 1번, 실패하면 빈 값 + 시트 값 그대로).
+- **`✎ 고치기` = `setReserveDue`(앱 DB 한 줄만)** — `sheets.ts` import 0 · 잠금 0 · `revalidatePath` 0 · 첫 줄 `requireUser`. 표식 줄이 없는 옛 예약은 **화면이 본 시트 예약일**로 줄을 새로 만듦(날짜를 못 읽으면 거절). 시트를 다시 읽지 않으므로 그 사이 예약자가 바뀌었으면 표식만 바뀌고 화면엔 안 보임(`dueAttach`).
+- 거르기 = **단일 선택 `reserveState`**(주소 `?reserve=`, 칩 `🔒 예약된 것 n`·`⏰ 출고일 지남 n`) — `MULTI_FILTER_KEYS` 에 넣지 말 것(`feature` 때 생긴 `AssetFilterKey` 갈래가 또 늘어남). **빈 출고일은 지남에 안 들어감.**
+- 팝업 창 `components/inventory/ReserveDialog.tsx`(+ 따로 CSS `reserveDialog.css`, 접두 `.rsv-`) 하나로 **네 자리**(줄 칩·상세 창·일괄·`✎`). `prompt` 는 지움. **`askBatch`(10대 초과 물어보기)는 창보다 먼저**, `handleReserveFromRow`(체크했으면 일괄로)·`dropHandled`(끝난 것만 체크 풀기)는 한 글자도 안 바꿈.
+- 영업웹 요청의 `client`·`due` 는 **조용히 버림**(`rules.parseReserveRequest` 가 `!sales && action===reserve` 일 때만 읽음) → `it-reserve/1` 그대로. `ApplyReservationOk.dueLost` 는 라우트가 칸 이름을 적어 옮겨 담아 **영업웹 body 에 안 나감**. 읽기 창구 `readMarks()` 칸도 그대로(화면용은 `readDueMarks` 따로).
+- 영업웹이 IT 예약을 풀면 업체명·출고일도 **같이 사라지고** 자산 이력 메모 꼬리 `· 예정: OO상사 2026-12-24` 에만 남음(`rules.reserveHistoryMemo` — **예정 값이 없으면 예전과 글자까지 같음**). 영업웹이 새로 걸면 표식의 업체명·출고일을 `''` 로 덮음(새 예약은 옛 값을 안 물려받음 — 일부러).
+- 칸 없음 판정 `store.isMissingDueColumns`(42703/PGRST204 + 칸 이름) → **64번 전에도 예약 걸기·풀기는 예전 그대로**(DB 왕복만 1번 늘어남), `✎` 만 "SQL 64번 먼저". integration-rules 통과·sql-review 통과(2026-12-18).
 ### 기기 상세 창구 (`GET /api/export/it-stock/device?assetId=&category=`) — it-device/1 — 2026-12-10
 
 설계 `docs/tasks/2026-12-10-it-device-spec-export.md`(맨 위 사용자 답 → DV1~DV18). 영업웹 'IT 재고'에서 자산번호를 누르면 견적서용 상세 사양(OS·CPU·메인보드·메모리·그래픽·SSD·HDD·케이스·파워·화면크기).

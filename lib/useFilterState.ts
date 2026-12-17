@@ -43,6 +43,8 @@ function parseFromSearch(search: string): { filters: Filters; searchTerm: string
   const screen = params.get('screen');
   if (screen) filters.screenGroup = screen;
   if (params.get('new') === '1') filters.newDevice = 'new';
+  const reserve = params.get('reserve');
+  if (reserve === 'reserved' || reserve === 'overdue') filters.reserveState = reserve;
   if (params.get('malicious') === '1') filters.malicious = true;
 
   return { filters, searchTerm: params.get('q') ?? '' };
@@ -58,6 +60,7 @@ function buildSearch(filters: Filters, searchTerm: string, defaults: FilterDefau
   if (filters.brand) params.set('brand', filters.brand);
   if (filters.screenGroup) params.set('screen', filters.screenGroup);
   if (filters.newDevice === 'new') params.set('new', '1');
+  if (filters.reserveState) params.set('reserve', filters.reserveState);
   if (filters.malicious) params.set('malicious', '1');
   if (searchTerm.trim()) params.set('q', searchTerm.trim());
   const qs = params.toString();

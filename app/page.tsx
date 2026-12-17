@@ -11,6 +11,9 @@ import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheet
 import { attachRepairPending } from '@/lib/inventory/repairPendingRules';
 import { loadRepairPendingMap } from '@/lib/inventory/repairPendingSource';
 import { loadStocktakeConfirmations } from '@/lib/inventory/stocktakeConfirmations';
+import { attachReserveDue } from '@/lib/stockReserve/dueAttach';
+import { loadDueMarkMap } from '@/lib/stockReserve/dueSource';
+import { kstTodayNow } from '@/lib/stockReserve/due';
 import type { TabReadFailure } from '@/lib/stocktake';
 import { getInventorySpreadsheetUrl } from '@/lib/spreadsheetLink';
 import { ASSETS_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
@@ -85,11 +88,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
 async function InventoryContent({ initialAssetId }: { initialAssetId: string | null }) {
   // 시트 읽기와 Supabase 세 가지(구매정보·실재고 확인·수리 보냄)를 동시에 — 예전엔 하나씩 차례로 기다렸음.
   // 수리 보냄 = 입고 대장 `수리입고예정 · 입고대기`(2026-12-17) — Supabase 읽기 1번만 늘고 **구글시트 읽기는 안 늘어남**.
-  const [loaded, overlay, stocktakeConfirmations, repairPending] = await Promise.all([
+  const [loaded, overlay, stocktakeConfirmations, repairPending, dueMarks] = await Promise.all([
     loadItems(),
     listAssetPurchaseInfoMap(),
     loadStocktakeConfirmations(),
     loadRepairPendingMap(),
+    // 예약 업체명·출고예상일(2026-12-18) — Supabase 표식 표 1번 읽기, 구글시트 읽기는 안 늘어남
+    loadDueMarkMap(),
   ]);
 
   if ('error' in loaded) {
@@ -100,7 +105,11 @@ async function InventoryContent({ initialAssetId }: { initialAssetId: string | n
     <>
       <InventoryReadWarning failed={loaded.failed} consequence="이 화면의 목록·대수가 모자랄 수 있어요." />
       <InventoryPage
-        items={attachRepairPending(applyPurchaseInfoOverlay(loaded.items, overlay), repairPending, Date.now())}
+        items={attachReserveDue(
+          attachRepairPending(applyPurchaseInfoOverlay(loaded.items, overlay), repairPending, Date.now()),
+          dueMarks,
+          kstTodayNow(),
+        )}
         dataSource={DATA_SOURCE}
         spreadsheetUrl={getInventorySpreadsheetUrl()}
         stocktakeConfirmations={stocktakeConfirmations}

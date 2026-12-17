@@ -10,7 +10,13 @@ import {
   resetToSeed,
   updateAsset,
 } from '@/app/actions';
-import { cancelReservation, cancelReservations, reserveAssets, type ReserveBatchResult } from '@/app/inventoryReserveActions';
+import {
+  cancelReservation,
+  cancelReservations,
+  reserveAssets,
+  setReserveDue,
+  type ReserveBatchResult,
+} from '@/app/inventoryReserveActions';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import type { DataSource } from '@/lib/dataSource';
 import {
@@ -24,7 +30,7 @@ import { countStaleRepair, RENTED_STATUS, REPAIR_STALE_DAYS } from '@/lib/invent
 import type { InquiryResult } from '@/lib/inventoryInquiry';
 import type { StocktakeConfirmation } from '@/lib/stocktake';
 import { useFilterState } from '@/lib/useFilterState';
-import type { Asset } from '@/lib/types';
+import type { Asset, ReserveDueMark } from '@/lib/types';
 import ActiveFilters from './ActiveFilters';
 import AssetDetailModal from './AssetDetailModal';
 import AssetModal from './AssetModal';
@@ -39,6 +45,11 @@ import StatsRow from './StatsRow';
 import StockForecastBox from './StockForecastBox';
 import StockInquiryModal from './StockInquiryModal';
 import ScreenInchFix from './inventory/ScreenInchFix';
+import ReserveDialog, {
+  type ReserveDialogResult,
+  type ReserveDialogState,
+  type ReserveDialogValues,
+} from './inventory/ReserveDialog';
 
 const CPU_COUNT_ORDER = ['I7', 'I5', 'U7', 'U5', '미상'];
 
@@ -95,7 +106,7 @@ function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): {
  * 쓰기 작업은 Server Action → revalidatePath('/') 로 이 prop 이 갱신되므로
  * 목록을 별도 state 로 복제하지 않습니다.
  */
-export default function InventoryPage({ items, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId, failedCategories = NO_FAILED }: Props) {
+export default function InventoryPage({ items: serverItems, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId, failedCategories = NO_FAILED }: Props) {
   // 주소 없이 메뉴로 들어오면 **내부재고**부터 보여 줍니다(2026-12-17 사용자 "기본화면이 내부재고로").
   // `?asset=`·`?q=`·`?status=` 링크로 들어오면 그 링크를 그대로 따릅니다.
   const { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, resetAll } =
@@ -112,9 +123,22 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     tone: 'default',
   });
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  // 예약 팝업 창 — 목록 줄·상세 창·일괄·✎ 네 자리가 이 상태 하나를 씀(null = 닫힘)
+  const [reserveDialog, setReserveDialog] = useState<ReserveDialogState | null>(null);
+  // ✎ 로 방금 고친 업체명·출고일 — 구글시트를 다시 읽지 않고 바로 보이게 덧씌움(서버에서 새 items 가 오면 비움)
+  const [dueOverrides, setDueOverrides] = useState<Map<string, ReserveDueMark>>(new Map());
   const [pending, startTransition] = useTransition();
   const [refreshing, startRefresh] = useTransition();
   const router = useRouter();
+
+  const items = useMemo(() => {
+    if (dueOverrides.size === 0) return serverItems;
+    return serverItems.map((it) => {
+      const o = dueOverrides.get(selectionKey(it));
+      return o && it.reservedBy ? { ...it, reserveDue: o } : it;
+    });
+  }, [serverItems, dueOverrides]);
+  useEffect(() => setDueOverrides(new Map()), [serverItems]);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -149,7 +173,7 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         hour12: true,
       }).format(new Date()),
     );
-  }, [items]);
+  }, [serverItems]);
 
   const visibleItems = useMemo(
     () => filterAssets(items, filters, debouncedSearchTerm),
@@ -218,17 +242,78 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
     });
   }
 
+  /** 예약 — 바로 걸지 않고 팝업 창을 엶(업체명·예약자·출고예상일). 보내기는 submitReserveDialog */
   function handleReserve(item: Asset) {
-    const name = prompt('예약자 이름을 입력해주세요.');
-    if (name === null) return; // 취소
-    if (!name.trim()) {
-      showToast('예약자 이름을 입력해주세요.');
-      return;
-    }
-    startTransition(async () => {
-      const result = await reserveAssets([{ assetId: item.assetId, category: item.category }], name.trim());
-      const m = reserveResultToast(result, '예약');
-      showToast(m.text, m.kind);
+    setReserveDialog({ mode: 'reserve', items: [item] });
+  }
+
+  /** 예약된 줄의 ✎ — 업체명·출고예상일 고치기(구글시트는 안 건드림) */
+  function handleEditReserve(item: Asset) {
+    setReserveDialog({ mode: 'edit', item });
+  }
+
+  /** 예약 창의 [예약]·[저장] — 끝나야(성공) 창이 닫힘. 실패가 있으면 창에 남고, 끝난 기기는 창 목록에서 빠져 다시 눌러도 실패한 것만 보냄 */
+  function submitReserveDialog(values: ReserveDialogValues): Promise<ReserveDialogResult> {
+    const st = reserveDialog;
+    if (!st) return Promise.resolve({ done: true });
+    return new Promise((resolve) => {
+      startTransition(async () => {
+        try {
+          if (st.mode === 'edit') {
+            // 가장 새 값으로(방금 ✎ 로 고쳤거나 그 사이 바뀐 표식) — 창을 열 때의 사본이 아니라 지금 화면의 줄
+            const live = items.find((it) => selectionKey(it) === selectionKey(st.item)) ?? st.item;
+            const r = await setReserveDue({
+              assetId: live.assetId,
+              category: live.category,
+              seenBy: live.reservedBy ?? '',
+              seenReservedOn: live.reservedAt ?? '',
+              seenUpdatedAt: live.reserveDue?.seenUpdatedAt ?? '',
+              client: values.client,
+              due: values.due,
+              by: values.by,
+            });
+            if (r.ok) {
+              setDueOverrides((prev) => new Map(prev).set(selectionKey(live), r.mark));
+              showToast('업체명·출고일을 고쳤어요.');
+              resolve({ done: true });
+              return;
+            }
+            const fresh = r.mark;
+            if (fresh) setDueOverrides((prev) => new Map(prev).set(selectionKey(live), fresh));
+            showToast(r.message, 'error');
+            resolve({ done: false, note: r.message });
+            return;
+          }
+          const result = await reserveAssets(
+            st.items.map((it) => ({ assetId: it.assetId, category: it.category })),
+            values,
+          );
+          if (result.error) {
+            showToast(result.error, 'error'); // 거절된 요청 — 선택·창 그대로
+            resolve({ done: false, note: result.error });
+            return;
+          }
+          dropHandled(result.handled); // 끝난 것만 선택에서 빼고 실패·남은 것은 둠
+          const m = reserveResultToast(result, '예약');
+          if (result.dueLost && result.dueLost > 0) {
+            showToast(`${m.text} 다만 업체명·출고일은 아직 못 담았어요(SQL 순서표 64번을 먼저 실행해야 해요).`, 'warn');
+          } else {
+            showToast(m.text, m.kind);
+          }
+          if (result.failed.length === 0) {
+            resolve({ done: true });
+            return;
+          }
+          const handledKeys = new Set(result.handled.map((h) => selectionKeyOf(h.category, h.assetId)));
+          const rest = st.items.filter((it) => !handledKeys.has(selectionKey(it)));
+          setReserveDialog({ mode: st.mode, items: rest });
+          resolve({ done: false, note: m.text });
+        } catch {
+          const msg = '저장하지 못했어요 — 화면을 새로 고친 뒤 다시 해 주세요.';
+          showToast(msg, 'error');
+          resolve({ done: false, note: msg });
+        }
+      });
     });
   }
 
@@ -374,27 +459,10 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
       );
       return;
     }
+    // 10대 넘으면 **창보다 먼저** 물어봄(창 안에서 '10대만'이라고 적어 두면 나머지가 조용히 빠지므로)
     const batch = askBatch(selectedUnreserved, '예약');
     if (!batch) return;
-    const name = prompt(`고른 ${batch.length}대를 예약할 이름을 입력해주세요.`);
-    if (name === null) return;
-    if (!name.trim()) {
-      showToast('예약자 이름을 입력해주세요.');
-      return;
-    }
-    startTransition(async () => {
-      const result = await reserveAssets(
-        batch.map((it) => ({ assetId: it.assetId, category: it.category })),
-        name.trim(),
-      );
-      if (result.error) {
-        showToast(result.error, 'error'); // 거절된 요청 — 선택은 그대로 둠
-        return;
-      }
-      dropHandled(result.handled); // 끝난 것만 빼고 실패·남은 것은 선택에 둠
-      const m = reserveResultToast(result, '예약');
-      showToast(m.text, m.kind);
-    });
+    setReserveDialog({ mode: 'bulk', items: batch });
   }
 
   function handleBulkCancelReservation() {
@@ -656,6 +724,7 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         onDelete={handleDelete}
         onReserve={handleReserveFromRow}
         onCancelReservation={handleCancelFromRow}
+        onEditReserve={handleEditReserve}
         onViewDetail={setDetailAsset}
         onRequestRepair={handleRequestRepair}
         stocktakeConfirmations={stocktakeConfirmations}
@@ -669,8 +738,13 @@ export default function InventoryPage({ items, dataSource, spreadsheetUrl, stock
         onClose={() => setDetailAsset(null)}
         onReserve={handleReserve}
         onCancelReservation={handleCancelReservation}
+        onEditReserve={handleEditReserve}
         onPrint={handlePrint}
       />
+
+      {reserveDialog && (
+        <ReserveDialog state={reserveDialog} onSubmit={submitReserveDialog} onClose={() => setReserveDialog(null)} />
+      )}
 
       {printAssets && <PrintLabelsArea items={printAssets} onDone={() => setPrintAssets(null)} />}
 

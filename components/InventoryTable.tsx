@@ -4,6 +4,7 @@ import { startTransition, useEffect, useState } from 'react';
 import { parseHistoryEntries } from '@/lib/inventory/history';
 import { showNewTag, showStocktakeCheck } from '@/lib/inventory/outboundClear';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
+import { kstTodayNow, shortYmd, ymdFromSheetText } from '@/lib/stockReserve/due';
 import type { Asset, RepairPendingMark } from '@/lib/types';
 
 // 2,800줄 가까이를 한 번에 그리면 화면이 1초쯤 멈춰서, 처음엔 앞부분만 그려 바로 보여 주고
@@ -67,6 +68,76 @@ function HistoryCell({ history }: { history: string }) {
   );
 }
 
+/** 줄 앞 칸 — 예약이 있으면 `🔒 예약`, 출고일이 지났으면 빨강 `⏰ 지남 n일` */
+function ReserveFlag({ item }: { item: Asset }) {
+  if (!item.reservedBy) return null;
+  const d = item.reserveDue;
+  if (d?.state === 'overdue') {
+    return (
+      <span className="rsv-flag rsv-flag-over" title={`출고예상일(${d.due})이 ${d.days}일 지났어요`}>
+        ⏰ 지남 {d.days}일
+      </span>
+    );
+  }
+  if (d?.state === 'today') {
+    return (
+      <span className="rsv-flag rsv-flag-today" title="출고예상일이 오늘이에요">
+        🔒 예약 · 오늘
+      </span>
+    );
+  }
+  return <span className="rsv-flag">🔒 예약</span>;
+}
+
+/** 예약 칸 — 업체명 · 예약자 / 출고일 · 예약일 (없는 값은 `—`). 영업웹이 건 예약은 업체명·출고일이 비어 있고 ✎ 로 채움 */
+function ReserveCell({
+  item,
+  disabled,
+  onReserve,
+  onCancelReservation,
+  onEditReserve,
+}: {
+  item: Asset;
+  disabled: boolean;
+  onReserve: (item: Asset) => void;
+  onCancelReservation: (item: Asset) => void;
+  onEditReserve: (item: Asset) => void;
+}) {
+  if (!item.reservedBy) {
+    return (
+      <button type="button" className="chip" disabled={disabled} onClick={() => onReserve(item)}>
+        예약
+      </button>
+    );
+  }
+  const d = item.reserveDue;
+  const today = kstTodayNow();
+  const reservedOn = ymdFromSheetText(item.reservedAt);
+  const dueClass = d?.state === 'overdue' ? 'rsv-over' : d?.state === 'today' ? 'rsv-today' : '';
+  const full = `업체명 ${d?.client || '—'} · 예약자 ${item.reservedBy} · 출고일 ${d?.due || '—'} · 예약일 ${item.reservedAt || '—'}`;
+  return (
+    <div className="rsv-cell" title={full}>
+      <span className="rsv-line">
+        {d?.client ? <span className="rsv-client">{d.client}</span> : <span className="rsv-dash">업체명 —</span>}
+        {' · '}
+        {item.reservedBy}
+      </span>
+      <span className="rsv-line">
+        <span className={dueClass}>출고일 {d?.due ? shortYmd(d.due, today) : <span className="rsv-dash">—</span>}</span>
+        {' · '}예약일 {reservedOn ? shortYmd(reservedOn, today) : item.reservedAt || '—'}
+      </span>
+      <div className="rsv-cell-actions">
+        <button type="button" className="chip" title="예약 취소" disabled={disabled} onClick={() => onCancelReservation(item)}>
+          취소
+        </button>
+        <button type="button" className="chip" title="업체명·출고일 고치기" disabled={disabled} onClick={() => onEditReserve(item)}>
+          ✎
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 🔧 배지 툴팁 — 수리처(업체명)까지만 보여 줍니다(매입가·담당자·비고는 애초에 안 읽음) */
 function repairBadgeTitle(mark: RepairPendingMark): string {
   const days = mark.days !== null ? `${mark.days}일째` : '날짜 모름';
@@ -84,6 +155,7 @@ type Props = {
   onDelete: (assetId: string, category: string) => void;
   onReserve: (item: Asset) => void;
   onCancelReservation: (item: Asset) => void;
+  onEditReserve: (item: Asset) => void;
   onViewDetail: (item: Asset) => void;
   onRequestRepair: (item: Asset) => void;
   stocktakeConfirmations: Record<string, StocktakeConfirmation>;
@@ -104,6 +176,7 @@ export default function InventoryTable({
   onDelete,
   onReserve,
   onCancelReservation,
+  onEditReserve,
   onViewDetail,
   onRequestRepair,
   stocktakeConfirmations,
@@ -126,6 +199,7 @@ export default function InventoryTable({
             <th style={{ width: '32px' }} data-m="check">
               <input type="checkbox" checked={allSelected} onChange={onToggleSelectAll} aria-label="전체 선택" />
             </th>
+            <th style={{ width: '78px' }} data-m="badge">예약</th>
             <th style={{ width: '30%' }} data-m="full nolabel">사양</th>
             <th data-m="title">자산번호</th>
             <th data-m="inline">브랜드</th>
@@ -133,7 +207,7 @@ export default function InventoryTable({
             <th>위치</th>
             <th data-m="badge">상태</th>
             <th>이력</th>
-            <th>예약</th>
+            <th>예약 정보</th>
             <th style={{ width: '70px' }} data-m="actions" />
           </tr>
         </thead>
@@ -149,6 +223,9 @@ export default function InventoryTable({
                   onChange={() => onToggleSelect(item)}
                   aria-label={`${item.assetId} 선택`}
                 />
+              </td>
+              <td>
+                <ReserveFlag item={item} />
               </td>
               <td>
                 <SpecCell item={item} />
@@ -204,28 +281,13 @@ export default function InventoryTable({
                 <HistoryCell history={item.history} />
               </td>
               <td style={{ fontSize: '12px' }}>
-                {item.reservedBy ? (
-                  <div>
-                    <div>
-                      {item.reservedBy}
-                      {item.reservedAt ? ` (${item.reservedAt})` : ''}
-                    </div>
-                    <button
-                      type="button"
-                      className="chip"
-                      title="예약 취소"
-                      disabled={disabled}
-                      onClick={() => onCancelReservation(item)}
-                      style={{ marginTop: '4px' }}
-                    >
-                      취소
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" className="chip" disabled={disabled} onClick={() => onReserve(item)}>
-                    예약
-                  </button>
-                )}
+                <ReserveCell
+                  item={item}
+                  disabled={disabled}
+                  onReserve={onReserve}
+                  onCancelReservation={onCancelReservation}
+                  onEditReserve={onEditReserve}
+                />
               </td>
               <td>
                 <div className="row-actions">

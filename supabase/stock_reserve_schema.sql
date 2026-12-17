@@ -553,9 +553,50 @@ comment on column public.it_stock_reserve_marks.log_id      is '이 표식을 �
 notify pgrst, 'reload schema';
 
 
+-- ==================================================================
+-- 블록 A (2026-12-18) — 예약 표식에 업체명·출고예상일 칸 4개
+--   목적: IT 재고 리스트 `예약` 창에서 받는 업체명·출고예상일을 앱 DB 에만 담습니다(구글시트에는 새 칸을 만들지 않음 —
+--         시트는 예약자·예약일 두 칸 그대로). 출고예상일은 비워도 됩니다(업체명·예약자만 있으면 예약).
+--   칸 4개: client_name(업체명) · due_date(출고예상일 — 비움 가능) · due_by(마지막으로 고친 사람) · due_at(그때).
+--   여러 번 실행해도 안전(add column if not exists · 같은 이름 검사가 없을 때만 더함). 기존 칸·검사·색인·트리거·권한은 안 건드립니다.
+--   업체명은 고객사 이름 — 오류 글의 줄 값이 로그·화면에 나가지 않게 앱은 오류 code 만 씁니다.
+--   이 블록을 실행하기 전에도 앱은 예전처럼(업체명·출고일 없이) 예약을 걸고 풉니다.
+-- ==================================================================
+alter table public.it_stock_reserve_marks add column if not exists client_name text not null default '';
+alter table public.it_stock_reserve_marks add column if not exists due_date    date;
+alter table public.it_stock_reserve_marks add column if not exists due_by      text not null default '';
+alter table public.it_stock_reserve_marks add column if not exists due_at      timestamptz;
+
+do $$
+declare
+  w record;
+begin
+  for w in
+    select * from (values
+      ('it_stock_reserve_marks_client_len', 'char_length(client_name) <= 60'),
+      ('it_stock_reserve_marks_due_range',  'due_date is null or (due_date >= date ''2020-01-01'' and due_date <= date ''2100-01-01'')'),
+      ('it_stock_reserve_marks_due_by_len', 'char_length(due_by) <= 50')
+    ) as t(cname, expr)
+  loop
+    if not exists (select 1 from pg_constraint
+                    where conrelid = 'public.it_stock_reserve_marks'::regclass and conname = w.cname) then
+      execute format('alter table public.it_stock_reserve_marks add constraint %I check (%s)', w.cname, w.expr);
+    end if;
+  end loop;
+end
+$$;
+
+comment on column public.it_stock_reserve_marks.client_name is '업체명(60자) — IT 화면 예약 창에서 적음. 빈 값 = 안 적음(영업웹이 건 예약 등). 고객사 이름';
+comment on column public.it_stock_reserve_marks.due_date    is '출고예상일(한국 날짜) — 비어 있을 수 있음. 시트 예약일(= 예약을 건 날)과 다른 값';
+comment on column public.it_stock_reserve_marks.due_by      is '업체명·출고예상일을 마지막으로 적은 사람 이름(50자)';
+comment on column public.it_stock_reserve_marks.due_at      is '업체명·출고예상일을 마지막으로 적은 때';
+
+notify pgrst, 'reload schema';
+
+
 -- ------------------------------------------------------------------
 -- 확인 — 이름·개수만(값 없음). 두 줄 모두 "확인" 이 '맞음' 이면 끝.
---   기대: 기록 표 칸 19 · 검사 19 · 색인 5(기본 열쇠 + 4) · 트리거 0 / 표식 표 칸 10 · 검사 8 · 색인 1 · 트리거 1
+--   기대: 기록 표 칸 19 · 검사 19 · 색인 5(기본 열쇠 + 4) · 트리거 0 / 표식 표 칸 14 · 검사 11 · 색인 1 · 트리거 1
 --         두 표 모두 RLS 켬 · 정책 0 · anon·authenticated 권한 0
 -- ------------------------------------------------------------------
 select x.name                                            as "표",
@@ -583,7 +624,7 @@ select x.name                                            as "표",
              where ro.rolname in ('anon', 'authenticated'))                                                       as grants
       from (values
         (1, 'it_stock_reserve_log',   19, 19, 5, 0),
-        (2, 'it_stock_reserve_marks', 10,  8, 1, 1)
+        (2, 'it_stock_reserve_marks', 14, 11, 1, 1)
       ) as t(ord, name, want_cols, want_checks, want_idx, want_trg)
       join pg_class c on c.oid = to_regclass('public.' || t.name)
   ) as x

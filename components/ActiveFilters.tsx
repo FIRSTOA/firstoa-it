@@ -58,6 +58,13 @@ export default function ActiveFilters({
   if (filters.newDevice === 'new') {
     conditions.push({ key: 'new', label: '새기기만', onRemove: () => onSetFilter('newDevice', null) });
   }
+  if (filters.reserveState) {
+    conditions.push({
+      key: 'reserve',
+      label: filters.reserveState === 'overdue' ? '출고일 지난 예약' : '예약된 것',
+      onRemove: () => onSetFilter('reserveState', null),
+    });
+  }
   if (filters.screenGroup) {
     const screenGroup = filters.screenGroup;
     conditions.push({

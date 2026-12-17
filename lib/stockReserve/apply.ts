@@ -40,7 +40,7 @@ import {
   writeFailKind,
   type PlanResult,
 } from './rules';
-import { claimLock, countRecentSales, deleteMark, finishLog, readMark, upsertMark, type ReserveLogFinish } from './store';
+import { claimLock, countRecentSales, deleteMark, finishLog, readMark, upsertMark, type MarkDue, type ReserveLogFinish } from './store';
 import {
   RESERVE_NO_COLUMN_CATEGORIES,
   RESERVE_RATE_PER_MIN,
@@ -78,6 +78,8 @@ export type ApplyReservationOk = {
   reservedBy: string;
   /** 기록 code — 영업웹이 IT 예약을 풀었으면 released_it */
   logCode: 'ok' | 'released_it';
+  /** IT 화면만 보는 값 — 예약은 걸렸지만 SQL 블록 A 전이라 업체명·출고일은 못 담음(영업웹 응답 body 에는 안 실음) */
+  dueLost?: true;
 };
 
 export type ApplyReservationFail = {
@@ -240,6 +242,8 @@ type Ctx = {
   /** 기록·잠금 줄 id — null = SQL 전 IT 화면(잠금·기록·표식 없음) */
   logId: string | null;
   warnings: ReserveWarning[];
+  /** 풀기 때 표식에 있던 업체명·출고예상일(자산 이력 메모 꼬리용 — 시트 읽기 전에 읽어 둠) */
+  releaseDue: MarkDue | null;
 };
 
 async function finish(ctx: Ctx, f: ReserveLogFinish): Promise<boolean> {
@@ -276,6 +280,10 @@ function markWrite(ctx: Ctx, by: string, reservedOn: string, logId: string) {
     note: ctx.req.note,
     salesId: ctx.req.salesId,
     logId,
+    // 새 예약은 옛 값을 안 물려받음 — 걸 때마다 창에서 받은 값으로 덮어씀(영업웹 걸기는 '')
+    clientName: ctx.req.client,
+    dueDate: ctx.req.due,
+    dueBy: ctx.req.by,
   };
 }
 
@@ -293,8 +301,13 @@ async function completeWrite(
   const afterDate = op.kind === 'set' ? (date ?? '') : dateLeft ? t.dateText : '';
 
   let marksOk = true;
+  let dueLost = false;
   if (ctx.logId) {
-    if (op.kind === 'set' && date) marksOk = await upsertMark(markWrite(ctx, op.by, date, ctx.logId));
+    if (op.kind === 'set' && date) {
+      const up = await upsertMark(markWrite(ctx, op.by, date, ctx.logId));
+      marksOk = up.ok;
+      dueLost = up.dueLost;
+    }
     else if (op.kind === 'clear' && !op.dateOnly) marksOk = await deleteMark(ctx.assetKey);
   }
   const reason: ReserveLogFinish['reason'] = dateLeft ? 'date_left' : op.kind === 'clear' && op.dateOnly ? 'date_cleanup' : '';
@@ -317,6 +330,7 @@ async function completeWrite(
         prevBy: t.byText,
         note: ctx.req.note,
         releasedIt: p.code === 'released_it',
+        due: ctx.releaseDue ?? undefined,
       }),
       what: t.what,
     });
@@ -327,7 +341,9 @@ async function completeWrite(
   const after = reservationAssetAfter(t, { by: afterBy, date: afterDate });
   const markAfter: ReserveMarkView | null | undefined =
     op.kind === 'set' ? { source: ctx.source, byName: op.by } : op.dateOnly ? markBefore : null;
-  return okOf(ctx.action, p.changesReservation, after, markAfter, warnings, p.code);
+  const ok = okOf(ctx.action, p.changesReservation, after, markAfter, warnings, p.code);
+  if (dueLost) ok.dueLost = true;
+  return ok;
 }
 
 /**
@@ -396,7 +412,7 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
     return failOf(action, 'not_configured', 'off');
   }
 
-  const ctx: Ctx = { source, action, req, assetKey: assetKeyOf(req.assetId), logId: null, warnings: [] };
+  const ctx: Ctx = { source, action, req, assetKey: assetKeyOf(req.assetId), logId: null, warnings: [], releaseDue: null };
 
   // ① 잠금 = 기록 줄(C5 — 시트 줄을 읽기 전에, 끝낼 때까지 유지)
   try {
@@ -447,7 +463,10 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
     let mark: ReserveMarkView | null | undefined = undefined;
     if (ctx.logId) {
       const m = await readMark(ctx.assetKey);
-      if (m.kind === 'ok') mark = m.mark;
+      if (m.kind === 'ok') {
+        mark = m.mark;
+        ctx.releaseDue = m.due;
+      }
     }
 
     // ⑥ 시트 줄 읽기(스냅샷 하나) → ⑦ 판단(동기) → ⑧ 쓰기. 사이에 다른 await 없음(C1)

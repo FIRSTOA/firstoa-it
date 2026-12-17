@@ -24,7 +24,11 @@ export type Filters = {
   brand: string | null;
   newDevice: 'new' | null;
   screenGroup: string | null;
+  /** 예약 거르기(단일 선택) — reserved = 예약된 것 · overdue = 출고일이 지난 예약(날짜가 있는 것만). 품목과 상관없어 applyCategoryChange 가 안 지움 */
+  reserveState: ReserveFilterState | null;
 };
+
+export type ReserveFilterState = 'reserved' | 'overdue';
 
 export const EMPTY_FILTERS: Filters = {
   status: [],
@@ -38,6 +42,7 @@ export const EMPTY_FILTERS: Filters = {
   brand: null,
   newDevice: null,
   screenGroup: null,
+  reserveState: null,
 };
 
 export function hasActiveFilters(filters: Filters, searchTerm: string): boolean {
@@ -53,6 +58,7 @@ export function hasActiveFilters(filters: Filters, searchTerm: string): boolean 
     filters.brand !== null ||
     filters.newDevice !== null ||
     filters.screenGroup !== null ||
+    filters.reserveState !== null ||
     searchTerm.trim() !== ''
   );
 }
@@ -207,6 +213,21 @@ export function screenFilterValue(it: Pick<Asset, 'category' | 'screen' | 'specL
   return code === '(미상)' ? '' : code;
 }
 
+/**
+ * 예약 거르기 판정 — 칩 숫자(countReserve)와 목록(filterAssets)이 이 함수 하나를 봄.
+ * overdue 는 **날짜가 있는 예약만**(출고일이 빈 예약은 지남도 안 지남도 아님 — 사용자 답 2026-12-18).
+ */
+export function matchesReserveState(it: Pick<Asset, 'reservedBy' | 'reserveDue'>, kind: ReserveFilterState): boolean {
+  if (String(it.reservedBy ?? '').trim() === '') return false;
+  return kind === 'reserved' ? true : it.reserveDue?.state === 'overdue';
+}
+
+/** 예약 칩 숫자 — 그 칩만 뺀 나머지 거르기(검색어 포함)로 센 수. 칩을 눌렀을 때 표 줄 수와 늘 같음 */
+export function countReserve(items: Asset[], filters: Filters, searchTerm: string, kind: ReserveFilterState): number {
+  const relaxed: Filters = { ...filters, reserveState: null };
+  return filterAssets(items, relaxed, searchTerm).filter((it) => matchesReserveState(it, kind)).length;
+}
+
 export function filterAssets(items: Asset[], filters: Filters, searchTerm: string): Asset[] {
   const term = normalizeForCompare(searchTerm);
   return items.filter((it) => {
@@ -228,6 +249,7 @@ export function filterAssets(items: Asset[], filters: Filters, searchTerm: strin
     if (filters.brand && !normalizedEquals(it.brand, filters.brand)) return false;
     if (filters.newDevice === 'new' && !showNewTag(it)) return false; // 배지와 같은 판정(나간 기기는 빠짐)
     if (filters.screenGroup && !normalizedEquals(screenFilterValue(it), filters.screenGroup)) return false;
+    if (filters.reserveState && !matchesReserveState(it, filters.reserveState)) return false;
     if (term) {
       const hay = normalizeForCompare(`${it.assetId} ${it.model} ${it.brand} ${it.screen}`);
       if (!hay.includes(term)) return false;
