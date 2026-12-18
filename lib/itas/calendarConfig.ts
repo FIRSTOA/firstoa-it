@@ -29,7 +29,7 @@ export const ITAS_CAL_MOVE_MAX_DAYS = 60;
 export const ITAS_CAL_NAME = 'it접수 익익일통합';
 
 /**
- * 네이버 완료 표시를 하는 처리여부(C30 — 팀장 결정 2026-12-18, 켜기 전에 사용자 확인).
+ * 네이버 완료 표시를 하는 처리여부(C30 — 팀장 결정, 사용자 확인함 2026-12-18 "넷으로 가자").
  * 재접수·A/S접수(다시 열릴 수 있음)·이관 셋·종료 시각만 있는 경우는 완료 표시 안 함(우리는 완료를 풀지 않고 CS 동기화도 안 내림).
  */
 export const ITAS_CAL_DONE_RESULTS: readonly string[] = ['처리완료', '자체해결', '접수취소', '중복접수'];
