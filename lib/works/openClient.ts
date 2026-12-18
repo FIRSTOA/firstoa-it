@@ -201,6 +201,8 @@ type PageOpts = {
   onePage?: boolean;
   /** 이 시각(ms)을 넘기면 works_timeout — 쪽마다 시간 제한은 min(20초, 남은 시간) */
   deadlineAt?: number;
+  /** 이 쪽 수를 받고도 다음 쪽이 남으면 works_too_many(찾기처럼 결과가 작아야 하는 곳 — 기본 WORKS_OPEN_MAX_PAGES) */
+  maxPages?: number;
 };
 
 type PagedRaw<T> = { rows: T[]; syncUntil: string; pages: number; next: number | null };
@@ -220,7 +222,9 @@ async function fetchPaged<T>(
   if (!INT31(after)) throw new WorksOpenError('works_query');
   const out: T[] = [];
   let syncUntil = '';
-  for (let page = 0; page < WORKS_OPEN_MAX_PAGES; page++) {
+  const maxPages = opts.maxPages ?? WORKS_OPEN_MAX_PAGES;
+  if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > WORKS_OPEN_MAX_PAGES) throw new WorksOpenError('works_query');
+  for (let page = 0; page < maxPages; page++) {
     const left = opts.deadlineAt !== undefined ? opts.deadlineAt - Date.now() : WORKS_OPEN_PAGE_TIMEOUT_MS;
     if (left <= 0) throw new WorksOpenError('works_timeout');
     const body = await getJson(path, { ...params, after, limit }, Math.min(WORKS_OPEN_PAGE_TIMEOUT_MS, left));
@@ -323,6 +327,8 @@ export async function readWorksOpenLease(opts: {
   since?: string;
   q?: string;
   deadlineAt?: number;
+  /** 이 쪽 수를 넘으면 works_too_many(찾기 — 결과가 너무 많으면 그 글자로는 안 찾음) */
+  maxPages?: number;
 }): Promise<WorksOpenLeaseRead> {
   const t0 = Date.now();
   try {
@@ -331,6 +337,7 @@ export async function readWorksOpenLease(opts: {
     const params: Params = { since: checkSince(opts.since), q: checkQ(opts.q) };
     const r = await fetchPaged('lease', params, (items) => mapOrThrow(items, picked.fields, opts.scopes), {
       deadlineAt: opts.deadlineAt,
+      maxPages: opts.maxPages,
     });
     const scopeOff = picked.fields.filter((x) => !scopeOn(x.scope, opts.scopes)).map((x) => x.db);
     const ms = Date.now() - t0;

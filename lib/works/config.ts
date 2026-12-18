@@ -5,8 +5,8 @@
  *  - 'db'   = 옛 길: ERP Supabase 를 service_role 열쇠로 바로 읽음(lib/works/client.ts — 지금까지 그대로)
  *  - 'open' = 새 길: ERP 가 열어 준 **읽기 전용 창구**(lib/works/openClient.ts — 열쇠 이름 WORKS_OPEN_API_TOKEN)
  *
- * ★ 1차-a(2026-12-18): **자리 잡기만** — 이 스위치를 읽는 코드는 아직 없습니다(전부 'db' = 화면·숫자가 예전과 같음).
- *   부르는 쪽(client.ts 의 함수들)에 갈래를 붙이는 것은 다음 단계(설계 §11 1차 나머지).
+ * ★ 1차-a(2026-12-18): 자리 잡기 · 2단계 준비(2026-12-18): **`lookup` 만** lib/withdrawal/rentalLookup.ts 가 읽음(새 길 갈래 붙임).
+ *   나머지 묶음은 아직 읽는 코드 없음 — 묶음마다 갈래를 붙이는 것은 그 단계에서(설계 §7 · §11).
  *   그때도 새 길이 실패하면 **저절로 옛 길로 가지 않게** 할 것(조용히 옛 열쇠를 계속 쓰면 다 옮겼는지 알 수 없음 — 설계 §7).
  *   값을 'open' 으로 올리는 커밋은 **사용자 승인 뒤 묶음 하나씩**(설계 §7 표 순서). `stockGap` 을 올릴 때만 integration-rules.
  *   되돌리기 = 그 묶음만 'db' 로 한 줄(옛 열쇠가 살아 있는 동안만 됨 — 그래서 열쇠 교체가 맨 마지막).
@@ -27,9 +27,9 @@ export type WorksSourceArea =
 
 export type WorksSourceMode = 'db' | 'open';
 
-/** ★ 지금은 전부 'db'. 이 값을 읽는 코드는 아직 없음(1차-a 자리 잡기). */
+/** ★ 지금은 전부 'db'. lookup 은 rentalLookup.ts 가 읽음(🔎 찾기 비교로 두 길이 같은 걸 본 뒤 'open'). */
 export const WORKS_SOURCE: Readonly<Record<WorksSourceArea, WorksSourceMode>> = {
-  lookup: 'db',
+  lookup: 'db', // 반출·외부AS 임대리스트 찾기 — 'open' 이면 읽기 전용 창구
   rentalSync: 'db',
   billing: 'db',
   contracts: 'db',

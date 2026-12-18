@@ -1,8 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { runWorksSourceCompare } from '@/app/rentals/worksCompareActions';
-import type { CompareColumn, CompareRead, WorksCompareOutcome, WorksCompareResult } from '@/lib/works/compareRows';
+import { runWorksLookupCompare, runWorksSourceCompare } from '@/app/rentals/worksCompareActions';
+import type {
+  CompareColumn,
+  CompareRead,
+  LookupCompareOutcome,
+  LookupCompareResult,
+  LookupCompareRow,
+  WorksCompareOutcome,
+  WorksCompareResult,
+} from '@/lib/works/compareRows';
 import './worksCompare.css';
 
 /**
@@ -245,10 +253,98 @@ function OddSection({ r }: { r: WorksCompareResult }) {
   );
 }
 
+const LOOKUP_KIND_TEXT: Record<LookupCompareRow['kind'], string> = {
+  asset: '자산번호로 찾기',
+  serial: 'S/N 으로 찾기(적힌 그대로)',
+  serial_plain: 'S/N 으로 찾기(하이픈·띄어쓰기 없이 붙여 적음)',
+  none: '없는 번호·S/N(둘 다 없음이어야 함)',
+  many: '사진으로 여러 대 한 번에 찾기',
+  ids: '보낼 때 기록 번호로 다시 읽기',
+  seq: '확인서 순번으로 읽기',
+};
+
+function LookupSection({ r }: { r: LookupCompareResult }) {
+  const bad = r.rows.reduce((k, x) => k + x.oldMore + x.differ + x.valueDiff + x.newError, 0);
+  const oldErr = r.rows.reduce((k, x) => k + x.oldError, 0);
+  const tried = r.rows.reduce((k, x) => k + x.tried, 0);
+  return (
+    <section className="wc-sec">
+      <h4 className="wc-h">반출·외부AS 임대리스트 찾기 — 같은 입력으로 두 길</h4>
+      <div className="wc-sub">
+        우리 사본에서 고른 {n(r.sampled)}줄로 {n(tried)}번 찾아 봤어요 · 지금 화면은 {r.live === 'open' ? '새 길' : '옛 길'}로 찾아요 · {readAtText(r.at)} · 전체{' '}
+        {sec(r.ms)}
+        {r.skipped > 0 ? ` · 시간이 모자라 ${n(r.skipped)}개는 못 해 봤어요` : ''}
+      </div>
+      {tried > 0 && bad === 0 && oldErr === 0 ? (
+        <div className="wc-band wc-band-green">두 길이 찾은 기록이 모두 같아요{r.rows.some((x) => x.newMore > 0) ? '(새 길이 더 찾은 것만 있어요)' : ''} — 새 길로 옮겨도 돼요.</div>
+      ) : tried > 0 ? (
+        <div className="wc-band wc-band-amber">
+          다른 결과가 {n(bad)}건{oldErr > 0 ? ` · 옛 길 오류 ${n(oldErr)}건` : ''} 있어요 — 옮기기 전에 확인이 필요해요.
+        </div>
+      ) : null}
+      <div className="wc-table-wrap">
+        <table className="wc-table m-cards">
+          <thead>
+            <tr>
+              <th data-m="title">찾는 방법</th>
+              <th data-m="inline">해 봄</th>
+              <th data-m="inline">같음</th>
+              <th data-m="inline">새 길이 더 찾음</th>
+              <th data-m="inline">옛 길만 찾음</th>
+              <th data-m="inline">서로 다름</th>
+              <th data-m="inline">값 다름</th>
+              <th data-m="inline">오류(옛/새)</th>
+              <th data-m="sub">걸린 시간(옛/새)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.rows.map((x) => (
+              <tr key={x.kind}>
+                <td>{LOOKUP_KIND_TEXT[x.kind]}</td>
+                <td>{n(x.tried)}</td>
+                <td className={x.tried > 0 && x.same === x.tried ? 'wc-tone-ok' : undefined}>{n(x.same)}</td>
+                <td className={x.newMore > 0 ? 'wc-tone-warn' : undefined}>{n(x.newMore)}</td>
+                <td className={x.oldMore > 0 ? 'wc-tone-bad' : undefined}>{n(x.oldMore)}</td>
+                <td className={x.differ > 0 ? 'wc-tone-bad' : undefined}>{n(x.differ)}</td>
+                <td className={x.valueDiff > 0 ? 'wc-tone-bad' : undefined}>{n(x.valueDiff)}</td>
+                <td className={x.oldError + x.newError > 0 ? 'wc-tone-bad' : undefined}>
+                  {n(x.oldError)} / {n(x.newError)}
+                  {x.newErrorCodes.length ? ` (${x.newErrorCodes.map(codeText).join(', ')})` : ''}
+                </td>
+                <td>
+                  {sec(x.oldMs)} / {sec(x.newMs)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="wc-sub">
+        &apos;새 길이 더 찾음&apos;은 괜찮은 쪽이에요(예: 순번 앞에 0 이 붙어 적힌 기록까지 찾음). &apos;옛 길만 찾음&apos;·&apos;서로 다름&apos;·&apos;값 다름&apos;이 0 이어야
+        옮겨요. 자산번호·S/N 값은 화면에 안 나오고 아무 데도 안 써요.
+      </div>
+    </section>
+  );
+}
+
 export default function WorksSourceCompareBox() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<WorksCompareOutcome | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupOutcome, setLookupOutcome] = useState<LookupCompareOutcome | null>(null);
+
+  async function runLookup() {
+    if (lookupBusy) return;
+    setLookupBusy(true);
+    try {
+      setLookupOutcome(await runWorksLookupCompare());
+    } catch {
+      setLookupOutcome({ ok: false, code: 'client', message: '찾기 비교 결과를 못 받았어요. 잠시 뒤 다시 눌러 주세요.' });
+    } finally {
+      setLookupBusy(false);
+    }
+  }
 
   async function run() {
     if (busy) return;
@@ -288,7 +384,18 @@ export default function WorksSourceCompareBox() {
             </button>
             {busy && <span className="wc-busy">두 길로 임대리스트·청구를 읽고 있어요 — 1~3분쯤 걸려요</span>}
             {result && !busy && <span className="wc-time">{readAtText(result.at)} · 전체 {sec(result.ms)}</span>}
+            <button type="button" className="btn" disabled={lookupBusy} onClick={runLookup}>
+              {lookupOutcome ? '🔄 찾기 다시 비교' : '찾기 비교'}
+            </button>
+            {lookupBusy && <span className="wc-busy">반출·외부AS 찾기를 두 길로 해 보고 있어요 — 1분쯤 걸려요</span>}
           </div>
+
+          {lookupOutcome && !lookupOutcome.ok && !lookupBusy && (
+            <div className={`wc-band ${lookupOutcome.code === 'busy' || lookupOutcome.code === 'works_no_key' ? 'wc-band-amber' : 'wc-band-red'}`}>
+              {lookupOutcome.message}
+            </div>
+          )}
+          {lookupOutcome && lookupOutcome.ok && <LookupSection r={lookupOutcome.result} />}
 
           {outcome && !outcome.ok && !busy && (
             <div className={`wc-band ${outcome.code === 'works_no_key' || outcome.code === 'busy' ? 'wc-band-amber' : 'wc-band-red'}`}>

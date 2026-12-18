@@ -297,3 +297,42 @@ export type WorksCompareResult = {
 };
 
 export type WorksCompareOutcome = { ok: true; result: WorksCompareResult } | { ok: false; code: string; message: string };
+
+/* ── 🔎 찾기 비교(반출·외부AS 임대리스트 찾기 — lib/withdrawal/lookupCompare.ts) ───────────────────────── */
+
+/** 찾기 비교 한 줄(찾는 방법 하나) — 숫자만(값·자산번호·거래처명 없음) */
+export type LookupCompareRow = {
+  kind: 'asset' | 'serial' | 'serial_plain' | 'none' | 'many' | 'ids' | 'seq';
+  /** 해 본 수 */
+  tried: number;
+  /** 두 길이 같은 기록을 찾음 */
+  same: number;
+  /** 새 길이 옛 길 결과를 다 찾고 더 찾음 */
+  newMore: number;
+  /** 옛 길만 찾은 기록이 있음(새 길이 놓침) */
+  oldMore: number;
+  /** 서로 다른 기록(둘 다 상대에 없는 것이 있음) 또는 '끝까지 못 봄' 표시가 다름 */
+  differ: number;
+  /** 같은 기록인데 칸 값(13칸·맞춘 방법)이 다름 */
+  valueDiff: number;
+  oldError: number;
+  newError: number;
+  /** 새 길 오류 code 이름(값 없음) */
+  newErrorCodes: string[];
+  oldMs: number;
+  newMs: number;
+};
+
+export type LookupCompareResult = {
+  at: string;
+  ms: number;
+  /** 지금 화면이 쓰는 길(lib/works/config.ts WORKS_SOURCE.lookup) */
+  live: 'db' | 'open';
+  /** 본보기를 고른 사본 줄 수 */
+  sampled: number;
+  rows: LookupCompareRow[];
+  /** 시간이 모자라 못 해 본 본보기 수 */
+  skipped: number;
+};
+
+export type LookupCompareOutcome = { ok: true; result: LookupCompareResult } | { ok: false; code: string; message: string };

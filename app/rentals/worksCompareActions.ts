@@ -2,8 +2,9 @@
 
 import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
-import type { WorksCompareOutcome } from '@/lib/works/compareRows';
+import type { LookupCompareOutcome, WorksCompareOutcome } from '@/lib/works/compareRows';
 import { compareWorksSources } from '@/lib/works/compareSources';
+import { compareLookupPaths } from '@/lib/withdrawal/lookupCompare';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 
 /**
@@ -23,5 +24,21 @@ export async function runWorksSourceCompare(): Promise<WorksCompareOutcome> {
   } catch {
     console.warn('[works-compare] 액션 예외');
     return { ok: false, code: 'internal', message: '비교하다 오류가 났어요 — 잠시 뒤 다시 눌러 주세요.' };
+  }
+}
+
+/**
+ * 🔎 찾기 비교 — 반출·외부AS 의 임대리스트 찾기를 옛 길·새 길로 같은 입력에 돌려 찾은 기록이 같은지(숫자만). **읽기만**.
+ * 설계 §7 2단계 통과 기준. 같은 규칙: requireUser + 같은 사이트 확인, revalidatePath 없음, 쓰기 0.
+ */
+export async function runWorksLookupCompare(): Promise<LookupCompareOutcome> {
+  await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return { ok: false, code: 'not_same_site', message: '이 앱 화면에서만 할 수 있어요.' };
+  try {
+    return await compareLookupPaths();
+  } catch {
+    console.warn('[works-compare] lookup 액션 예외');
+    return { ok: false, code: 'internal', message: '찾기 비교 중 오류가 났어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
 }
