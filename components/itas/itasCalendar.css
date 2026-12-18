@@ -1,0 +1,43 @@
+/* ITAS 📅 네이버 일정 상자(components/itas/ItasCalendarBox.tsx) — 접두 .itas-cal-
+   globals.css 를 다른 PC 와 같이 고치다 겹치지 않게 따로 파일. 공용 .panel·.btn·.itas-band·.itas-note·.modal 은 그대로 씀.
+   PC 규칙 먼저, 핸드폰(≤640)은 파일 끝. */
+.itas-cal{display:flex; flex-direction:column; gap:8px; min-width:0;}
+.itas-cal-head{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.itas-cal-head h3{margin:0; font-size:14px;}
+.itas-cal-head .btn{padding:4px 10px; font-size:12.5px;}
+.itas-cal-body{display:flex; flex-direction:column; gap:10px; min-width:0;}
+
+.itas-cal-facts{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px 12px; margin:0;}
+.itas-cal-facts > div{display:flex; flex-direction:column; gap:1px; min-width:0;}
+.itas-cal-facts dt{font-size:11.5px; font-weight:700; color:var(--ink-500);}
+.itas-cal-facts dd{margin:0; font-size:13.5px; font-weight:600; color:var(--ink-900); overflow-wrap:anywhere;}
+.itas-cal-facts dd.is-ok{color:var(--green-600);}
+
+.itas-cal-lines{display:flex; flex-direction:column; gap:4px;}
+.itas-cal-line{font-size:12.5px; line-height:1.5; padding:5px 9px; border-radius:8px; overflow-wrap:anywhere;}
+.itas-cal-line.is-ok{background:var(--green-50); color:var(--green-600);}
+.itas-cal-line.is-warn{background:var(--amber-50); color:var(--amber-600); font-weight:600;}
+.itas-cal-line.is-muted{background:var(--ink-100); color:var(--ink-500);}
+
+.itas-cal-move{display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--ink-100);}
+.itas-cal-field{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:var(--ink-700); min-width:0;}
+.itas-cal-field input{width:100%; max-width:220px; box-sizing:border-box; min-width:0; font:inherit; font-size:14px; font-weight:500; padding:8px 10px; border:1px solid var(--ink-300); border-radius:8px; background:#fff; color:var(--ink-900);}
+.itas-cal-field input:disabled{background:var(--ink-100); color:var(--ink-500);}
+.itas-cal-field small{font-size:12px; font-weight:500; color:var(--ink-500);}
+.itas-cal-actions{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.itas-cal-hint{flex:1 1 160px; min-width:0; font-size:12.5px; color:var(--ink-500); overflow-wrap:anywhere;}
+
+.itas-cal-modal .itas-cal-ask{margin:10px 0 4px; font-size:14px; line-height:1.6; color:var(--ink-900);}
+.itas-cal-modal .itas-cal-ask-sub{margin:0; font-size:12.5px; color:var(--ink-500);}
+
+/* 핸드폰(≤640) — 날짜 칸 16px(아이폰 확대 막기), 단추는 한 줄 전체 폭, 확인 창은 공용 .modal 이 아래 시트로 */
+@media (max-width:640px){
+  .itas-cal-head .btn{min-height:40px;}
+  .itas-cal-facts dd{font-size:14px;}
+  .itas-cal-line{font-size:13px;}
+  .itas-cal-field input{max-width:none; font-size:16px; min-height:44px;}
+  .itas-cal-field small, .itas-cal-hint{font-size:13px;}
+  .itas-cal-actions .btn{min-height:44px; flex:1 1 100%; justify-content:center;}
+  .itas-cal-hint{flex:1 1 100%;}
+  .itas-cal-modal .modal-footer .btn{min-height:44px; flex:1 1 40%; justify-content:center;}
+}

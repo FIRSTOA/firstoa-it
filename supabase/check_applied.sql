@@ -95,7 +95,8 @@ steps (no, label) as (
     (61, 'asset_id_change_schema.sql (자산번호 바꾼 기록·잠금)'),
     (62, 'notice_duty_schema.sql 블록 B (공지 담당 늘 같은 장소)'),
     (63, 'ops_report_schema.sql 블록 E (보정 저장 칸 늘리기)'),
-    (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)')
+    (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)'),
+    (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -853,7 +854,23 @@ want (no, kind, tbl, item, needle) as (
     (64, 'col',   'it_stock_reserve_marks', 'due_at',                                  null),
     (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_client_len',       null),
     (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_due_range',        null),
-    (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_due_by_len',       null)
+    (64, 'con',   'it_stock_reserve_marks', 'it_stock_reserve_marks_due_by_len',       null),
+    -- 65 itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금 — 새 표 하나. 검사는 DO 블록으로 더해서 하나씩, 따로 만든 색인 없음.
+    --    서버 권한(select·insert·update 만, delete 없음)은 보지 않음 — 표와 같은 블록에서 생기고, "없어야 함"을 보는 판정 종류가 없음)
+    (65, 'table', 'it_itas_calendar',      null,                                         null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_uid_form',                  null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_done_state_values',         null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_title_state_values',        null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_move_state_values',         null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_done_ok_at',                null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_move_ok_at',                null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_title_prefix_form',         null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_moved_time_form',           null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_moved_to_range',            null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_moved_by_len',              null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_code_form',                 null),
+    (65, 'con',   'it_itas_calendar',      'it_itas_calendar_history_shape',             null),
+    (65, 'trg',   'it_itas_calendar',      'it_itas_calendar_set_updated_at',            null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

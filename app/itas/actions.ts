@@ -8,6 +8,8 @@
  * 로그인 붙일 때 같이 막을 곳: 이 파일(**getItasSimilar**(③-a 비슷한 접수 — 읽기만)·**saveItasTicketWork — 저장이 CS 에 씀**·pushItasTicketNow·getItasTicketPush) · /itas · /itas/[id] · /api/itas/import.
  */
 import { after } from 'next/server';
+import { runItasCalendarOnSave } from '@/lib/itas/calendar';
+import { ITAS_CAL_SAVE_MODE } from '@/lib/itas/calendarConfig';
 import { loadItasList } from '@/lib/itas/listQuery';
 import { loadItasSimilar, type ItasSimilarResult } from '@/lib/itas/similarQuery';
 import { pushItasNow, queueItasPush, readItasPush, runItasAutoPush } from '@/lib/itas/push';
@@ -55,6 +57,18 @@ export async function saveItasTicketWork(input: ItasWorkInput, expectedUpdatedAt
   if (q.run) {
     const ticketId = res.work.ticketId;
     after(() => runItasAutoPush(ticketId, by));
+  }
+  // 네이버 IT 캘린더 완료 표시·제목 앞 처리자 이름(설계 docs/tasks/2026-12-18-itas-calendar-sheet.md — C1·C12·C27) — CS 보내기 after() 와 따로,
+  // 스위치가 꺼져 있으면 아예 안 붙임. 응답 뒤라 저장 결과·CS 보내기에 영향 0, 안에서 requireUser 안 부름, 예외는 code 만 로그.
+  if (ITAS_CAL_SAVE_MODE !== 'off') {
+    const calTicketId = res.work.ticketId;
+    after(async () => {
+      try {
+        await runItasCalendarOnSave(calTicketId, by);
+      } catch {
+        console.warn('[itas-cal] 저장 뒤 멈춤 code=exception');
+      }
+    });
   }
   return { ...res, push: q.push };
 }

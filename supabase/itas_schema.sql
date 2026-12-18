@@ -3020,3 +3020,381 @@ comment on column public.it_itas_stall.updated_by   is '마지막으로 저장�
 comment on column public.it_itas_stall.updated_at   is '동시 수정 확인(트리거) — DB 가 준 문자열 그대로 .eq';
 
 notify pgrst, 'reload schema';
+
+
+
+-- ==================================================================
+-- 블록 C1 (2026-12-18) — ITAS → 네이버 캘린더(완료 표시 · 제목 앞 처리자 이름 · 날짜 옮기기) 결과·잠금 — 새 표 it_itas_calendar
+--
+-- ※ 위 블록 A(·A2·B1·B2·B3)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요(New query 에 붙여넣고 Run).
+--   파일 전체를 다시 실행해도 결과는 같습니다(앞 블록들도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다. 순서표 65번.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase** SQL Editor 입니다.
+--    CS 쪽 Supabase(카톡 outbox·CS 창구가 있는 곳)에서 실행하지 마세요 — 거기엔 아무것도 만들지 않습니다. !!
+--
+-- 사용자 말(12-18, 요지): "우리가 완료하고 진행중이 되면 캘린더도 변경하게 · 이관하면 날짜 변경하면 캘린더도 변경되게"
+--   → 답 Q1 "우리가 제목 앞에 이름"(제목 머리 `처리자-`) · Q2 상세 상자 단추 · Q3 이번엔 날짜만.
+--   설계: docs/tasks/2026-12-18-itas-calendar-sheet.md — 맨 위 "★ 사용자 답"·"제목 머리 규칙 P1~P9"·"검사실 사전 검사"(C14·C17~C30)
+--   → §4-1 표 → §7 C1~C16 순서로 우선.
+--   블록 이름 주의: 설계 §4-1 은 예로 'B4' 를 적었지만, B4 는 ⑥-b(AI 점검표 — 위 B2 머리 주석·it_itas_ai_runs.kind 설명),
+--   B5 는 ⑥-c(현장 결과 — 위 B3 머리 주석) 자리로 이미 적혀 있어 새 글자 C1 을 씀.
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   it_itas_calendar — 접수 하나 = 한 줄. CS 가 네이버 IT 캘린더에 만든 그 접수의 일정(UID 'firstoa-r-<CS 접수 id>' 하나)에
+--     우리가 한 일의 **결과만** 적음: ① 완료 표시 ② 제목 앞 처리자 이름(예 `홍길동-`) ③ 날짜 옮기기 + 겹침 잠금 + 최근 20번 기록.
+--   **일정 제목·설명·장소·거래처·연락처 글은 저장하지 않음**(사본을 늘리지 않음) — 제목에서 남기는 것은 우리가 붙인 머리 글자(title_prefix)뿐.
+--   캘린더 id·일정 주소(href)·버전(etag)도 저장하지 않음 — 캘린더는 앱 설정의 이름 한 곳, 주소·버전은 쓸 때마다 네이버에서 새로 읽음(C17).
+--   처리 표(it_itas_work)에 칸을 더하지 않고 따로 둔 까닭: 결과를 적을 때마다 처리 줄 updated_at 이 바뀌면 열린 입력 창의 가짜 충돌·
+--     CS 보내기 "그새 저장됨"(queued)이 흔들림(it_itas_push·it_itas_stall 과 같은 까닭).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표는 바꾸지 않습니다 — 새 표가 처리 표를 가리키기만.
+--
+-- 실행 전에도 앱이 도나요: 네. 지금 돌고 있는 앱은 이 표를 모릅니다(먼저 실행해도 그대로).
+--   이 기능 판이 이 블록보다 먼저 배포되면 상세 📅 네이버 일정 상자만 "SQL 65번 먼저" 띠 — 그리고 **네이버에도 쓰지 않음**
+--   (기록 없이 바깥에 쓰지 않음 — 설계 §4-1). 받기·처리 저장·CS 로 보내기·멈춘 이유·카톡 보고는 그대로.
+--
+-- 먼저 있어야 하는 것: 위 블록 A(처리 표 it_itas_work · updated_at 함수). 없으면 맨 앞 확인에서 쉬운 말로 멈춥니다.
+--   블록 A2·B1·B2·B3 와는 서로 안 기댐(그것들을 안 한 DB 에서도 됨 — 순서표 번호만 그 뒤).
+-- 여러 번 실행해도 안전합니다: create table if not exists / drop trigger if exists / 권한은 전부 거둔 뒤 같은 것을 다시 줌 /
+--   검사는 같은 이름으로 지우고 다시 만듦(DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고 바로 다시 만드는 줄
+--   (drop constraint if exists · drop trigger if exists)과 아래 되돌리기 예시 글자 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+-- 맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 블록 A 가 없음 · 처리 표에 ticket_id 기본 열쇠가 없음 ·
+--   updated_at 함수가 없거나 내용이 다름 · 이 이름이 표가 아닌 것(뷰 등)으로 있음 · 표가 이미 다른 모양(칸·기본 열쇠·연결)으로 있음 ·
+--   기본 열쇠 이름이 다른 것에 쓰여 있음.
+--
+-- 보안: 다른 it_* 대장과 같은 모델 — RLS 켜고 정책 없음 + anon·authenticated 권한 회수 → 서버(관리자 키, service_role)로만.
+--   **진짜 삭제 없음** → service_role 도 권한을 전부 거둔 뒤 읽기·더하기·고치기(select·insert·update)만 다시 줌
+--   (delete·truncate 없음 — ops_report_schema.sql 블록 C 와 같은 방식). 정책·뷰를 만들지 않습니다.
+--   기본 열쇠가 uuid(ticket_id)라 번호 시퀀스가 없어 시퀀스 권한 회수는 필요 없습니다.
+--   개인정보: 고객 글(제목·설명·거래처·연락처)이 들어가는 칸 없음. title_prefix·moved_by·history 의 by = IT 직원 이름(20자) — 로그 금지(C13).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — lib/itas/calendar.ts 한 곳만 이 표를 읽고 씀):
+--   · 표 없음 판정은 42P01/PGRST205 **만** → 상자 "SQL 65번 먼저" + 네이버에 안 씀. 권한 오류(42501) 등을 "없음"으로 보지 말 것.
+--   · 줄은 처리 줄(it_itas_work)이 있는 접수에만 만들 수 있음(연결 — 없으면 23503). 처리 줄을 지우려 하면 막음(restrict).
+--   · 잠금(C11): 줄이 없으면 insert 로 started_at 을 넣어 잡음 — 23505 = 다른 쪽이 먼저 잡음 → 이번엔 안 함.
+--     줄이 있으면 started_at 이 비었거나 60초보다 오래됐을 때만 조건부 update 로 잡음(0줄 = 다른 쪽이 도는 중).
+--     잡은 값(DB 가 준 문자열 그대로)이 같을 때만 결과를 쓰고, 같은 update 에서 started_at = null 로 풂.
+--     updated_at 은 잠금 값으로 쓰지 말 것(트리거가 모든 update 에서 바꿈).
+--   · 결과 낱말(done_state·title_state·move_state)은 아래 검사 목록 안에서만 — 목록 밖 = 23514. 낱말을 더하려면 이 블록 검사를
+--     고쳐 다시 실행(앱 상수와 같이). done_state 'ok' 를 쓸 때는 같은 update 에서 done_at, move_state 'ok' 는 moved_to·moved_at 을 꼭(검사).
+--   · title_prefix = **ICS 이스케이프하기 전 글자**(사람이 보는 꼴 `홍길동-`: 이름 1~20자 + 끝 '-', 이름에 '-'·탭·줄바꿈 없음,
+--     이름 앞뒤 공백 없음 — 검사). SUMMARY 날 값과 견주거나 붙일 때 앱이 `,`·`;`·`\` 를 ICS 꼴로 이스케이프(C19).
+--     PUT 이 ok 일 때만 저장(C29 — uncertain 이면 시도한 머리는 history 에만), 우리 머리를 뗐으면 ''.
+--   · uid = 'firstoa-r-' + CS 접수 id(영문·숫자·하이픈 64자까지 — C2, 검사). 지금 CS 접수 id 는 uuid(36자)라 46자.
+--     '-cs'·'-<일정id>' 같은 다른 UID 를 앱이 만들지 않음(DB 는 꼴만 봄 — 그 둘도 꼴로는 통과하므로 막는 곳은 앱).
+--   · moved_to·moved_time = 마지막으로 **옮기기에 성공한** 날짜·시각(시각 'HH:MM' — 종일 일정이면 ''). 실패한 시도는 이 두 칸을 안 바꿈.
+--   · code = 우리 이유 코드만(소문자·숫자·밑줄 40자) — 네이버 응답 글·Supabase 오류 글은 넣지 않음.
+--   · history = 최근 20개 배열(넣기 전에 앱이 자름) [{at, kind: done|title|move, state, code, by, to?, prefix?}] —
+--     **제목·설명·ICS 글은 넣지 않음**. 배열 전체 글자가 1만 자를 넘으면 거절(큰 글이 실수로 들어가지 않게 — 20개 × 약 250자면 넉넉함).
+--   · 문자열 칸은 not null default '' — null 을 보내면 23502.
+--   · 오류는 로그·응답·화면에 **code 만**(Supabase 오류 details 에 줄 값이 통째로 들어감).
+--   · 진짜 삭제 없음: 서버 권한에 delete 가 없음(지우려 하면 42501). 이 표에 delete 를 쓰는 코드를 만들지 말 것.
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 필요하면 팀장이 sql-review 를 거쳐 한 번만.
+--   앱을 먼저 이 기능 전으로 되돌린 뒤에(앱이 남아 있으면 📅 상자만 "SQL 먼저" + 네이버에 안 씀 — 다른 화면은 그대로).
+--   지우면 완료 표시·제목 머리·날짜 옮기기 결과와 기록이 영구히 사라집니다. **네이버에 이미 쓴 완료 표시·제목 머리·날짜는 안 되돌아감**
+--   (사람이 네이버에서). 특히 title_prefix 가 사라지면 앱이 "우리가 붙인 머리"를 몰라, 다시 만든 뒤 처리자가 바뀌어도 옛 머리를 못 뗌(P5).
+--   먼저 셈: select count(*) filter (where title_prefix <> '') as 머리_붙인_접수, count(*) as 전체 from public.it_itas_calendar;
+--   drop table if exists public.it_itas_calendar;
+--   notify pgrst, 'reload schema';
+--   (검사·트리거·권한은 표와 같이 지워짐. public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다.)
+--   ※ 이 블록을 실행한 DB 에서 블록 A 의 되돌리기(처리 표 지우기)는 이 표가 처리 표를 가리켜서 멈춥니다
+--     (데이터가 조용히 지워지지는 않음) → 그때는 이 C1 되돌리기를 먼저. A2·B1·B2·B3 되돌리기와는 서로 상관없음(서로 안 가리킴).
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- C1 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만)
+--   (가) 블록 A 의 처리 표가 있고 ticket_id 가 기본 열쇠인가(새 표가 가리킴)
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 이 이름이 표가 아닌 것(뷰 등)으로 있나
+--   (라) 표가 이미 있으면(create table if not exists 는 같은 이름이 있으면 모양을 안 보고 조용히 건너뜀)
+--        칸 모양(종류 · not null · 기본값 있음/없음 — 둘 다 봄) · 기본 열쇠(ticket_id) · 연결(처리 표 → 지우기 막음)
+--   (마) 기본 열쇠 이름이 다른 것에 쓰였나(이 블록은 따로 색인을 만들지 않음 — 기본 열쇠 색인 하나)
+--   처음 실행이면 표가 없어 (라)는 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과.
+--   (나중 블록이 칸을 더해도 그대로 통과 — 여기 목록의 칸만 봄)
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+begin
+  -- (가) 블록 A 의 처리 표
+  if to_regclass('public.it_itas_work') is null then
+    raise exception 'ITAS 처리 표(it_itas_work)가 아직 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행한 뒤 블록 C1 을 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_work');
+  if rk not in ('r', 'p')
+     or not exists (
+       select 1 from pg_constraint c
+         join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'ticket_id' and a.attnum > 0 and not a.attisdropped
+        where c.conrelid = 'public.it_itas_work'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+    raise exception 'ITAS 처리 표(it_itas_work)가 표가 아니거나 ticket_id 기본 열쇠가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (나) updated_at 함수(블록 A·A2·B1·B2·B3 의 맨 앞 확인과 같은 기준)
+  if to_regprocedure('public.set_updated_at()') is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 위쪽 블록 A 를 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 같은 이름이 표가 아닌 것으로
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_itas_calendar');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_itas_calendar 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (라) 네이버 일정 결과 표
+  if to_regclass('public.it_itas_calendar') is not null then
+    bad := null;
+    -- 기본값은 "있어야 함/없어야 함" 둘 다 봄 — 예: 잠금 칸(started_at)에 기본값(now() 등)이 있으면 새 줄이 잠긴 채 생김
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'ticket_id',    'uuid',                     true,  false),
+        ( 2, 'uid',          'text',                     true,  true ),
+        ( 3, 'done_state',   'text',                     true,  true ),
+        ( 4, 'done_at',      'timestamp with time zone', false, false),
+        ( 5, 'title_state',  'text',                     true,  true ),
+        ( 6, 'title_prefix', 'text',                     true,  true ),
+        ( 7, 'move_state',   'text',                     true,  true ),
+        ( 8, 'moved_to',     'date',                     false, false),
+        ( 9, 'moved_time',   'text',                     true,  true ),
+        (10, 'moved_at',     'timestamp with time zone', false, false),
+        (11, 'moved_by',     'text',                     true,  true ),
+        (12, 'code',         'text',                     true,  true ),
+        (13, 'started_at',   'timestamp with time zone', false, false),
+        (14, 'attempted_at', 'timestamp with time zone', false, false),
+        (15, 'history',      'jsonb',                    true,  true ),
+        (16, 'created_at',   'timestamp with time zone', true,  true ),
+        (17, 'updated_at',   'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = 'public.it_itas_calendar'::regclass
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception 'ITAS 네이버 일정 결과 표(it_itas_calendar)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = ticket_id(접수 하나 = 한 줄 — 같이 잡은 둘째 insert 가 23505 = "다른 쪽이 먼저 잡음")
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'ticket_id' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = 'public.it_itas_calendar'::regclass and c.contype = 'p' and c.conkey = array[a.attnum]) then
+      raise exception 'ITAS 네이버 일정 결과 표(it_itas_calendar)에 기본 열쇠(ticket_id)가 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+
+    -- 결과 표 → 처리 표(처리 줄을 지우려 하면 막음 = on delete restrict)
+    if not exists (
+         select 1
+           from pg_constraint c
+           join pg_attribute a  on a.attrelid  = c.conrelid  and a.attname  = 'ticket_id' and a.attnum  > 0 and not a.attisdropped
+           join pg_attribute fa on fa.attrelid = c.confrelid and fa.attname = 'ticket_id' and fa.attnum > 0 and not fa.attisdropped
+          where c.conrelid    = 'public.it_itas_calendar'::regclass
+            and c.contype     = 'f'
+            and c.confrelid   = 'public.it_itas_work'::regclass
+            and c.conkey      = array[a.attnum]
+            and c.confkey     = array[fa.attnum]
+            and c.confdeltype = 'r') then
+      raise exception 'ITAS 네이버 일정 결과 표(it_itas_calendar)에 처리 표로 이어 주는 연결(지우기 막음)이 없어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (마) 기본 열쇠 이름: 있으면 이 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것 — 그대로 두면 아래 만들기가 중간에 실패)
+  if to_regclass('public.it_itas_calendar_pkey') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_itas_calendar_pkey')
+                        and i.indrelid   = to_regclass('public.it_itas_calendar')) then
+    raise exception 'it_itas_calendar_pkey 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 네이버 일정 결과 — 접수 하나 = 한 줄. lib/itas/calendar.ts 만 읽고 씀(액션 app/itas/calendarActions.ts · 저장 뒤 after()).
+--    처음 = insert(잠금 잡기 겸), 그 뒤 = started_at 조건부 update. 진짜 삭제 없음(서버 권한에 delete 없음).
+-- ------------------------------------------------------------------
+create table if not exists public.it_itas_calendar (
+  ticket_id     uuid not null
+                constraint it_itas_calendar_pkey primary key
+                constraint it_itas_calendar_ticket_id_fkey
+                references public.it_itas_work(ticket_id) on delete restrict,  -- 접수 하나 = 한 줄, 처리 줄을 지우려 하면 막음
+
+  uid           text not null default '',          -- 다룬 일정 UID 'firstoa-r-<CS 접수 id>'(검사) — 빈 값 = 아직 못 만듦(누적 시트 접수 등)
+
+  -- ① 완료 표시(C6·C30)
+  done_state    text not null default '',          -- '' · ok · already · no_event · no_calendar · no_uid · skipped · refused · conflict · failed · uncertain
+  done_at       timestamptz,                       -- 완료 표시가 들어간 때(done_state 'ok' 면 꼭 — 검사)
+
+  -- ② 제목 앞 처리자 이름(P1~P9·C19~C21·C29)
+  title_state   text not null default '',          -- '' · ok · same · cs_named · title_form · bad_name · no_event · no_calendar · no_uid · skipped · refused · conflict · failed · uncertain
+  title_prefix  text not null default '',          -- 우리가 마지막으로 붙여 **지금 제목에 있다고 아는** 머리(이스케이프 전 `홍길동-`, 21자) — 뗐으면 ''. 제목 원문은 저장 안 함
+
+  -- ③ 날짜 옮기기(C7·C24)
+  move_state    text not null default '',          -- 위 완료 낱말 + out_of_range
+  moved_to      date,                              -- 마지막으로 옮기기에 성공한 날짜(한국) — move_state 'ok' 면 꼭(검사)
+  moved_time    text not null default '',          -- 그때 시각 'HH:MM'(화면 표시용 — 종일 일정이면 '')
+  moved_at      timestamptz,                       -- 옮긴 때(move_state 'ok' 면 꼭 — 검사)
+  moved_by      text not null default '',          -- 옮긴 사람(20자)
+
+  -- 공통
+  code          text not null default '',          -- 마지막 이유 코드(소문자·숫자·밑줄 40자) — 네이버·Supabase 오류 글은 넣지 않음
+  started_at    timestamptz,                       -- 잠금(C11 — 비었거나 60초 지났을 때만 잡음). 풀면 null
+  attempted_at  timestamptz,                       -- 마지막으로 네이버를 부른 때
+  history       jsonb not null default '[]'::jsonb, -- 최근 20번 [{at, kind: done|title|move, state, code, by, to?, prefix?}] — 제목·설명·ICS 글 없음
+
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()  -- 트리거가 모든 update 에서 갱신(잠금 값 아님 — 잠금은 started_at)
+);
+
+
+-- ------------------------------------------------------------------
+-- 검사 — 같은 이름으로 지우고 다시 만듦(낱말 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수 lib/itas/calendarPlan.ts 와 같이).
+-- DO 블록 하나 = 한 트랜잭션 → 틈 없음, 중간에 실패하면 전부 원래대로. 글자 수는 char_length(한글 한 글자 = 1).
+-- ------------------------------------------------------------------
+do $$
+begin
+  -- UID 꼴(C2): 빈 값 또는 'firstoa-r-' + 영문·숫자·하이픈 1~64자(최대 74자)
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_uid_form;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_uid_form
+    check (uid = '' or uid ~ '^firstoa-r-[A-Za-z0-9-]{1,64}$');
+
+  -- 완료 표시 결과 낱말
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_done_state_values;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_done_state_values
+    check (done_state in ('', 'ok', 'already', 'no_event', 'no_calendar', 'no_uid',
+                          'skipped', 'refused', 'conflict', 'failed', 'uncertain'));
+
+  -- 제목 머리 결과 낱말(P4: same · cs_named · title_form, P2: bad_name)
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_title_state_values;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_title_state_values
+    check (title_state in ('', 'ok', 'same', 'cs_named', 'title_form', 'bad_name', 'no_event', 'no_calendar', 'no_uid',
+                           'skipped', 'refused', 'conflict', 'failed', 'uncertain'));
+
+  -- 날짜 옮기기 결과 낱말(완료 낱말 + out_of_range — 오늘~+60일 밖)
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_move_state_values;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_move_state_values
+    check (move_state in ('', 'ok', 'already', 'no_event', 'no_calendar', 'no_uid',
+                          'skipped', 'refused', 'conflict', 'failed', 'uncertain', 'out_of_range'));
+
+  -- 완료 표시 'ok' 면 그때(done_at)를 같이
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_done_ok_at;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_done_ok_at
+    check (done_state <> 'ok' or done_at is not null);
+
+  -- 옮기기 'ok' 면 옮긴 날짜·때를 같이
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_move_ok_at;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_move_ok_at
+    check (move_state <> 'ok' or (moved_to is not null and moved_at is not null));
+
+  -- 우리 머리(P2·P8): 빈 값 또는 "이름 1~20자 + '-'" — 이름에 '-'·제어 글자(탭·줄바꿈) 없음, 이름 앞뒤 공백 없음
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_title_prefix_form;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_title_prefix_form
+    check (title_prefix = ''
+           or title_prefix ~ '^[^-[:space:][:cntrl:]]([^-[:cntrl:]]{0,18}[^-[:space:][:cntrl:]])?-$');
+
+  -- 옮긴 시각: 빈 값(종일·아직 안 옮김) 또는 옮긴 날짜가 있을 때 'HH:MM'
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_moved_time_form;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_moved_time_form
+    check (moved_time = ''
+           or (moved_to is not null and moved_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'));
+
+  -- 옮긴 날짜가 터무니없는 해가 아니게(앱은 오늘~+60일만 — C24. 여기는 잘못 친 해만 막음)
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_moved_to_range;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_moved_to_range
+    check (moved_to is null or (moved_to >= date '2020-01-01' and moved_to <= date '2100-01-01'));
+
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_moved_by_len;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_moved_by_len
+    check (char_length(moved_by) <= 20);
+
+  -- 우리 코드만: 소문자·숫자·밑줄 40자(네이버 응답 글·오류 글이 못 들어오게)
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_code_form;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_code_form
+    check (char_length(code) <= 40 and code ~ '^[a-z0-9_]*$');
+
+  -- 기록은 배열([…])만, 20개까지(넣기 전에 앱이 잘라야 함) + 전체 1만 자까지(제목·ICS 같은 큰 글이 실수로 들어가지 않게).
+  -- case 로 순서를 정함(배열이 아니면 길이 함수를 부르기 전에 거절 — 오류 대신 23514).
+  alter table public.it_itas_calendar drop constraint if exists it_itas_calendar_history_shape;
+  alter table public.it_itas_calendar add constraint it_itas_calendar_history_shape
+    check (case when jsonb_typeof(history) = 'array'
+                then jsonb_array_length(history) <= 20 and char_length(history::text) <= 10000
+                else false end);
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- 색인 — 따로 만들지 않음. ticket_id 기본 열쇠가 색인을 겸함(상세 한 줄 읽기·잠금 update·처리 줄을 지울 때 연결이 이 표를 찾는 것 모두).
+-- 목록·홈 숫자에 쓰지 않음(설계 §5 — 상자 하나만 읽음). 나중에 "손볼 것" 숫자가 필요하면 그때 부분 색인을 더함.
+-- ------------------------------------------------------------------
+
+
+-- ------------------------------------------------------------------
+-- updated_at 자동 갱신 — 블록 A 와 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+-- ------------------------------------------------------------------
+drop trigger if exists it_itas_calendar_set_updated_at on public.it_itas_calendar;
+create trigger it_itas_calendar_set_updated_at
+  before update on public.it_itas_calendar
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만 접근(블록 A 와 같은 방식).
+-- (Supabase 는 public 스키마의 새 표에 anon·authenticated·service_role 권한을 자동으로 주므로 명시적으로 회수.)
+-- 진짜 삭제 없음 → service_role 도 전부 거둔 뒤 select·insert·update 만 다시 줌(delete·truncate 없음). 시퀀스 없음.
+-- ------------------------------------------------------------------
+alter table public.it_itas_calendar enable row level security;
+
+revoke all on table public.it_itas_calendar from anon, authenticated, service_role;
+grant select, insert, update on table public.it_itas_calendar to service_role;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_itas_calendar              is 'ITAS — 네이버 IT 캘린더 그 접수 일정(UID firstoa-r-<CS 접수 id>)에 한 일의 결과·잠금(접수 하나 한 줄, lib/itas/calendar.ts 만 읽고 씀). 완료 표시·제목 앞 처리자 이름·날짜 옮기기. 제목·설명·캘린더 id 는 저장 안 함. 진짜 삭제 없음(서버 권한에 delete 없음)';
+comment on column public.it_itas_calendar.uid          is '다룬 일정 UID firstoa-r-<CS 접수 id>(영문·숫자·하이픈 64자까지 — 검사). 빈 값 = 못 만듦(누적 시트 접수 등). -cs·두 번째 일정은 앱이 안 다룸';
+comment on column public.it_itas_calendar.done_state   is '완료 표시 결과: 빈 값 · ok · already(이미 완료) · no_event · no_calendar · no_uid · skipped(스위치·시험 대상 아님) · refused · conflict · failed · uncertain(갔는지 모름)';
+comment on column public.it_itas_calendar.done_at      is '완료 표시가 들어간 때 — done_state ok 면 꼭(검사). 완료 표시는 풀지 않음';
+comment on column public.it_itas_calendar.title_state  is '제목 머리 결과: 빈 값 · ok · same(이미 그 이름) · cs_named(CS 가 담당자를 정함 — 안 씀) · title_form(그 밖 꼴) · bad_name · no_event · no_calendar · no_uid · skipped · refused · conflict · failed · uncertain';
+comment on column public.it_itas_calendar.title_prefix is '우리가 붙여 지금 제목에 있다고 아는 머리 — 이스케이프 전 글자(예 홍길동-, 이름 1~20자 + ''-'' — 검사). PUT ok 일 때만 저장, 뗐으면 빈 값. 제목 원문은 저장 안 함';
+comment on column public.it_itas_calendar.move_state   is '날짜 옮기기 결과: 완료 표시 낱말 + out_of_range(오늘~+60일 밖)';
+comment on column public.it_itas_calendar.moved_to     is '마지막으로 옮기기에 성공한 날짜(한국) — move_state ok 면 꼭(검사). 실패한 시도는 안 바꿈';
+comment on column public.it_itas_calendar.moved_time   is '그때 시각 HH:MM(화면 표시용) — 종일 일정·아직 안 옮김이면 빈 값';
+comment on column public.it_itas_calendar.moved_by     is '옮긴 사람(20자) — 로그 금지';
+comment on column public.it_itas_calendar.code         is '마지막 이유 코드(소문자·숫자·밑줄 40자) — 네이버·Supabase 오류 글은 넣지 않음. 화면 글은 코드로 만듦';
+comment on column public.it_itas_calendar.started_at   is '잠금 — 비었거나 60초 지났을 때만 조건부로 잡음, 잡은 값이 같을 때만 결과를 쓰고 비움. updated_at 은 잠금 값 아님';
+comment on column public.it_itas_calendar.attempted_at is '마지막으로 네이버를 부른 때';
+comment on column public.it_itas_calendar.history      is '최근 20번 [{at, kind: done|title|move, state, code, by, to?, prefix?}] — 제목·설명·ICS 글 없음, 전체 1만 자까지(검사)';
+comment on column public.it_itas_calendar.updated_at   is '트리거가 모든 update 에서 갱신 — 잠금·동시 수정 확인에 쓰지 않음(잠금은 started_at)';
+
+notify pgrst, 'reload schema';

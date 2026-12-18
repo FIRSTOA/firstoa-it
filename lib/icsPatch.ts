@@ -251,6 +251,70 @@ export function patchEventProps(ics: string, patch: EventPropPatch): string {
   return out;
 }
 
+// ── 첫 VEVENT 속성 하나 읽기 · 앞뒤 비교 · 제목 앞 머리(ITAS 네이버 일정 — lib/itas/calendarPlan.ts) ──
+// (2026-12-18 더하기만 — 위 함수들은 그대로. 설계 docs/tasks/2026-12-18-itas-calendar-sheet.md P3·P7·C6·C19)
+
+/**
+ * 첫 VEVENT 바로 안(알림 VALARM 등 안쪽 블록의 줄은 뺌) 속성 하나 — 매개변수 원문(앞 ';' 포함)·값 원문(이스케이프 그대로)·같은 이름 줄 수.
+ * 같은 이름이 여럿이면 첫 줄의 값. 없거나 VEVENT 가 없으면 null.
+ */
+export function firstEventProp(ics: string, name: string): { params: string; value: string; count: number } | null {
+  const ev = scanFirstEvent(ics);
+  if (!ev) return null;
+  const want = name.toUpperCase();
+  const all = ev.props.filter((p) => p.name === want);
+  if (!all.length) return null;
+  return { params: all[0].params, value: all[0].value, count: all.length };
+}
+
+/**
+ * 앞뒤 비교용 — 문서 전체의 논리 줄(접기 풂 · CRLF/LF 차이 없음) 목록. 첫 VEVENT 바로 안 속성 중 이름이 names 에 든 줄만 뺌
+ * (VALARM 안의 같은 이름 줄·다른 VEVENT·VTIMEZONE 줄은 남김). 두 원문의 결과가 같으면 "names 밖은 글자 하나 안 바뀜".
+ */
+export function icsLinesExcept(ics: string, names: readonly string[]): string[] {
+  const skip = new Set(names.map((n) => n.toUpperCase()));
+  const out: string[] = [];
+  let state: 'before' | 'in' | 'after' = 'before';
+  let depth = 0;
+  for (const line of logicalLines(ics)) {
+    const p = splitProp(line);
+    if (state === 'in' && p) {
+      if (p.name === 'BEGIN') depth++;
+      else if (p.name === 'END') {
+        if (depth === 0) state = 'after';
+        else depth--;
+      } else if (depth === 0 && skip.has(p.name)) continue;
+    } else if (state === 'before' && p && p.name === 'BEGIN' && p.value.trim().toUpperCase() === 'VEVENT') {
+      state = 'in';
+    }
+    out.push(line.text);
+  }
+  return out;
+}
+
+/**
+ * 일정 본문 SUMMARY(알림 VALARM 안 SUMMARY 제외)의 **날 값(raw) 앞에서만** 머리를 떼고 붙입니다 — 값을 풀었다 다시 이스케이프하지 않음
+ * (CS 제목에 탭·쉼표가 있어 왕복하면 글자가 바뀔 수 있음). rewriteSummaryTags 와 같은 방식(이름·매개변수·줄바꿈 꼴 그대로, 75바이트 접기).
+ * removePrefixRaw / addPrefixRaw = **이스케이프 전** 사람이 보는 머리 글자(예 '홍길동-' — DB title_prefix 그대로). 함수 안에서 icalEscape 꼴로 바꿔
+ * 날 값과 견주고 붙임(C19 — ',' ';' '\'). 떼기는 날 값이 그 머리로 **시작할 때만**. 바뀔 게 없으면 null. VEVENT·SUMMARY 가 없으면 오류.
+ */
+export function rewriteSummaryPrefix(ics: string, removePrefixRaw: string | null, addPrefixRaw: string | null): string | null {
+  const ev = scanFirstEvent(ics);
+  if (!ev) throw new Error('VEVENT 없음');
+  const p = ev.props.find((x) => x.name === 'SUMMARY');
+  if (!p) throw new Error('일정 제목(SUMMARY) 없음');
+  const value = p.value;
+  let next = value;
+  if (removePrefixRaw) {
+    const rm = icalEscape(removePrefixRaw);
+    if (next.startsWith(rm)) next = next.slice(rm.length);
+  }
+  if (addPrefixRaw) next = icalEscape(addPrefixRaw) + next;
+  if (next === value) return null;
+  const nl = ics.includes('\r\n') ? '\r\n' : '\n';
+  return ics.slice(0, p.start) + foldLine(`${p.nameRaw}${p.params}:${next}`, nl) + ics.slice(p.end);
+}
+
 export const APP_TIME_CHANGE_REFUSED = '네이버 쪽 날짜 형식이 달라 앱에서 날짜·시간을 못 바꿔요 — 네이버에서 바꿔 주세요';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');

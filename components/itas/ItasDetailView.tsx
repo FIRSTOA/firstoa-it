@@ -14,6 +14,7 @@ import AiGuidePanel from './AiGuidePanel';
 import CopyHelper from './CopyHelper';
 import CsTicketPanel from './CsTicketPanel';
 import HandlingForm, { draftDiffers, draftFromWork, type HandlingDraft } from './HandlingForm';
+import ItasCalendarBox from './ItasCalendarBox';
 import ItasPhotoBox from './ItasPhotoBox';
 import ItasReportBox from './ItasReportBox';
 import PushPanel from './PushPanel';
@@ -84,6 +85,8 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
   const [opening, setOpening] = useState(initialWork === null);
   const [pollTick, setPollTick] = useState(0);
   const [pollExpired, setPollExpired] = useState(false);
+  // 📅 네이버 일정 상자 — 저장이 성공할 때마다 1씩 올려 상자가 우리 표만 잠깐(최대 60초) 다시 읽게
+  const [calTick, setCalTick] = useState(0);
 
   const importingRef = useRef(false);
   const startedRef = useRef(false);
@@ -234,6 +237,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
         pollStartRef.current = 0; // 새 저장이면 120초를 처음부터
         setPollExpired(false);
         setPush(res.push);
+        setCalTick((n) => n + 1);
         void refreshTicket();
       } else if (res.code === 'conflict') {
         setConflict(true);
@@ -422,6 +426,7 @@ export default function ItasDetailView({ initialTicket, initialWork, staffNames 
                 onSendAnyway={(f) => void pushNow([f], { [f]: viewPush?.held[f]?.cs ?? null })}
                 onFillFromCs={fillFromCs}
               />
+              <ItasCalendarBox ticketId={id} by={by} saveTick={calTick} />
             </>
           )}
           <AiGuidePanel ticketId={id} by={by} onUseHandled={addHandledText} onRedirect={goTo} />
