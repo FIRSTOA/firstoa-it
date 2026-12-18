@@ -27,9 +27,9 @@ export type WorksSourceArea =
 
 export type WorksSourceMode = 'db' | 'open';
 
-/** ★ 지금은 전부 'db'. lookup 은 rentalLookup.ts 가 읽음(🔎 찾기 비교로 두 길이 같은 걸 본 뒤 'open'). */
+/** ★ lookup 만 'open'(2026-12-18 — 실제 사이트 🔎 찾기 비교 100번 모두 같음 확인 뒤). 나머지는 'db'. */
 export const WORKS_SOURCE: Readonly<Record<WorksSourceArea, WorksSourceMode>> = {
-  lookup: 'db', // 반출·외부AS 임대리스트 찾기 — 'open' 이면 읽기 전용 창구
+  lookup: 'open', // 반출·외부AS 임대리스트 찾기 — 'open' = 읽기 전용 창구(되돌리기 = 'db' 한 줄)
   rentalSync: 'db',
   billing: 'db',
   contracts: 'db',

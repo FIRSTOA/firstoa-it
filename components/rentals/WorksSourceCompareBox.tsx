@@ -433,7 +433,7 @@ export default function WorksSourceCompareBox() {
               <BillingSection r={result} />
               <OddSection r={result} />
               <div className="wc-foot">
-                이 비교는 읽기만 해요 — 임대리스트·청구·ERP 어디에도 안 써요. 스위치는 아직 전부 옛 길이라 화면·숫자는 그대로예요.
+                이 비교는 읽기만 해요 — 임대리스트·청구·ERP 어디에도 안 써요. 지금 새 길로 읽는 곳은 반출·외부AS 임대리스트 찾기뿐이고, 임대리스트 대조·청구는 아직 옛 길이에요.
               </div>
             </>
           )}
