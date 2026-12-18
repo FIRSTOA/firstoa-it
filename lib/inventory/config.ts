@@ -270,7 +270,11 @@ export type InventoryReadScope =
   /** M3 — 임대중인데 IT재고에 없는 기기 **점검**(/rentals 맨 아래 상자 — 등록 쪽은 늘 구글시트) */
   | 'rental-gap'
   /** M3 — 외부AS이관 기기 찾기(자산번호 한 개) */
-  | 'external-as';
+  | 'external-as'
+  /** ③ W-B — 영업웹 IT 재고 목록 창구(it-stock/1, lib/stockExport/serve.ts) */
+  | 'export-stock'
+  /** ③ W-B — 영업웹 기기 상세 창구(it-device/1, lib/stockExport/deviceServe.ts — 요청받은 품목 하나만 읽음) */
+  | 'export-device';
 
 /**
  * **앱 DB 로 읽는 화면 목록** — 비어 있으면 `INVENTORY_READ_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
@@ -305,6 +309,10 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   //   write-through 자체를 끄려면 INVENTORY_WRITE_THROUGH = false 한 줄.
   'rental-gap',
   'inventory',
+  // ③ W-B(2026-12-19) — 영업웹 창구 둘의 읽기 소스. **아직 안 켬 — 켜는 커밋은 사용자 승인 뒤**(따로 되돌릴 수 있게 둘로 나눔).
+  //   켜면 읽기 앞에 담기를 깨우고(8초까지), 담기가 3시간보다 낡았으면 503 sheet_unavailable. 응답 모양은 그대로.
+  // 'export-stock',
+  // 'export-device',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */

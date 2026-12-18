@@ -10,12 +10,13 @@ import 'server-only';
  */
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import type { InventoryRead } from '@/lib/inventory/tabRead';
 import { overhaulAssetKey } from '@/lib/overhaulSpec/config';
 import { readOverhaulLatestForExport, type OverhaulExportRecord } from '@/lib/overhaulSpec/store';
 import type { Asset } from '@/lib/types';
 import { buildDeviceExport } from './deviceBuild';
+import { exportReadsFromDb, readExportInventory } from './dbRead';
 import { exportKeyConfigured, keyMatchesEnv } from './keyCheck';
 import {
   DEVICE_ASSET_ID_MAX,
@@ -90,32 +91,43 @@ const DEVICE_SLOW_READ_LOG_MS = 5_000;
 
 type Snapshot = { at: number; startedAt: number; read: InventoryRead };
 type Inflight = { startedAt: number; promise: Promise<Snapshot> };
-let last: Snapshot | null = null;
-let inflight: Inflight | null = null;
+// 사본은 읽는 범위마다 따로 — 시트 모드는 5탭을 한 번에 읽으므로 한 칸(''), 앱 DB 모드는 요청받은 품목 하나씩(전송량)
+const lastBy = new Map<string, Snapshot>();
+const inflightBy = new Map<string, Inflight>();
+const snapKey = (category: string) => (exportReadsFromDb('export-device') ? category : '');
 
-async function readSnapshot(startedAt: number): Promise<Snapshot> {
-  const read = await listAllAssets();
+async function readSnapshot(startedAt: number, category: string): Promise<Snapshot> {
+  const r = snapKey(category)
+    ? await readExportInventory('export-device', {
+        categories: [category],
+        fields: category === '노트북' || category === '데스크탑' ? 'detail' : 'list',
+      })
+    : await readExportInventory('export-device');
+  const read: InventoryRead = { assets: r.assets, failed: r.failed };
+  if (r.dataAgeMin !== null) console.log(`[it-stock-device] dataAgeMin=${r.dataAgeMin}`);
   const at = Date.now();
   if (at - startedAt >= DEVICE_SLOW_READ_LOG_MS) console.warn(`[it-stock-device] 느린 읽기 sheet=${at - startedAt}ms`);
   return { at, startedAt, read };
 }
 
 /** 읽기 시작 — 담기·진행 중 풀기는 여기서 붙임(기다리던 요청이 먼저 떠나도 끝까지 감). 예외는 안 담음(다음 요청이 다시 시도) */
-function startRead(): Inflight {
+function startRead(category: string): Inflight {
+  const key = snapKey(category);
   const startedAt = Date.now();
-  const entry: Inflight = { startedAt, promise: readSnapshot(startedAt) };
-  inflight = entry;
+  const entry: Inflight = { startedAt, promise: readSnapshot(startedAt, category) };
+  inflightBy.set(key, entry);
   entry.promise
     .then(
       (snap) => {
-        if (!last || snap.startedAt >= last.startedAt) last = snap;
+        const prev = lastBy.get(key);
+        if (!prev || snap.startedAt >= prev.startedAt) lastBy.set(key, snap);
       },
       (err: unknown) => {
         console.warn(`[it-stock-device] 읽기 실패 ${err instanceof Error ? err.name : 'unknown'} ${Date.now() - startedAt}ms`);
       },
     )
     .finally(() => {
-      if (inflight === entry) inflight = null;
+      if (inflightBy.get(key) === entry) inflightBy.delete(key);
     });
   return entry;
 }
@@ -123,12 +135,12 @@ function startRead(): Inflight {
 type SharedResult = { snap: Snapshot; joined: boolean } | { slow: true; pending: Promise<unknown> };
 
 /** 진행 중 읽기를 deadline 까지만 같이 기다림(DEVICE_INFLIGHT_STALE_MS 넘은 진행 중 읽기는 버리고 새로) */
-async function shared(deadline: number): Promise<SharedResult> {
-  let entry = inflight;
+async function shared(category: string, deadline: number): Promise<SharedResult> {
+  let entry = inflightBy.get(snapKey(category));
   let joined = true;
   if (!entry || Date.now() - entry.startedAt >= DEVICE_INFLIGHT_STALE_MS) {
     if (entry) console.warn(`[it-stock-device] 진행 중 읽기가 ${Date.now() - entry.startedAt}ms 째라 새로 읽어요`);
-    entry = startRead();
+    entry = startRead(category);
     joined = false;
   }
   const snap = await waitUntilDeadline(entry.promise, deadline);
@@ -138,17 +150,18 @@ async function shared(deadline: number): Promise<SharedResult> {
 
 type SnapResult = { snap: Snapshot; reused: boolean } | { slow: true; pending: Promise<unknown> };
 
-async function getSnapshot(deadline: number): Promise<SnapResult> {
+async function getSnapshot(category: string, deadline: number): Promise<SnapResult> {
   const now = Date.now();
+  const last = lastBy.get(snapKey(category));
   if (last && now - last.at < DEVICE_REUSE_MS) return { snap: last, reused: true };
-  const r = await shared(deadline);
+  const r = await shared(category, deadline);
   return 'slow' in r ? r : { snap: r.snap, reused: r.joined };
 }
 
 /** 사본이 이만큼 넘게 묵었으면 새로 읽음(DV6 — 15초 바닥). 방금 읽었으면 그대로 */
-async function refreshIfOlderThan(snap: Snapshot, ms: number, deadline: number): Promise<SnapResult> {
+async function refreshIfOlderThan(category: string, snap: Snapshot, ms: number, deadline: number): Promise<SnapResult> {
   if (Date.now() - snap.at < ms) return { snap, reused: true };
-  const r = await shared(deadline);
+  const r = await shared(category, deadline);
   return 'slow' in r ? r : { snap: r.snap, reused: r.joined };
 }
 
@@ -179,7 +192,7 @@ const tabFailed = (snap: Snapshot, category: string) => snap.read.failed.some((f
 
 /** deadline = 읽기를 기다릴 끝 시각(요청 시작 + DEVICE_WAIT_MS) — 넘으면 sheet_unavailable + pending */
 export async function serveDevice(req: DeviceRequest, deadline: number): Promise<DeviceServed> {
-  const first = await getSnapshot(deadline);
+  const first = await getSnapshot(req.category, deadline);
   if ('slow' in first) return { kind: 'sheet_unavailable', pending: first.pending };
   let { snap, reused } = first;
   if (tabFailed(snap, req.category)) return { kind: 'sheet_unavailable' };
@@ -188,7 +201,7 @@ export async function serveDevice(req: DeviceRequest, deadline: number): Promise
   if (found.kind !== 'found') {
     // 목록에 막 보인 기기를 "없음"으로 오래 두지 않게 — 사본이 15초 넘었으면 한 번만 새로 읽고 다시 봄.
     // 다시 읽기가 한도를 넘기면 옛 사본의 "없음"을 답하지 않고 503(확인 못 함)
-    const again = await refreshIfOlderThan(snap, DEVICE_MISS_REREAD_MS, deadline);
+    const again = await refreshIfOlderThan(req.category, snap, DEVICE_MISS_REREAD_MS, deadline);
     if ('slow' in again) return { kind: 'sheet_unavailable', pending: again.pending };
     if (again.snap !== snap) {
       snap = again.snap;

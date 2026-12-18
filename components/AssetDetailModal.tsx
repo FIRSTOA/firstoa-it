@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { listAssetMovements, logAssetNote, type AssetNoteEntry } from '@/app/actions';
 import { getAssetAsRecords } from '@/app/asset-history/actions';
 import { getAssetOverhaulMac } from '@/app/overhaul/actions';
+import { getAssetOverhaulSpec, type DetailSpecResult } from '@/app/inventoryDetailActions';
 import { createBillingLine, getAssetBillingLines, getAssetRentalHistory } from '@/app/billing/actions';
 import type { AsRecord } from '@/lib/as/sheet';
 import { computeRecoveryRate, computeRentalTerm, type BillingLine, type RentalHistoryEntry } from '@/lib/billing';
@@ -100,6 +101,41 @@ export default function AssetDetailModal({
       cancelled = true;
     };
   }, [open, assetId]);
+
+  // 앱 DB 오버홀 사양 덧입힘 — 노트북·데스크탑만, 창을 열 때 1번(영업웹 기기 상세 창구와 같은 판정)
+  const [ovSpec, setOvSpec] = useState<DetailSpecResult | null>(null);
+  useEffect(() => {
+    setOvSpec(null);
+    if (!open || !item || (category !== '노트북' && category !== '데스크탑')) return;
+    let cancelled = false;
+    getAssetOverhaulSpec({
+      assetId: item.assetId,
+      category: item.category,
+      serialNo: item.serialNo ?? '',
+      overhaulDate: item.overhaulDate ?? '',
+      history: item.history ?? '',
+      os: item.os ?? '',
+      cpu: item.cpu ?? '',
+      motherboard: item.motherboard ?? '',
+      ram: item.ram ?? '',
+      gpu: item.gpu ?? '',
+      ssd: item.ssd ?? '',
+      hdd: item.hdd ?? '',
+      caseName: item.caseName ?? '',
+      power: item.power ?? '',
+    })
+      .then((r) => {
+        if (!cancelled) setOvSpec(r);
+      })
+      .catch(() => {
+        if (!cancelled) setOvSpec(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, assetId]);
+  const ov = ovSpec && ovSpec.use ? ovSpec : null;
 
   const [asRecords, setAsRecords] = useState<AsRecord[] | null>(null);
   useEffect(() => {
@@ -304,20 +340,20 @@ export default function AssetDetailModal({
           <Field label="구입처" value={item.vendor} />
           <Field label="구매단가" value={item.purchasePrice} />
           <Field label="위치" value={item.location} />
-          <Field label="업체명" value={item.clientName} />
-          <Field label="종료일" value={item.endDate} />
           <Field label="시리얼번호" value={item.serialNo} />
           <Field label="오버홀날짜" value={item.overhaulDate} />
+          {ov && <Field label="사양 출처" value={`앱 오버홀 기록${ov.at ? ` (${ov.at})` : ''}`} />}
+          {ovSpec && !ovSpec.use && ovSpec.warning === 'serial_mismatch' && <Field label="사양 출처" value="앱 오버홀 기록은 시리얼이 달라 안 씀 (시트 값)" />}
           <Field label="담당자" value={item.manager} />
-          <Field label="OS" value={item.os} />
-          <Field label="CPU (오버홀 기록)" value={item.cpu} />
-          <Field label="메인보드" value={item.motherboard} />
-          <Field label="메모리 (오버홀 기록)" value={item.ram} />
-          <Field label="그래픽카드" value={item.gpu} />
-          <Field label="SSD (오버홀 기록)" value={ssd || ''} />
-          <Field label="HDD (오버홀 기록)" value={hdd || ''} />
-          <Field label="POWER" value={item.power} />
-          <Field label="케이스" value={item.caseName} />
+          <Field label="OS" value={ov ? ov.os : item.os} />
+          <Field label="CPU (오버홀 기록)" value={ov ? ov.cpu : item.cpu} />
+          <Field label="메인보드" value={ov ? ov.mainboard : item.motherboard} />
+          <Field label="메모리 (오버홀 기록)" value={ov ? ov.memory : item.ram} />
+          <Field label="그래픽카드" value={ov ? ov.gpu : item.gpu} />
+          <Field label="SSD (오버홀 기록)" value={(ov ? ov.ssd : ssd) || ''} />
+          <Field label="HDD (오버홀 기록)" value={(ov ? ov.hdd : hdd) || ''} />
+          <Field label="POWER" value={ov ? ov.power : item.power} />
+          <Field label="케이스" value={ov ? ov.caseName : item.caseName} />
           <Field label="MAC 주소 (오버홀 기록)" value={overhaulMac} />
           <Field label="용도구분" value={item.usageClass} />
         </div>

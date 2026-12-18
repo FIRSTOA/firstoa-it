@@ -13,12 +13,13 @@ import 'server-only';
  *   after(keepReadAlive) 로 끝까지 살려 다음 요청이 재사용. 60초 넘은 진행 중 읽기는 버리고 새로 읽음.
  */
 import { DATA_SOURCE } from '@/lib/dataSource';
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { loadIncomingData, type IncomingLoadResult } from '@/lib/stockForecast/incomingLoad';
 import { loadStockForecastData } from '@/lib/stockForecast/load';
 import { lastChangedAt, readMarks } from '@/lib/stockReserve/store';
 import { CATEGORIES } from '@/lib/types';
 import { buildStockExport } from './build';
+import { readExportInventory } from './dbRead';
 import { keyMatchesEnv } from './keyCheck';
 import {
   STOCK_EXPORT_SCHEMA,
@@ -84,7 +85,7 @@ function timed<T>(p: Promise<T>, startedAt: number, into: Record<string, number>
 async function readAndBuild(startedAt: number): Promise<Cached> {
   const ms: Record<string, number> = {};
   const [inv, forecast, incoming, marks] = await Promise.all([
-    timed(listAllAssets(), startedAt, ms, 'sheet'),
+    timed(readExportInventory('export-stock', { fields: 'list' }), startedAt, ms, 'sheet'),
     timed(loadStockForecastData(), startedAt, ms, 'forecast'),
     // 들어올 예정(IN22) — 못 읽어도 기기·출고 예정은 그대로 나감(incoming 칸만 { ok:false, code:'read_failed' }). 로그엔 code 만
     timed(
@@ -107,6 +108,7 @@ async function readAndBuild(startedAt: number): Promise<Cached> {
     ),
   ]);
   const at = Date.now();
+  if (inv.dataAgeMin !== null) console.log(`[it-stock-export] dataAgeMin=${inv.dataAgeMin}`);
   if (at - startedAt >= SLOW_READ_LOG_MS) {
     console.warn(
       `[it-stock-export] 느린 읽기 sheet=${ms.sheet}ms forecast=${ms.forecast}ms incoming=${ms.incoming}ms marks=${ms.marks}ms total=${at - startedAt}ms`,
