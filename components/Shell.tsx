@@ -16,6 +16,7 @@ const SIDEBAR_SECTIONS = [
     label: '재고관리',
     items: [
       { label: 'IT 재고 리스트', href: '/' },
+      { label: '자산기번 발번', href: '/asset-no' },
       { label: '입고', href: '/receiving' },
       { label: '출고', href: '/dispatch' },
       // 일하는 순서: 확인서(기기 적기·출력) → 출고 준비 리스트(준비·완료 보고) — 2026-11-27 사용자 요청
@@ -103,6 +104,7 @@ function tabForPath(pathname: string | null): TopTabLabel {
   if (p.startsWith('/contracts') || p.startsWith('/ai-subscription')) return '계약관리';
   if (p.startsWith('/manual')) return '사용설명서';
   if (p.startsWith('/inventory-migration') || p.startsWith('/model-catalog')) return '재고관리';
+  if (p.startsWith('/asset-no')) return '재고관리';
   return '재고관리';
 }
 

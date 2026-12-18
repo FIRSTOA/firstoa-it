@@ -96,7 +96,8 @@ steps (no, label) as (
     (62, 'notice_duty_schema.sql 블록 B (공지 담당 늘 같은 장소)'),
     (63, 'ops_report_schema.sql 블록 E (보정 저장 칸 늘리기)'),
     (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)'),
-    (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)')
+    (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)'),
+    (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -870,7 +871,42 @@ want (no, kind, tbl, item, needle) as (
     (65, 'con',   'it_itas_calendar',      'it_itas_calendar_moved_by_len',              null),
     (65, 'con',   'it_itas_calendar',      'it_itas_calendar_code_form',                 null),
     (65, 'con',   'it_itas_calendar',      'it_itas_calendar_history_shape',             null),
-    (65, 'trg',   'it_itas_calendar',      'it_itas_calendar_set_updated_at',            null)
+    (65, 'trg',   'it_itas_calendar',      'it_itas_calendar_set_updated_at',            null),
+    -- 66 asset_no_schema.sql (자산기번 발번 — 새 표 둘. 검사는 DO 블록으로 더해서 하나씩,
+    --    **유일 색인 셋**(줄 번호 slot_uq · 줄마다 시작 번호 start_uq · 같은 요청 request_uq)이 중복 방어의 마지막 울타리라 이름까지 봄.
+    --    번호 줄을 못 지우게 막는 연결(series_id_fkey, on delete restrict)도. 기본 열쇠는 표와 같이 생김)
+    (66, 'table', 'it_asset_no_series',    null,                                          null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_slot_range',               null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_prefix_form',              null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_digits_range',             null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_range_shape',              null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_last_no_range',            null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_blocks_shape',             null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_lengths',                  null),
+    (66, 'con',   'it_asset_no_series',    'it_asset_no_series_rev_range',                null),
+    (66, 'idx',   'it_asset_no_series',    'it_asset_no_series_slot_uq',                  null),
+    (66, 'trg',   'it_asset_no_series',    'it_asset_no_series_set_updated_at',           null),
+    (66, 'table', 'it_asset_no_issues',    null,                                          null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_series_id_fkey',           null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_kind_values',              null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_state_values',             null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_source_values',            null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_slot_range',               null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_prefix_form',              null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_no_range',                 null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_pieces_shape',             null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_count_range',              null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_done_shape',               null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_by_name_len',              null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_lengths',                  null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_request_form',             null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_kakao_error_form',         null),
+    (66, 'con',   'it_asset_no_issues',    'it_asset_no_issues_confirm_has_sent',         null),
+    (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_start_uq',                 null),
+    (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_request_uq',               null),
+    (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_series_created_idx',       null),
+    (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_created_idx',              null),
+    (66, 'trg',   'it_asset_no_issues',    'it_asset_no_issues_set_updated_at',           null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -3,6 +3,7 @@
  * 새 화면을 만들면: lib/manual/docs/ 의 알맞은 파일에 ManualDoc 하나 추가 → 아래 ORDER 에 key 를 넣음.
  * ORDER 에 없는 문서는 그 묶음 맨 끝에 붙음. key·섹션 id 가 겹치면 빌드가 멈춤(아래 검사).
  */
+import { ASSET_NO_DOCS } from './docs/assetNo';
 import { BASIC_DOCS } from './docs/basic';
 import { INVENTORY_DOCS } from './docs/inventory';
 import { ITAS_DOCS } from './docs/itas';
@@ -39,6 +40,7 @@ const ORDER = [
   'external-as',
   'customer-env',
   'inventory',
+  'asset-no',
   'receiving',
   'dispatch',
   'confirm-form',
@@ -58,7 +60,7 @@ const ORDER = [
   'ai-subscription',
 ];
 
-const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...OPS_REPORT_DOCS, ...EXTERNAL_AS_DOCS, ...CUSTOMER_ENV_DOCS, ...INVENTORY_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
+const ALL: ManualDoc[] = [...BASIC_DOCS, ...NOTICE_DOCS,...ITAS_DOCS, ...OPS_REPORT_DOCS, ...EXTERNAL_AS_DOCS, ...CUSTOMER_ENV_DOCS, ...INVENTORY_DOCS, ...ASSET_NO_DOCS, ...SHIPPING_DOCS, ...WITHDRAWAL_DOCS, ...OVERHAUL_DOCS, ...STOCK_DOCS, ...PC_LIFECYCLE_DOCS, ...RENTAL_CONTRACT_DOCS, ...AI_SUBSCRIPTION_DOCS];
 
 function check(docs: ManualDoc[]): void {
   const keys = new Set<string>();
