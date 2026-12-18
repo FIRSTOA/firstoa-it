@@ -4,8 +4,8 @@ import { findAsRecords, isAsSheetConfigured, type AsRecord } from '@/lib/as/shee
 import { computeRentalTerm, groupRentalRows, rowToBillingLine, sumConfirmedBilling, type BillingLineRow } from '@/lib/billing';
 import { assignedRentalRowsForAsset } from '@/lib/billingAllocation';
 import { parseKoreanWon } from '@/lib/currency';
-import { readInventoryAssets } from '@/lib/inventory/readSource';
-import { getAssetFromSheets, isInventorySheetConfigured } from '@/lib/inventory/sheets';
+import { findInventoryAssets, readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { inventoryReadWarning } from '@/lib/inventory/tabRead';
 import { rowToReceiving, type ReceivingRow } from '@/lib/receiving';
 import {
@@ -63,14 +63,16 @@ export async function getAssetLifecycle(rawQuery: string): Promise<LifecycleResu
 
   const supabase = createAdminClient();
 
-  // 1) IT재고 — 자산번호로 먼저(시트 한 줄 찾기), 없으면 시리얼로 전체에서(읽기 입구 1회 — ②단계 M2).
-  // 시리얼 쪽 칸 묶음은 'list'(품목·제조사·모델·위치·비고·시리얼 — 아래 asset 으로 내보내는 칸이 다 들어 있음).
+  // 1) IT재고 — 자산번호로 먼저, 없으면 시리얼로 전체에서. 둘 다 읽기 입구로 갑니다(②단계 M3 — 자산번호 쪽도 옮김).
+  // 칸 묶음은 둘 다 'list'(품목·제조사·모델·위치·비고·시리얼 — 아래 asset 으로 내보내는 칸이 다 들어 있음).
+  // 예전 자산번호 길(getAssetFromSheets)은 서버가 새로 뜨면 번호 하나에 구글시트를 최대 11번 읽었는데,
+  // 이제 구글시트 모드에서도 batchGet 1회(findAssetsInSheets)로 줄었고 앱 DB 모드면 그 번호 줄만 읽습니다.
   // 못 읽었으면 "IT재고에 없는 자산"으로 보이지 않게 inventoryWarning 으로 알림(예전엔 로그만 남기고 없는 것처럼 보였음).
   let asset: Asset | null = null;
   let inventoryWarning = '';
   if (isInventorySheetConfigured()) {
     try {
-      asset = await getAssetFromSheets(query);
+      asset = (await findInventoryAssets('asset-history', [query], { fields: 'list' })).found.get(query) ?? null;
       if (!asset) {
         const read = await readInventoryAssets('asset-history', { fields: 'list' });
         asset = read.assets.find((a) => a.serialNo.trim().toUpperCase() === query) ?? null;

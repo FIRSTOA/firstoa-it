@@ -221,7 +221,13 @@ export type InventoryReadScope =
   /** M2 — 청구 "IT재고에서 시리얼로 찾기" */
   | 'billing-serial'
   /** M3 — IT 재고 리스트 (/) */
-  | 'inventory';
+  | 'inventory'
+  /** M3 — 확인서 회수 기기 구분·사양(출고 예정 '들어올 예정' 재료 — lib/stockForecast/returnDeviceLoad.ts) */
+  | 'stock-forecast'
+  /** M3 — 임대중인데 IT재고에 없는 기기 **점검**(/rentals 맨 아래 상자 — 등록 쪽은 늘 구글시트) */
+  | 'rental-gap'
+  /** M3 — 외부AS이관 기기 찾기(자산번호 한 개) */
+  | 'external-as';
 
 /**
  * **앱 DB 로 읽는 화면 목록** — 비어 있으면 `INVENTORY_READ_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
@@ -244,6 +250,26 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   'receiving-inventory',
   'asset-history',
   'billing-serial',
+  // 2026-12-18 M3 — **읽기만 하는 곳**을 마저(쓰기가 섞인 화면은 그대로 구글시트 — ③에서 같이 옮김).
+  // 셋 다 재고가 **보조**라 "n분 전 재고 기준" 띠를 안 붙입니다(못 읽으면 그 화면의 기존 오류·'모름'이 알림).
+  'stock-forecast',
+  'external-as',
+  // ★ 'rental-gap'(임대중인데 재고에 없는 기기 **점검**)도 빼 두었습니다(2026-12-18 — 한 줄만 더하면 켜집니다).
+  //   까닭 = 점검 화면은 '등록하면 목록에서 빠진다'가 핵심인데, 앱 DB 로 읽으면 **다음 담기까지(최대 10분) 목록이 안 줄어듭니다**.
+  //   등록은 늘 구글시트라 **중복 줄은 안 생기지만**(서버가 exists 로 건너뜀) 사람이 "저장이 안 됐나" 하고 또 누르게 됩니다.
+  //   'inventory' 와 같이 write-through(M3-A) 뒤에 켤 것.
+  // 'rental-gap',
+  // ★ 'inventory'(IT 재고 리스트 `/`)는 **일부러 빼 두었습니다**(2026-12-18 — 코드는 다 되어 있고 이 한 줄만 더하면 켜집니다).
+  //
+  // 까닭 = **쓴 것이 바로 안 보입니다.** `/` 의 쓰기 액션(app/actions.ts `createAsset`·`updateAsset`·`deleteAsset`·
+  // `requestRepair`·`updateAssetSpec`, app/inventoryReserveActions.ts 예약)은 구글시트에 쓴 뒤 `revalidatePath('/')`
+  // 로 화면만 다시 그립니다. 목록을 앱 DB 에서 읽으면 **다음 담기(최대 10분)까지 옛 값**이라 —
+  //   · 위치를 고치고 저장 → 표는 그대로(저장이 안 된 줄 알고 또 누름)
+  //   · 재고입력으로 새로 만든 기기 → 목록에 아예 안 보임
+  //   · 지운 기기 → 그대로 남아 있음 · 예약 → 예약 칸이 안 바뀜
+  // 설계 §4-3(R5)가 말한 **write-through**(시트 쓰기가 성공한 뒤 그 줄만 앱 DB 에도 같이 적기 = M3-A)가 먼저입니다.
+  // 그 일은 app/actions.ts·assetStore.ts 를 건드리므로 **사용자 승인 뒤** 따로 합니다.
+  // 'inventory',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */
@@ -257,7 +283,14 @@ type StockReadColumn = keyof typeof STOCK_FIELD_MAX | 'category' | 'sheet_row';
  *  - `count`  = 상태별 대수만 셀 때. 상태는 **위치 + 비고**로 매번 계산하므로 둘은 뺄 수 없고(lib/inventory/status.ts),
  *               `asset_id` 는 '수리 보냄'(입고 대장)과 맞추는 열쇠라 같이 둡니다(60자라 전송량에 거의 안 보탬).
  *  - `list`   = 목록·거르기·현황판·통계·PC 세대. 표에 보이는 칸 + 구분/사양 등급 판정에 쓰는 칸까지.
- *  - `detail` = **기기 상세 창에서 그 한 대만**. 오버홀 펼침(OS·CPU·메인보드 …)과 업체명·금액이 여기 있습니다.
+ *  - `detail` = `Asset` 이 가진 **모든 칸**. 오버홀 펼침(OS·CPU·메인보드 …)과 업체명·금액이 여기 있습니다.
+ *               지금 쓰는 곳은 **IT 재고 리스트(`/`) 하나뿐**입니다 — 목록에서 기기를 누르면 바로 열리는
+ *               **기기 상세 창**(components/AssetDetailModal.tsx)이 이 칸들을 그리고, **엑셀 내려받기**가
+ *               `RAM(GB)`·`저장용량(GB)`(= DB memory·ssd·hdd) 칸을 내보내기 때문입니다.
+ *               `list` 로 읽으면 그 칸들이 **조용히 빈칸**이 됩니다(값이 없어진 것처럼 보임) → 회귀.
+ *               ★ 2,900줄을 이 묶음으로 읽으면 `list` 보다 한 번에 대략 두 배를 받습니다. 전송량이 문제가 되면
+ *                 다음 할 일은 **상세 창이 그 한 대만 `detail` 로 따로 읽게** 바꾸고 `/` 를 `list` 로 내리는 것입니다
+ *                 (설계 M3-B) — 그때 엑셀의 RAM·저장용량 칸을 어떻게 할지 사용자에게 먼저 물어야 합니다.
  *
  * **`history`(비고)는 어느 묶음에서도 못 뺍니다** — 상태·'새기기'·악성·회수 토막·실재고 배지 판정이 전부 이 글자를 봅니다.
  * `vga`·`extra` 는 `Asset` 에 자리가 없어 어느 묶음에도 없습니다(읽지 않음).

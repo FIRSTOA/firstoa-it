@@ -10,7 +10,8 @@ import 'server-only';
  * 응답에 비고 원문·연락처·주소·임대료 없음 · 목록 요약엔 자산번호도 없음. 로그는 code·개수만.
  * 부르는 곳: app/confirm-form/returnDeviceActions.ts(developer 2 — 로그인 붙일 때 같이 막을 곳).
  */
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failAllTabs, failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import type { TabReadFailure } from '@/lib/stocktake';
 import type { Asset } from '@/lib/types';
@@ -68,12 +69,19 @@ export type ReturnDevicesResult =
     }
   | { ok: false; error: string; notFound?: true };
 
-/** IT재고 한 번 읽기 — 설정 없음·예외도 "전부 못 읽음"으로(throw 안 함, 재시도 없음) */
+/**
+ * IT재고 한 번 읽기 — 설정 없음·예외도 "전부 못 읽음"으로(throw 안 함, 재시도 없음).
+ *
+ * **②단계 M3(2026-12-18)**: 읽기 입구 `readInventoryAssets('stock-forecast')` 로 갑니다(구글시트 batchGet 1회 또는 앱 DB).
+ * 칸 묶음은 'list' — `buildReturnIndex`·`summarizeReturnDevices` 가 자산번호·시리얼·모델·화면크기·위치·비고·구분·사양을 씁니다.
+ * 앱 DB 를 못 읽어도 **다섯 탭 전부 실패**로 와서 지금처럼 "사양 못 읽음 — 🔄"(sheet 'failed')가 됩니다.
+ */
 async function readInventoryOnce(): Promise<{ assets: Asset[]; failed: TabReadFailure[] }> {
   const all = (message: string): { assets: Asset[]; failed: TabReadFailure[] } => ({ assets: [], failed: failAllTabs(null, message) });
   if (!isInventorySheetConfigured()) return all('IT재고 시트 설정 없음');
   try {
-    return await listAllAssets();
+    const read = await readInventoryAssets('stock-forecast', { fields: 'list' });
+    return { assets: read.assets, failed: read.failed };
   } catch (err) {
     console.warn('[return-devices] IT재고 읽기 실패', (err as { code?: string; status?: number } | null)?.code ?? 'unknown');
     return all('읽기 실패');

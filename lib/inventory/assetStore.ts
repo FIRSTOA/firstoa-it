@@ -425,21 +425,35 @@ const ALWAYS_COLS: readonly string[] = ['category', 'removed_at'];
  *
  * 규칙은 다른 읽기와 같음 — `select('*')` 금지(칸 이름을 적어 보냄) · 1,000줄 페이지로 끝까지 ·
  * 사라진 줄(removed_at)은 기본으로 뺌 · 차례는 품목 → 시트 줄 번호.
+ *
+ * `assetIds` 를 주면 **그 자산번호 줄만** 읽습니다(2026-12-18 M3 — 자산 이력·외부AS 처럼 한두 대만 찾는 길).
+ * 글자 그대로 견줍니다(대소문자·공백을 안 맞춰 줌 — 구글시트 `findAssetsInSheets` 와 **같은 규칙**).
+ * 같은 번호가 여러 줄일 수 있어 **여러 줄이 올 수 있습니다** — 어느 줄을 고를지는 부르는 쪽(readSource)이 정합니다.
  */
 export async function readStockAssetsFields(
   columns: readonly StockReadColumn[],
-  opts: StockReadOpts = {},
+  opts: StockReadOpts & { assetIds?: readonly string[] } = {},
 ): Promise<StockAssetPartialRow[]> {
   const sb = admin();
   const cats = opts.categories;
   const cols = [...new Set([...ALWAYS_COLS, ...columns])].join(',');
-  return readPages<StockAssetPartialRow>((from, to) => {
-    let q = sb.from(STOCK_ASSETS_TABLE).select(cols);
-    if (cats && cats.length) q = q.in('category', [...cats]);
-    if (!opts.includeRemoved) q = q.is('removed_at', null);
-    // order 는 고르지 않은 칸으로도 됩니다(sheet_row 가 'count' 묶음엔 없음)
-    return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
-  }, 'readStockAssetsFields');
+  const page = (ids: readonly string[] | null) =>
+    readPages<StockAssetPartialRow>((from, to) => {
+      let q = sb.from(STOCK_ASSETS_TABLE).select(cols);
+      if (ids) q = q.in('asset_id', [...ids]);
+      if (cats && cats.length) q = q.in('category', [...cats]);
+      if (!opts.includeRemoved) q = q.is('removed_at', null);
+      // order 는 고르지 않은 칸으로도 됩니다(sheet_row 가 'count' 묶음엔 없음)
+      return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
+    }, 'readStockAssetsFields');
+
+  if (!opts.assetIds) return page(null);
+  const ids = [...new Set(opts.assetIds.filter(Boolean))];
+  if (!ids.length) return [];
+  const out: StockAssetPartialRow[] = [];
+  // 한 번에 보내는 번호 수를 끊음(주소가 너무 길어지지 않게 — readStockAssets 와 같은 크기)
+  for (const part of chunks(ids, KEY_CHUNK)) out.push(...(await page(part)));
+  return out;
 }
 
 /** 모델 사전 전부(작은 표 — 담기 대조와 ③ 인치 찾기가 같이 씀). 사라진 줄도 같이 주려면 includeRemoved */

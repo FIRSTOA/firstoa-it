@@ -41,7 +41,8 @@ import {
   type ExternalAsWriteValue,
 } from '@/lib/externalAs/types';
 import { diagExternalAsWindow, externalAsFailText, fetchExternalAsList, fetchExternalAsOne, postWrite } from '@/lib/externalAs/window';
-import { findAssetsInSheets, isInventorySheetConfigured } from '@/lib/inventory/sheets';
+import { findInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { lookupRental } from '@/lib/withdrawal/rentalLookup';
 import { isSameSiteRequest, parseWithdrawalId } from '@/lib/withdrawal/requestGuard';
@@ -367,11 +368,17 @@ type RentalPart = Extract<ExternalAsDeviceResult, { ok: true }>['rental'];
 const cut = (v: unknown, n = 200) => String(v ?? '').trim().slice(0, n);
 const isRenting = (status: string) => /임대\s*중/.test(status);
 
-/** IT재고 — findAssetsInSheets(batchGet 1회)만. 못 읽은 탭이 있으면 못 찾음 = '모름' */
+/**
+ * IT재고 — 읽기 입구 1회만(쓰기 0). 못 읽은 탭이 있으면 못 찾음 = '모름'.
+ *
+ * **②단계 M3(2026-12-18)**: `findInventoryAssets('external-as')` — 구글시트면 예전처럼 batchGet 1회,
+ * 앱 DB 면 **그 자산번호 줄만** 읽습니다(고르는 규칙·글자 비교는 같음). 칸 묶음 'list' = 품목·제조사·모델·시리얼.
+ * 앱 DB 를 못 읽으면 다섯 탭 전부 실패로 와서 지금처럼 'error'(= 모름)가 됩니다 — "재고에 없음"으로 안 보입니다.
+ */
 async function readStock(assetNo: string): Promise<{ part: StockPart; quota: boolean }> {
   if (!assetNo || !isInventorySheetConfigured()) return { part: { state: 'skip' }, quota: false };
   try {
-    const { found, failed } = await findAssetsInSheets([assetNo]);
+    const { found, failed } = await findInventoryAssets('external-as', [assetNo], { fields: 'list' });
     const quota = failed.some(isQuotaFailure);
     const a = found.get(assetNo);
     if (a) return { part: { state: 'found', category: cut(a.category), maker: cut(a.brand), model: cut(a.model), serial: cut(a.serialNo) }, quota };

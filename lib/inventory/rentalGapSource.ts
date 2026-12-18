@@ -7,10 +7,14 @@ import 'server-only';
  * **읽기만** — works·구글시트·Supabase 어디에도 한 글자도 쓰지 않습니다.
  * 캐시 없음·revalidatePath 없음·자동 재시도 없음. 사람이 [점검하기]·🔄 를 누를 때만 돕니다.
  *
- * 한 번 = works 1회 + listAllAssets(5탭 batchGet) 1회 + 입고 대장 페이지 읽기.
+ * 한 번 = works 1회 + IT재고 읽기 1회(읽기 입구 — 구글시트 5탭 batchGet 또는 앱 DB) + 입고 대장 페이지 읽기.
  * 로그는 `[rental-gap]` + code·건수·ms 만(자산번호·거래처·연락처 금지).
+ *
+ * **②단계 M3(2026-12-18)**: IT재고를 `readInventoryAssets('rental-gap')` 으로 읽습니다.
+ * **등록(②, rentalGapRegister.ts)은 그대로 구글시트**입니다 — 시트에 새 줄을 쓰기 전에 "정말 없는지"를 봐야 해서
+ * 10분 전 사본으로 판단하면 **중복 줄**이 생길 수 있습니다(설계 R8). 점검은 보여 주기만 해서 옮겼습니다.
  */
-import { listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
 import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
 import { worksDeliveryColumn } from '@/lib/pcLifecycle/config';
 import { fetchWorksAssetsForGap, WorksGapReadError } from '@/lib/works/client';
@@ -72,8 +76,10 @@ export async function readRentalStockGap(): Promise<RentalGapRead> {
     return { ok: false, code, message: RENTAL_GAP_FAIL_TEXT[code] ?? RENTAL_GAP_FAIL_TEXT.internal };
   }
 
-  // ② IT재고 5탭 — 못 읽은 탭은 "없음"이 아니라 "모름"(rentalGapRules 가 그렇게 셈)
-  const { assets, failed } = await listAllAssets();
+  // ② IT재고 — 못 읽은 탭은 "없음"이 아니라 "모름"(rentalGapRules 가 그렇게 셈).
+  // 칸 묶음은 'count' — 이 점검이 기기에서 쓰는 것은 `stockRowOf` 의 **자산번호·위치·상태·품목 넷뿐**입니다
+  // (상태는 위치+비고로 계산하므로 둘도 같이 읽힘). 모델·사양·시리얼은 한 글자도 안 씁니다.
+  const { assets, failed } = await readInventoryAssets('rental-gap', { fields: 'count' });
   const stock: StockKeyRow[] = assets.map((a) => stockRowOf(a));
   const failedTabs = [...new Set(failed.map((f) => f.tab))];
 

@@ -1083,6 +1083,20 @@ M1 과 **같은 입구·같은 방식**으로 여섯 scope 를 넓혔습니다 �
 - **★ ④단계(시트 끄기) 때 같이 풀 것 — `isInventorySheetConfigured()` 가드 네 곳**: `homeDashboard.loadInventoryCard` · `app/asset-history/page.tsx` · `app/receiving/statsActions.ts` · `lib/assetOutboundSource.ts`. 지금은 운영에 시트가 설정돼 있어 동작이 같지만, **환경값을 지우면 그 화면들이 통째로 빕니다.**
 - 안 바뀐 것: `sheets.ts`·`sheetCellPlan.ts`·`lib/stockExport/*`·`app/globals.css`·`lib/assetOutboundSource.ts`·`app/page.tsx`·`app/actions.ts`·`stocktake`·`withdrawal`·`overhaulSpec`·`stockForecast` **diff 0**. 새 `revalidatePath`·`setInterval`·폴링 0. First Load 는 재고 현황판만 +1kB(띠).
 
+### ②단계 M3 — 읽기만 하는 곳 둘 + 자산번호로 찾기 · **IT 재고 리스트·임대중 점검은 코드만(꺼짐)** — 2026-12-18
+
+M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번에 **켠 것은 둘**(`stock-forecast`·`external-as`) + `asset-history` 의 자산번호 갈래. **`inventory`(IT 재고 리스트)와 `rental-gap`(임대중 점검)은 코드만 넣고 껐습니다 — 까닭은 아래 ★.**
+- **새 scope 셋(둘만 켬)**: `stock-forecast`(확인서 회수 기기 구분·사양 — `lib/stockForecast/returnDeviceLoad.ts`, `fields:'list'`) · `external-as`(기기 찾기 — `fields:'list'`) · **(꺼짐)** `rental-gap`(임대중인데 재고에 없는 기기 **점검** — `lib/inventory/rentalGapSource.ts`, **`fields:'count'`** = `stockRowOf` 가 자산번호·위치·상태·품목 넷만 씀).
+- **새 입구 `readSource.findInventoryAssets(scope, assetIds, {fields})`** — 자산번호 몇 개만 찾을 때. 시트 갈래는 `findAssetsInSheets`(batchGet 1회) **그대로**, 앱 DB 갈래는 `assetStore.readStockAssetsFields` 에 새로 붙인 **`assetIds` 거르기**로 그 줄만. 같은 번호가 여러 줄일 때 고르는 규칙(앞 탭 먼저 → 같은 탭이면 뒤 줄)은 **두 갈래가 같은 코드**(`pickByAssetId` = `findAssetsInSheets` 루프 복사) — 한쪽만 고치지 말 것.
+  이걸로 `getAssetLifecycle` 의 자산번호 갈래가 `getAssetFromSheets`(서버가 새로 뜨면 번호 하나에 시트 **최대 11회**)에서 벗어났습니다 → 시트 모드에서도 **batchGet 1회**로 줄었음.
+- **★ `/`(IT 재고 리스트)는 `INVENTORY_DB_SCOPES` 에 **일부러 안 넣음** — 주석 처리된 `// 'inventory',` 한 줄만 풀면 켜짐.** 까닭 = **write-through(M3-A)가 아직 없어서 쓴 것이 바로 안 보임**: `app/actions.ts`(`createAsset`·`updateAsset`·`deleteAsset`·`requestRepair`·`updateAssetSpec`)·`app/inventoryReserveActions.ts` 는 시트에 쓴 뒤 `revalidatePath('/')` 만 하므로, 목록을 앱 DB 에서 읽으면 **다음 담기(최대 10분)까지 옛 값**(고친 위치 그대로·새 기기 안 보임·지운 기기 남음·예약 칸 그대로) → 사람이 "저장이 안 됐네" 하고 또 누름. 설계 §4-3 R5 가 말한 그 문제입니다.
+  **켤 때 같이 할 것**: ① write-through(시트 쓰기 성공 뒤 그 줄만 앱 DB 에 — `(category, sheet_row)` 열쇠로) ② `components/InventoryPage.tsx` 의 글자 `시트 읽은 시각` → `재고 읽은 시각`(위 띠와 말이 어긋남) ③ 설명서 `lib/manual/docs/inventory.ts`(원본·"시트를 읽는 동안"·FAQ) ④ 핸드폰 390px 에서 띠가 목록을 가리지 않는지.
+  `app/page.tsx` 쪽 코드는 **이미 다 되어 있음**(읽기 입구 + `after(wakeInventoryImport)` + `StockFreshnessBand` + `from==='db'` 면 탭 띠 숨김). 지금은 `readsFromDb('inventory')` 가 false 라 **예전과 글자까지 같게** 구글시트를 읽습니다(First Load 331kB — 변화 0).
+- **칸 묶음 `detail` 은 `/` 전용**(지금은 안 돌아감): `/` 는 **기기 상세 창**(OS·메인보드·그래픽·파워·케이스·업체명·종료일·오버홀·담당자·용도구분)과 **엑셀 내려받기**(RAM·저장용량 = DB `memory`·`ssd`·`hdd`)까지 그려서 `list` 로 읽으면 **16칸이 조용히 빕니다**(기계로 셈 — `detail` 은 `vga` 빼고 `Asset` 의 모든 칸을 덮음). 전송량이 문제가 되면 **상세 창이 그 한 대만 `detail` 로 읽게**(M3-B) 바꾸고 `/` 를 `list` 로 내릴 것 — 그때 엑셀의 RAM·저장용량을 어떻게 할지 먼저 물을 것.
+- **알고 감**: ⓐ **(`rental-gap` 을 켤 때 알아둘 것)** 점검을 앱 DB 로 읽으면 **방금 등록한 기기가 `🔄 다시 점검` 에서 10분쯤 안 빠짐**(1,453대를 20대씩 등록하는 흐름이라 진도 확인이 불편) — 등록(`rentalGapRegister`)은 **늘 구글시트를 새로 읽어** 이미 있으면 `⏭` 로 건너뛰므로 **중복 줄은 안 생기지만**, 사람이 "저장이 안 됐나" 하고 또 누르게 됨. 그래서 `inventory` 와 같이 **write-through(M3-A) 뒤에** 켜기로 함 ⓑ `external-as`·`stock-forecast` 는 못 읽으면 예전처럼 **다섯 탭 전부 실패**로 와서 `'error'`·`사양 못 읽음`(= 모름) — "재고에 없음"으로 안 보임 ⓒ `rental-gap` 을 켜면 그 결과의 `readAt` 은 **점검을 누른 때**지 담은 때가 아님(그 상자엔 띠를 안 붙였음).
+- **아직 시트를 바로 읽는 곳**: `/`(위 참고)·`rental-gap` 점검·`app/actions.ts` · 실재고 조사 · 반출 · 오버홀 · 임대리스트 **등록**(`rentalGapRegister`) · 인치 넣기 · 자산번호 바꾸기 · **영업웹 창구 셋**(`lib/stockExport/*` — 맨 뒤 M4).
+- 안 바뀐 것: `sheets.ts`·`sheetCellPlan.ts`·`lib/stockExport/*`·`app/globals.css`·`app/actions.ts`·`app/inventoryReserveActions.ts`·`lib/stockReserve/*`·`stocktake`·`withdrawal`·`overhaulSpec`·`rentalGapRegister`·`inventoryScreenActions`·품목항목(`modelCatalog`·`itemCatalog*`) **diff 0**. 새 `revalidatePath`·`setInterval`·폴링·쓰기 0. First Load 변화 0.
+
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:
