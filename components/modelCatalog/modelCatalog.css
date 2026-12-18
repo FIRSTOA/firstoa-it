@@ -30,3 +30,17 @@
   /* 아이폰은 16px 미만 입력칸을 누르면 화면을 확대합니다 — CLAUDE.md 핸드폰 규칙 */
   .mc-search { max-width: none; font-size: 16px; }
 }
+
+/* 기기 화면크기 견주기 상자(①단계 — 보기만) */
+.mc-sc { background: #fff; border: 1px solid #ddd6fe; border-radius: 10px; }
+.mc-sc-head { width: 100%; text-align: left; padding: 9px 14px; background: #f5f3ff; border: 0; border-radius: 10px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.mc-sc-body { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.mc-sc-verdict { border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
+.mc-sc-verdict.good { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.mc-sc-verdict.bad { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.mc-sc-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mc-sc-scroll { overflow-x: auto; }
+.mc-sc-table td, .mc-sc-table th { text-align: right; }
+.mc-sc-table td:first-child, .mc-sc-table th:first-child { text-align: left; }
+.mc-sc-bad { color: #b91c1c; font-weight: 700; }
+@media (max-width: 640px) { .mc-sc-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

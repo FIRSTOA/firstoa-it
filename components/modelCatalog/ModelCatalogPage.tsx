@@ -9,6 +9,7 @@ import {
   type CatalogChip,
   type CatalogLine,
 } from '@/lib/inventory/modelCatalogView';
+import ScreenCompareBox from './ScreenCompareBox';
 import './modelCatalog.css';
 
 const SHOW_STEP = 200;
@@ -72,8 +73,8 @@ export default function ModelCatalogPage() {
   const chips: { key: CatalogChip; label: string; n: number | null }[] = [
     { key: 'all', label: '전체', n: c?.total ?? null },
     { key: 'dup', label: '겹친 모델', n: c?.dupRows ?? null },
-    { key: 'noInch', label: '인치 없음', n: c?.noInch ?? null },
-    { key: 'textInch', label: '글자 인치', n: c?.textInch ?? null },
+    { key: 'noInch', label: '인치 비었음 (모니터·노트북)', n: c?.noInch ?? null },
+    { key: 'textInch', label: '인치가 숫자가 아님 (모니터·노트북)', n: c?.textInch ?? null },
     { key: 'space', label: '앞뒤 공백', n: c?.space ?? null },
   ];
 
@@ -96,11 +97,13 @@ export default function ModelCatalogPage() {
       <div className="mc-cards">
         <div className="mc-card"><span>전체 줄</span><b>{c ? c.total : '-'}</b></div>
         <div className="mc-card"><span>인치 있음</span><b>{c ? c.withInch : '-'}</b></div>
-        <div className={`mc-card${c && c.noInch > 0 ? ' mc-warn' : ''}`}><span>인치 없음</span><b>{c ? c.noInch : '-'}</b></div>
+        <div className={`mc-card${c && c.noInch > 0 ? ' mc-warn' : ''}`}><span>인치 비었음(모니터·노트북)</span><b>{c ? c.noInch : '-'}</b></div>
         <div className={`mc-card${c && c.dupGroups > 0 ? ' mc-warn' : ''}`}><span>겹친 모델</span><b>{c ? c.dupGroups : '-'}</b></div>
-        <div className={`mc-card${c && c.textInch > 0 ? ' mc-warn' : ''}`}><span>글자 인치</span><b>{c ? c.textInch : '-'}</b></div>
+        <div className={`mc-card${c && c.textInch > 0 ? ' mc-warn' : ''}`}><span>숫자 아님(모니터·노트북)</span><b>{c ? c.textInch : '-'}</b></div>
         <div className={`mc-card${c && c.space > 0 ? ' mc-warn' : ''}`}><span>앞뒤 공백</span><b>{c ? c.space : '-'}</b></div>
       </div>
+
+      <ScreenCompareBox />
 
       <div className="mc-bar">
         <input
@@ -163,8 +166,8 @@ export default function ModelCatalogPage() {
                   <td>{i.screen === '' ? '-' : i.screen}</td>
                   <td>
                     {i.flags.dup ? <span className="mc-tag mc-tag-w">겹침 {i.groupSize}줄</span> : null}
-                    {i.flags.noInch ? <span className="mc-tag mc-tag-w">인치 없음</span> : null}
-                    {i.flags.textInch ? <span className="mc-tag mc-tag-w">글자 인치</span> : null}
+                    {i.flags.noInch ? <span className="mc-tag mc-tag-w">인치 비었음</span> : null}
+                    {i.flags.textInch ? <span className="mc-tag mc-tag-w">인치 숫자 아님</span> : null}
                     {i.flags.space ? <span className="mc-tag mc-tag-w">앞뒤 공백</span> : null}
                   </td>
                   <td>{i.origin || '-'}</td>

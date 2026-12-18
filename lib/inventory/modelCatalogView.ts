@@ -8,7 +8,7 @@
  * - import 는 타입과 itemCatalog 순수 함수뿐.
  */
 import type { ModelScreenRow } from '@/lib/inventory/assetStore';
-import { catalogModelKey } from '@/lib/inventory/itemCatalog';
+import { catalogModelKey, isItemCatalogCategory } from '@/lib/inventory/itemCatalog';
 
 /** 브라우저로 가는 한 줄 — 칸 이름을 적어 옮겨 담습니다(펼치기 금지) */
 export type CatalogLine = {
@@ -98,8 +98,9 @@ export function buildCatalogView(lines: readonly CatalogLine[]): CatalogView {
       groupSize,
       flags: {
         dup: groupSize > 1,
-        noInch: kind === 'none',
-        textInch: kind === 'text',
+        // 인치를 안 쓰는 품목(데스크탑·나스·빔 …)은 셈에서 뺌 — 모니터·노트북만(설계 §4-5)
+        noInch: kind === 'none' && isItemCatalogCategory(l.item),
+        textInch: kind === 'text' && isItemCatalogCategory(l.item),
         space: l.model !== l.model.trim(),
       },
     };
@@ -114,7 +115,7 @@ export function buildCatalogView(lines: readonly CatalogLine[]): CatalogView {
   for (const n of sizes.values()) if (n > 1) dupGroups += 1;
   const counts: CatalogCounts = {
     total: items.length,
-    withInch: items.filter((i) => !i.flags.noInch).length,
+    withInch: items.filter((i) => inchKindOf(i.screen) !== 'none').length,
     noInch: items.filter((i) => i.flags.noInch).length,
     dupGroups,
     dupRows: items.filter((i) => i.flags.dup).length,
