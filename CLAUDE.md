@@ -27,6 +27,7 @@
 ## 🔐 퍼스트전산 그룹웨어 로그인(SSO) — 2026-12-11, ①단계(문 잠그기 — 처음 배포는 시험 모드)
 
 **2026-12-16 보류(사용자 "경영지원에서 바로 피드백 못준다고 하니깐 우선 IT 로그인기능 하지마")**: 로그인 작업을 더 하지 말고 `AUTH_MODE` 는 `'test'` 그대로(아무것도 안 잠김) — 사용자가 다시 하자고 할 때까지 묻거나 켜지 말 것. 막힌 이유 = 12-15 PC·아이폰 모두 비밀번호를 넣은 뒤 그룹웨어가 `invalid_redirect_uri`(우리가 보내는 주소는 12-14 성공 때와 같음 → 그룹웨어 허용목록 쪽, 담당자 답 대기). 업무일지 ②(IT용 /gw 배포)도 같은 담당이라 같이 대기.
+**2026-12-18 다시 함(사용자 "모든 웹앱이 현재 work의 로그인기능으로 사용하게 되어있는데 아직 it는 비로그인도 다 쓸수있다보니 로그인해야지만 it웹앱에 들어가게 하라는거야" — 경영지원 요청)**: 위 보류를 풂. **WORK(ERP)의 로그인도 그룹웨어 `/sso/authorize` 를 거침**(그룹웨어 코드 `app/sso/authorize/route.ts` — ERP 로 돌아가는 길이면 「ERP 접속」 권한까지 봄) → 우리가 만든 로그인이 곧 "WORK 와 같은 로그인"이고 **새로 만들 것 없음**. 남은 것 = 그룹웨어 운영 환경값 `SSO_ALLOWED_ORIGINS` 에 우리 배포 호스트(정확히 같은 호스트 또는 `*.도메인`, 기본값은 localhost 뿐 — `lib/worklog/sso.ts isAllowedRedirect`)를 넣고 그룹웨어 재배포(경영지원) → PC·안드로이드·아이폰 앱·아이폰 사파리·⏻ 시험 → 사용자 "켜" → `'on'` 커밋. 받은 ERP 읽기 토큰(`WORKS_OPEN_API_TOKEN`)은 자료 읽기용이라 로그인과 무관.
 설계 `docs/tasks/2026-12-11-groupware-login.md`(맨 위 사용자 답 → G1~G26 → §4 예외 표). 사용자 답(2026-12-11, 전부 추천안): Q1 **그룹웨어 직원 누구나**(기록은 남김) · Q2 **7일**(새벽 4시 한국에 끝남) · Q3 그룹웨어 주소 = Vercel 환경값 · Q4 잠근 뒤 화면 확인 = **점검용 크롬 창** · 켜는 순서 = 시험 모드 배포 → 두 분이 PC·안드로이드·아이폰 앱에서 시험 → 사용자 **"켜"** 한마디 뒤 `'on'` 커밋.
 우리는 비밀번호를 받지도 저장하지도 않음 — 그룹웨어 authorize → `/auth/callback`(state 쿠키 대조) → 서버가 userinfo(Bearer, 8초, 재시도 0, token 저장·로그 금지) → 우리 서명 쿠키. mustChangePassword 면 세션 안 만들고 그룹웨어로 안내, role 이 ADMIN·MANAGER·STAFF 밖이면 STAFF.
 - **문지기 = `middleware.ts`(edge)** — 기본 잠금, 예외는 `lib/auth/rules.ts gateDecision` 한 곳(설계 §4: `/login`·`/auth/*`·`/album`·`/checklist`·`/manual`·`/api/export/*`·`/api/cron/*`·`/api/health` + 정적 파일). **`Next-Action` 헤더가 붙으면 어느 주소든 로그인 필요**(서버 액션은 액션 번호만 알면 아무 주소로 POST 해도 실행됨 — 공개 `/album` 이 'use server' 파일을 import 함).
@@ -594,6 +595,16 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 배포 순서: SQL 실행 → 배포 → 임대리스트 "firstoa-works 대조" → 반영 → 다시 대조(청구 "변경"이 0에 가까운지).
 - **임대리스트 사본 `it_rental_list` 은 그대로 둠**(2026-12-15 사용자 "그대로 두자"): works 와 같은 내용이 두 곳에 있지만 글자뿐이라 용량은 작고, 청구(임대 건 번호·자산번호 지정)가 사본에 묶여 있음.
   사본의 진짜 약점은 대조를 안 누르면 옛 정보라는 것 — 문제가 생기면 자산 상세(`lookupRentalByAssetId`)처럼 사본이 꼭 필요 없는 곳부터 works 실시간 읽기로 바꿀 것. **새 화면은 사본을 새로 만들지 말고 works 를 바로 읽을 것**(계약관리·반출·외부AS 업체 없는 지역·PC 세대 화면처럼).
+
+## WORK(ERP) 읽기 전용 창구로 옮기기 — 2026-12-18, 1차-a(부품 + 비교 상자, 화면 변화 0)
+
+설계 `docs/tasks/2026-12-17-works-open-api.md`(§0 결론 → §7 옮기는 순서 → §9 사용자에게 물을 것). 경영지원 요청: 지금 IT 웹앱이 ERP Supabase 를 **고치기·지우기까지 되는 열쇠**(`WORKS_SUPABASE_URL`·`WORKS_SUPABASE_SERVICE_ROLE_KEY` — 읽는 파일 `lib/works/client.ts` 하나)로 읽음 → ERP `관리 › API 연결` 이 발급한 **읽기만 되는 토큰**으로 임대리스트·청구 읽기를 바꾸라는 것. 토큰 = Vercel Production **`WORKS_OPEN_API_TOKEN`**(2026-12-18 사용자가 넣음). 이 토큰은 **자료 읽기용 — 로그인과 무관**(ERP 창구 `/api/open/v1` 에 로그인 기능 없음).
+- **토큰을 읽는 파일은 `lib/works/openClient.ts` 하나**(주소 = `WORKS_APP_ORIGIN + '/api/open/v1'` — 새 환경값 없음, https 출처 확인 뒤에만 Bearer 싣기, `redirect:'error'`·`no-store`·쪽마다 시간 제한·자동 재시도 0·동시 3개, 한 쪽이라도 실패하면 전체 오류, 로그 `[works-open]` code·건수·ms 만 — q 값·ERP 오류 글 안 남김). 칸 이름 대응표 `openMap.ts` 한 곳(이름표 빠짐 = `works_column` 오류, 묶음 꺼짐은 따로).
+- **스위치 `lib/works/config.ts WORKS_SOURCE`** 8묶음 **전부 `'db'`(옛 길)** — 아직 이 값을 읽는 코드 0곳(다음 단계에서 `client.ts` 에 갈래). 올리는 순서 = 설계 §7(lookup → rentalSync → billing → 나머지), 묶음마다 비교 결과 확인 뒤 한 줄 커밋.
+- 비교 = 임대리스트 화면 맨 아래 `🔎 옛 길·새 길 비교`(PC 만, 누를 때만, 쓰기 0 — `lib/works/compareSources.ts`·`compareRows.ts`(순수)·`app/rentals/worksCompareActions.ts` requireUser + 같은 사이트·`components/rentals/WorksSourceCompareBox.tsx` + CSS `worksCompare.css` `.wc-*`). 화면엔 줄 수·칸 이름·묶음 이름·ERP 품목 이름만(거래처명·자산번호 없음). 다 옮기면 없앰.
+- **★ 청구를 그대로 `'open'` 으로 바꾸지 말 것**: 창구는 IT 청구만 주는데 지금 반영(`app/rentals/actions.ts buildSyncPlan billingStaleIds`)은 "안 온 줄 전부 지움" → 복합기 등 IT 아닌 청구가 전부 지워짐. 설계 §4-2 지우기 나누기를 먼저 배포할 것.
+- **옛 열쇠 두 개는 다 옮기고 1주 뒤에만 지움**(그 전에 지우면 임대리스트·계약관리·반출이 멈춤) → 지운 뒤 경영지원에 알리면 그쪽이 열쇠 교체.
+- 창구에 없는 칸: `delivery_or_replacement_date`(PC 세대·임대중 기기 등록이 씀 — 경영지원에 부탁 ③)·`input_date_raw`. `itItems.ts` 는 `gapSource`(server-only)를 import 해 사실상 server-only.
 
 ## AI 구독 결제 (계약관리 › AI 구독 결제, /ai-subscription) — 2026-12-15
 

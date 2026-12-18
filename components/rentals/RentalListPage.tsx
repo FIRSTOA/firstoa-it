@@ -5,6 +5,7 @@ import { getRentalFilterOptions, searchRentals, type RentalRow } from '@/app/ren
 import MobileFilterRows from '@/components/MobileFilterRows';
 import RentalSyncModal from './RentalSyncModal';
 import RentalStockGapBox from './RentalStockGapBox';
+import WorksSourceCompareBox from './WorksSourceCompareBox';
 
 const PAGE_SIZE = 50;
 
@@ -277,6 +278,8 @@ export default function RentalListPage({ sheetUrl }: { sheetUrl: string | null }
       )}
 
       <RentalStockGapBox />
+
+      <WorksSourceCompareBox />
 
       <RentalSyncModal
         open={syncOpen}
