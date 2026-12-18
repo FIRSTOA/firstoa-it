@@ -14,6 +14,8 @@ import 'server-only';
  *  - 오류는 **code 만** 로그·응답에(Supabase 오류의 details 에는 줄 값이 통째로 들어 있음).
  *    로그는 `[inventory-import]` + code·건수·ms 만 — 자산번호·업체명·비고 값은 절대 찍지 않습니다.
  *  - 상태(상품화완료·임대중 …)는 **저장하지 않습니다** — 위치 글자로 매번 계산(lib/inventory/status.ts).
+ *  - 기기 줄에 쓰는 함수는 **셋뿐**입니다 — 담기 `upsertStockAssets`·`markRemovedStockAssets` 와
+ *    write-through `applyWrittenCells`(앱이 구글시트에 쓴 줄을 바로 옮겨 적기, 2026-12-18 M3-A).
  *
  * 이 파일은 바깥(구글시트·네이버·카톡·works·영업웹)을 **부르지 않습니다**. Supabase 만 씁니다.
  */
@@ -36,6 +38,7 @@ import {
   STOCK_SOURCE_SHEET,
   STOCK_SYNC_STATE_ID,
   STOCK_SYNC_STATE_TABLE,
+  STOCK_WRITE_THROUGH_BY,
 } from './config';
 
 // ───────── 칸 ─────────
@@ -642,6 +645,90 @@ export async function markRemovedStockAssets(
     for (const r of part) out.byCategory[r.category] = (out.byCategory[r.category] ?? 0) + 1;
   }
   return out;
+}
+
+// ───────── 쓰기(write-through — 앱이 구글시트에 쓴 줄을 앱 DB 에도 바로) ─────────
+//
+// 설계 docs/tasks/2026-12-17-inventory-read-from-db.md §4-3(가)·R5 · 스위치 config.ts INVENTORY_WRITE_THROUGH.
+// **it_stock_assets 에 쓰는 길은 담기(upsertStockAssets·markRemovedStockAssets)와 이 함수뿐입니다** —
+// 다른 파일에서 이 표에 직접 쓰지 마세요. 부르는 곳은 lib/inventory/writeThrough.ts 한 곳(거기서 예외를 다 받아 냅니다).
+
+/** write-through 가 고치는 칸(쓴 칸만) — 값은 **시트에 실제로 쓴 글자**여야 합니다 */
+export type StockCellPatch = Partial<Record<StockValueField, string>>;
+
+/**
+ * written = 한 줄을 고치거나 넣음 · no_row = 그 열쇠로 살아 있는 줄을 못 찾음(다음 담기가 맞춤) ·
+ * nothing = 보낼 값이 없거나 값이 DB 검사에 걸려 **아무것도 안 함**
+ */
+export type ApplyWrittenOutcome = 'written' | 'no_row' | 'nothing';
+
+/**
+ * 앱이 구글시트에 **확실히 쓴 뒤** 그 한 줄을 앱 DB 에도 같이 적기.
+ *
+ * 지키는 것
+ *  - 열쇠는 **(category, sheet_row)** — 자산번호로 찾지 않습니다(겹친 번호가 있어 남의 기기를 고침).
+ *    `expectAssetId` 를 주면 그 줄의 자산번호까지 같을 때만 고칩니다(줄이 밀렸을 때의 안전핀).
+ *  - **쓴 칸만** 고치고 나머지 칸은 그대로 둡니다. 같이 적는 것은 `sheet_fingerprint=''`(→ 다음 담기가 이 줄을
+ *    **반드시** 다시 씀)과 `updated_by='앱쓰기'` 뿐이고, `source` 는 'sheet' 그대로입니다.
+ *  - **읽을 때 계산하는 칸(상태·사양 등급·새기기 …)은 표에 칸이 없어 적을 것이 없습니다.**
+ *  - 사라진 줄(removed_at)은 **되살리지 않습니다** — 고치기는 살아 있는 줄만(created 일 때만 되살림).
+ *  - 값이 DB 검사(길이)에 걸리면 **한 칸도 안 씁니다**(반쯤 쓰지 않음) — 다음 담기가 맞춥니다.
+ *
+ * `created: true` = 앱이 시트 맨 아래에 **방금 만든 줄**. 그 열쇠에 옛 줄(사라짐 표시)이 남아 있을 수 있어
+ * 값 칸을 **전부**(모르는 칸은 빈 글자로) 적어 옛 기기 값이 섞이지 않게 합니다.
+ */
+export async function applyWrittenCells(input: {
+  category: string;
+  sheetRow: number;
+  /** 시트에서 방금 읽은 그 줄의 자산번호(고치기 때 안전핀) */
+  expectAssetId?: string;
+  values: StockCellPatch;
+  /** 앱이 방금 만든 새 줄이면 true(넣기) */
+  created?: boolean;
+}): Promise<ApplyWrittenOutcome> {
+  const category = String(input.category ?? '');
+  const sheetRow = input.sheetRow;
+  if (!CATEGORIES.includes(category as (typeof CATEGORIES)[number])) return 'nothing';
+  if (!Number.isInteger(sheetRow) || sheetRow < STOCK_ROW_MIN || sheetRow > STOCK_ROW_MAX) return 'nothing';
+
+  // 값 고르기 — 아는 칸만, 길이가 넘으면 **아무것도 안 함**
+  const values: Record<string, string> = {};
+  for (const f of STOCK_VALUE_FIELDS) {
+    const v = input.values[f];
+    if (v === undefined) continue;
+    const t = String(v);
+    if (t.length > STOCK_FIELD_MAX[f]) return 'nothing';
+    values[f] = t;
+  }
+  if (!input.created && Object.keys(values).length === 0) return 'nothing';
+
+  const sb = admin();
+  const common = { sheet_fingerprint: '', updated_by: STOCK_WRITE_THROUGH_BY };
+
+  if (input.created) {
+    // 값 칸을 전부 채움(모르는 칸 = 빈 글자) — 옛 줄이 같은 열쇠에 남아 있어도 값이 섞이지 않게
+    const full: Record<string, string> = {};
+    for (const f of STOCK_VALUE_FIELDS) full[f] = values[f] ?? '';
+    if (full.asset_id.length < STOCK_ASSET_ID_MIN) return 'nothing';
+    const { error } = await sb.from(STOCK_ASSETS_TABLE).upsert(
+      { ...full, ...common, category, sheet_row: sheetRow, source: STOCK_SOURCE_SHEET, removed_at: null },
+      { onConflict: 'category,sheet_row' },
+    );
+    if (error) throw storeFail('applyWrittenCells', error);
+    return 'written';
+  }
+
+  let q = sb
+    .from(STOCK_ASSETS_TABLE)
+    .update({ ...values, ...common })
+    .eq('category', category)
+    .eq('sheet_row', sheetRow)
+    .is('removed_at', null);
+  const expect = String(input.expectAssetId ?? '');
+  if (expect) q = q.eq('asset_id', expect);
+  const { data, error } = await q.select('id');
+  if (error) throw storeFail('applyWrittenCells', error);
+  return (Array.isArray(data) ? data.length : 0) > 0 ? 'written' : 'no_row';
 }
 
 function modelPayload(row: NewModelScreenRow, runId: string, at: string): Record<string, unknown> {

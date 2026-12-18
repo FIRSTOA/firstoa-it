@@ -1097,6 +1097,23 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **아직 시트를 바로 읽는 곳**: `/`(위 참고)·`rental-gap` 점검·`app/actions.ts` · 실재고 조사 · 반출 · 오버홀 · 임대리스트 **등록**(`rentalGapRegister`) · 인치 넣기 · 자산번호 바꾸기 · **영업웹 창구 셋**(`lib/stockExport/*` — 맨 뒤 M4).
 - 안 바뀐 것: `sheets.ts`·`sheetCellPlan.ts`·`lib/stockExport/*`·`app/globals.css`·`app/actions.ts`·`app/inventoryReserveActions.ts`·`lib/stockReserve/*`·`stocktake`·`withdrawal`·`overhaulSpec`·`rentalGapRegister`·`inventoryScreenActions`·품목항목(`modelCatalog`·`itemCatalog*`) **diff 0**. 새 `revalidatePath`·`setInterval`·폴링·쓰기 0. First Load 변화 0.
 
+### ②단계 M3-A — write-through(시트에 쓰면 앱 DB 에도 같이) + `/`·점검 켬 — 2026-12-18
+
+사용자 "그래서 연결 끊었어?" → **IT재고 워크북만 끊기**로 좁힌 뒤, 읽기(M1~M3)에서 막혔던 마지막 벽을 풀었습니다.
+**벽** = 시트에 쓴 뒤 `revalidatePath` 만 하므로 목록을 앱 DB 로 읽으면 **다음 담기(최대 10분)까지 옛 값** → 사람이 "저장이 안 됐네" 하고 또 누름. 설계 §4-3 (가)안.
+- **거울은 `lib/inventory/writeThrough.ts` 한 곳**(server-only) — 앱 DB 에 쓰는 함수는 `assetStore.applyWrittenCells` 하나. **다른 파일에서 `it_stock_assets` 에 직접 쓰지 말 것.**
+  붙인 자리 다섯 = `sheets.ts` 의 `updateRowInPlace`·`updateAssetSpecInSheet`(둘 다 `writeCells` **뒤**) · `createAssetInSheet`(이력 뒤·`return` 앞) · `writeReservation`(두 칸 루프 뒤) · `writeAssetIdCells`(모든 step 성공 뒤) + `deleteRowAt`.
+  **`sheets.ts` 안에서 부르는 까닭** = 반출 회수 입고·오버홀·출고 준비·실재고·입고완료까지 **모든 시트 쓰기 길**이 한 번에 최신이 됨(부르는 쪽 수십 곳을 안 고침).
+- **지킬 것**: 시트 쓰기가 **확실히 성공한 뒤에만**(거절·시간 초과·모름이면 안 함 — 전부 `return`/`throw` 뒤에 붙임) · 열쇠는 **`(category, sheet_row)` + `expectAssetId` 안전핀**(자산번호로 찾지 말 것 — 겹친 번호 12건) · **쓴 칸만** + `sheet_fingerprint=''`(다음 담기가 반드시 다시 씀) + `updated_by='앱쓰기'` · 읽을 때 계산하는 칸은 안 적음 · **예외를 절대 안 던짐**(로그만, 사람에게 경고도 안 띄움).
+- **★ 줄을 지우면 아래 줄 번호가 전부 밀림**(`deleteDimension`) → 앱 DB 열쇠가 통째로 어긋남. write-through 로 못 고쳐서 **지운 뒤 담기를 한 번**(`trigger:'write'`, 간격 10초 — `auto` 의 10분을 타면 어긋난 채 10분이 감). `deleteAsset`·품목 바꾸기가 **몇 초 느려짐**(구글 읽기 2회). 10초 안에 연달아 지우면 두 번째는 `skipped` 지만 `expectAssetId` 가 남의 기기를 막고 다음 담기가 맞춤.
+- **수식 칸** = 사양(B)을 쓰면 시트 구분(A) 수식이 다시 계산되는데 우리는 결과를 모름 → **구분만** 같은 사본(`gubunRule.gubunFromLabel` — 2026-12-03 1,169줄 전부 같음 확인)으로 계산해 **앱 DB 에만** 적음(`mirrorGubun`: 노트북·데스크탑 + 사양 칸을 실제로 썼을 때 + 그 줄 A·C 가 둘 다 수식일 때만. 굳은 줄은 안 건드림).
+  **`mirrorGubun`·`newRowGubun` 은 `try/catch` 로 감쌌음** — 이 계산은 `noteXxx` **밖**(시트 쓰기 뒤)에서 돌아서, 던지면 시트 쓰기가 실패로 보임(품질실 지적). 거울에 쓰는 새 계산을 더할 때도 같은 자리를 지킬 것.
+  **그대로 두는 것**(다음 담기가 채움): 모니터 `spec_label`(제조사&화면크기 수식)·모니터/노트북 `screen`·품목·업체명·종료일·오버홀 펼침·용도구분 · 새 줄의 수식 칸 전부.
+- **스위치 `INVENTORY_WRITE_THROUGH`(기본 true)** — false 면 다섯 함수가 **첫 줄에서 돌아옴**(Supabase 클라이언트도 안 만듦) = 예전과 글자까지 같음. `INVENTORY_IMPORT_ENABLED` 가 꺼져 있어도 거울은 안 함(멈춘 사본을 반쯤 고치지 않게).
+- **같이 켠 것**: `INVENTORY_DB_SCOPES` 에 `'inventory'`(IT 재고 리스트)·`'rental-gap'`(임대중 점검). 화면 글자 `시트 읽은 시각` → **`재고 읽은 시각`**(`components/InventoryPage.tsx`), 설명서 `inventory` 머리·FAQ 도 같이.
+- 알고 감: 묶음 쓰기(반출 회수 최대 97대·오버홀·임대리스트 등록 20대·입고완료)는 **기기마다 Supabase 왕복 1번** 늘어남(작은 질의) · 새 줄은 같은 열쇠에 사라짐 표시된 옛 줄이 있으면 값 칸을 **전부** 덮어 되살림(값 섞임 방지) · 예약일은 `YYYY-MM-DD` 로 적히는데 시트 표시 형식과 다르면 다음 담기가 맞춤.
+- integration-rules **통과**(실패 0 — 구글 쓰기 요청 0 증가, 수식 칸 안 씀, 예약 ★C1 안 깨짐, 로그에 값 없음) · qa-checker 조건부 통과 → 지적(구분 계산을 try 로)을 반영함.
+
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

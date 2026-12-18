@@ -24,6 +24,15 @@ import { parseGubunAndSpec_ } from './specClassification';
 import { checkSpecLabel, planSpecEdit } from './specLabel';
 import { deriveIsNew, deriveMalicious, parseLocationStatus_ } from './status';
 import { failAllTabs, isQuotaFailure, type InventoryRead } from './tabRead';
+// 앱 DB 거울(write-through) — 시트 쓰기가 **확실히 성공한 뒤**에만 부르고, 이 함수들은 **예외를 던지지 않습니다**
+// (실패해도 시트 결과는 그대로, 다음 담기가 시트 값으로 덮음). 스위치 config.ts INVENTORY_WRITE_THROUGH 한 줄로 끔.
+import {
+  noteAssetIdWritten,
+  noteReservationWritten,
+  noteSheetCellWrites,
+  noteSheetRowCreated,
+  noteSheetRowDeleted,
+} from './writeThrough';
 
 // parseGubunAndSpec_(구분→사양등급 분류)은 원본 대시보드도 이 두 카테고리에만 적용합니다.
 const SPEC_CLASSIFIED_CATEGORIES = new Set(['노트북', '데스크탑']);
@@ -498,9 +507,11 @@ export async function createAssetInSheet(
 
   // 새 줄 자동 계산 칸 — 빔·기타주변기기는 수식 0 이라 부르지도 않음. 실패해도 던지지 않음(F7)
   const warnings: string[] = [];
+  let formulaFilled = false; // 이 줄에 자동 계산 칸 수식을 실제로 붙였나(앱 DB 거울의 구분 칸 판단에만 씀)
   if (opts?.formulaFill !== 'defer' && isFormulaCategory(asset.category)) {
     const fill = await fillNewRows(asset.category, [{ assetId: asset.assetId, rowHint: rowNumber ?? undefined }], { reindex: false });
     warnings.push(...fill.warnings);
+    formulaFilled = fill.filled.includes(asset.assetId);
   }
 
   const toStatus = parseLocationStatus_(asset.location, asset.category, asset.history).status;
@@ -517,6 +528,19 @@ export async function createAssetInSheet(
     memo: movementContext?.memo ?? (movementContext ? '품목 변경(다른 시트로 이동)' : '신규 등록'),
     what: whatOf(gubunCalc ? { ...asset, gubunCode: gubunCalc } : asset),
   });
+  // 앱 DB 거울 — 맨 아래에 붙인 줄이라 아래 줄 번호가 밀리지 않음. 줄 번호를 못 읽었으면 안 함(다음 담기가 담음).
+  // 시트 수식이 채우는 칸(품목·업체명·종료일·오버홀 펼침, 노트북·모니터 화면크기)은 모르니 비워 둠 —
+  // 구분(A)만, 수식을 실제로 붙인 줄일 때 같은 계산(gubunFromLabel)으로 같이 적음.
+  if (rowNumber) {
+    await noteSheetRowCreated({
+      category: asset.category,
+      sheetRow: rowNumber,
+      asset,
+      specLabel: specText,
+      screenWritten: !SCREEN_FORMULA_CATEGORIES.has(asset.category),
+      gubunCode: newRowGubun(formulaFilled, asset.category, specText, asset.assetId),
+    });
+  }
   return { rowNumber, warnings };
 }
 
@@ -792,6 +816,49 @@ async function writeCells(snap: RowSnapshot, writes: readonly CellWrite[]): Prom
   }
 }
 
+/**
+ * 앱 DB 거울용 — **새로 만든 줄**의 구분(A). 수식을 실제로 붙인 노트북·데스크탑일 때만 같은 사본으로 계산합니다.
+ * mirrorGubun 과 같이 **절대 던지지 않습니다**(시트 쓰기는 이미 끝났고, 구분은 다음 담기가 맞춤).
+ */
+function newRowGubun(formulaFilled: boolean, category: string, specLabel: string, assetId: string): string {
+  try {
+    if (!formulaFilled || !PC_CATEGORIES.has(category)) return '';
+    return gubunFromLabel(category as '노트북' | '데스크탑', specLabel, { assetId, item: category });
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 앱 DB 거울용 — 사양(B)을 바꾸면 시트 구분(A) 수식이 **다시 계산**되는데 우리는 그 결과를 모릅니다.
+ * 그래서 같은 수식 사본(gubunRule.ts gubunFromLabel — 2026-12-03 두 탭 1,169줄 전부 같음을 확인)으로 계산해
+ * 앱 DB 에도 같이 적습니다(안 적으면 `/` 에서 구분·등급이 최대 10분 옛 값으로 보임).
+ *
+ * **이럴 때만** 값을 돌려줍니다(아니면 undefined = 구분 칸을 안 건드림 → 다음 담기가 맞춤):
+ *  - 노트북·데스크탑이고
+ *  - 이번에 사양(B) 칸을 실제로 썼고
+ *  - 그 줄의 구분(A)·VGA(C)가 **둘 다 수식**일 때(굳은 줄은 시트 A 가 애초에 안 바뀜 — rowIsFrozen).
+ */
+function mirrorGubun(
+  snap: RowSnapshot,
+  category: string,
+  writes: readonly CellWrite[],
+  specLabel: string | undefined,
+): string | undefined {
+  // 거울은 **절대 시트 쓰기를 깨면 안 됩니다** — 이 계산이 어쩌다 던져도 조용히 포기(구분은 다음 담기가 맞춤).
+  try {
+    if (!PC_CATEGORIES.has(category)) return undefined;
+    if (!writes.some((w) => w.role === 'spec')) return undefined;
+    if (rowIsFrozen(snap)) return undefined;
+    return gubunFromLabel(category as '노트북' | '데스크탑', specLabel ?? '', {
+      assetId: snapText(snap, snap.header.assetIdCol),
+      item: snapText(snap, snap.header.itemCol),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 /** 굳은 줄(구분·VGA 칸이 수식이 아님 — 예전 통째 쓰기 흔적 또는 앱으로 만든 새 줄) */
 function rowIsFrozen(snap: RowSnapshot): boolean {
   const { gubunCol, vgaCol } = snap.header;
@@ -823,6 +890,9 @@ async function deleteRowAt(snap: RowSnapshot): Promise<void> {
   }
   // 삭제하면 그 아래 행번호가 전부 밀리므로 해당 시트 캐시는 통째로 무효화합니다.
   cacheByCategory.delete(snap.category);
+  // 앱 DB 열쇠도 (품목, 시트 줄 번호)라 그 아래가 통째로 어긋남 — write-through 로는 못 고쳐서 담기를 바로 한 번.
+  // 던지지 않음(시트 줄은 이미 지워졌고, 담기가 실패해도 다음 담기가 맞춤).
+  await noteSheetRowDeleted(snap.category);
 }
 
 async function findAssetAnywhere(
@@ -980,6 +1050,14 @@ async function updateRowInPlace(
   await writeCells(snap, plan.writes);
 
   // ── 여기부터는 쓰기 성공 뒤 ──
+  // 앱 DB 거울 — **쓴 칸만**, 열쇠는 (품목, 시트 줄 번호). 던지지 않음(실패해도 시트 결과는 그대로)
+  await noteSheetCellWrites({
+    category: found.category,
+    sheetRow: snap.rowNumber,
+    assetId: snapText(snap, snap.header.assetIdCol),
+    writes: plan.writes,
+    gubunCode: mirrorGubun(snap, found.category, plan.writes, specEdit?.label),
+  });
   const warnings: string[] = [];
   if (plan.formulaSkipped.includes('screen')) {
     warnings.push('화면크기 칸은 시트 자동 계산이라 앱에서 안 바꿔요 — 그 칸만 빼고 저장했어요.');
@@ -1219,6 +1297,15 @@ export async function updateAssetSpecInSheet(input: {
   }
   await writeCells(snap, plan.writes);
 
+  // 앱 DB 거울 — 사양(B) 한 칸(+ 시트 구분 수식이 다시 낼 값). 던지지 않음
+  await noteSheetCellWrites({
+    category,
+    sheetRow: snap.rowNumber,
+    assetId: snapText(snap, snap.header.assetIdCol),
+    writes: plan.writes,
+    gubunCode: mirrorGubun(snap, category, plan.writes, edit.label),
+  });
+
   const warnings: string[] = [];
   if (edit.touchesGrade && rowIsFrozen(snap)) warnings.push(FROZEN_ROW_WARNING);
   return { label: edit.label, before: beforeText, change: edit.change, mode: edit.mode, wrote: true, warnings, gubun: snapText(snap, snap.header.gubunCol) };
@@ -1448,6 +1535,15 @@ export async function writeReservation(target: ReservationTarget, op: Reservatio
       throw new ReservationWriteError(i, err, date);
     }
   }
+  // 앱 DB 거울 — 두 칸을 **다 쓴 뒤**에만(반쯤 썼으면 안 적음, 다음 담기가 맞춤).
+  // 읽기~쓰기 사이(C1)가 아니라 **쓰기가 끝난 뒤**라 예약 길의 틈을 넓히지 않음. 던지지 않음
+  await noteReservationWritten({
+    category: target.category,
+    sheetRow: snap.rowNumber,
+    assetId: snapText(snap, snap.header.assetIdCol),
+    by: steps.find((s) => s.col === byCol)?.value ?? '',
+    date: op.kind === 'set' ? (date ?? '') : '',
+  });
   return { date };
 }
 
@@ -1638,6 +1734,14 @@ export async function writeAssetIdCells(
         return { ok: false, state: sure ? 'failed' : 'unknown', wrote: sent, status, quota };
       }
     }
+    // 앱 DB 거울 — 두 칸을 **다 쓴 뒤**에만(중간에 멈췄으면 위에서 이미 돌아감). 던지지 않음
+    await noteAssetIdWritten({
+      category: target.category,
+      sheetRow: snap.rowNumber,
+      oldAssetId: curId,
+      newAssetId: id,
+      history: steps.length > 1 ? history : null,
+    });
     return { ok: true, wroteHistory: steps.length > 1 };
   } finally {
     // 쓰기를 한 번이라도 보냈으면 옛 번호 → 그 줄 색인이 틀림(결과를 모를 때도) — 그 품목 10분 색인만 버림.

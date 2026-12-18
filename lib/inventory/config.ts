@@ -44,6 +44,27 @@ export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'sheets';
  */
 export const INVENTORY_SHEET_MIRROR = false;
 
+/**
+ * ②.5 **구글시트에 쓴 줄을 앱 DB 에도 바로 적기(write-through)** — 2026-12-18 M3-A.
+ * 설계 docs/tasks/2026-12-17-inventory-read-from-db.md §4-3(가)·R5.
+ *
+ * 왜 있나: ③ 전에는 쓰기가 그대로 구글시트로 갑니다. 그런데 화면은 앱 DB 를 읽으므로,
+ * 저장한 값이 **다음 담기(최대 10분)까지 화면에 안 보입니다** → 사람이 "저장이 안 됐네" 하고 또 누릅니다.
+ * 그래서 시트 쓰기가 **확실히 성공한 바로 뒤**, 우리가 쓴 그 칸만 앱 DB 한 줄에 같이 적습니다(구글 호출 0회).
+ *
+ * 지키는 것(lib/inventory/writeThrough.ts 머리 주석에 자세히):
+ *  - 시트 쓰기가 성공한 뒤에만 — 거절(SheetWriteRefused)·시간 초과·"모름"이면 **안 적음**.
+ *  - 열쇠는 **(품목, 시트 줄 번호)** — 자산번호로 찾지 않음(겹친 번호가 있어 남의 기기를 고침).
+ *  - **쓴 칸만** 고치고 `sheet_fingerprint` 를 비움 → 다음 담기가 그 줄을 반드시 다시 씁니다.
+ *  - **실패해도 해롭지 않음** — 예외를 던지지 않고 경고도 안 띄우고 로그만. 다음 담기가 시트 값으로 덮습니다.
+ *
+ * 비상 끄기 = **이 줄을 false 로** 한 줄 커밋 → 그다음 쓰기부터 **예전과 글자까지 같게** 돕니다
+ * (앱 DB 를 한 글자도 안 건드리고, 줄 지우기 뒤 담기도 안 부릅니다).
+ * ①단계 담기 스위치(`INVENTORY_IMPORT_ENABLED`)가 꺼져 있으면 이 값과 상관없이 아무것도 안 합니다 —
+ * 담기가 멈춘 사본을 write-through 만 반쯤 고쳐 놓지 않으려고요.
+ */
+export const INVENTORY_WRITE_THROUGH = true; // 2026-12-18 M3-A
+
 // ───────── 표 이름(SQL 순서표 57번 = supabase/stock_assets_schema.sql) ─────────
 //
 // 이 세 표를 읽고 쓰는 곳은 lib/inventory/assetStore.ts **한 곳뿐**입니다.
@@ -81,6 +102,13 @@ export const INVENTORY_IMPORT_AUTO_GAP_MS = 10 * 60 * 1000;
 export const INVENTORY_IMPORT_FORCE_GAP_MS = 60 * 1000;
 
 /**
+ * **시트에서 줄을 지운 바로 뒤** 담기를 한 번 돌릴 때의 최소 간격(trigger 'write').
+ * 줄을 지우면 그 아래 시트 줄 번호가 전부 1씩 당겨져 앱 DB 열쇠 (품목, 줄 번호)가 **통째로 어긋납니다** —
+ * write-through 로는 못 고치고 담기만 고칠 수 있어서, 간격을 거의 0 으로 둡니다(10초 = 연달아 지울 때 몰아치기 막기).
+ */
+export const INVENTORY_IMPORT_WRITE_GAP_MS = 10 * 1000;
+
+/**
  * 담기 한 번이 이보다 오래 걸리면 사고로 봅니다(실측 목표: 시트 읽기 1~3초 + DB 쓰기 몇 초).
  * 담기가 끝나기 전에 끊기면 그 담기는 다음 간격(위 두 값)이 지날 때까지만 다음 담기를 막습니다 —
  * 표에 '지금 도는 중' 칸이 따로 없어서, 겹침 막기는 last_attempt_at 조건부 update 한 가지입니다.
@@ -106,8 +134,14 @@ export const STOCK_SOURCE_APP = 'app';
 /** it_stock_assets.updated_by — ①단계 담기가 적는 글자(50자 한도) */
 export const STOCK_IMPORT_BY = '담기';
 
+/** it_stock_assets.updated_by — write-through 가 적는 글자(= 앱이 시트에 쓴 값을 그대로 옮긴 줄) */
+export const STOCK_WRITE_THROUGH_BY = '앱쓰기';
+
 /** 로그 머리 — 로그에는 code·건수·ms 만 적습니다(자산번호·업체명·값 금지) */
 export const INVENTORY_LOG_TAG = '[inventory-import]';
+
+/** write-through 로그 머리 — 여기도 code·품목·ms 만(자산번호·값 금지) */
+export const INVENTORY_WRITE_LOG_TAG = '[inventory-write]';
 
 // ───────── 글자 길이 한도 — supabase/stock_assets_schema.sql 의 검사(check)와 **같아야 함**(고치면 둘 다) ─────────
 //
@@ -254,22 +288,14 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   // 셋 다 재고가 **보조**라 "n분 전 재고 기준" 띠를 안 붙입니다(못 읽으면 그 화면의 기존 오류·'모름'이 알림).
   'stock-forecast',
   'external-as',
-  // ★ 'rental-gap'(임대중인데 재고에 없는 기기 **점검**)도 빼 두었습니다(2026-12-18 — 한 줄만 더하면 켜집니다).
-  //   까닭 = 점검 화면은 '등록하면 목록에서 빠진다'가 핵심인데, 앱 DB 로 읽으면 **다음 담기까지(최대 10분) 목록이 안 줄어듭니다**.
-  //   등록은 늘 구글시트라 **중복 줄은 안 생기지만**(서버가 exists 로 건너뜀) 사람이 "저장이 안 됐나" 하고 또 누르게 됩니다.
-  //   'inventory' 와 같이 write-through(M3-A) 뒤에 켤 것.
-  // 'rental-gap',
-  // ★ 'inventory'(IT 재고 리스트 `/`)는 **일부러 빼 두었습니다**(2026-12-18 — 코드는 다 되어 있고 이 한 줄만 더하면 켜집니다).
-  //
-  // 까닭 = **쓴 것이 바로 안 보입니다.** `/` 의 쓰기 액션(app/actions.ts `createAsset`·`updateAsset`·`deleteAsset`·
-  // `requestRepair`·`updateAssetSpec`, app/inventoryReserveActions.ts 예약)은 구글시트에 쓴 뒤 `revalidatePath('/')`
-  // 로 화면만 다시 그립니다. 목록을 앱 DB 에서 읽으면 **다음 담기(최대 10분)까지 옛 값**이라 —
-  //   · 위치를 고치고 저장 → 표는 그대로(저장이 안 된 줄 알고 또 누름)
-  //   · 재고입력으로 새로 만든 기기 → 목록에 아예 안 보임
-  //   · 지운 기기 → 그대로 남아 있음 · 예약 → 예약 칸이 안 바뀜
-  // 설계 §4-3(R5)가 말한 **write-through**(시트 쓰기가 성공한 뒤 그 줄만 앱 DB 에도 같이 적기 = M3-A)가 먼저입니다.
-  // 그 일은 app/actions.ts·assetStore.ts 를 건드리므로 **사용자 승인 뒤** 따로 합니다.
-  // 'inventory',
+  // 2026-12-18 M3-A — **write-through**(시트 쓰기 성공 뒤 그 줄만 앱 DB 에도 적기, lib/inventory/writeThrough.ts)를
+  // 넣은 뒤에 켰습니다. 그 전에는 「시트에 썼는데 화면은 최대 10분 옛 값」이라 사람이 저장이 안 된 줄 알고 또 눌렀습니다.
+  //   · 'inventory'(IT 재고 리스트 `/`) — 띠 「📦 n분 전 재고 기준」을 보여 줍니다(재고가 본문인 화면).
+  //   · 'rental-gap'(임대중인데 재고에 없는 기기 점검) — 등록도 createAssetInSheet 라 거울이 걸려 바로 목록에서 빠집니다.
+  // **되돌리기** = 이 두 줄을 빼거나(그 화면만), INVENTORY_READ_SOURCE 를 'sheets' 로(전부).
+  //   write-through 자체를 끄려면 INVENTORY_WRITE_THROUGH = false 한 줄.
+  'rental-gap',
+  'inventory',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */

@@ -545,7 +545,7 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
 
       <div className="topbar" style={{ marginBottom: '14px' }}>
         <div className="meta" style={{ fontSize: '12.5px', color: 'var(--ink-500)' }}>
-          시트 읽은 시각: {lastUpdated ?? '불러오는 중…'} · 표시 {visibleItems.length}건 / 전체{' '}
+          재고 읽은 시각: {lastUpdated ?? '불러오는 중…'} · 표시 {visibleItems.length}건 / 전체{' '}
           {items.length}건
         </div>
         <div className="actions">

@@ -27,6 +27,7 @@ import {
   INVENTORY_IMPORT_AUTO_GAP_MS,
   INVENTORY_IMPORT_FORCE_GAP_MS,
   INVENTORY_IMPORT_GAP_MS,
+  INVENTORY_IMPORT_WRITE_GAP_MS,
   INVENTORY_LOG_TAG,
   STOCK_MODEL_TAB_LABEL,
   STOCK_SHEET_FIRST_DATA_ROW,
@@ -64,7 +65,7 @@ import { isQuotaFailure } from './tabRead';
 
 // ───────── 결과 모양 ─────────
 
-export type ImportTrigger = 'manual' | 'cron' | 'auto';
+export type ImportTrigger = 'manual' | 'cron' | 'auto' | 'write';
 
 /** 탭 하나(품목 다섯 + '품목항목') 결과 — **숫자와 탭 이름만** */
 export type InventoryImportTab = {
@@ -259,7 +260,10 @@ function sumCounts(tabs: readonly InventoryImportTab[], modelTab: InventoryImpor
  * 시트 → 앱 DB 담기 한 번. 스위치가 꺼져 있으면 **시트를 읽기 전에** 끝냅니다.
  *
  * trigger: 'manual' = 사람이 [지금 담기] (최소 간격 1분) · 'cron' = 저절로(하루 한 번) ·
- * 'auto' = 홈 화면이 열릴 때 응답 뒤(최소 간격 10분). trigger 는 DB 에 저장하지 않음(로그 글자뿐 — DB 검사에 안 걸림).
+ * 'auto' = 홈·화면이 열릴 때 응답 뒤(최소 간격 10분) ·
+ * 'write' = **시트에서 줄을 지운 바로 뒤**(최소 간격 10초 — 아래 줄 번호가 전부 밀려 열쇠가 어긋나므로 거의 바로,
+ *   lib/inventory/writeThrough.ts noteSheetRowDeleted).
+ * trigger 는 DB 에 저장하지 않음(로그 글자뿐 — DB 검사에 안 걸림).
  * 겹침 막기 = 담기 상태 줄 last_attempt_at 조건부 차지 — 이미 돌았으면 code 'skipped'(오류 아님).
  */
 export async function runInventoryImport(input: { trigger: ImportTrigger }): Promise<InventoryImportResult> {
@@ -279,11 +283,13 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
   let runId: string;
   try {
     const claim = await claimStockImportRun(
-      trigger === 'manual'
-        ? INVENTORY_IMPORT_FORCE_GAP_MS
-        : trigger === 'auto'
-          ? INVENTORY_IMPORT_AUTO_GAP_MS
-          : INVENTORY_IMPORT_GAP_MS,
+      trigger === 'write'
+        ? INVENTORY_IMPORT_WRITE_GAP_MS
+        : trigger === 'manual'
+          ? INVENTORY_IMPORT_FORCE_GAP_MS
+          : trigger === 'auto'
+            ? INVENTORY_IMPORT_AUTO_GAP_MS
+            : INVENTORY_IMPORT_GAP_MS,
     );
     if (claim.kind === 'skipped') {
       console.log(`${INVENTORY_LOG_TAG} code=skipped trigger=${trigger} ms=${Date.now() - started}`);
