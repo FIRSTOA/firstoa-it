@@ -65,6 +65,15 @@ export const INVENTORY_SHEET_MIRROR = false;
  */
 export const INVENTORY_WRITE_THROUGH = true; // 2026-12-18 M3-A
 
+/**
+ * ③ W-A3(2026-12-19) **담기가 칸 주인(앱이 원본인 칸)을 존중할지**.
+ * true  = 줄의 `app_fields` 에 든 칸은 시트 값으로 덮지 않고, 앱이 만든 줄(sheet_row null)·앱이 지운 줄(app_deleted_at)은
+ *         쓸어내기·되살리기에서 뺍니다. **SQL 67번을 실행하기 전에는 칸이 없어 저절로 옛 모양으로 돕니다**(칸 확인 질의 1번).
+ * false = 이 분기를 통째로 끔 → 담기가 예전과 **글자까지 같게**(칸 확인 질의도 안 함).
+ * 지금은 모든 줄의 app_fields 가 비어 있어 **켜 두어도 동작이 하나도 안 바뀝니다.** 비상 끄기 = 이 줄 false.
+ */
+export const INVENTORY_IMPORT_RESPECT_APP_OWNED = true;
+
 // ───────── 표 이름(SQL 순서표 57번 = supabase/stock_assets_schema.sql) ─────────
 //
 // 이 세 표를 읽고 쓰는 곳은 lib/inventory/assetStore.ts **한 곳뿐**입니다.

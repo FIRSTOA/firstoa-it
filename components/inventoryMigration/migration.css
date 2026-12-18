@@ -51,3 +51,7 @@
   .mg-table-wrap{overflow-x:visible;}
   .mg-table td.mg-num{text-align:left;}
 }
+
+/* ③ W-A5 앱 계산 대조 */
+.mg-card.is-ok{border-color:var(--green-600, #15803d);}
+.mg-card.is-ok .mg-card-n{color:var(--green-600, #15803d);}

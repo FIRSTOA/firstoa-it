@@ -1180,6 +1180,24 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - 알고 감: 묶음 쓰기(반출 회수 최대 97대·오버홀·임대리스트 등록 20대·입고완료)는 **기기마다 Supabase 왕복 1번** 늘어남(작은 질의) · 새 줄은 같은 열쇠에 사라짐 표시된 옛 줄이 있으면 값 칸을 **전부** 덮어 되살림(값 섞임 방지) · 예약일은 `YYYY-MM-DD` 로 적히는데 시트 표시 형식과 다르면 다음 담기가 맞춤.
 - integration-rules **통과**(실패 0 — 구글 쓰기 요청 0 증가, 수식 칸 안 씀, 예약 ★C1 안 깨짐, 로그에 값 없음) · qa-checker 조건부 통과 → 지적(구분 계산을 try 로)을 반영함.
 
+### ③단계 W-A — 준비(칸 주인 · 계산 한 곳 · 대조) — 2026-12-19, 쓰기 0 · 동작 변화 0
+
+설계 `docs/tasks/2026-12-19-inventory-write-to-db.md`(**맨 위 결정 표 W1~W20 → §3 두 방향이 공존할 때 깨지는 여섯 → §4 조각 표**가 본문보다 우선 — 12-16 설계의 §6-③·§7-③만 대체, 나머지는 그대로). 사용자 "3"(= ③ 시작, 2026-12-19).
+- **사용자 답(2026-12-19)**: ⓐ IT재고 시트는 **IT팀만 고침** → ③ 첫 조각 날부터 "시트에서 고치지 말고 앱에서" ⓑ **거울 안 만듦**(앱에서 바꾼 값을 시트에 베껴 적지 않음 — ④에서 버릴 코드이고 `mirror_state` 6가지·`🔁 다시 적기`라는 새 고장·사람 일거리를 안 데려옴) ⓒ **영업웹에 안 알림**(추천과 다름 — 칸·`schema`·`Retry-After` 가 안 바뀌어 화면은 안 깨지지만 숫자가 최대 10분 늦는 것을 그쪽이 모름) ⓓ 12-16 에 멈춘 **기기 상세 사양 되살리기**(W-B3).
+- **조각 여덟**: W-A 준비(지금) → **W-B 영업웹 창구 둘 + 기기 상세 창**(읽기만) → W-C 예약(첫 쓰기) → W-D 사양 → W-E 줄 수정(가장 큼 — E1 읽기 → 배포·눈으로 견줌 → E2 쓰기) → **W-F 새 줄·품목 바꾸기·지우기(🔴 외길)** → W-G 자산번호 → W-H 시트 끄기.
+  **되돌릴 수 없어지는 선 = W-F** — 앱이 만든 기기는 시트에 없어서 시트로 되돌리면 **그 기기가 통째로 사라짐**. W-E 까지는 "시트가 며칠치 낡는 것"이 전부라 `INVENTORY_WRITE_SOURCE='sheets'` 한 줄로 돌아감.
+- **★ 담기가 앱 값을 덮는 것이 ③의 1번 벽** — 입구를 뒤집어도 10분 뒤 담기가 그 줄 지문이 다르다고 **값 칸 전부를 시트 값으로** 덮음. 막는 것 = 줄마다 **칸 주인 `app_fields`**(앱이 원본인 칸 이름 목록). **칸 주인 없이 어떤 입구도 뒤집지 말 것.**
+  `app_fields` 에 넣는 이름은 `assetStore.STOCK_VALUE_FIELDS` **29개와 글자·차례까지 같아야 함**(SQL 67번 검사가 같은 목록을 들고 있음 — 2026-12-19 기계 대조 차이 0). 한쪽만 고치면 담기가 엉뚱한 칸을 지켜 **값이 조용히 되돌아감**.
+- **SQL 순서표 67번** = `supabase/stock_assets_schema.sql` **맨 끝 블록 A**(57번 본문 1~503줄은 한 글자도 안 바뀜 — 추가 307줄·삭제 0): `app_fields text[]` · **`sheet_row` not null 풀기**(앱이 만든 줄 — 유일 열쇠 `(category, sheet_row)` 는 Postgres 기본 **NULLS DISTINCT** 라 그대로 두고, 확인 블록이 `NULLS NOT DISTINCT` 모양이면 멈춤) · `app_deleted_at`·`app_deleted_by` · 부분 색인 둘 · 검사 넷. **`asset_id` 유일 색인은 ④에서만**(③에 걸면 사람이 시트에 겹친 번호를 넣는 순간 담기가 통째로 멈춤).
+  **67번 전에도 전부 그대로 돎** — `assetStore.probeStockOwnerColumns`(42703/PGRST204 + 칸 이름)가 옛 모양으로 보냄(담기마다 작은 질의 1번만 늘어남). probe 가 **권한·연결 오류면 옛 모양으로 안 가고 던짐**(모르는 채로 앱이 만든 줄을 쓸어내지 않게 — 일부러).
+- **계산 칸은 순수 `lib/inventory/derive.ts` 한 곳**(import 는 `gubunRule`·`itemCatalog` 둘뿐 — **사본 금지**): 구분(A)·품목(G)·모니터 사양(B)·화면크기(인치) **넷만**. **VGA(C) 는 안 만듦**(`Asset` 에 칸이 없고 `dbAsset`·영업웹 어디서도 안 읽음) · **업체명 K·종료일 L 은 버림**(사용자 12-18 "필요없어" — 고칠 화면은 `AssetDetailModal` 두 줄과 `pcLifecycle/DeviceTable` 뿐) · 용도구분 Z 는 사람이 적는 칸.
+  `deriveGubun` 은 `writeThrough.mirrorGubun` 과 **같은 함수·같은 인자**(`gubunFromLabel({assetId, item})`). 다만 `item` 이 mirrorGubun 은 시트 품목 칸, derive 는 `category` — 시트 품목은 `=탭 이름` 수식이라 정상이면 같고, 다르면 A5 대조에 잡힘.
+- **★ A5 대조가 ③을 켜도 되는지 판단하는 유일한 근거** — `/inventory-migration` 칩 `앱 계산 대조`(누를 때만 · 쓰기 0 · 7칸만 읽음 · 보기 20줄 · 순수 `lib/inventory/deriveCompare.ts`). **구분·모니터 사양·화면크기의 "다른 줄"이 0 이 되기 전에는 W-C 로 넘어가지 않음.**
+- 스위치 `lib/inventory/config.ts INVENTORY_IMPORT_RESPECT_APP_OWNED`(기본 true — 비상 끄기 한 줄이면 확인 질의까지 사라지고 담기가 **예전과 글자까지 같게** 돎). 쓰기 스위치 `INVENTORY_WRITE_SOURCE`·`INVENTORY_DB_WRITE_SCOPES` 는 W-C 에서 만듦(읽기 `INVENTORY_DB_SCOPES` 와 같은 모양 — **쓰기 갈래도 `sheets.ts` 안쪽 한 곳에서만**, 화면·액션이 스위치를 직접 보지 않게).
+- **W-A 는 쓰기 0 이라 integration-rules 불필요**(W20 — "시트 쓰기가 사라지는" 조각마다 전·후 2회: W-B·W-C·W-D·W-E·W-F·W-G). sql-review **실행 가능** · qa-checker **통과**(2026-12-19 · TSC=0·BUILD=0·금지 파일 diff 0).
+- **사람이 할 일(W-C 전까지)**: 겹친 자산번호 **12대** 정리(목록 = `/inventory-migration` 점검 `dup_asset_id`, 고치는 길 = 기기 상세 `🔢 자산번호 바꾸기`).
+- 알고 감: `writeThrough.applyWrittenCells` 가 열쇠 충돌 때 `removed_at: null` 을 보내 앱에서 지운 줄과 같은 열쇠면 23514 가 날 수 있으나 `writeThrough` 가 예외를 삼켜(로그만) 해롭지 않음 · `StockAssetKeyRow.sheet_row`·`StockAssetRow` 타입은 아직 `number` 라 **W-F 때 `number | null` 로 넓혀야 함**(`StockDigestRow` 는 이미 됨) · 앱이 만든 줄은 묶음 upsert 열쇠 `(category, sheet_row)` 로 **영영 안 맞음**(빈 값은 겹침으로 안 봄) → 그 줄은 **`id` 로** 고칠 것.
+
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

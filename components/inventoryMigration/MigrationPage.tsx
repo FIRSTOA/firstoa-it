@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import MobileFilterRows from '@/components/MobileFilterRows';
 import {
   getMigrationCompare,
+  getMigrationDerivedCompare,
   getMigrationIssues,
   getMigrationOverview,
   runMigrationImportNow,
@@ -17,6 +18,7 @@ import type {
   MigrationIssueRow,
   MigrationIssues,
 } from '@/lib/inventory/compare';
+import { DERIVE_FIELD_LABEL, type DeriveResult } from '@/lib/inventory/deriveCompare';
 import './migration.css';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
@@ -218,7 +220,7 @@ function IssueTable({ row }: { row: MigrationIssueRow }) {
   );
 }
 
-type View = '' | 'compare' | 'issues';
+type View = '' | 'compare' | 'issues' | 'derived';
 
 export default function MigrationPage() {
   const [ov, setOv] = useState<(Head & Loose) | null>(null);
@@ -232,6 +234,9 @@ export default function MigrationPage() {
   const [iss, setIss] = useState<(Head & Partial<MigrationIssues>) | null>(null);
   const [issLoading, setIssLoading] = useState(false);
   const [kind, setKind] = useState<MigrationIssueKind | ''>('');
+
+  const [drv, setDrv] = useState<DeriveResult | null>(null);
+  const [drvLoading, setDrvLoading] = useState(false);
 
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState<{ tone: 'red' | 'amber'; text: string } | null>(null);
@@ -269,6 +274,17 @@ export default function MigrationPage() {
     }
   }, []);
 
+  const loadDerived = useCallback(async () => {
+    setDrvLoading(true);
+    try {
+      setDrv(await getMigrationDerivedCompare());
+    } catch {
+      setDrv({ ok: false, code: 'error', message: '읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
+    } finally {
+      setDrvLoading(false);
+    }
+  }, []);
+
   // 열 때 1번 — 숫자 카드·마지막 담기만 (자동 새로 고침 없음)
   useEffect(() => {
     void loadOverview();
@@ -278,12 +294,14 @@ export default function MigrationPage() {
     setView(v);
     if (v === 'compare' && !cmp && !cmpLoading) void loadCompare();
     if (v === 'issues' && !iss && !issLoading) void loadIssues();
+    if (v === 'derived' && !drv && !drvLoading) void loadDerived();
   }
 
   async function refreshAll() {
     void loadOverview();
     if (view === 'compare') void loadCompare();
     if (view === 'issues') void loadIssues();
+    if (view === 'derived') void loadDerived();
   }
 
   async function importNow() {
@@ -313,7 +331,7 @@ export default function MigrationPage() {
     }
   }
 
-  const busy = importing || ovLoading || cmpLoading || issLoading;
+  const busy = importing || ovLoading || cmpLoading || issLoading || drvLoading;
 
   // 숫자 카드
   // 시트 줄·다른 줄은 **구글시트를 읽어야** 나오는 값이라 [대조]를 누른 뒤에만 채웁니다
@@ -392,6 +410,9 @@ export default function MigrationPage() {
               <button type="button" className={`chip${view === 'issues' ? ' active' : ''}`} onClick={() => pickView(view === 'issues' ? '' : 'issues')}>
                 점검 목록
               </button>
+              <button type="button" className={`chip${view === 'derived' ? ' active' : ''}`} onClick={() => pickView(view === 'derived' ? '' : 'derived')}>
+                앱 계산 대조
+              </button>
             </div>
           </div>
         </MobileFilterRows>
@@ -424,6 +445,82 @@ export default function MigrationPage() {
               </MobileFilterRows>
               {cmp.rowsCapped && <div className="mg-note">줄이 너무 많아 처음 {n(cmpRows.length)}줄만 보여요.</div>}
               <DiffTable rows={shownDiff} />
+            </>
+          )}
+        </section>
+      )}
+
+      {view === 'derived' && (
+        <section className="panel mg-section">
+          <h3 className="mg-h">앱 계산 ↔ 시트 값</h3>
+          <div className="mg-note">구분·모니터 사양·화면크기를 앱이 계산한 값과, 담겨 있는(= 지금 시트) 값을 견줘요. 앱 DB 만 읽어요. 다른 칸이 0 이어야 쓰기를 앱으로 옮길 수 있어요.</div>
+          {drvLoading && !drv && <div className="mg-busy">읽는 중이에요…</div>}
+          {drv && !drv.ok && <Band tone="red">{drv.message}</Band>}
+          {drv && drv.ok && (
+            <>
+              <div className={`mg-card${drv.result.totalDiff ? ' is-warn' : ' is-ok'}`}>
+                <div className="mg-card-l">다른 칸 합계 (살펴본 줄 {n(drv.result.rowsChecked)} · 모델 사전 {n(drv.result.modelEntries)})</div>
+                <div className="mg-card-n">{n(drv.result.totalDiff)}</div>
+              </div>
+              <div className="mg-table-wrap">
+                <table className="mg-table m-cards">
+                  <thead>
+                    <tr>
+                      <th data-m="title">품목</th>
+                      <th data-m="inline">견준 칸</th>
+                      <th data-m="inline">다른 칸</th>
+                      <th data-m="inline">구분</th>
+                      <th data-m="inline">모니터 사양</th>
+                      <th data-m="inline">화면크기</th>
+                      <th data-m="inline">둘 다 빔</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {drv.result.counts.map((c) => (
+                      <tr key={c.category} className={c.diff ? 'mg-row-warn' : ''}>
+                        <td>{c.category}</td>
+                        <td className="mg-num">{n(c.compared)}</td>
+                        <td className="mg-num">{n(c.diff)}</td>
+                        <td className="mg-num">{n(c.byField.gubun)}</td>
+                        <td className="mg-num">{n(c.byField.monitorSpec)}</td>
+                        <td className="mg-num">{n(c.byField.screen)}</td>
+                        <td className="mg-num">{n(c.bothEmpty)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {drv.result.samples.length > 0 && (
+                <div className="mg-table-wrap">
+                  <table className="mg-table m-cards">
+                    <thead>
+                      <tr>
+                        <th data-m="title">자산번호</th>
+                        <th data-m="inline">품목</th>
+                        <th data-m="inline">칸</th>
+                        <th data-m="sub">시트 값</th>
+                        <th data-m="sub">앱 계산 값</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {drv.result.samples.map((s, i) => (
+                        <tr key={`${s.assetId}-${s.field}-${i}`}>
+                          <td>
+                            <AssetLink id={s.assetId} />
+                          </td>
+                          <td>{s.category}</td>
+                          <td>{DERIVE_FIELD_LABEL[s.field]}</td>
+                          <td>{s.sheetValue || '(빔)'}</td>
+                          <td>{s.appValue || '(빔)'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {drv.result.totalDiff > drv.result.samples.length && (
+                <div className="mg-note">처음 {n(drv.result.samples.length)}줄만 보여요.</div>
+              )}
             </>
           )}
         </section>

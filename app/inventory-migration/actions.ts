@@ -9,8 +9,10 @@ import {
   readStockAssetCount,
   readStockAssetKeys,
   readStockAssets,
+  readStockAssetsFields,
   readSyncState,
 } from '@/lib/inventory/assetStore';
+import { compareDerived, type DeriveResult } from '@/lib/inventory/deriveCompare';
 import {
   INVENTORY_IMPORT_ENABLED,
   INVENTORY_MISSING_TABLE_MESSAGE,
@@ -271,5 +273,45 @@ export async function runMigrationImportNow(): Promise<MigrationImportResult> {
     // 담기 길은 스스로 결과를 돌려주므로 여기까지 오는 건 드뭅니다 — 그래도 던지지 않습니다
     const fail = failOf(err, 'import');
     return { ok: false, code: fail.code, message: fail.message, run: null };
+  }
+}
+
+/**
+ * ③ W-A5 — 앱 계산(derive.ts) ↔ 담긴 시트 값 대조. **앱 DB 읽기만**(구글시트·쓰기 0), 누를 때만.
+ * 읽는 칸 = 자산번호·품목·제조사·모델·사양·화면크기·구분 일곱 + 품목항목 사본. 비고는 안 읽음.
+ */
+export async function getMigrationDerivedCompare(): Promise<DeriveResult> {
+  await requireUser();
+  const blocked = await guard();
+  if (blocked) return blocked;
+
+  const started = Date.now();
+  try {
+    const [rows, models] = await Promise.all([
+      readStockAssetsFields(['asset_id', 'category', 'brand', 'model', 'spec_label', 'screen', 'gubun_code']),
+      readModelScreenRows(),
+    ]);
+    const result = compareDerived(
+      rows.map((r) => ({
+        category: r.category,
+        asset_id: r.asset_id,
+        brand: r.brand,
+        model: r.model,
+        spec_label: r.spec_label,
+        screen: r.screen,
+        gubun_code: r.gubun_code,
+      })),
+      models.map((m) => ({ model_key: m.model_key, screen: m.screen })),
+    );
+    console.log(`${LOG} code=ok step=derived rows=${rows.length} models=${models.length} diff=${result.totalDiff} ms=${Date.now() - started}`);
+    return {
+      ok: true,
+      code: 'ok',
+      message: result.totalDiff ? `다른 칸 ${result.totalDiff}개를 찾았어요.` : '앱 계산과 시트 값이 모두 같아요.',
+      readAt: new Date().toISOString(),
+      result,
+    };
+  } catch (err) {
+    return failOf(err, 'derived');
   }
 }

@@ -1,0 +1,109 @@
+/**
+ * IT 재고 — **구글시트 수식이 채우던 칸을 앱이 계산하는 함수 모음**(③단계 W-A4, 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §3-2·W6).
+ * 순수 파일 — `import type` 과 순수 함수(./gubunRule · ./itemCatalog — 둘 다 server-only·Supabase·구글시트 import 0)만 끌어옵니다.
+ * Node(`--experimental-strip-types`)로 바로 돌려 볼 수 있습니다.
+ *
+ * ── 왜 이 파일이 중요한가 ──
+ *   ③에서 앱이 직접 쓰기 시작하면, 시트가 계산해 주던 **구분(A)·품목(G)·모니터 사양(B)·화면크기(인치)** 를
+ *   앱이 새로 만든·바꾼 줄에 채워야 합니다. 이 계산이 **두 곳에 따로 있으면**(예: 화면 따로·서버 따로·시트 사본 따로)
+ *   값이 조용히 어긋나 「화면에 보이는 것 ≠ 실제 저장된 것」이 됩니다. 그래서 **계산은 이 파일 한 곳**,
+ *   규칙 원본(구분 = gubunRule, 열쇠 = itemCatalog)은 **import 만** 하고 사본을 만들지 않습니다.
+ *
+ * ── 지금(W-A4)은 아무도 부르지 않습니다 ──
+ *   이번 조각은 준비입니다. 부르는 곳 0 · 쓰기 0 · 화면 변화 0. 다음 조각(A5 대조 → W-C~)에서 씁니다.
+ *
+ * ── 일부러 안 만드는 것(설계 W6~W9) ──
+ *   VGA(C) · 업체명(K) · 종료일(L) · 오버홀 펼침(O~Y) · 용도구분(Z) — 범위 밖입니다.
+ *
+ * ── 규칙 ──
+ *   값이 이상하면 **짐작하지 않고 빈 글자('')** 를 돌려줍니다(지금 시트 수식이 빈칸을 두는 것과 같게).
+ *   예외를 던지지 않습니다.
+ */
+import { gubunFromLabel, type GubunCategory } from './gubunRule';
+import { checkInch, inchGubunText, sheetMatchKey } from './itemCatalog';
+
+/** 사양(PC라벨) B칸을 쓰고 구분(A) 수식이 있는 품목 — sheets.ts `PC_CATEGORIES`(= SPEC_CLASSIFIED_CATEGORIES)와 같아야 함 */
+const PC_CATEGORIES: ReadonlySet<string> = new Set(['노트북', '데스크탑']);
+/** '품목' 칸이 세부 이름(나스·마우스 …)으로 실제 쓰이는 탭 — dbAsset.ts `SUB_ITEM_CATEGORIES` 와 같아야 함 */
+const SUB_ITEM_CATEGORIES: ReadonlySet<string> = new Set(['기타주변기기']);
+
+// ───────── 구분(A) ─────────
+
+/**
+ * 노트북·데스크탑의 구분(A) — 사양 글자(B)로 계산.
+ * **`sheets.ts mirrorGubun`·`newRowGubun` 과 결과가 같아야 합니다** — 같은 `gubunFromLabel` 을 같은 인자 모양
+ * (`{ assetId, item }`, item = 품목 칸 = 탭 이름)으로 부릅니다. 그 두 함수는 PC 가 아니면 값을 안 돌려주므로 여기서도 ''.
+ * 노트북·데스크탑이 아니면 '' (구분 칸이 없는 품목).
+ */
+export function deriveGubun(category: string, specLabel: string, assetId: string): string {
+  try {
+    if (!PC_CATEGORIES.has(category)) return '';
+    return gubunFromLabel(category as GubunCategory, String(specLabel ?? ''), {
+      assetId: String(assetId ?? ''),
+      item: category,
+    });
+  } catch {
+    return '';
+  }
+}
+
+// ───────── 품목(G) / sub_item ─────────
+
+/**
+ * 품목(G) 칸 값. 시트 수식 `=탭 이름` 이라 **품목 이름 그대로**입니다(= category).
+ * 알 수 없는 글자가 와도 그대로 돌려줍니다(품목 목록 검사는 부르는 쪽 — assetStore 가 이미 함).
+ */
+export function deriveItem(category: string): string {
+  return String(category ?? '').trim();
+}
+
+/**
+ * DB `sub_item` 칸에 넣을 값. **기타주변기기만** 뜻이 있고(나스·마우스 같은 세부 이름 — 사람이 적은 값),
+ * 다른 품목은 `dbAsset.ts` 가 읽을 때 늘 '' 로 보므로 저장도 '' 로 둡니다.
+ * (시트에서는 다른 탭의 G 칸에 품목 이름이 들어 있어 담기가 그 글자를 담지만, 읽을 때 버려지는 값입니다.)
+ */
+export function deriveSubItem(category: string, current: string): string {
+  return SUB_ITEM_CATEGORIES.has(category) ? String(current ?? '').trim() : '';
+}
+
+// ───────── 화면크기(인치) ─────────
+
+/** `it_stock_model_screen` 사본 한 줄에서 쓰는 두 칸(model_key = 담기가 `sheetMatchKey(모델)` 로 만든 열쇠, screen = 시트 D칸 글자) */
+export type ModelScreenEntry = { model_key: string; screen: string };
+
+/**
+ * 모델명 → 화면크기. **'품목항목' 탭 사본**에서 찾습니다(시트 `MATCH(모델명, 품목항목!E:E, 0)` 와 같은 열쇠 규칙 =
+ * `itemCatalog.sheetMatchKey`, 대소문자만 무시·공백은 그대로).
+ *
+ * - `entries` 는 **시트 줄 차례(위→아래)** 로 넘기세요 — 같은 모델이 여러 줄이면 시트 MATCH 처럼 **처음 걸린 줄**을 씁니다.
+ * - D칸이 **숫자**(10~110, 소수 한 자리)일 때만 `NN인치`(= `inchGubunText`). 글자·빈칸·범위 밖이면 짐작하지 않고 ''.
+ * - 모델이 비었거나 표에 없으면 '' (지금 시트도 새 모델은 빈칸).
+ * 돌려주는 글자는 `Asset.screen` 이 아니라 **칸 값**입니다 — 빈칸('')이면 읽는 쪽(dbAsset)이 '-' 로 바꿉니다.
+ */
+export function deriveScreenInch(model: string, entries: readonly ModelScreenEntry[]): string {
+  try {
+    const key = sheetMatchKey(model);
+    if (key === '') return '';
+    const hit = entries.find((e) => e.model_key === key);
+    if (!hit) return '';
+    const c = checkInch(hit.screen);
+    return c.ok ? inchGubunText(c.inch) : '';
+  } catch {
+    return '';
+  }
+}
+
+// ───────── 모니터 사양(B) ─────────
+
+/**
+ * 모니터 사양(B) — 시트 수식 `= 제조사(I) & " " & 화면크기(A)`.
+ * 앞뒤 공백은 뗍니다(시트 읽기 `cell()` 이 뗌). 제조사·화면크기가 둘 다 비면 ''.
+ * 화면크기가 '-'(= Asset 이 빈 칸을 보여 주려고 쓰는 글자)이면 빈 것으로 봅니다.
+ * 커브드·높이조절 같은 부가기능 글자는 사람이 **제조사 칸**에 적어 둔 것이라 그대로 따라옵니다.
+ */
+export function deriveMonitorSpec(brand: string, screen: string): string {
+  const b = String(brand ?? '').trim();
+  const s0 = String(screen ?? '').trim();
+  const s = s0 === '-' ? '' : s0;
+  return `${b} ${s}`.trim();
+}

@@ -97,7 +97,8 @@ steps (no, label) as (
     (63, 'ops_report_schema.sql 블록 E (보정 저장 칸 늘리기)'),
     (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)'),
     (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)'),
-    (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)')
+    (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)'),
+    (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -906,7 +907,19 @@ want (no, kind, tbl, item, needle) as (
     (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_request_uq',               null),
     (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_series_created_idx',       null),
     (66, 'idx',   'it_asset_no_issues',    'it_asset_no_issues_created_idx',              null),
-    (66, 'trg',   'it_asset_no_issues',    'it_asset_no_issues_set_updated_at',           null)
+    (66, 'trg',   'it_asset_no_issues',    'it_asset_no_issues_set_updated_at',           null),
+    -- 67 stock_assets_schema.sql 블록 A (IT 재고 ③단계 준비 — 담기 사본 표에 칸 셋 + 시트 줄 번호를 비울 수 있게.
+    --    새 표·새 트리거 없음. 줄 번호 검사는 57번이 만든 같은 이름을 다시 만드는 것이라 con_has 로 "빈 값을 받는 모양"인지 봄 —
+    --    57번을 다시 실행하면 그 검사만 옛 모양으로 돌아가 67번이 △ 로 보입니다(그때는 67번 블록만 다시).
+    (67, 'col',     'it_stock_assets',      'app_fields',                                 null),
+    (67, 'col',     'it_stock_assets',      'app_deleted_at',                             null),
+    (67, 'col',     'it_stock_assets',      'app_deleted_by',                             null),
+    (67, 'con',     'it_stock_assets',      'it_stock_assets_app_fields_shape',           null),
+    (67, 'con',     'it_stock_assets',      'it_stock_assets_app_row_source',             null),
+    (67, 'con',     'it_stock_assets',      'it_stock_assets_app_deleted_shape',          null),
+    (67, 'con_has', 'it_stock_assets',      'it_stock_assets_row_range',                  'sheet_row IS NULL'),
+    (67, 'idx',     'it_stock_assets',      'it_stock_assets_app_rows_idx',               null),
+    (67, 'idx',     'it_stock_assets',      'it_stock_assets_app_fields_idx',             null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

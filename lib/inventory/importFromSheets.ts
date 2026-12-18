@@ -24,6 +24,7 @@ import { createHash, randomUUID } from 'crypto';
 import { CATEGORIES, type Asset } from '@/lib/types';
 import {
   INVENTORY_IMPORT_ENABLED,
+  INVENTORY_IMPORT_RESPECT_APP_OWNED,
   INVENTORY_IMPORT_AUTO_GAP_MS,
   INVENTORY_IMPORT_FORCE_GAP_MS,
   INVENTORY_IMPORT_GAP_MS,
@@ -38,10 +39,12 @@ import {
   isStockStoreError,
   markRemovedModelScreenRows,
   markRemovedStockAssets,
+  probeStockOwnerColumns,
   readModelScreenRows,
   readStockAssetDigests,
   readSyncState,
   stockRowKey,
+  updateOwnedStockAssets,
   upsertModelScreenRows,
   upsertStockAssets,
   writeSyncState,
@@ -50,6 +53,7 @@ import {
   type NewModelScreenRow,
   type NewStockAsset,
   type StockAssetValues,
+  type StockDigestRow,
   type StockWriteFail,
 } from './assetStore';
 import { sheetMatchKey } from './itemCatalog';
@@ -349,10 +353,14 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
 
     const seenKeys = new Set<string>();
     const planRows: NewStockAsset[] = [];
+    /** 칸 주인이 있는 줄 — 묶음 upsert 가 칸을 달리 보낼 수 없어 한 줄씩(주인 칸을 뺀 채) 고칩니다 */
+    const ownedPlans: { row: NewStockAsset; excludeFields: string[] }[] = [];
     const planKind = new Map<string, 'add' | 'update'>();
     const nextRow = new Map<string, number>();
 
-    const existing = await readExistingDigests(okCategories);
+    // W-A3 칸 주인 — SQL 67번 칸이 있을 때만(없으면 옛 모양 그대로). 스위치가 꺼져 있으면 질의도 안 함.
+    const ownerAware = INVENTORY_IMPORT_RESPECT_APP_OWNED ? await probeStockOwnerColumns() : false;
+    const existing = await readExistingDigests(okCategories, ownerAware);
 
     for (const asset of read.assets) {
       const category = text(asset.category);
@@ -370,6 +378,11 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
       const values = valuesOf(asset);
       const fingerprint = assetFingerprint(values);
       const prev = existing.get(key);
+      // 앱에서 지운 줄은 시트에 그대로 있어도 되살리지 않습니다(진짜 삭제 없음 — removed_at 도 앱이 이미 찍어 둠)
+      if (prev?.appDeleted) {
+        if (tab) tab.same += 1;
+        continue;
+      }
       // 지문이 같고 "사라짐" 표시도 없으면 DB 를 건드리지 않습니다(전송량)
       if (prev && prev.fingerprint === fingerprint && !prev.removed) {
         if (tab) tab.same += 1;
@@ -380,11 +393,18 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
         if (prev) tab.updated += 1;
         else tab.added += 1;
       }
-      planRows.push({ ...values, category, sheet_row: sheetRow, sheet_fingerprint: fingerprint });
+      const newRow: NewStockAsset = { ...values, category, sheet_row: sheetRow, sheet_fingerprint: fingerprint };
+      if (prev && prev.ownedFields.length > 0) ownedPlans.push({ row: newRow, excludeFields: prev.ownedFields });
+      else planRows.push(newRow);
     }
 
     // 5) 담기 — 묶음 upsert
     const wrote = await upsertStockAssets(planRows, runId);
+    if (ownedPlans.length) {
+      const ownedWrote = await updateOwnedStockAssets(ownedPlans, runId);
+      wrote.written += ownedWrote.written;
+      wrote.failed.push(...ownedWrote.failed);
+    }
     const failByCategory = countFails(wrote.failed, (f) => f.category);
     for (const f of wrote.failed) {
       const tab = tabOf.get(f.category);
@@ -399,7 +419,7 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
     }
 
     // 6) 시트에서 사라진 줄 — **읽기에 성공한 품목만**
-    const removed = await markRemovedStockAssets(runId, seenKeys, okCategories);
+    const removed = await markRemovedStockAssets(runId, seenKeys, okCategories, { ownerAware });
     for (const [category, n] of Object.entries(removed.byCategory)) {
       const tab = tabOf.get(category);
       if (tab) tab.removed += n;
@@ -471,16 +491,36 @@ export async function wakeInventoryImport(): Promise<void> {
 
 // ───────── 조각들 ─────────
 
-/** 이미 담겨 있는 줄의 지문(열쇠 → 지문·사라짐 여부) — 가벼운 칸만 읽습니다 */
+/** 담겨 있는 줄의 지문 + 칸 주인 정보 */
+type ExistingDigest = {
+  fingerprint: string;
+  removed: boolean;
+  /** 앱이 원본인 칸 이름(알려진 값 칸만 — 모르는 이름은 버림). 비어 있으면 주인 없음 = 지금 그대로 묶음 */
+  ownedFields: string[];
+  /** 앱에서 지운 줄 */
+  appDeleted: boolean;
+};
+
+const KNOWN_VALUE_FIELDS: ReadonlySet<string> = new Set(STOCK_VALUE_FIELDS);
+
+function ownedFieldsOf(r: StockDigestRow): string[] {
+  return Array.isArray(r.app_fields) ? r.app_fields.filter((f) => KNOWN_VALUE_FIELDS.has(f)) : [];
+}
+
+/** 이미 담겨 있는 줄의 지문(열쇠 → 지문·사라짐 여부·칸 주인) — 가벼운 칸만 읽습니다 */
 async function readExistingDigests(
   categories: readonly string[],
-): Promise<Map<string, { fingerprint: string; removed: boolean }>> {
-  const rows = await readStockAssetDigests({ categories });
-  const out = new Map<string, { fingerprint: string; removed: boolean }>();
+  ownerAware: boolean,
+): Promise<Map<string, ExistingDigest>> {
+  const rows = await readStockAssetDigests({ categories, ownerAware });
+  const out = new Map<string, ExistingDigest>();
   for (const r of rows) {
+    if (r.sheet_row == null) continue; // 앱이 만든 줄(SQL 67번 뒤) — 시트 줄 열쇠가 없어 담기와 만날 일이 없음
     out.set(stockRowKey(r.category, r.sheet_row), {
       fingerprint: text(r.sheet_fingerprint),
       removed: Boolean(r.removed_at),
+      ownedFields: ownerAware ? ownedFieldsOf(r) : [],
+      appDeleted: ownerAware ? Boolean(r.app_deleted_at) : false,
     });
   }
   return out;

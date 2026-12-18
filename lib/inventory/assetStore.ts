@@ -14,7 +14,7 @@ import 'server-only';
  *  - 오류는 **code 만** 로그·응답에(Supabase 오류의 details 에는 줄 값이 통째로 들어 있음).
  *    로그는 `[inventory-import]` + code·건수·ms 만 — 자산번호·업체명·비고 값은 절대 찍지 않습니다.
  *  - 상태(상품화완료·임대중 …)는 **저장하지 않습니다** — 위치 글자로 매번 계산(lib/inventory/status.ts).
- *  - 기기 줄에 쓰는 함수는 **셋뿐**입니다 — 담기 `upsertStockAssets`·`markRemovedStockAssets` 와
+ *  - 기기 줄에 쓰는 함수는 **넷뿐**입니다 — 담기 `upsertStockAssets`·`updateOwnedStockAssets`(칸 주인 있는 줄)·`markRemovedStockAssets` 와
  *    write-through `applyWrittenCells`(앱이 구글시트에 쓴 줄을 바로 옮겨 적기, 2026-12-18 M3-A).
  *
  * 이 파일은 바깥(구글시트·네이버·카톡·works·영업웹)을 **부르지 않습니다**. Supabase 만 씁니다.
@@ -345,27 +345,53 @@ export async function readStockAssetKeys(opts: StockReadOpts = {}): Promise<Stoc
   }, 'readStockAssetKeys');
 }
 
-/** 담기 전용 가벼운 지문 줄 — 칸 다섯(category·sheet_row·sheet_fingerprint·asset_id + 사라짐 판정용 removed_at) */
+/** 담기 전용 가벼운 지문 줄 — 칸 다섯(category·sheet_row·sheet_fingerprint·asset_id + 사라짐 판정용 removed_at) + (SQL 67번 뒤) 칸 주인 둘 */
 export type StockDigestRow = {
   category: string;
-  sheet_row: number;
+  /** 앱이 만든 줄은 null(SQL 67번 ⓑ 뒤에만 생김 — 그 전에는 늘 숫자) */
+  sheet_row: number | null;
   sheet_fingerprint: string;
   asset_id: string;
   removed_at: string | null;
+  /** 앱이 원본인 칸 이름들(SQL 67번 전·`ownerAware` 가 아니면 없음 = 빈 목록으로 봄) */
+  app_fields?: string[] | null;
+  /** 앱에서 지운 때(SQL 67번 전·`ownerAware` 가 아니면 없음) */
+  app_deleted_at?: string | null;
 };
 
 const DIGEST_COLS = 'category,sheet_row,sheet_fingerprint,asset_id,removed_at';
+/** 칸 주인 판정까지 읽을 때(SQL 67번 뒤) */
+const DIGEST_OWNER_COLS = `${DIGEST_COLS},app_fields,app_deleted_at`;
+
+/**
+ * 칸 주인 칸(SQL 67번 ⓐⓒ)이 DB 에 있는가 — **작은 질의 하나**(1줄)로 확인합니다. 담기 한 번에 한 번만 부르세요.
+ *  - 있으면 true / 칸 없음(42703·PGRST204 + 칸 이름 낱말 경계)이면 false → 호출자가 **옛 모양 그대로** 돕니다.
+ *  - 그 밖 오류(권한·연결)는 **던집니다** — 모르는 채로 옛 모양으로 가면 앱이 만든 줄을 쓸어낼 수 있어서입니다.
+ */
+export async function probeStockOwnerColumns(): Promise<boolean> {
+  const sb = admin();
+  const { error } = await sb.from(STOCK_ASSETS_TABLE).select('app_fields,app_deleted_at').limit(1);
+  if (!error) return true;
+  if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return false;
+  throw storeFail('probeStockOwnerColumns', error);
+}
 
 /**
  * 담기가 지문 비교에 쓰는 가벼운 읽기(2026-12-17 M0-D) — 필요한 칸만, 1,000줄 페이지로 끝까지.
  * (readStockAssetKeys 는 id·import_run 같은 칸까지 읽어 무겁고 다른 곳이 쓰므로 그대로 둠.
  *  removed_at 은 "사라짐 표시가 있으면 지문이 같아도 다시 쓴다" 판정에 필요해서 더함.)
+ *
+ * `ownerAware: true`(2026-12-19 W-A3) 이면 칸 주인 둘(app_fields·app_deleted_at)도 같이 읽습니다 —
+ * **SQL 67번 뒤에만** 넘기세요(`probeStockOwnerColumns()` 가 true 일 때). 안 넘기면 예전과 글자까지 같음.
  */
-export async function readStockAssetDigests(opts: { categories?: readonly string[] } = {}): Promise<StockDigestRow[]> {
+export async function readStockAssetDigests(
+  opts: { categories?: readonly string[]; ownerAware?: boolean } = {},
+): Promise<StockDigestRow[]> {
   const sb = admin();
   const cats = opts.categories;
+  const cols = opts.ownerAware ? DIGEST_OWNER_COLS : DIGEST_COLS;
   return readPages<StockDigestRow>((from, to) => {
-    let q = sb.from(STOCK_ASSETS_TABLE).select(DIGEST_COLS);
+    let q = sb.from(STOCK_ASSETS_TABLE).select(cols);
     if (cats && cats.length) q = q.in('category', [...cats]);
     return q.order('category', { ascending: true }).order('sheet_row', { ascending: true }).range(from, to);
   }, 'readStockAssetDigests');
@@ -602,6 +628,44 @@ export async function upsertStockAssets(rows: readonly NewStockAsset[], runId: s
   return out;
 }
 
+/**
+ * **칸 주인이 있는 줄만** 한 줄씩 고치기(2026-12-19 W-A3) — `excludeFields` 에 든 칸은 **시트 값으로 덮지 않습니다**
+ * (앱이 원본인 칸). 묶음 upsert 는 줄마다 칸을 달리 보낼 수 없어서 이 줄들만 따로 다룹니다(운영: 당분간 0줄).
+ * 열쇠 (category, sheet_row) 로 **update 만**(없는 줄을 새로 만들지 않음 — 주인이 있다는 건 줄이 이미 있다는 뜻).
+ * 앱이 지운 줄은 부르는 쪽이 아예 안 넘깁니다.
+ */
+export async function updateOwnedStockAssets(
+  items: readonly { row: NewStockAsset; excludeFields: readonly string[] }[],
+  runId: string,
+): Promise<StockWriteOutcome> {
+  const out: StockWriteOutcome = { written: 0, failed: [] };
+  if (!items.length) return out;
+  const sb = admin();
+  const at = nowIso();
+  for (const { row, excludeFields } of items) {
+    const bad = checkStockAssetRow(row);
+    if (bad) {
+      out.failed.push({ category: row.category, sheet_row: row.sheet_row, code: bad.why, field: bad.field });
+      continue;
+    }
+    const payload = assetPayload(row, runId, at);
+    for (const f of excludeFields) delete payload[f];
+    const { error } = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .update(payload)
+      .eq('category', row.category)
+      .eq('sheet_row', row.sheet_row);
+    if (!error) {
+      out.written += 1;
+      continue;
+    }
+    if (ROW_LEVEL_CODES.has(String(error.code ?? ''))) {
+      out.failed.push({ category: row.category, sheet_row: row.sheet_row, code: String(error.code ?? 'unknown'), field: '' });
+    } else throw storeFail('updateOwnedStockAssets', error);
+  }
+  return out;
+}
+
 export type RemovedOutcome = { removed: number; byCategory: Record<string, number> };
 
 /**
@@ -615,15 +679,21 @@ export async function markRemovedStockAssets(
   runId: string,
   seenKeys: ReadonlySet<string>,
   categories: readonly string[],
+  /**
+   * 2026-12-19 W-A3 — true 면 **앱이 만든 줄(sheet_row 가 null)** 과 **앱에서 지운 줄(app_deleted_at)** 을 쓸어내기에서 뺍니다.
+   * **SQL 67번 뒤에만** true 로 넘기세요(`probeStockOwnerColumns()`). 안 넘기면 예전과 글자까지 같음.
+   */
+  opts: { ownerAware?: boolean } = {},
 ): Promise<RemovedOutcome> {
   const out: RemovedOutcome = { removed: 0, byCategory: {} };
   if (!categories.length) return out;
   const sb = admin();
-  const alive = await readPages<{ id: string; category: string; sheet_row: number }>(
+  const ownerAware = Boolean(opts.ownerAware);
+  const alive = await readPages<{ id: string; category: string; sheet_row: number | null; app_deleted_at?: string | null }>(
     (from, to) =>
       sb
         .from(STOCK_ASSETS_TABLE)
-        .select('id,category,sheet_row')
+        .select(ownerAware ? 'id,category,sheet_row,app_deleted_at' : 'id,category,sheet_row')
         .in('category', [...categories])
         .is('removed_at', null)
         .order('category', { ascending: true })
@@ -631,7 +701,11 @@ export async function markRemovedStockAssets(
         .range(from, to),
     'readStockAssetKeys',
   );
-  const gone = alive.filter((r) => !seenKeys.has(stockRowKey(r.category, r.sheet_row)));
+  const gone = alive.filter((r) => {
+    // 앱이 만든·앱이 지운 줄은 시트에 없는 게 정상 — 쓸어내지 않음
+    if (ownerAware && (r.sheet_row == null || r.app_deleted_at)) return false;
+    return r.sheet_row != null && !seenKeys.has(stockRowKey(r.category, r.sheet_row));
+  });
   if (!gone.length) return out;
 
   const at = nowIso();
