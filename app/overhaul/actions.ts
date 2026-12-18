@@ -20,7 +20,8 @@ import { headers } from 'next/headers';
 import type { Asset } from '@/lib/types';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
-import { applyOverhaulStock, type OverhaulStockTask } from '@/lib/overhaulSpec/apply';
+import { applyOverhaulStock, stockSpecFromRecord, type OverhaulStockTask } from '@/lib/overhaulSpec/apply';
+import { buildOverhaulConfirm, overhaulDiffValues, parseOverhaulOverrides, parseOverhaulSeen } from '@/lib/overhaulSpec/diff';
 import {
   OVERHAUL_FIELD_MAX,
   OVERHAUL_IMPORT_AUTO_MAX,
@@ -45,7 +46,7 @@ import {
   OVERHAUL_HIDE_WHY,
   type OverhaulHideKind,
 } from '@/lib/overhaulSpec/hide';
-import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locationStatusOf, shelfHints } from '@/lib/overhaulSpec/judge';
+import { addDays, existingSameDay, isOverhaulPc, judgeDevice, kstTodayOf, locationStatusOf, pickTwoLatest, shelfHints } from '@/lib/overhaulSpec/judge';
 import { isForeignRecord, OVERHAUL_VENDOR_REQUIRED_TEXT } from '@/lib/overhaulSpec/owner';
 import { duplicateFlags, splitOverhaulPaste } from '@/lib/overhaulSpec/paste';
 import { recordFingerprint, sheetBottomDiffers } from '@/lib/overhaulSpec/mirrorPlan';
@@ -103,6 +104,7 @@ import type {
   MirrorResult,
   OverhaulAssetMac,
   OverhaulBoardResult,
+  OverhaulConfirmView,
   OverhaulDeviceFind,
   OverhaulDeviceView,
   OverhaulExisting,
@@ -124,6 +126,7 @@ import type {
   OverhaulSaveResult,
   OverhaulSaveRow,
   OverhaulSearchResult,
+  OverhaulSeenValues,
   OverhaulSheetStatus,
   OverhaulSlots,
   OverhaulStockView,
@@ -211,12 +214,16 @@ function judge(ctx: JudgeCtx, record: JudgeRecord, stock: Asset | undefined): De
 
 function stockView(a: Asset | undefined): OverhaulStockView | undefined {
   if (!a || !isOverhaulPc(a.category)) return undefined;
-  return { category: a.category, model: a.model, gubun: a.gubunCode, location: a.location, specLabel: a.specLabel };
+  // 칸 이름을 적어 옮겨 담음 — **펼치기 금지**. serialNo 는 "왜 다른지"를 보여 주려고(2026-12-18 D6) — 영업웹 창구엔 안 보냄
+  return { category: a.category, model: a.model, gubun: a.gubunCode, location: a.location, specLabel: a.specLabel, serialNo: a.serialNo };
 }
 
-const judgeRecordOf = (r: OverhaulSpecRow): JudgeRecord => ({
+// serialAlts 는 DB 에 저장하지 않으므로(판정에만 씀) 원문이 손에 있는 호출자가 따로 넘깁니다.
+// 안 넘기면 저장 단계가 BIOS 값 하나로만 판정해, 미리보기에서 통과한 기기가 저장에서 거절됩니다(2026-12-18 품질실).
+const judgeRecordOf = (r: OverhaulSpecRow, serialAlts?: readonly string[]): JudgeRecord => ({
   overhaulDate: r.overhaul_date,
   serialRaw: r.serial_raw,
+  serialAlts,
   specLabel: r.spec_label,
   assetId: r.asset_id,
   rawAssetId: r.raw_asset_id,
@@ -229,8 +236,12 @@ const FOREIGN_MIRROR_TEXT = '남의 기기라 오버홀 시트에는 안 적어�
 /** 남의 기기는 IT재고 B·J 에도 안 씀(§8-3) — 옛 화면이 ☑·📍 를 보냈을 때만 보임 */
 const FOREIGN_STOCK_TEXT = '남의 기기라 IT재고에는 안 적어요.';
 
-/** 같은 날 기록 — 우리 기기는 자산번호(asset_key), 남의 기기는 foreign_key 로 **따로** 모아 둠 */
-type SameDay = { ours: Map<string, OverhaulSpecRow[]>; foreign: Map<string, OverhaulSpecRow[]> };
+/**
+ * 같은 날 기록 — 우리 기기는 자산번호(asset_key), 남의 기기는 foreign_key 로 **따로** 모아 둠.
+ * `allOurs` = 그 읽기에서 같이 온 **우리 기기 전체 활성 기록**(2026-12-18 — "지난 오버홀과 달라진 것" ② 묶음에 씀).
+ * 예전엔 같은 날 줄만 쓰고 나머지를 버렸음 → 담아 두기만 하므로 **DB 읽기 수가 안 늘어남**(§3-3).
+ */
+type SameDay = { ours: Map<string, OverhaulSpecRow[]>; foreign: Map<string, OverhaulSpecRow[]>; allOurs: Map<string, OverhaulSpecRow[]> };
 
 /**
  * 같은 기기·같은 날 기록(취소 안 된 것 — M6). 표가 없으면 null(미리보기는 됨).
@@ -247,14 +258,17 @@ async function readSameDay(prepared: readonly Prepared[], date: string): Promise
       readOverhaulActiveByKeys(ourKeys),
       foreignKeys.length ? readOverhaulActiveByForeignKeys(foreignKeys) : Promise.resolve([] as OverhaulSpecRow[]),
     ]);
-    const out: SameDay = { ours: new Map(), foreign: new Map() };
+    const out: SameDay = { ours: new Map(), foreign: new Map(), allOurs: new Map() };
     const put = (m: Map<string, OverhaulSpecRow[]>, key: string, r: OverhaulSpecRow) => {
       if (!key) return;
       const list = m.get(key) ?? [];
       list.push(r);
       m.set(key, list);
     };
-    for (const r of ourRows) if (r.overhaul_date === date) put(out.ours, r.asset_key, r);
+    for (const r of ourRows) {
+      put(out.allOurs, r.asset_key, r);
+      if (r.overhaul_date === date) put(out.ours, r.asset_key, r);
+    }
     for (const r of foreignRows) if (r.overhaul_date === date) put(out.foreign, r.foreign_key, r);
     return out;
   } catch (err) {
@@ -288,7 +302,77 @@ function judgeOf(ctx: JudgeCtx, p: Prepared, date: string): DeviceJudgement {
   if (isForeignRecord(p)) {
     return judge(ctx, { overhaulDate: date, serialRaw: '', specLabel: p.summary.specLabel, assetId: '', rawAssetId: '' }, undefined);
   }
-  return judge(ctx, { overhaulDate: date, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
+  return judge(ctx, { overhaulDate: date, serialRaw: p.serialRaw, serialAlts: p.serialAlts, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId }, p.stock);
+}
+
+/**
+ * 지난 오버홀 기록 한 줄(2026-12-18 ② 묶음) — **추가 읽기 0**(이미 읽어 둔 활성 기록에서 고름).
+ * `skip` = 이번 기록 자신(판은 id, 미리보기는 같은 원문 지문). 차례는 judge.pickTwoLatest(DB 정렬에 안 기댐).
+ */
+/** 저장된 기록 한 줄 → ② "지난 오버홀과 달라진 것" 비교값(열쇠는 overhaulDiffValues 한 곳 — 사본 금지) */
+function recordDiffValues(r: OverhaulSpecRow): Record<string, string> {
+  return overhaulDiffValues({
+    os: r.os ?? '',
+    cpu: r.cpu ?? '',
+    board: r.board ?? '',
+    memory: r.memory ?? '',
+    gpu: r.gpu ?? '',
+    ssd: r.ssd ?? '',
+    hdd: r.hdd ?? '',
+    serialRaw: r.serial_raw ?? '',
+    macAddress: r.mac_address ?? '',
+  });
+}
+
+function prevRecordOf(rows: readonly OverhaulSpecRow[] | undefined, skip: (r: OverhaulSpecRow) => boolean): OverhaulSpecRow | null {
+  if (!rows || !rows.length) return null;
+  const [a, b] = pickTwoLatest(rows.map((r) => ({ overhaulDate: r.overhaul_date, createdAt: r.created_at, r })));
+  const pick = a && skip(a.r) ? b : a;
+  return pick ? pick.r : null;
+}
+
+/**
+ * `왜 다른지 보기` 창 한 대 — 판정·글자는 **순수 diff.ts 한 곳**(buildOverhaulConfirm). 여기서는 칸을 옮겨 담기만 합니다.
+ * 시트·DB 를 더 읽지 않음 — 미리보기·판이 **이미 읽은 값**만 씀(§3-3).
+ */
+function confirmViewOf(s: {
+  assetId: string;
+  stock: Asset | undefined;
+  /** IT재고에서 못 찾았을 때 보여 줄 품목 */
+  category: string;
+  serialRaw: string;
+  serialAlts: readonly string[];
+  /** 기록 6조각 */
+  specLabel: string;
+  /** 기록 구분 */
+  gubun: string;
+  values: Record<string, string>;
+  /** 지난 오버홀 기록 값(없으면 null) — recordDiffValues 결과 */
+  prev: Record<string, string> | null;
+  prevDate: string;
+  j: DeviceJudgement;
+}): OverhaulConfirmView {
+  const stock = s.stock;
+  return buildOverhaulConfirm({
+    serial: s.j.serial,
+    serialRaw: s.serialRaw,
+    serialAlts: s.serialAlts,
+    stockSerial: stock?.serialNo ?? '',
+    assetId: s.assetId,
+    stockSpecLabel: stock?.specLabel ?? '',
+    specAfter: stockSpecFromRecord(s.specLabel) ?? '',
+    stockGubun: stock?.gubunCode ?? '',
+    recordGubun: s.gubun,
+    values: s.values,
+    prevValues: s.prev,
+    prevDate: s.prevDate,
+    found: !!stock,
+    category: stock?.category ?? s.category,
+    model: stock?.model ?? '',
+    location: stock?.location ?? '',
+    locationStatus: s.j.placeCheck.locationStatus,
+    reshipped: s.j.reshipped,
+  });
 }
 
 // ───────── ① 미리보기 ─────────
@@ -315,6 +399,8 @@ export async function previewOverhaulPaste(
 
     const blocks: PasteBlockView[] = prepared.map((p, i) => {
       const j = judgeOf(ctx, p, d.date);
+      // ② "지난 오버홀과 달라진 것" — 이미 읽은 줄에서 고름(추가 읽기 0). 이번에 붙인 그 원문 줄은 빼고 그 앞 기록
+      const prevRow = prevRecordOf(same?.allOurs.get(p.assetKey), (r) => r.raw_hash !== '' && r.raw_hash === p.rawHash);
       const existing: OverhaulExisting = same ? existingSameDay(sameDayOf(same, p).map((r) => ({ rawHash: r.raw_hash })), p.rawHash) : 'none';
       return {
         index: p.block.index,
@@ -342,6 +428,23 @@ export async function previewOverhaulPaste(
         place: j.placeCheck,
         shelfHints: j.placeCheck.place && p.stock ? shelfHints(inv.assets, p.stock.category, p.stock.gubunCode, OVERHAUL_SHELF_HINT_COUNT) : [],
         problem: p.problem,
+        // 남의 기기·IT재고에서 못 찾은 줄은 대조할 상대가 없어 창을 안 만듦(★ 불변식 F)
+        confirm:
+          isForeignRecord(p) || !p.stock
+            ? undefined
+            : confirmViewOf({
+                assetId: p.assetId,
+                stock: p.stock,
+                category: p.category,
+                serialRaw: p.serialRaw,
+                serialAlts: p.serialAlts,
+                specLabel: p.summary.specLabel,
+                gubun: p.summary.gubun,
+                values: overhaulDiffValues({ ...p.parts, serialRaw: p.serialRaw, macAddress: p.macAddress }),
+                prev: prevRow ? recordDiffValues(prevRow) : null,
+                prevDate: prevRow ? prevRow.overhaul_date ?? '' : '',
+                j,
+              }),
       };
     });
     const ok = { ok: true as const, blocks, inventoryFailed: inv.failedTabs };
@@ -423,10 +526,22 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
     const offIds = new Set<string>();
     /** 남의 기기 기록 — 시트 거울에 **영영 안 붙음**(§8-3). savedIds 에 안 담아 거울에 번호조차 안 넘김 */
     const foreignIds = new Set<string>();
-    /** IT재고에 쓸 기기 — spec = ☑ 사양도 바꾸기 · location = 사람이 적은 선반(빈 칸이면 위치 안 씀) */
-    const stockWanted: { index: number; recordId: string; p: Prepared; spec: boolean; location: string }[] = [];
+    /**
+     * IT재고에 쓸 기기 — spec = ☑ 사양도 바꾸기 · location = 사람이 적은 선반(빈 칸이면 위치 안 씀)
+     *  · fixSerial·overrides·seen = `왜 다른지 보기` 창에서 사람이 확인한 것(2026-12-18 2차). 안 보내면 예전과 똑같이 막힘.
+     */
+    const stockWanted: {
+      index: number;
+      recordId: string;
+      p: Prepared;
+      spec: boolean;
+      location: string;
+      fixSerial: boolean;
+      overrides?: string[];
+      seen?: OverhaulSeenValues;
+    }[] = [];
     /** 남의 기기인데 옛 화면이 ☑·📍 를 보냄 — 안 쓰고 그 줄에 쉬운 말로 알림 */
-    const stockRefused: { index: number; spec: boolean; location: boolean }[] = [];
+    const stockRefused: { index: number; spec: boolean; location: boolean; serial: boolean }[] = [];
     for (let i = 0; i < prepared.length; i++) {
       const p = prepared[i];
       const idx = p.block.index;
@@ -484,10 +599,25 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       const wantSpec = edit?.specToStock === true;
       // 위치는 필수가 아님 — 적었을 때만 IT재고 J 를 씀(서버가 checkPlaceLocation·판정을 다시 봄)
       const wantLocation = str(edit?.location, OVERHAUL_FIELD_MAX.placed_location + 1);
-      // 남의 기기는 IT재고 B·J 에 **안 씀**(§8-3) — 화면이 ☑·📍 를 숨기지만 서버에서도 여기서 가름
-      if (foreign && (wantSpec || wantLocation !== '')) stockRefused.push({ index: idx, spec: wantSpec, location: wantLocation !== '' });
-      const wantStock = !foreign && (wantSpec || wantLocation !== '');
-      const stockOf = (recordId: string) => ({ index: idx, recordId, p, spec: wantSpec, location: wantLocation });
+      // 2026-12-18 2차 — 확인 창에서 켠 것만. 값(시리얼 글자)은 안 받음: apply.ts 가 그 기록 serial_raw 를 씀(D20)
+      const wantFixSerial = edit?.fixSerial === true;
+      const overrides = parseOverhaulOverrides(edit?.overrides);
+      const seen = overrides.length || wantFixSerial ? parseOverhaulSeen(edit?.seen) : undefined;
+      // 남의 기기는 IT재고 B·J·시리얼에 **안 씀**(§8-3) — 화면이 ☑·📍 를 숨기지만 서버에서도 여기서 가름
+      if (foreign && (wantSpec || wantLocation !== '' || wantFixSerial)) {
+        stockRefused.push({ index: idx, spec: wantSpec, location: wantLocation !== '', serial: wantFixSerial });
+      }
+      const wantStock = !foreign && (wantSpec || wantLocation !== '' || wantFixSerial);
+      const stockOf = (recordId: string) => ({
+        index: idx,
+        recordId,
+        p,
+        spec: wantSpec,
+        location: wantLocation,
+        fixSerial: wantFixSerial,
+        overrides: overrides.length ? overrides : undefined,
+        seen,
+      });
       if (sameRaw) {
         results.push({ index: idx, saved: 'already', recordId: sameRaw.id, reason: '같은 원문이 이미 저장돼 있어요.' });
         if (wantStock) stockWanted.push(stockOf(sameRaw.id));
@@ -595,6 +725,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
       if (!res || (res.saved !== 'new' && res.saved !== 'updated' && res.saved !== 'already')) continue;
       if (w.spec) res.stockSpec = { state: 'skipped', text: FOREIGN_STOCK_TEXT };
       if (w.location) res.stockPlace = { state: 'skipped', text: FOREIGN_STOCK_TEXT };
+      if (w.serial) res.stockSerial = { state: 'skipped', text: FOREIGN_STOCK_TEXT };
     }
 
     // 시트 거울(스위치·환경값이 꺼져 있으면 시트 호출 0)
@@ -633,16 +764,22 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
           const skipped = { state: 'skipped' as const, text: '이 기기에 더 최근 오버홀 기록이 있어 IT재고를 안 바꿨어요.' };
           if (w.spec) res.stockSpec = skipped;
           if (w.location) res.stockPlace = skipped;
+          if (w.fixSerial) res.stockSerial = skipped;
           continue;
         }
         tasks.push({
           key: String(w.index),
           row: w.p.stock ?? null,
           missing: w.p.find === 'found' ? undefined : w.p.find === 'not_pc' || w.p.find === 'read_failed' ? w.p.find : 'not_found',
-          record: { id: rec.id, specLabel: rec.spec_label, overhaulDate: rec.overhaul_date },
-          judgement: judge(ctx, judgeRecordOf(rec), w.p.stock),
+          record: { id: rec.id, specLabel: rec.spec_label, overhaulDate: rec.overhaul_date, serialRaw: rec.serial_raw },
+          judgement: judge(ctx, judgeRecordOf(rec, w.p.serialAlts), w.p.stock),
           location: w.location || undefined,
           spec: w.spec,
+          // 2026-12-18 2차 — 확인 창에서 켠 것만. 값은 apply.ts 가 **기록 serial_raw** 로 씀(화면 글자 안 받음 — D20)
+          serial: w.fixSerial,
+          overrides: w.overrides,
+          seen: w.seen,
+          confirmBy: worker,
         });
       }
       const applied = await applyOverhaulStock(tasks, { stopAtMs: startedAt + FUNCTION_MAX_MS - OVERHAUL_MIN_REMAINING_MS });
@@ -651,6 +788,7 @@ export async function saveOverhaulPaste(input: OverhaulSaveInput): Promise<Overh
         if (!res) continue;
         if (o.spec) res.stockSpec = o.spec;
         if (o.location) res.stockPlace = o.location;
+        if (o.serial) res.stockSerial = o.serial;
       }
     }
     console.info(`${OVERHAUL_LOG_TAG} save`, results.length, results.filter((r) => r.saved === 'new' || r.saved === 'updated').length);
@@ -789,10 +927,19 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       const a = r.asset_key ? inv.pcByKey.get(r.asset_key) : undefined;
       if (a) candidates.set(r.asset_key, a);
     }
-    const latest = await readOverhaulLatestByKeys([...candidates.keys()]);
-    const withRecord = [...latest.entries()].flatMap(([key, rec]) => {
+    // 2026-12-18 2차 — 읽기는 **예전과 같은 한 번**(readOverhaulLatestByKeys 가 속으로 부르던 함수를 바로 부름).
+    // 줄을 버리지 않고 기기마다 모아 두었다가 [가장 최근, 그 앞] 둘을 뽑음(② "지난 오버홀과 달라진 것" 비교용 — 추가 읽기 0).
+    const byKey = new Map<string, OverhaulSpecRow[]>();
+    for (const r of await readOverhaulActiveByKeys([...candidates.keys()])) {
+      const list = byKey.get(r.asset_key);
+      if (list) list.push(r);
+      else byKey.set(r.asset_key, [r]);
+    }
+    const withRecord = [...byKey.entries()].flatMap(([key, rows]) => {
       const a = candidates.get(key);
-      return a ? [{ key, rec, a }] : [];
+      if (!a) return [];
+      const [first, second] = pickTwoLatest(rows.map((r) => ({ overhaulDate: r.overhaul_date, createdAt: r.created_at, r })));
+      return first ? [{ key, rec: first.r, prev: second ? second.r : null, a }] : [];
     });
     const ctx = await loadJudgeCtx(inv, withRecord.map((x) => x.a), today);
     const sheetRows = sheet?.ok ? sheet.rows : [];
@@ -801,7 +948,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
     const devices: OverhaulDeviceView[] = [];
     let waiting = 0;
     let hiddenCount = 0;
-    for (const { key, rec, a } of withRecord) {
+    for (const { key, rec, prev, a } of withRecord) {
       if (!isOverhaulPc(a.category)) continue;
       const j = judge(ctx, judgeRecordOf(rec), a);
       if (j.lists.waiting) waiting += 1;
@@ -839,6 +986,20 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
           showBottom &&
           sheetBottomDiffers(sheetRows, lines, key, rec.sheet_fingerprint ?? recordFingerprint({ assetId: rec.asset_id, overhaulDate: rec.overhaul_date, rawHash: rec.raw_hash }, sha256Hex)),
         shelfHints: j.lists.place ? shelfHints(inv.assets, a.category, a.gubunCode, OVERHAUL_SHELF_HINT_COUNT) : [],
+        // 2026-12-18 2차 — `왜 다른지 보기` 창이 쓰는 한 대(§3-3 — **이미 읽은 값으로** 같이 내려보냄, 추가 읽기 0)
+        confirm: confirmViewOf({
+          assetId: a.assetId,
+          stock: a,
+          category: a.category,
+          serialRaw: rec.serial_raw,
+          serialAlts: [],
+          specLabel: rec.spec_label,
+          gubun: rec.gubun,
+          values: recordDiffValues(rec),
+          prev: prev ? recordDiffValues(prev) : null,
+          prevDate: prev ? prev.overhaul_date ?? '' : '',
+          j,
+        }),
       });
     }
     const mirrorPending = await countOverhaulMirrorPending();
@@ -946,13 +1107,27 @@ export async function importOverhaulSheet(): Promise<OverhaulImportResult | Miss
 
 /** 위치 적기 — 기기마다 IT재고 J(+ ☑ 면 B). 서버가 판정·위치 검사를 다시(apply.ts). 한 번에 OVERHAUL_STOCK_MAX_DEVICES 대 */
 export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<OverhaulPlaceResult | MissingTable> {
-  await requireUser();
+  const user = await requireUser();
   const startedAt = Date.now();
   const g = await guard();
   if (g) return fail(g);
   try {
+    // 자산 이력 메모 꼬리에 들어갈 이름(D12) — 로그인 이름이 있으면 그것, 없으면 화면이 넘긴 이름
+    const by = str(user?.name ?? '', OVERHAUL_FIELD_MAX.worker) || str(input?.by, OVERHAUL_FIELD_MAX.worker);
     const list = (Array.isArray(input?.devices) ? input.devices : [])
-      .map((d) => ({ assetId: str(d?.assetId, OVERHAUL_FIELD_MAX.asset_id), location: str(d?.location, 60), spec: d?.spec === true }))
+      .map((d) => {
+        // 2026-12-18 2차 — 막이 뚫기·시리얼 고치기는 확인 창에서 켠 것만. 값(시리얼 글자)은 안 받음: apply.ts 가 기록 serial_raw 를 씀(D20)
+        const overrides = parseOverhaulOverrides(d?.overrides);
+        const fixSerial = d?.fixSerial === true;
+        return {
+          assetId: str(d?.assetId, OVERHAUL_FIELD_MAX.asset_id),
+          location: str(d?.location, 60),
+          spec: d?.spec === true,
+          fixSerial,
+          overrides: overrides.length ? overrides : undefined,
+          seen: overrides.length || fixSerial ? parseOverhaulSeen(d?.seen) : undefined,
+        };
+      })
       .filter((d) => d.assetId);
     if (!list.length) return fail('위치를 적을 기기를 골라 주세요.');
     const seen = new Set<string>();
@@ -977,10 +1152,15 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
         key: d.assetId,
         row: f.asset ?? null,
         missing: f.find === 'found' ? undefined : f.find === 'not_pc' || f.find === 'read_failed' ? f.find : 'not_found',
-        record: rec ? { id: rec.id, specLabel: rec.spec_label, overhaulDate: rec.overhaul_date } : null,
+        record: rec ? { id: rec.id, specLabel: rec.spec_label, overhaulDate: rec.overhaul_date, serialRaw: rec.serial_raw } : null,
         judgement: rec ? judge(ctx, judgeRecordOf(rec), f.asset) : null,
         location: d.location || undefined, // 빈 위치 = 위치는 안 씀(사양 ☑ 만 가능)
         spec: d.spec,
+        // 2026-12-18 2차 — 확인 창에서 켠 것만(서버가 화면 말을 안 믿고 seen 이 방금 읽은 값과 글자가 같을 때만 뚫림)
+        serial: d.fixSerial,
+        overrides: d.overrides,
+        seen: d.seen,
+        confirmBy: by,
       };
     });
     const applied = await applyOverhaulStock(tasks, { stopAtMs: startedAt + FUNCTION_MAX_MS - OVERHAUL_MIN_REMAINING_MS });
@@ -990,8 +1170,14 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
         assetId: o.key,
         location: o.location ?? { state: 'skipped' as const, text: '위치를 안 적었어요.' },
         ...(o.spec ? { spec: o.spec } : {}),
+        ...(o.serial ? { serial: o.serial } : {}),
       })),
-      ...over.map((d) => ({ assetId: d.assetId, location: stoppedRes, ...(d.spec ? { spec: stoppedRes } : {}) })),
+      ...over.map((d) => ({
+        assetId: d.assetId,
+        location: stoppedRes,
+        ...(d.spec ? { spec: stoppedRes } : {}),
+        ...(d.fixSerial ? { serial: stoppedRes } : {}),
+      })),
     ];
     return { ok: true, results, stopped: applied.stopped + over.length };
   } catch (err) {

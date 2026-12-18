@@ -135,6 +135,11 @@ export type ParsedRaw = {
   rawAssetId: string;
   /** `[시리얼 번호 (S/N)]` 첫 줄 그대로(앞뒤 공백만 뗌) — 없으면 '' */
   serialRaw: string;
+  /**
+   * 그 블록의 **둘째 줄부터**(2026-12-18 §11 — 메인보드·제품·자산태그 시리얼). 최대 5개·각 60자, 겹침 뺌.
+   * 저장은 안 함(1차 — D23) — 시리얼 판정(judge.checkSerial)에 **같이** 넘겨 "하나라도 같으면 같은 기기"로 보는 데만 씁니다.
+   */
+  serialAlts: string[];
   /** 새 판·호스트네임 판·옛 판이 부품을 읽음(그 밖 = false — "칸을 직접 적어 주세요") */
   readable: boolean;
   boardMaker: string;
@@ -207,6 +212,11 @@ export type JudgeMovement = {
 export type JudgeRecord = {
   overhaulDate: string | null;
   serialRaw: string;
+  /**
+   * 다른 자리에서 읽은 시리얼(2026-12-18 §11 — BIOS 말고 메인보드·제품·자산태그). **저장 시점에만** 채움(DB 에 없는 값).
+   * 안 넘기면 예전과 똑같이 serialRaw 하나로만 봅니다.
+   */
+  serialAlts?: readonly string[];
   /** 기록 spec_label('' = 못 정함) */
   specLabel: string;
   /** 기록 asset_id(사람이 고친 번호 포함 — 저장된 값) */
@@ -455,6 +465,11 @@ export type OverhaulStockView = {
   location: string;
   /** IT재고 B */
   specLabel: string;
+  /**
+   * IT재고 시리얼 **전체 글자**(2026-12-18 D6 — 원문 시리얼은 이미 화면에 가므로, 가리면 "어디서 갈리는지"를 못 봄).
+   * 밖으로 나가는 창구(영업웹 it-device/1)는 여전히 **안 보냄** — 거기에 넣지 말 것. 없으면 ''(옛 응답).
+   */
+  serialNo?: string;
 };
 
 /**
@@ -513,6 +528,11 @@ export type PasteBlockView = {
    *  · unreadable 부품 못 읽음(칸을 직접 적으면 저장됨) · no_vendor 남의 기기인데 업체명이 빔(2026-12-16)
    */
   problem: '' | 'headless' | 'too_long' | 'no_asset_id' | 'unreadable' | 'no_vendor';
+  /**
+   * `왜 다른지 보기` 창에 쓸 값(2026-12-18 2차 — **추가 읽기 0**, 미리보기가 이미 읽은 값으로 서버가 만듦).
+   * 남의 기기·IT재고에서 못 찾은 줄에는 없음.
+   */
+  confirm?: OverhaulConfirmView;
 };
 
 export type OverhaulPreviewResult =
@@ -542,6 +562,15 @@ export type OverhaulSaveEdit = {
   replaceSameDay?: boolean;
   /** IT재고 B 도 바꾸기(스위치 켜졌을 때만 실제로 씀) */
   specToStock?: boolean;
+  /**
+   * `왜 다른지 보기` 창에서 사람이 체크한 막이(2026-12-18 D7·D18 — `serial`·`sold`·`disposed`·`reshipped`).
+   * **seen 과 짝**: 서버(apply.ts)가 방금 읽은 값과 글자가 같을 때만 통과시키고, 아니면 통째로 무시합니다(§7-3).
+   */
+  overrides?: string[];
+  /** 그 창이 보여 준 두 시리얼·IT재고 위치 — 없으면 overrides·fixSerial 둘 다 안 통함 */
+  seen?: OverhaulSeenValues;
+  /** `IT재고 시리얼도 이 번호로`(D19) — **값은 안 보냄**(서버가 그 기록 serial_raw 를 씀) */
+  fixSerial?: boolean;
 };
 
 export type OverhaulSaveInput = {
@@ -576,6 +605,8 @@ export type OverhaulSaveRow = {
   stockSpec?: StockResult;
   /** 위치를 적었을 때만 — IT재고 J 쓰기 결과 */
   stockPlace?: StockResult;
+  /** `IT재고 시리얼도 이 번호로`를 켰을 때만 — 시리얼 칸 쓰기 결과(2026-12-18) */
+  stockSerial?: StockResult;
   /** 소요시간을 적었을 때만 — written · no_column(SQL 블록 B 전) · failed */
   workTime?: { state: 'written' | 'no_column' | 'failed'; text: string };
 };
@@ -640,6 +671,11 @@ export type OverhaulDeviceView = {
    * 지문이 낡았으면 그 줄은 다음 읽기에서 저절로 다시 뜸(덜 숨기는 쪽이 안전).
    */
   hideKeys?: Partial<Record<OverhaulHideKind, string>>;
+  /**
+   * `왜 다른지 보기` 창에 쓸 값(2026-12-18 2차 — `사양 다름`·`확인 필요` 목록).
+   * 판을 읽을 때 **이미 읽은 값으로** 서버가 만듦 — 단추를 눌러도 구글시트·DB 를 더 읽지 않음(§3-3).
+   */
+  confirm?: OverhaulConfirmView;
 };
 
 /** 치워 둔 쪽지 한 장(화면 — 숨긴 목록에 어느 칩·언제·누가·왜) */
@@ -727,9 +763,16 @@ export type OverhaulImportResult =
   | { ok: true; imported: number; linked: number; rawConflicts: number; failed: number; remaining: number }
   | { ok: false; error: string };
 
-/** ④ 위치 적기 */
-export type OverhaulPlaceInput = { devices: { assetId: string; location: string; spec?: boolean }[] };
-export type OverhaulPlaceRow = { assetId: string; location: StockResult; spec?: StockResult };
+/**
+ * ④ 위치 적기(+ 2026-12-17 부터 `사양 다름` 목록의 사양만 쓰기 — 빈 위치).
+ * 2026-12-18 2차: 막이를 사람이 보고 뚫은 줄은 `overrides`·`seen`(짝) 을 같이 보냄 — 서버가 방금 읽은 값과 글자가 같을 때만 통함(§7-3).
+ * `by` = 확인한 사람(자산 이력 메모 꼬리에만 — 본인 확인이 아님).
+ */
+export type OverhaulPlaceInput = {
+  devices: { assetId: string; location: string; spec?: boolean; overrides?: string[]; seen?: OverhaulSeenValues; fixSerial?: boolean }[];
+  by?: string;
+};
+export type OverhaulPlaceRow = { assetId: string; location: StockResult; spec?: StockResult; serial?: StockResult };
 export type OverhaulPlaceResult =
   | { ok: true; results: OverhaulPlaceRow[]; /** 429·시간 부족으로 멈춤 — 남은 기기 수 */ stopped: number }
   | { ok: false; error: string };
@@ -879,6 +922,117 @@ export type OverhaulInboxListResult =
 export type OverhaulInboxResolveResult =
   | { ok: true; kind: 'done'; message: string }
   | { ok: true; kind: 'hold'; problem: OverhaulInboxProblem; message: string }
+  | { ok: false; error: string; missingTable?: boolean };
+
+// ═════════════════════════ "바뀐 것" 상자 · 막이 뚫기(설계 docs/tasks/2026-12-18-overhaul-serial-mismatch.md §3-2·§5) ═════════════════════════
+//
+// 화면이 보는 값만 — **원문(raw_text)·호스트네임·업체명·구입처·매입가·담당자·시트 ID 는 담지 않음**.
+// 만드는 곳 = 순수 lib/overhaulSpec/diff.ts 한 곳(글자도 거기 한 곳 — 사본 금지).
+
+/** 다름 한 줄 — before 비교 대상(IT재고 값 / 지난 기록 값) · after 이번 오버홀 값. 둘 다 120자에서 자름 */
+export type OverhaulDiffLine = {
+  /** 'serial' · 'spec:RAM' · 'gubun' · 'board' 처럼 — 화면 key 로만 */
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+  tone: OverhaulTone;
+};
+
+/**
+ * 다름 상자(두 묶음).
+ *  stock = ① IT재고와 다른 것(시리얼 · 사양 6조각 · 구분)
+ *  prev  = ② 지난 오버홀과 달라진 것(OS·CPU·메인보드·메모리·그래픽·SSD·HDD·시리얼·MAC — autoRules DIFF_FIELDS 와 같은 목록)
+ *  hints = 저절로 붙는 한 줄 안내("메인보드를 갈면 시리얼이 바뀔 수 있어요" 등)
+ */
+export type OverhaulDiffView = {
+  stock: OverhaulDiffLine[];
+  prev: OverhaulDiffLine[];
+  /** 지난 기록 오버홀 날짜('' = 지난 기록 없음) */
+  prevDate: string;
+  hints: string[];
+};
+
+/** 사람이 "알고 넣을게요"로 뚫을 수 있는 막이(D18 — 넷뿐. 남의 기기·위치(J)는 **안 뚫음**) */
+export type OverhaulOverrideCode = 'serial' | 'sold' | 'disposed' | 'reshipped';
+
+/** 확인 창에 뜨는 막이 한 개 — 체크 하나씩(D10) */
+export type OverhaulBlockerView = {
+  code: OverhaulOverrideCode;
+  title: string;
+  warn: string;
+  /** 체크 옆에 쓰는 짧은 글 */
+  check: string;
+};
+
+/**
+ * IT재고 시리얼 칸을 이번에 읽은 번호로 고칠 수 있는 자리(2026-12-18 D19·D20 — "재고에 시리얼이 없었는데 사양만 반영됐어").
+ * **값은 화면에서 안 받음** — 서버가 기록(serial_raw)에서 다시 가져와 씁니다(여기 after 는 보여 주기용).
+ * null = 고칠 자리가 아님(같음 · 기본값 · 원문에 시리얼 없음 · IT재고에서 못 찾음).
+ */
+export type OverhaulSerialFixView = {
+  /** 'empty' = IT재고 칸이 비어 있음(덮어쓸 값이 없어 **기본 켜짐**) · 'diff' = 값이 달라 덮어씀(**기본 꺼짐**) */
+  kind: 'empty' | 'diff';
+  /** 지금 IT재고 시리얼('' = 빈칸) */
+  before: string;
+  /** 넣게 될 번호(= 이번에 읽은 첫 값) */
+  after: string;
+  /** 체크 옆 글 */
+  title: string;
+  /** 체크 아래 한 줄 */
+  warn: string;
+  /** 창을 열 때 켜 둘지 */
+  defaultOn: boolean;
+};
+
+/** 화면이 그때 본 값(§7-3) — 서버가 방금 읽은 값과 **글자가 같을 때만** overrides 를 통과시킴 */
+export type OverhaulSeenValues = {
+  /** 그 기록이 읽은 시리얼(serial_raw) */
+  serialRaw: string;
+  /** IT재고 시리얼 */
+  stockSerial: string;
+  /** IT재고 위치 */
+  location: string;
+};
+
+/**
+ * 확인 창(OverhaulConfirmDialog)이 쓰는 한 대 — **네 자리가 같이 씀**(CMD 보류 · 붙여넣기 미리보기 · `사양 다름` · `확인 필요`).
+ * 만드는 곳 = 순수 `diff.ts buildOverhaulConfirm` 한 곳. CMD 보류만 누를 때 읽고(§3-4), 나머지 셋은 **이미 읽은 값으로** 같이 내려옵니다(추가 읽기 0 — §3-3).
+ */
+export type OverhaulConfirmView = {
+  /** 이 번호로 넣게 됨(화면이 고친 번호를 보냈으면 그 번호) */
+  assetId: string;
+  /** IT재고 노트북·데스크탑 탭에서 찾았나 */
+  found: boolean;
+  category: string;
+  model: string;
+  location: string;
+  /** IT재고 시리얼 전체(D6 — 못 찾았으면 '') */
+  stockSerial: string;
+  /** 이번에 읽은 시리얼(첫 값 = BIOS) */
+  serialRaw: string;
+  /** 다른 자리에서 읽은 번호(§11 — 없으면 []) */
+  serialAlts: string[];
+  serial: SerialCheck;
+  diff: OverhaulDiffView;
+  /** 걸린 막이(비었으면 확인할 것 없음) */
+  blockers: OverhaulBlockerView[];
+  /** IT재고 사양(B) — 지금 값 */
+  specBefore: string;
+  /** IT재고 사양(B) — 넣게 될 값('' = 넣을 값을 못 만듦) */
+  specAfter: string;
+  /** IT재고 시리얼도 이번 번호로 고칠 수 있는 자리면(D19) — null = 아님 */
+  serialFix: OverhaulSerialFixView | null;
+  /** 넣으면 실제로 바뀌는 칸이 있나(사양 또는 시리얼. false 면 "넣을 게 없어요" — D16) */
+  willWrite: boolean;
+  seen: OverhaulSeenValues;
+};
+
+/** [왜 다른지 보기](CMD 보류 줄) 결과 — 누를 때만 읽음(§3-4). 줄 id 하나만 더함 */
+export type OverhaulInboxDiffView = OverhaulConfirmView & { id: string };
+
+export type OverhaulInboxDiffResult =
+  | { ok: true; row: OverhaulInboxDiffView }
   | { ok: false; error: string; missingTable?: boolean };
 
 /** [담기] — 고른 줄의 원문을 붙여넣기 칸으로(원문이 브라우저로 가는 **유일한 길**) */

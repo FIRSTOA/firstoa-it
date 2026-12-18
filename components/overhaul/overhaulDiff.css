@@ -1,0 +1,279 @@
+/*
+ * 오버홀 "바뀐 것" 상자 · 확인 창 — 접두 `.oh-df-` (설계 2026-12-18-overhaul-serial-mismatch.md §3-2·§5).
+ * app/globals.css 는 두 PC 가 늘 같이 고치는 파일이라 **건드리지 않습니다** — 새 규칙은 이 파일에만.
+ * PC 는 `지금 → 바뀔 값` 한 줄, 핸드폰(≤640)은 세 줄로 접힙니다.
+ */
+
+.oh-df {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 10px 12px;
+}
+
+.oh-df-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 700;
+  font-size: 13px;
+  color: #0f172a;
+}
+
+.oh-df-title .oh-df-when {
+  font-weight: 400;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.oh-df-none {
+  font-size: 13px;
+  color: #475569;
+}
+
+.oh-df-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 한 줄 = 이름 / 지금 값 / → / 바뀔 값 */
+.oh-df-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 16px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.oh-df-name {
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oh-df-before,
+.oh-df-after {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.oh-df-before {
+  color: #64748b;
+  text-decoration: line-through;
+  text-decoration-color: #cbd5e1;
+}
+
+.oh-df-arrow {
+  color: #94a3b8;
+  text-align: center;
+}
+
+.oh-df-after {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.oh-df-row.is-bad .oh-df-after {
+  color: #b91c1c;
+}
+
+.oh-df-row.is-warn .oh-df-after {
+  color: #b45309;
+}
+
+.oh-df-row.is-muted .oh-df-after {
+  font-weight: 500;
+  color: #334155;
+}
+
+.oh-df-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: #475569;
+}
+
+/* ───────── 확인 창(createPortal) ───────── */
+
+.oh-df-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+  overflow-y: auto;
+}
+
+.oh-df-win {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  background: #fff;
+  padding: 16px;
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.28);
+}
+
+.oh-df-win h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.oh-df-win .oh-df-sub {
+  font-size: 12px;
+  color: #64748b;
+  word-break: break-all;
+}
+
+.oh-df-why {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.oh-df-why li {
+  margin: 1px 0;
+}
+
+.oh-df-blockers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oh-df-blocker {
+  border: 1px solid #fed7aa;
+  border-radius: 10px;
+  background: #fff7ed;
+  padding: 8px 10px;
+}
+
+.oh-df-blocker > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #7c2d12;
+  cursor: pointer;
+}
+
+.oh-df-blocker input[type='checkbox'] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.oh-df-warn {
+  margin: 4px 0 0 24px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #9a3412;
+}
+
+/* IT재고 시리얼 고치기 — 막이(주황)와 **다른 색**(파랑): "막는 것"이 아니라 "같이 고칠 것" */
+.oh-df-serial {
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  padding: 8px 10px;
+}
+
+.oh-df-serial > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e3a8a;
+  cursor: pointer;
+}
+
+.oh-df-serial input[type='checkbox'] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.oh-df-serial .oh-df-serial-vals {
+  margin: 6px 0 0 24px;
+}
+
+.oh-df-serial .oh-df-warn {
+  color: #1d4ed8;
+}
+
+.oh-df-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ───────── 핸드폰 화면(≤640px) ───────── */
+@media (max-width: 640px) {
+  .oh-df-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 4px 0;
+    border-bottom: 1px dashed #e2e8f0;
+  }
+
+  .oh-df-row:last-child {
+    border-bottom: 0;
+  }
+
+  .oh-df-arrow {
+    display: none;
+  }
+
+  .oh-df-before::before {
+    /* inline-block 이라야 부모의 취소선이 이 머리말까지 번지지 않음(none 으로는 안 지워짐) */
+    display: inline-block;
+    content: '지금';
+    margin-right: 0.25em;
+    color: #94a3b8;
+    text-decoration: none;
+  }
+
+  .oh-df-after::before {
+    content: '→ ';
+    color: #94a3b8;
+  }
+
+  .oh-df-win {
+    width: 100%;
+    max-height: calc(100dvh - 24px);
+  }
+
+  /* 시리얼 칸 — 좁은 화면에서는 들여쓰기를 줄이고 점선을 없앰(상자 안에 줄이 하나뿐) */
+  .oh-df-serial .oh-df-serial-vals {
+    margin-left: 24px;
+    border-bottom: 0;
+  }
+
+  .oh-df-acts .btn {
+    flex: 1 1 auto;
+  }
+}

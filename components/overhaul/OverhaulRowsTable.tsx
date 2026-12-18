@@ -1,10 +1,12 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
 import { isStockShelfLocation } from '@/lib/overhaulSpec/judge';
 import { cleanVendorName, OVERHAUL_VENDOR_NAME_MAX } from '@/lib/overhaulSpec/owner';
 import { WORK_TIME_INPUT_MAX, parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
+import type { OverhaulOverrideCode } from '@/lib/overhaulSpec/types';
+import OverhaulConfirmDialog from './OverhaulConfirmDialog';
 import { PART_LABELS, SLOT_NAMES, shortDate, verdictShort, type BlockEdit, type PasteBlockView, type Tone } from './ohTypes';
 
 export function OhBadge({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
@@ -148,7 +150,10 @@ export function blockSavable(b: PasteBlockView, edit: BlockEdit | undefined, ski
   return true;
 }
 
-/** IT재고 사양도 바꾸기 기본값 — 오버홀 끝 + 재고에 있음 + 6조각이 다 정해졌고 재고 B 와 다를 때 */
+/**
+ * IT재고 사양도 바꾸기 **기본값** — 오버홀 끝 + 재고에 있음 + 6조각이 다 정해졌고 재고 B 와 다를 때.
+ * 시리얼이 다르면 **기본은 꺼짐 그대로**(2026-12-18 2차 — 사람이 `왜 다른지 보기` 창에서 확인해야 켜짐).
+ */
 export function specToStockDefault(b: PasteBlockView, edit: BlockEdit | undefined): boolean {
   const slots = edit?.slots ?? b.slots;
   if (!b.stock || slots.length !== 6 || slots.some((s) => !s.trim() || s === '?')) return false;
@@ -216,6 +221,10 @@ export default function OverhaulRowsTable({
   onEdit: (index: number, patch: BlockEdit) => void;
   onToggleSkip: (index: number) => void;
 }) {
+  // `왜 다른지 보기` 창을 연 줄(한 대씩만 — D11). 창은 저장하지 않고 **그 줄의 ☑ 를 켜 줄 뿐**이고, 쓰는 것은 아래 [저장]
+  const [askIndex, setAskIndex] = useState<number | null>(null);
+  const asking = askIndex === null ? null : (blocks.find((b) => b.index === askIndex) ?? null);
+
   if (!blocks.length) {
     return (
       <div className="empty-state">
@@ -226,7 +235,20 @@ export default function OverhaulRowsTable({
   }
 
   return (
-    <table className="m-cards oh-table oh-rows">
+    <>
+      {asking?.confirm ? (
+        <OverhaulConfirmDialog
+          row={asking.confirm}
+          busy={false}
+          onConfirm={(overrides, fixSerial) => {
+            // 창은 쓰지 않음 — 사람이 확인한 것만 그 줄에 적어 두고, 쓰는 것은 [저장] 한 번(서버가 seen 으로 다시 봄)
+            onEdit(asking.index, { specToStock: true, overrides, fixSerial, seen: asking.confirm?.seen });
+            setAskIndex(null);
+          }}
+          onClose={() => setAskIndex(null)}
+        />
+      ) : null}
+      <table className="m-cards oh-table oh-rows">
       <thead>
         <tr>
           <th data-m="check" data-label="저장" className="oh-th-check">
@@ -269,7 +291,11 @@ export default function OverhaulRowsTable({
           // 처음 자신 없던 조각 자리(적는 중에도 입력칸이 사라지지 않게 원래 값으로 정함)
           const origUnknown = b.slots.map((s, i) => (!s.trim() || s === '?' ? i : -1)).filter((i) => i >= 0);
           const specDefault = specToStockDefault(b, e);
-          const showSpecToStock = !!b.stock && !b.serial.blocksStock && (specDefault || e?.specToStock !== undefined);
+          // 2026-12-18 2차 — `!b.serial.blocksStock` 를 뗐습니다. 막이가 걸린 줄은 ☑ 대신 `왜 다른지 보기` 를 보여 주고,
+          // 창에서 확인해야 ☑ 가 켜집니다(막이를 뚫었는지는 edits 의 overrides·seen 으로 서버가 다시 봄).
+          const blocked = !foreign && !!b.stock && b.serial.blocksStock;
+          const okd = (e?.overrides?.length ?? 0) > 0 || e?.fixSerial === true;
+          const showSpecToStock = !!b.stock && (!blocked || okd) && (specDefault || e?.specToStock !== undefined);
           const specToStock = e?.specToStock ?? specDefault;
 
           const setSlot = (i: number, val: string) => {
@@ -280,7 +306,7 @@ export default function OverhaulRowsTable({
           };
 
           return (
-            <tr key={b.index} className={`oh-row${savable ? '' : ' is-off'}${!foreign && b.serial.blocksStock ? ' is-serial-bad' : ''}`}>
+            <tr key={b.index} className={`oh-row${savable ? '' : ' is-off'}${!foreign && b.serial.blocksStock && !okd ? ' is-serial-bad' : ''}`}>
               <td className="oh-td-check">
                 <input
                   type="checkbox"
@@ -352,7 +378,21 @@ export default function OverhaulRowsTable({
                 {headless || foreign ? null : (
                   <>
                     <OhBadge tone={sInfo.tone}>{sInfo.text}</OhBadge>
-                    {!foreign && b.serial.blocksStock ? <div className="oh-line oh-bad">이 기기는 IT재고에 아무것도 안 써요</div> : null}
+                    {blocked ? (
+                      <div className="oh-line">
+                        {okd ? (
+                          <OhBadge tone="cyan">확인함 — 넣어요</OhBadge>
+                        ) : (
+                          <span className="oh-bad">IT재고를 안 바꿔요 — 확인하면 넣을 수 있어요</span>
+                        )}
+                        {b.confirm ? (
+                          <button type="button" className="btn oh-btn" onClick={() => setAskIndex(b.index)}>
+                            왜 다른지 보기
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {!foreign && b.serial.blocksStock && !b.stock ? <div className="oh-line oh-bad">이 기기는 IT재고에 아무것도 안 써요</div> : null}
                   </>
                 )}
               </td>
@@ -480,6 +520,7 @@ export default function OverhaulRowsTable({
           );
         })}
       </tbody>
-    </table>
+      </table>
+    </>
   );
 }

@@ -413,6 +413,9 @@ export const OVERHAUL_GENERIC_SERIALS: readonly string[] = [
   'Not Applicable',
   'Not Specified',
   'Not Available',
+  // 자산태그(SMBIOSAssetTag) 기본 글자 — 2026-12-18 §11-3. **진짜 번호일 리 없는 글자만** 넣을 것(owner.foreignKeyOf 도 이 목록을 씀)
+  'No Asset Tag',
+  'Asset Tag',
   'None',
   'N/A',
   'NA',

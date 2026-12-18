@@ -83,7 +83,7 @@ import {
   voidOverhaulRecordRow,
   type OverhaulSpecRow,
 } from './store';
-import type { DeviceJudgement } from './types';
+import type { DeviceJudgement, OverhaulSeenValues, StockResult } from './types';
 
 export type CollectRunCounts = {
   blocks: number;
@@ -254,6 +254,20 @@ type ProcessOpts = {
   startedMs: number;
   /** 사람이 "이 번호가 맞아요"로 MAC 보류를 넘김(화면 [이 번호로 저장]만) */
   confirmMac: boolean;
+  /**
+   * 사람이 "왜 다른지" 창을 보고 뚫은 막이(2026-12-18 D7) — `serial`·`sold`·`disposed`·`reshipped`.
+   * confirmMac 과 **따로**(합치면 MAC 확인이 시리얼까지 통과시킴). seen 이 방금 읽은 값과 다르면 apply.ts 가 통째로 무시.
+   */
+  overrides?: readonly string[];
+  /** 화면이 그때 본 두 시리얼·위치(§7-3) */
+  seen?: OverhaulSeenValues;
+  /**
+   * 사람이 "IT재고 시리얼도 이 번호로" 를 켬(2026-12-18 D19) — 값은 apply.ts 가 **기록에서** 가져옴(화면 글자를 안 씀).
+   * 창구 자동 길은 늘 undefined = 시리얼 칸을 한 글자도 안 건드림.
+   */
+  fixSerial?: boolean;
+  /** 확인한 사람(이력 메모 꼬리에만) */
+  by?: string;
 };
 
 /** 기록이 된 기기 — 자동 처리에 넘길 재료(스위치가 꺼져 있으면 안 만듦) */
@@ -320,7 +334,7 @@ async function processCandidates(candidates: Entry[], opts: ProcessOpts): Promis
   const autoItems: AutoItem[] = [];
   const judgeOf = (p: Prepared) =>
     judgeDevice({
-      record: { overhaulDate: today, serialRaw: p.serialRaw, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId },
+      record: { overhaulDate: today, serialRaw: p.serialRaw, serialAlts: p.serialAlts, specLabel: p.summary.specLabel, assetId: p.assetId, rawAssetId: p.block.rawAssetId },
       stock: p.stock ?? null,
       withdrawals: [], // 창구가 쓰는 판정은 serial.state 하나 — 반출·자산 이력은 안 읽음(설계 §1-4)
       movements: [],
@@ -508,6 +522,8 @@ async function runAuto(items: AutoItem[], inv: OverhaulInventory, opts: ProcessO
       mac: matchByMac(p.macAddress, p.assetKey, past),
       serialBlocks: it.j.serial.blocksStock,
       confirmMac: opts.confirmMac,
+      // 시리얼 다름은 **따로** 뚫음(confirmMac 과 섞지 않음 — D18)
+      confirmSerial: (opts.overrides ?? []).includes('serial'),
     });
     if (d.kind === 'apply' && p.stock) applyList.push(it);
     else if (d.kind === 'hold') pend(it.e, d.reason);
@@ -543,11 +559,17 @@ async function runAuto(items: AutoItem[], inv: OverhaulInventory, opts: ProcessO
     tasks.push({
       key,
       row: it.p.stock ?? null,
-      record: { id: it.specId, specLabel: it.specLabel, overhaulDate: rec.overhaul_date },
+      record: { id: it.specId, specLabel: it.specLabel, overhaulDate: rec.overhaul_date, serialRaw: rec.serial_raw },
       judgement: it.j,
       // ★ location 을 넘기지 않음 — 위치(J)는 자동으로 절대 안 씀(설계 §2 3번·§6)
       spec: true,
+      // 사람이 확인 창에서 켰을 때만 — 자동 길은 undefined(시리얼 칸 안 건드림)
+      serial: opts.fixSerial === true,
       memoTail: OVERHAUL_COLLECT_AUTO_MEMO_TAIL,
+      // 사람이 뚫은 막이(화면 [맞아요, 넣어요]만) — 창구 자동 길은 늘 undefined = 예전 그대로
+      overrides: opts.overrides,
+      seen: opts.seen,
+      confirmBy: opts.by,
     });
   }
   if (!tasks.length) return;
@@ -571,25 +593,35 @@ async function runAuto(items: AutoItem[], inv: OverhaulInventory, opts: ProcessO
     if (!it || !o.spec) continue;
     const s = o.spec;
     const lead = it.replacedNote ? `${it.replacedNote} · ` : '';
+    // 시리얼을 같이 고쳤을 때만 뒤에 한 토막(안 켰으면 o.serial 이 없어 **글자가 예전과 같음**)
+    const tail = serialNoteOf(o.serial);
     if (s.state === 'written') {
       const pieces = changedSpecPieces(it.p.stock?.specLabel ?? '', it.specLabel);
-      it.e.line.note = `${lead}사양 넣음${pieces.length ? `(${pieces.join('·')})` : ''}`;
+      it.e.line.note = `${lead}사양 넣음${pieces.length ? `(${pieces.join('·')})` : ''}${tail}`;
       markDone(it);
     } else if (s.state === 'same') {
-      it.e.line.note = `${lead}이미 같은 사양이에요`;
+      it.e.line.note = `${lead}이미 같은 사양이에요${tail}`;
       markDone(it);
     } else if (s.state === 'off') {
       it.e.line.note = `${lead}IT재고 쓰기가 꺼져 있어 기록만 했어요`;
       markDone(it);
     } else if (s.state === 'skipped' || s.state === 'refused') {
       // apply.ts 가 안 쓰기로 함(판매·폐기·다시 나감·시리얼 다름 등) — 기록은 됐고 이유는 그 글 그대로
-      it.e.line.note = `${lead}IT재고는 안 바꿨어요 — ${s.text}`;
+      it.e.line.note = `${lead}IT재고는 안 바꿨어요 — ${s.text}${tail}`;
       markDone(it);
     } else {
       // error(구글 한도·쓰기 실패)·stopped(시간·한도) — 못 넣었으니 보류로
       pend(it.e, 'sheet_quota');
     }
   }
+}
+
+/** 시리얼 칸 결과 한 토막 — 안 켰으면(undefined) **빈 글자**라 예전 글과 글자까지 같음 */
+function serialNoteOf(s: StockResult | undefined): string {
+  if (!s) return '';
+  if (s.state === 'written') return ' · 시리얼도 넣음';
+  if (s.state === 'same') return '';
+  return ` · 시리얼은 안 바꿨어요(${s.text})`;
 }
 
 // ───────── 화면 [이 번호로 저장] — 보류 줄 한 건을 그 자리에서 ─────────
@@ -606,7 +638,18 @@ export type ResolveInboxResult =
  *  · confirmMac — "번호가 맞아요"(MAC 보류만 넘김. 겹친 번호·시리얼 다름·IT재고 없음은 못 넘김).
  * 끝나면 줄을 done(done_via 'screen')으로, 못 넣었으면 new + 이유로.
  */
-export async function resolveOverhaulInboxRow(input: { id: string; assetId?: string; confirmMac: boolean; by: string }): Promise<ResolveInboxResult> {
+export async function resolveOverhaulInboxRow(input: {
+  id: string;
+  assetId?: string;
+  confirmMac: boolean;
+  by: string;
+  /** "왜 다른지" 창에서 사람이 확인한 막이(2026-12-18) — 없으면 예전과 똑같이 막힘 */
+  overrides?: readonly string[];
+  /** 그 창이 보여 준 두 시리얼·위치 — 방금 읽은 값과 글자가 같을 때만 overrides 가 통함 */
+  seen?: OverhaulSeenValues;
+  /** "IT재고 시리얼도 이 번호로" 체크(2026-12-18 D19) — 값은 서버가 기록에서 가져옴 */
+  fixSerial?: boolean;
+}): Promise<ResolveInboxResult> {
   try {
     const row = await readInboxRowForResolve(input.id);
     if (!row) return { ok: false, error: '그 줄을 찾지 못했어요 — 🔄 로 다시 읽어 주세요.' };
@@ -628,7 +671,15 @@ export async function resolveOverhaulInboxRow(input: { id: string; assetId?: str
     if (typed) await voidWrongNumberRecords(row.rawHash, typed);
 
     const nowMs = Date.now();
-    const out = await processCandidates([entry], { nowMs, startedMs: nowMs, confirmMac: input.confirmMac === true });
+    const out = await processCandidates([entry], {
+      nowMs,
+      startedMs: nowMs,
+      confirmMac: input.confirmMac === true,
+      overrides: input.overrides,
+      seen: input.seen,
+      fixSerial: input.fixSerial === true,
+      by: input.by,
+    });
     const done = out.done.find((d) => d.done && d.id === row.id);
     if (done && done.done) {
       const r = await markInboxDoneByScreen({ id: row.id, specId: done.specId, by: input.by, expectUpdatedAt: row.updatedAt });

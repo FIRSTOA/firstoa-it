@@ -329,12 +329,37 @@ export function macAddressText(nics: readonly ParsedNic[]): string {
 
 // ───────── 원문 하나 ─────────
 
-function firstValueLine(lines: readonly string[]): string {
+/** 블록 안 값 줄(빈 줄 뺀 것, 앞뒤 공백만 뗌) — 차례 그대로 */
+function valueLines(lines: readonly string[]): string[] {
+  const out: string[] = [];
   for (const l of lines) {
     const v = l.trim();
-    if (v) return v;
+    if (v) out.push(v);
   }
-  return '';
+  return out;
+}
+
+/** 다른 자리에서 읽은 시리얼 — 최대 개수·글자 수 */
+const SERIAL_ALT_MAX = 5;
+const SERIAL_ALT_CHARS = 60;
+
+/**
+ * `[시리얼 번호 (S/N)]` 블록의 **둘째 줄부터**(설계 2026-12-18-overhaul-serial-mismatch §11 — 메인보드·제품·자산태그).
+ * 첫 줄(BIOS)은 serialRaw 그대로라 부른 쪽이 빼고 넘김(D22 — 저장 글자·열쇠·지문이 안 바뀜).
+ * 겹치는 글자는 한 번만 — 판정은 **그냥 글자 비교**(대문자로 맞춤)뿐. 시리얼 비교 규칙(serialKey)의 사본을 여기 만들지 않음(그 판정은 judge.checkSerial 한 곳).
+ */
+function altSerials(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of lines) {
+    const t = v.slice(0, SERIAL_ALT_CHARS);
+    const k = t.toUpperCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= SERIAL_ALT_MAX) break;
+  }
+  return out;
 }
 
 /**
@@ -346,13 +371,17 @@ export function parseOverhaulRaw(text: string): ParsedRaw {
   const format = rawFormatOf(canonical);
   const rawAssetId = rawAssetIdOf(canonical, format);
   const blocks = splitRawBlocks(canonical);
-  const serialRaw = firstValueLine(pickBlock(blocks, /^시리얼/));
+  // 시리얼 — **첫 값 줄은 serialRaw 그대로**(D22), 나머지 값 줄은 serialAlts(§11-3)
+  const serialLines = valueLines(pickBlock(blocks, /^시리얼/));
+  const serialRaw = serialLines[0] ?? '';
+  const serialAlts = altSerials(serialLines.slice(1));
   // MAC 은 판과 상관없이 표 모양이 같아, 부품을 못 읽는 판에서도 읽습니다(2026-12-12).
   const nics = parseNics(pickBlock(blocks, /^MAC/i));
   const empty: ParsedRaw = {
     format,
     rawAssetId,
     serialRaw,
+    serialAlts,
     readable: false,
     boardMaker: '',
     boardModel: '',

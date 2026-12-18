@@ -137,6 +137,8 @@ export default function OverhaulApplyDialog({
                       const m = mirrorInfo(r.mirror, mirrorOn ? '안 함' : '꺼짐');
                       const st = stockInfo(r.stockSpec, stockWriteOn ? '안 함' : '꺼짐');
                       const pl = r.stockPlace ? stockInfo(r.stockPlace, stockWriteOn ? '안 함' : '꺼짐') : null;
+                      // 시리얼은 `왜 다른지 보기` 창에서 켠 줄에만 결과가 옴(2026-12-18 2차)
+                      const sr = r.stockSerial ? stockInfo(r.stockSerial, stockWriteOn ? '안 함' : '꺼짐') : null;
                       // 앱 저장 이유 + 안 된 시트·IT재고 쪽 이유(쉬운 말, 값 없음)
                       const notes = [
                         r.reason,
@@ -144,6 +146,7 @@ export default function OverhaulApplyDialog({
                         r.mirror && ['pending', 'conflict', 'error'].includes(r.mirror.state) ? `시트: ${r.mirror.text}` : '',
                         r.stockSpec && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockSpec.state) ? `IT재고 사양: ${r.stockSpec.text}` : '',
                         r.stockPlace && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockPlace.state) ? `IT재고 위치: ${r.stockPlace.text}` : '',
+                        r.stockSerial && ['refused', 'error', 'stopped', 'skipped'].includes(r.stockSerial.state) ? `IT재고 시리얼: ${r.stockSerial.text}` : '',
                       ].filter(Boolean);
                       return (
                         <tr key={r.index}>
@@ -161,6 +164,11 @@ export default function OverhaulApplyDialog({
                             {pl ? (
                               <div className="oh-line">
                                 <span className="oh-dim">위치</span> <OhBadge tone={pl.tone}>{pl.text}</OhBadge>
+                              </div>
+                            ) : null}
+                            {sr ? (
+                              <div className="oh-line">
+                                <span className="oh-dim">시리얼</span> <OhBadge tone={sr.tone}>{sr.text}</OhBadge>
                               </div>
                             ) : null}
                           </td>

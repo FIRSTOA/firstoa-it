@@ -17,22 +17,29 @@ import { requireUser } from '@/lib/auth/session';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
 import { OVERHAUL_COLLECT_AUTO_STOCK, OVERHAUL_COLLECT_LOG_TAG, OVERHAUL_FIELD_MAX, OVERHAUL_INBOX_FIELD_MAX } from '@/lib/overhaulSpec/config';
+import { stockSpecFromRecord } from '@/lib/overhaulSpec/apply';
+import { splitCollectBody } from '@/lib/overhaulSpec/collect';
 import { resolveOverhaulInboxRow } from '@/lib/overhaulSpec/collectRun';
-import { kstDateOf, kstTodayOf } from '@/lib/overhaulSpec/judge';
+import { buildOverhaulConfirm, overhaulDiffValues, parseOverhaulOverrides, parseOverhaulSeen } from '@/lib/overhaulSpec/diff';
+import { judgeDevice, kstDateOf, kstTodayOf, pickTwoLatest } from '@/lib/overhaulSpec/judge';
+import { isForeignRecord } from '@/lib/overhaulSpec/owner';
 import { parseOverhaulRaw } from '@/lib/overhaulSpec/parse';
+import { readOverhaulInventory } from '@/lib/overhaulSpec/source';
 import { summarizeOverhaul } from '@/lib/overhaulSpec/summary';
 import {
   countInboxNew,
   isOverhaulInboxError,
   listInbox,
   markInboxDoneByScreen,
+  readInboxRowForResolve,
   readInboxTexts,
   restoreInboxRows,
   voidInboxRows,
 } from '@/lib/overhaulSpec/collectStore';
-import { str } from '@/lib/overhaulSpec/prepare';
-import { isOverhaulStoreError, readOverhaulByIds, readOverhaulIdsByRawHash } from '@/lib/overhaulSpec/store';
+import { prepareBlock, str } from '@/lib/overhaulSpec/prepare';
+import { isOverhaulStoreError, readOverhaulActiveByKeys, readOverhaulByIds, readOverhaulIdsByRawHash } from '@/lib/overhaulSpec/store';
 import type {
+  OverhaulInboxDiffResult,
   OverhaulInboxListResult,
   OverhaulInboxMarkResult,
   OverhaulInboxResolveResult,
@@ -40,6 +47,7 @@ import type {
   OverhaulInboxRowView,
   OverhaulInboxTakeResult,
   OverhaulInboxVoidResult,
+  OverhaulSeenValues,
 } from '@/lib/overhaulSpec/types';
 
 /** 한 번에 다룰 줄 수(collectStore 도 40 으로 자름) */
@@ -86,6 +94,7 @@ function nameOf(user: { name?: string } | null, given: unknown, max: number): st
 }
 
 const NO_DB = 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.';
+const ASSET_TOO_LONG = `자산번호는 ${OVERHAUL_FIELD_MAX.asset_id}자까지예요.`;
 
 // ───────── ① 목록(열 때 1번 + 🔄 — 폴링 없음) ─────────
 
@@ -155,9 +164,21 @@ async function decorateRows(rows: OverhaulInboxRowView[]): Promise<number> {
 
 /**
  * 손볼 것 한 줄을 그 자리에서 처리 — 서버가 원문을 직접 읽어 창구와 **같은 길**로 기록 + 자동 처리(lib/overhaulSpec/collectRun.ts).
- * 화면은 번호(고쳤으면)와 `번호가 맞아요`(MAC 보류만 넘김)만 보냄. 구글시트에 쓰는 칸은 사양(B) 하나뿐(위치는 따로 📍).
+ * 화면은 번호(고쳤으면)와 `번호가 맞아요`(MAC 보류만 넘김)만 보냄. 구글시트에 쓰는 칸은 사양(B) + (확인 창에서 켰을 때만) 시리얼 — 위치는 따로 📍.
+ * `fixSerial` 은 **켜고 끄는 값만** — 넣을 번호는 서버가 그 기록에서 다시 가져옵니다(D20, 화면 글자를 안 믿음).
  */
-export async function resolveOverhaulInbox(input: { id: string; assetId?: string; confirmMac?: boolean; by?: string }): Promise<OverhaulInboxResolveResult> {
+export async function resolveOverhaulInbox(input: {
+  id: string;
+  assetId?: string;
+  confirmMac?: boolean;
+  by?: string;
+  /** "왜 다른지" 창에서 사람이 체크한 막이(2026-12-18) — confirmMac 과 **따로** */
+  overrides?: string[];
+  /** 그 창이 보여 준 값 — 방금 읽은 값과 글자가 같을 때만 통함 */
+  seen?: OverhaulSeenValues;
+  /** "IT재고 시리얼도 이 번호로" 체크(2026-12-18 D19) — overrides 와 **따로**(뜻이 다름) */
+  fixSerial?: boolean;
+}): Promise<OverhaulInboxResolveResult> {
   const user = await requireUser();
   const g = await guard();
   if (g) return fail(g);
@@ -165,16 +186,118 @@ export async function resolveOverhaulInbox(input: { id: string; assetId?: string
   const id = parseUuid(input?.id);
   if (!id) return fail('줄을 고르지 못했어요 — 🔄 로 다시 읽어 주세요.');
   const assetId = str(input?.assetId, OVERHAUL_FIELD_MAX.asset_id + 1);
-  if (assetId.length > OVERHAUL_FIELD_MAX.asset_id) return fail(`자산번호는 ${OVERHAUL_FIELD_MAX.asset_id}자까지예요.`);
+  if (assetId.length > OVERHAUL_FIELD_MAX.asset_id) return fail(ASSET_TOO_LONG);
+  const overrides = parseOverhaulOverrides(input?.overrides);
+  const fixSerial = input?.fixSerial === true;
   try {
     return await resolveOverhaulInboxRow({
       id,
       assetId: assetId || undefined,
       confirmMac: input?.confirmMac === true,
       by: nameOf(user, input?.by, OVERHAUL_INBOX_FIELD_MAX.done_by),
+      overrides: overrides.length ? overrides : undefined,
+      // 막이를 안 뚫어도(IT재고 시리얼이 빈 칸이면 막이가 없음) 시리얼을 쓰려면 본 값 확인이 있어야 함
+      seen: overrides.length || fixSerial ? parseOverhaulSeen(input?.seen) : undefined,
+      fixSerial,
     });
   } catch (err) {
     return failFrom(err, 'resolve');
+  }
+}
+
+
+// ───────── ① -3 [왜 다른지 보기] — 누를 때만(목록은 IT재고를 안 읽음) ─────────
+
+/**
+ * 보류 줄 한 개의 "무엇이 어떻게 다른지" — **읽기만**(구글시트 listAllAssets 1회 + Supabase 읽기, 쓰기 0).
+ * 목록(listOverhaulInbox)은 IT재고를 안 읽는 약속 그대로 — 이 액션은 사람이 단추를 누를 때만 돕니다.
+ * 남의 기기(업체명이 적힌 원문)는 IT재고와 대조하지 않으므로 거절합니다(★ 불변식 F).
+ */
+export async function getOverhaulInboxDiff(input: { id: string; assetId?: string }): Promise<OverhaulInboxDiffResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  if (!isSupabaseConfigured()) return fail(NO_DB);
+  const id = parseUuid(input?.id);
+  if (!id) return fail('줄을 고르지 못했어요 — 🔄 로 다시 읽어 주세요.');
+  const typed = str(input?.assetId, OVERHAUL_FIELD_MAX.asset_id + 1);
+  if (typed.length > OVERHAUL_FIELD_MAX.asset_id) return fail(ASSET_TOO_LONG);
+  try {
+    const row = await readInboxRowForResolve(id);
+    if (!row) return fail('그 줄을 찾지 못했어요 — 🔄 로 다시 읽어 주세요.');
+    const split = splitCollectBody(row.text);
+    if (!split.ok || split.blocks.length < 1) return fail('원문을 읽지 못했어요 — 이 줄은 🗑 지우고 다시 올려 주세요.');
+    const block = split.blocks[0];
+
+    const inv = await readOverhaulInventory();
+    const p = prepareBlock(block, inv, typed ? { index: block.index, assetId: typed } : undefined);
+    // ★ 불변식 F — 남의 기기는 IT재고와 대조하지 않음(번호가 우리 번호와 겹칠 수 있음)
+    if (isForeignRecord(p)) return fail('남의 기기(업체명이 적힌 원문)는 IT재고와 대조하지 않아요.');
+    if (p.find === 'read_failed') return fail('IT재고 탭을 못 읽었어요 — 1분쯤 뒤 다시 눌러 주세요.');
+
+    const today = kstTodayOf(Date.now());
+    const j = judgeDevice({
+      record: {
+        overhaulDate: today,
+        serialRaw: p.serialRaw,
+        serialAlts: p.serialAlts,
+        specLabel: p.summary.specLabel,
+        assetId: p.assetId,
+        rawAssetId: p.block.rawAssetId,
+      },
+      stock: p.stock ?? null,
+      // 창구와 같은 판정 — 반출 보고·자산 이력은 안 읽음(설계 §1-4)
+      withdrawals: [],
+      movements: [],
+      today,
+    });
+
+    // 지난 오버홀 기록(② 묶음) — 이번 글(raw_hash)로 만든 기록은 빼고 가장 최근 것
+    let prev: Record<string, unknown> | null = null;
+    let prevDate = '';
+    if (p.assetKey) {
+      try {
+        const rows = await readOverhaulActiveByKeys([p.assetKey]);
+        const [a, b] = pickTwoLatest(rows.map((r) => ({ overhaulDate: r.overhaul_date, createdAt: r.created_at, r })));
+        const pick = a && a.r.raw_hash === p.rawHash ? b : a;
+        if (pick) {
+          prev = pick.r as unknown as Record<string, unknown>;
+          prevDate = String(pick.r.overhaul_date ?? '');
+        }
+      } catch (err) {
+        // 지난 기록을 못 읽어도 ① 묶음은 보여 줌(② 만 빠짐)
+        console.warn(`${OVERHAUL_COLLECT_LOG_TAG} 지난 기록 읽기 실패`, String((err as { code?: unknown } | null)?.code ?? 'unknown'));
+      }
+    }
+
+    const specAfter = stockSpecFromRecord(p.summary.specLabel) ?? '';
+    const stock = p.stock;
+    const values = overhaulDiffValues({ ...p.parts, serialRaw: p.serialRaw, macAddress: p.macAddress });
+    // 다름 상자·막이·시리얼 고치기·seen 은 **순수 diff.ts 한 곳**에서(네 자리가 같은 글자·같은 판정을 보게)
+    const confirm = buildOverhaulConfirm({
+      serial: j.serial,
+      serialRaw: p.serialRaw,
+      serialAlts: p.serialAlts,
+      stockSerial: stock?.serialNo ?? '',
+      assetId: p.assetId,
+      stockSpecLabel: stock?.specLabel ?? '',
+      specAfter,
+      stockGubun: stock?.gubunCode ?? '',
+      recordGubun: p.summary.gubun,
+      values,
+      prevValues: prev,
+      prevDate,
+      found: !!stock,
+      category: stock?.category ?? p.category,
+      model: stock?.model ?? '',
+      location: stock?.location ?? '',
+      locationStatus: j.placeCheck.locationStatus,
+      reshipped: j.reshipped,
+    });
+
+    return { ok: true, row: { ...confirm, id: row.id } };
+  } catch (err) {
+    return failFrom(err, 'diff');
   }
 }
 

@@ -4,7 +4,7 @@
  *
  * 하는 일
  *  · decideAuto — 기록이 만들어진 기기 하나를 "IT재고 사양(B)을 자동으로 넣을까 / 보류할까" 가름.
- *  · diffOverhaulValues — 같은 날 다시 올라온 사양에서 **바뀐 칸 이름**만(값·원문은 안 담음).
+ *  · diffOverhaulFields / diffOverhaulValues — 같은 날 다시 올라온 사양에서 바뀐 칸(값까지 / 이름만). 둘은 같은 DIFF_FIELDS 한 목록.
  *  · carryHumanFields — 사람이 적은 칸(작업자·POWER·케이스)은 새 기록이 비었으면 앞 기록 것을 이어받음.
  *  · autoHoldText — 보류 이유 코드 → 쉬운 말 한 줄(화면·검은 창이 같이 씀).
  * 여기서 시트·DB 를 읽거나 쓰지 않음 — 입력은 부른 쪽이 이미 읽은 값.
@@ -44,6 +44,11 @@ export type AutoInput = {
   serialBlocks: boolean;
   /** 사람이 "이 번호가 맞아요"로 MAC 보류를 넘김(화면 [이 번호로 저장]만) */
   confirmMac?: boolean;
+  /**
+   * 사람이 "시리얼이 달라도 이 기기가 맞아요"로 시리얼 보류를 넘김(2026-12-18 확인 창만).
+   * **confirmMac 과 따로** — 합치면 MAC 확인이 시리얼까지 통과시킵니다(D7). 창구(CMD 자동)는 스스로 못 켬.
+   */
+  confirmSerial?: boolean;
 };
 
 /**
@@ -61,7 +66,7 @@ export function decideAuto(i: AutoInput): AutoDecision {
     if (i.mac.kind === 'many') return { kind: 'hold', reason: 'mac_many' };
     if (i.mac.kind === 'other') return { kind: 'hold', reason: 'mac_other' };
   }
-  if (i.serialBlocks) return { kind: 'hold', reason: 'serial_different' };
+  if (i.serialBlocks && !i.confirmSerial) return { kind: 'hold', reason: 'serial_different' };
   return { kind: 'apply' };
 }
 
@@ -110,8 +115,11 @@ export function isAutoHoldReason(v: string): v is AutoHoldReason {
 
 // ───────── 같은 날 다시 올라옴(§5) ─────────
 
-/** 사양에서 "바뀌었다"고 말할 칸 — 값 이름만(값은 안 담음) */
-const DIFF_FIELDS: readonly { key: string; label: string }[] = [
+/**
+ * 사양에서 "바뀌었다"고 말할 칸(이름·차례 — 여기 한 곳). 2026-12-18 부터 **값까지 담는** diffOverhaulFields 도 이 목록을 씁니다.
+ * 이 목록을 고치면 CMD 취소 이유 글자(replacedReasonText)도 같이 바뀝니다 — 함부로 늘리지 말 것.
+ */
+export const DIFF_FIELDS: readonly { key: string; label: string }[] = [
   { key: 'os', label: 'OS' },
   { key: 'cpu', label: 'CPU' },
   { key: 'board', label: '메인보드' },
@@ -123,15 +131,25 @@ const DIFF_FIELDS: readonly { key: string; label: string }[] = [
   { key: 'mac_address', label: 'MAC' },
 ];
 
-/** 앞 기록 → 새 기록에서 다른 칸의 **이름**(없으면 []). 값·원문은 이유 글에 안 넣음 */
-export function diffOverhaulValues(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
-  const out: string[] = [];
+/** 앞 기록 → 새 기록에서 다른 칸 — **값까지**(2026-12-18 "바뀐 것" 상자 ② 묶음). 차례·판정은 아래 diffOverhaulValues 와 **같은 한 곳** */
+export type OverhaulFieldDiff = { key: string; label: string; before: string; after: string };
+
+export function diffOverhaulFields(before: Record<string, unknown>, after: Record<string, unknown>): OverhaulFieldDiff[] {
+  const out: OverhaulFieldDiff[] = [];
   for (const f of DIFF_FIELDS) {
     const a = String(before[f.key] ?? '').trim();
     const b = String(after[f.key] ?? '').trim();
-    if (a !== b) out.push(f.label);
+    if (a !== b) out.push({ key: f.key, label: f.label, before: a, after: b });
   }
   return out;
+}
+
+/**
+ * 앞 기록 → 새 기록에서 다른 칸의 **이름**(없으면 []). 값·원문은 이유 글에 안 넣음.
+ * 2026-12-18 부터 위 diffOverhaulFields 위에 얹음 — **결과 글자는 그대로**(CMD 취소 이유 void_reason 이 이 글자를 씀).
+ */
+export function diffOverhaulValues(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  return diffOverhaulFields(before, after).map((f) => f.label);
 }
 
 /** 앞 기록을 취소하면서 남기는 이유(void_reason, 200자) — `CMD 새 사양 — 메모리 · SSD 바뀜` */

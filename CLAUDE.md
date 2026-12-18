@@ -959,6 +959,51 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 화면 `OverhaulInboxBox`(다시 만듦): 머리 "오늘 자동으로 들어간 n대 · 보류 m건" → `⏸ 보류 — 골라 주세요`(번호 입력칸·요약 사양·이유·📍 위치+[넣기]·[이 번호로 저장]·[번호가 맞아요](MAC 보류만)·[원문 열기](부품 못 읽음만)·🗑) → `✅ 바로 들어감 — 최근 24시간` → 접힌 `▸ 받은 것 전부`. CSS 따로 파일 `components/overhaul/overhaulInbox.css`(접두 `.oh-ib-`). 액션 `resolveOverhaulInbox`(첫 줄 `requireUser` + 같은 사이트).
 - 알고 감: `.bat` 를 **5~6대에서 동시에** 돌리면 분당 60회를 넘을 수 있음(그때는 `sheet_quota` 보류 — 조용히 잘못 쓰진 않음) · 같은 날 다른 원문이 오면 앞 기록을 취소로 돌리고 새로 만드는데, 새 기록 넣기가 실패하면 그날 활성 기록이 없는 채 `db_error` 보류(화면에서 복구) · MAC 으로 자산번호를 **짐작하지 않음**(번호가 없으면 `no_asset_id` 보류) · "오늘 자동으로 들어간 대수"는 화면 목록(최근 50줄) 안에서만 셈.
 
+### 시리얼이 달라도 사람이 보고 넣기 · 시리얼을 네 군데서 읽기 — 2026-12-18, 1차
+
+설계 `docs/tasks/2026-12-18-overhaul-serial-mismatch.md`(맨 위 결정 표 **D1~D25 가 본문보다 우선**). 사용자 요청 "오버홀 사양은 이상있는 부분은 직접수정할수있게 해줘 수정못하게 해놓고 등록도 못하게 하고 보여주지도 않으면 어쩌란거야" · "시리얼이 다르면 **어떻게 다른지 보여주고 수정할수있게 해주고 저장할지 물어봐야지**" · "시리얼 뿐만아니라 **변경된게 있으면 변경된걸 보여줘**".
+막혀 있던 자리 넷 = CMD 보류 · 붙여넣기 미리보기(☑ 가 아예 안 보임) · `확인 필요` 목록(치우기만) · `사양 다름` 목록(시리얼 다르면 `judge.ts lists.specDiff` 의 `&& !serial.blocksStock` 때문에 목록에서 빠져 **비교조차 못 봄**). **1차는 CMD 보류만** — 나머지 셋은 2차.
+- **사용자 답(2026-12-18, 둘 다 추천안의 반대 — 위험을 설명하고 받음)**: Q1 **IT재고 쪽 시리얼도 이 화면에서 고치게**(**1차에 당김** — 사용자 2026-12-18 "재고에 시리얼이 없었는데 … 시리얼번호가 다르면 보여주고 수정해서 반영되게". 시리얼은 이미 `sheetCellPlan.WRITABLE_ROLES` 허용 칸이라 `updateAssetInSheet(…, before)` 한 번이면 됨, **`sheets.ts` 0줄 수정**) · Q2 **판매·폐기·`reshipped` 막이도 전부 뚫기**(막이마다 확인 글을 다르게).
+- **뚫는 막이 넷 = `serial`·`sold`·`disposed`·`reshipped`**(`OverhaulOverrideCode`). **남의 기기(불변식 F)와 위치(J)는 안 뚫음** — 뚫어도 `placeCheck` 가 그대로 막아 **사양(B) 한 칸만** 바뀜. `BLOCKED_STATUSES` 기본값은 그대로 두고 명시적 `overrides` 만 지나감.
+- **서버가 화면 말을 안 믿음** — 화면이 `overrides` 와 **그때 본 값 `seen`**(원문 시리얼·IT재고 시리얼·위치)을 같이 보내고, `apply.ts overridesOf` 가 방금 읽은 값과 글자가 같을 때만 통과. 하나라도 어긋나면 **통째로 버리고** `stale` → 거절 글이 `화면을 연 사이에 IT재고가 바뀌었어요 — 🔄 다시 읽고…`(A 기기 창을 열어 둔 사이 B 기기에 확인이 먹히는 사고 방지). `seen` 없이 `overrides` 만 오면 무시.
+- **`confirmMac` 과 `overrides` 는 따로** — 합치면 MAC 확인이 시리얼까지 통과시킴. CMD 자동 길은 `overrides` 가 늘 undefined 라 **스스로 못 뚫음**.
+- **기록은 SQL 0** — `apply.ts` 의 **이미 있는 `memoTail?`** 로 자산 이력 메모 꼬리 `오버홀 사양(확인: 시리얼 다름 · 다시 나감 · 홍길동)`. 안 뚫으면 `overrideMemoTail` 이 base 를 **글자까지 그대로** 돌려줌. `it_overhaul_specs.serial_check` 는 DB 검사가 값 8개를 묶어 놔서 새 값을 넣으면 23514 — **쓰지 말 것**.
+- **IT재고 시리얼 써 넣기 — 새 시트 호출 0**(같은 날 1차에 같이): `applyOverhaulStock` 이 이미 부르는 `updateAssetInSheet(번호, {…방금 읽은 줄, specLabel, serialNo}, before)` **한 번**에 묻어감 — `OverhaulStockTask.serial?: boolean`(**안 넘기면 예전과 글자까지 같음** — Node 로 기존 호출자 15가지 대조 다름 0), `sheets.ts`·`sheetCellPlan.ts` **diff 0**(시리얼은 원래 `WRITABLE_ROLES` 허용 칸이고 `before` 와 다른 칸만 씀). 값은 **화면에서 안 받고** 서버가 `record.serialRaw` 에서 가져옴(D20 — 직접 입력 없음), `isGenericSerial` 이면 안 씀. 결과는 `OverhaulStockOutcome.serial` 로 **따로**(사양·위치 결과 글자 안 바뀜).
+  - 체크 기본값은 순수 `diff.ts buildSerialFix` **한 곳**: IT재고 칸이 **비면 켜짐**(`stock_empty` — 덮어쓸 값이 없음) · **다르면 꺼짐**(`different`·`close` — 라벨을 보고 사람이 켬) · `same`·기본값 시리얼·IT재고에 줄 없음이면 **상자 자체가 안 보임**. 막이(`overrides`)와 **별개 체크** — 뜻이 다름(막이 = "그래도 넣어요", 이것 = "재고 번호를 고쳐요").
+  - `seen` 재확인을 **같이 거침**(`apply.seenStateOf`) — 어긋나면 사양·시리얼이 **둘 다** `stale` 거절(`OVERRIDE_STALE_TEXT`). 그래서 `inboxActions` 는 `overrides.length || fixSerial` 일 때 `seen` 을 넘김(빈 칸 갈래는 막이가 없어 `overrides` 가 빔 — 이 조건을 `overrides.length` 로 되돌리면 빈 칸 갈래가 영영 "확인한 값이 없어"로 막힘).
+  - 자산 이력 **한 줄 더**(`시리얼 수정 (빈칸 → …) · 오버홀 기록 값으로(확인: …)` — `apply.serialChangeMemoText` + `diff.serialMemoTail`), `fromLocation`·`toLocation` **둘 다 null**(안 그러면 나간 기기 집계가 "오늘 나감"으로 셈). `recordOverhaulStock` 은 그대로(`wroteLoc || wroteSpec` — 시리얼 칸 없음, **SQL 0**). 로그는 `serial_fixed` code 만(번호 안 찍음).
+  - **CMD 자동 길은 시리얼을 안 씀**(`fixSerial` undefined) — 자동으로 쓰게 켜려면 사용자 승인 + integration-rules. 사람이 `왜 다른지 보기` → 체크 → `맞아요, 넣어요` 를 누를 때만.
+- **시리얼을 네 군데서 읽기**(근본 — 사용자 "msi의 경우 겉에쓰인 시리얼과 내부에서 추출하는 시리얼이 서로다르던데"): 스크립트 `[시리얼 번호 (S/N)]` 블록이 BIOS·메인보드·시스템제품·자산태그를 한 줄씩 적고, `checkSerial(string | readonly string[], …)` 이 **하나라도 IT재고와 같으면 `same`**.
+  - **`serialRaw` 는 첫 값 줄 그대로**(`parse.ts` `firstValueLine` → `valueLines()[0]`) — BIOS 를 첫 줄에 두어 저장 글자가 안 바뀜. 그래서 `foreignKeyOf` 의 `S:`·`findBaseDate.serials`·`sameSerialKey` 영향 0. 둘째 줄부터는 `serialAlts`(5개·60자)로 **판정에만** 넘기고 **저장하지 않음**.
+  - **`overhaulRawCanonical`·`splitOverhaulPaste`·`rawAssetIdOf`·`rawFormatOf` 0줄 수정** → 기존 ~1,000줄 `raw_hash`·`sheet_fingerprint` 그대로(조각 쪼개기는 세 머리말에서만, 블록 가르기는 `[이름]` 줄에서만이라 값 줄이 늘어도 안 쪼개짐 — 원문 16가지 HEAD 대조 63줄 전부 같음).
+  - **머리말 `[시리얼 번호 (S/N)]` 글자를 바꾸지 말 것**(앱이 `/^시리얼/` 로 찾음). `.bat` 교체 줄은 설계 §11 에 글자 그대로.
+  - **`OVERHAUL_GENERIC_SERIALS` 에 `No Asset Tag`·`Asset Tag` 를 더함** — 자산태그 칸을 읽기 시작해서. 곁가지 둘: ⓐ `serial_raw` 가 정확히 그 글자인 **기존 기록**이 `different`(막힘) → `generic`(안 막음)으로 바뀜(막힘이 풀리는 쪽) ⓑ `owner.foreignKeyOf` 도 같은 목록을 써서 남의 기기 열쇠가 `S:` → `M:`(MAC)으로 바뀔 수 있음(같은 날 중복 막기가 덜 걸림 — 드묾).
+  - 첫 줄이 기본값·빈칸인데 **둘째 줄 이후에 쓸 만한 번호가 있고 IT재고와 다르면** 예전 `generic`/`paste_empty`(안 막음) → `different`(막음). 더 안전한 쪽이지만 스크립트 바꾼 첫날 `serial_different` 보류가 늘 수 있음(화면에서 풀림).
+- 순수 `lib/overhaulSpec/diff.ts`(`buildOverhaulDiff` ① IT재고와 다른 것 ② 지난 오버홀과 달라진 것 · `buildOverhaulBlockers` **막이 글자 한 곳** · `overrideMemoTail` · `isOverhaulOverrideCode`) · `autoRules.diffOverhaulFields`(값까지 담는 짝 함수 — 기존 `diffOverhaulValues` 를 그 위에 다시 얹음, **CMD 취소 이유 `void_reason` 글자 동일** Node 1,000쌍 대조) · `judge.pickTwoLatest`.
+- 화면 `components/overhaul/OverhaulDiffBox.tsx`(**공용** — 2차에서 세 자리에 그대로 붙임)·`OverhaulConfirmDialog.tsx`(`createPortal`, 막이마다 체크, 하나라도 안 켜면 단추 흐림, **한 대씩만**) · CSS **따로 파일** `overhaulDiff.css`(접두 `.oh-df-` — `app/globals.css` 0줄). 핸드폰 `지금` 머리말은 `display:inline-block` 이라야 부모 취소선이 안 번짐.
+- **추가 DB·시트 읽기 0회** — 미리보기·판이 `readOverhaulActiveByKeys` 로 그 기기 활성 기록을 이미 다 읽고 버리는 중. **예외 한 곳** = CMD 보류의 `왜 다른지 보기`(`getOverhaulInboxDiff`)가 **누를 때만** `listAllAssets` 1회(목록·폴링엔 안 붙임 — 목록은 IT재고 0회).
+- **알고 감**: ⓐ CMD 길은 `withdrawals=[]`·`movements=[]` 라 **`reshipped` 판정이 늘 빈 값** → 그 길에서 뜨는 막이는 사실상 시리얼·판매·폐기 셋(붙여넣기 쪽은 제대로 걸림 — 이번 변경 아님) ⓑ 2차 전에는 시리얼이 막힌 기기가 `사양 다름` 목록에 안 보임(CMD 보류에서만 풀림) ⓒ `OverhaulStockView.serialNo` 로 **IT재고 시리얼 전체가 브라우저로 감**(D6 — 사내 화면, 영업웹 창구 `lib/stockExport/*` 는 diff 0) ⓓ 스크립트 바꾼 날 같은 기기를 다시 올리면 `raw_hash` 가 달라져 "다른 원문", 치웠던 줄도 다시 받음 ⓔ 가장 큰 바깥 피해는 **영업웹 견적**(`it-device/1`) — 사양을 되돌려도 그 사이 나간 견적은 못 되돌림.
+- **남은 단계**: 2차 = **끝남**(아래) / 3차 = 지난 기록 비교 넓히기(기기 한 대의 오버홀 기록 여럿을 나란히).
+- integration-rules 통과(2026-12-18 — 시트 쓰기 요청 0 증가·금지 파일 diff 0·위치 J 안 뚫림·불변식 F 유지·로그에 값 없음) · qa-checker 조건부 통과 후 지적 셋 반영. **시리얼 써 넣기는 integration-rules 를 다시 받아야 함**(시트에 쓰는 칸이 사양 하나 → 사양·시리얼 둘).
+#### 2차 — 네 자리에서 다 됨(붙여넣기 · `사양 다름` · `확인 필요`) — 2026-12-18
+
+1차에서 만든 **확인 창·비교 상자를 그대로** 나머지 세 자리에 붙임(새 시트 쓰기 길 0 · 새 SQL 0 · 새 환경값 0). 사용자가 실제로 겪은 건 = 이미 `done` 인 기기(사양은 들어갔는데 **IT재고 시리얼이 비어 있음**) — 1차는 CMD 보류 줄에만 단추가 있어 그 기기에 **닿을 길이 없었음**.
+- **`judge.ts lists.specDiff` 에서 `&& !serial.blocksStock` 를 뗐음(D17)** → **`사양 다름` 칩 숫자가 늘어남(D14 — 정상)**. 시리얼이 달라 목록에서 통째로 빠지던 기기가 들어옴. 넣는 것은 화면 확인 창 + 서버 `apply.planTask` 가 그대로 막음(막이를 뚫어야 씀) — **판정 자체는 하나도 안 느슨해짐**.
+- **확인 창을 만드는 곳은 순수 `diff.ts buildOverhaulConfirm` 한 곳**(네 자리 공용 — 사본 금지). 보내는 값은 `OverhaulConfirmView`(1차의 `OverhaulInboxDiffView` 에서 줄 id 만 뺀 것, CMD 쪽은 `& { id }`). 화면이 쓰는 막이·시리얼 글자는 전부 거기서 옴.
+- **추가 읽기 0** — 미리보기는 `readSameDay` 가 이미 읽어 버리던 우리 기기 활성 줄을 `allOurs` 로 들고 있다가 `pickTwoLatest` 로 ②(지난 오버홀) 비교에 씀, 판(`loadOverhaulBoard`)은 `readOverhaulLatestByKeys` 가 **속으로 부르던** `readOverhaulActiveByKeys` 를 바로 불러 최근 둘을 뽑음(**질의 수 같음**). CMD 보류의 "누를 때만 `listAllAssets` 1회" 예외는 그대로 하나뿐.
+- **서버 길은 기존 둘 그대로** — `saveOverhaulPaste`(붙여넣기 [저장])·`placeOverhaulDevices`(목록 `📥 IT재고에 사양 쓰기`)에 `overrides`·`seen`·`fixSerial` 을 **태우기만** 함. 안 보내는 옛 호출은 **예전과 글자까지 같음**(Node 대조 다름 0). `placeOverhaulDevices` 는 위치를 안 보내면 예전처럼 **사양(B)·시리얼만** 씀 — **위치(J)는 어느 길로도 안 뚫림**(`planTask` 가 `placeCheck.place` 를 그대로 봄).
+- **확인 필요(`check`) 목록에도 쓰기 길을 붙임** — 예전엔 치우기 단추뿐이었음. 사양이 같고 **시리얼만** 고칠 때는 단추 글자가 `📥 IT재고에 시리얼 쓰기` 로 바뀜.
+- **`확인 필요` 에 "IT재고 시리얼 칸이 비어 있어요" 이유를 더함**(`judge.ts` `serial.state === 'stock_empty'` + 판매·폐기 제외) — 사용자가 신고한 바로 그 경우. 사양이 이미 같아 `사양 다름` 에 안 걸리고, 빈칸은 막이가 아니라 `확인 필요` 에도 안 걸려 **어느 목록에도 안 떴음**. `blocksStock`·쓰기 조건은 **안 건드림**(이유 글자만 늘림). → **`확인 필요` 숫자도 늘어남**(오버홀 기록이 있는 PC 가 많으면 수백 대일 수 있음 — 정상).
+- **목록에서도 판매·폐기·다시 나감 막이를 풂** — `OverhaulPlaceList` 의 `showWhy` 가 처음엔 시리얼만 봐서 설명서 글과 어긋났음(품질실) → `confirm.blockers.length > 0` 을 더함.
+- **붙여넣기 [저장]도 시리얼 여러 자리를 봄** — `judgeRecordOf(rec, serialAlts?)`. `serialAlts` 는 **DB 에 저장하지 않아**(판정 전용) 원문이 손에 있는 호출자만 넘김. 안 넘기면 MSI 류가 **미리보기는 통과하고 저장에서 거절**됨(품질실). 나머지 두 호출(`judgeRecordOf(rec)`)은 원문이 없어 그대로.
+- **묶음은 확인이 필요한 줄을 건너뜀**(D11 — 한 대씩). `선택한 것 사양 쓰기` 위에 "n대는 확인이 필요해요 — 한 대씩 눌러 주세요" 띠.
+- 화면이 확인한 것은 **그 화면이 열려 있는 동안만 기억**(`OverhaulPlaceList` 의 `okd` · `OverhaulRowsTable` 의 `edits[].overrides`) — 저장 안 함. 🔄 다시 읽기를 누르면 사라지고 다시 확인해야 함(일부러).
+- `OverhaulConfirmDialog` 의 `onFix`(`번호가 틀렸어요`)는 **선택**으로 바뀜 — 번호를 못 고치는 자리(판 목록)에서는 그 단추를 안 보임.
+- 막이 뚫기·`seen` 글자 읽기는 `diff.ts parseOverhaulOverrides`·`parseOverhaulSeen` **한 곳**(1차에 `inboxActions` 안에 있던 사본을 옮김 — 동작 같음).
+- 설명서 `lib/manual/docs/overhaul.ts` 에 꼭지 `why-diff` 추가 + "다르면 빨강 — 그 기기는 IT재고를 안 바꿔요"(사실과 달라짐)를 고침.
+- **알고 감**: ⓐ `사양 다름` 숫자가 배포 직후 늘어남(위) ⓑ 한 기기가 `사양 다름` 과 `확인 필요` **양쪽에 보일 수 있음**(D15 — 일부러) ⓒ 미리보기·판 쪽은 `withdrawals`·`movements` 를 제대로 읽어 **`reshipped` 막이가 실제로 걸림**(CMD 길은 1차 그대로 빈 값) ⓓ `OverhaulConfirmView` 가 줄마다 붙어 판 응답이 커짐(기기당 수백 바이트 — 시리얼·사양 글자만, 원문·업체명·구입처 없음) ⓔ 1차와 같이 **IT재고 시리얼 전체가 브라우저로 감**(D6 — 사내 화면, 영업웹 창구 `lib/stockExport/*` diff 0).
+
+
 ### 남의 기기(고객사 소유)·자산번호 손으로 넣기 — 2026-12-16
 
 설계 `docs/tasks/2026-12-16-overhaul-foreign-device.md`(맨 위 §0 사용자 답 표 → §8 불변식 F → §4 스크립트 → §9 화면 순으로 우선). 사용자 요청 "임대중이거나 우리자산이 아닌기기에서도 스크립트를 실행할수있어 … 기기이름으로 추출하는 자산번호를 따로 추가 … 우리자산 아닌경우는 업체명을 메모" + **"남의 기기여도 유지보수 계약을 맺어서 자산번호를 부여할수도있어 입력이 있다면 버리지말아"**(= 남의 기기도 자산번호를 가짐 — 버리지 않음).

@@ -56,6 +56,11 @@ export type Prepared = {
   parts: OverhaulParts;
   summary: OverhaulSummary;
   serialRaw: string;
+  /**
+   * 원문 `[시리얼]` 토막의 **둘째 줄부터**(§11-3, 2026-12-18) — 저장은 안 하고 judge 에만 같이 넘김.
+   * 메인보드 S/N·`BIOS` 말고 다른 자리에 적힌 번호가 IT재고와 맞는 경우가 있어서. 비면 예전과 똑같이 serialRaw 하나로만 봄.
+   */
+  serialAlts: string[];
   /** MAC 주소 한 칸 글자(원문 `[MAC 주소]` 토막 — 2026-12-12). 없으면 '' */
   macAddress: string;
   power: string;
@@ -115,6 +120,10 @@ export function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: Ov
   const wt = parseWorkTime(edit?.workTime);
 
   const serialRaw = parsed ? serialText(parsed.serialRaw) : '';
+  // 다른 자리에서 읽은 시리얼(§11-3) — serialText 로 같이 다듬되 빈 값·serialRaw 와 같은 값은 뺌
+  const serialAlts = parsed
+    ? parsed.serialAlts.map((v) => serialText(v)).filter((v, i, a) => v !== '' && v !== serialRaw && a.indexOf(v) === i)
+    : [];
   // MAC 은 부품을 못 읽는 판에서도 읽음(parse.ts). macAddressText 가 이미 200자 안이지만 서버에서 한 번 더 자름
   const macAddress = parsed ? macAddressText(parsed.nics).slice(0, OVERHAUL_FIELD_MAX.mac_address) : '';
 
@@ -140,6 +149,7 @@ export function prepareBlock(block: PasteBlock, inv: OverhaulInventory, edit: Ov
     parts,
     summary,
     serialRaw,
+    serialAlts,
     macAddress,
     power: cleanPartText('power', str(edit?.power, OVERHAUL_FIELD_MAX.power + 10)),
     caseName: cleanPartText('case_name', str(edit?.caseName, OVERHAUL_FIELD_MAX.case_name + 10)),

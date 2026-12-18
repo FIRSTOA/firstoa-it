@@ -107,21 +107,32 @@ function usableSerial(raw: string | null | undefined): boolean {
  * 원문 S/N(기록 serial_raw) ↔ IT재고 시리얼. stockSerial = null 이면 IT재고에서 기기를 못 찾음(not_found).
  * 같음 ✓ · 한쪽 열쇠가 다른 쪽을 품음(짧은 쪽 5자 이상) close 노랑 · 기본값(조립PC)·원문 빔·IT재고 빔 = 회색(막지 않음)
  * · 다름 = 빨강 + blocksStock(그 기기 IT재고 쓰기 전부 막음 — 앱 DB 저장은 됨).
+ *
+ * **값을 여럿 받습니다**(2026-12-18 §11-3 — BIOS·메인보드·제품·자산태그. MSI·조립PC 는 BIOS 값이 겉 스티커와 다름):
+ *   쓸 만한 값(빈 값·기본값 아님) 중 **하나라도** 같으면 same, 하나라도 close 면 close, 전부 다르면 different.
+ *   **값 하나(글자)로 부르면 예전과 글자까지 같은 결과**입니다(첫 값이 맞았을 때 글도 `시리얼 같음` 그대로).
  */
-export function checkSerial(pasteSerial: string, stockSerial: string | null): SerialCheck {
+export function checkSerial(pasteSerial: string | readonly string[], stockSerial: string | null): SerialCheck {
   if (stockSerial === null) return { state: 'not_found', tone: 'muted', blocksStock: false, text: 'IT재고에서 기기를 못 찾아 시리얼을 못 봤어요' };
-  const p = String(pasteSerial ?? '').trim();
+  const given = (typeof pasteSerial === 'string' ? [pasteSerial] : Array.from(pasteSerial ?? [])).map((v) => String(v ?? '').trim());
+  const filled = given.filter((v) => v !== '');
   const s = String(stockSerial ?? '').trim();
-  if (!p) return { state: 'paste_empty', tone: 'muted', blocksStock: false, text: '원문에 시리얼이 없어요' };
-  if (isGenericSerial(p)) return { state: 'generic', tone: 'muted', blocksStock: false, text: '시리얼 확인 불가(조립PC 기본값)' };
+  if (!filled.length) return { state: 'paste_empty', tone: 'muted', blocksStock: false, text: '원문에 시리얼이 없어요' };
+  const usable = filled.filter((v) => !isGenericSerial(v));
+  if (!usable.length) return { state: 'generic', tone: 'muted', blocksStock: false, text: '시리얼 확인 불가(조립PC 기본값)' };
   if (!s) return { state: 'stock_empty', tone: 'muted', blocksStock: false, text: 'IT재고 시리얼이 비어 있어요' };
   if (isGenericSerial(s)) return { state: 'generic', tone: 'muted', blocksStock: false, text: '시리얼 확인 불가(IT재고 시리얼이 기본값)' };
-  const pk = serialKey(p);
   const sk = serialKey(s);
-  if (sameSerialKey(p, s)) return { state: 'same', tone: 'good', blocksStock: false, text: '시리얼 같음' };
-  const [short, long] = pk.length <= sk.length ? [pk, sk] : [sk, pk];
-  if (short.length >= 5 && long.includes(short)) {
-    return { state: 'close', tone: 'warn', blocksStock: false, text: '시리얼 거의 같음(한쪽이 더 길어요) — 확인해 주세요' };
+  for (let i = 0; i < usable.length; i++) {
+    if (!sameSerialKey(usable[i], s)) continue;
+    return { state: 'same', tone: 'good', blocksStock: false, text: i === 0 ? '시리얼 같음' : '시리얼 같음 — 다른 자리에서 읽은 번호가 맞았어요' };
+  }
+  for (const v of usable) {
+    const pk = serialKey(v);
+    const [short, long] = pk.length <= sk.length ? [pk, sk] : [sk, pk];
+    if (short.length >= 5 && long.includes(short)) {
+      return { state: 'close', tone: 'warn', blocksStock: false, text: '시리얼 거의 같음(한쪽이 더 길어요) — 확인해 주세요' };
+    }
   }
   return { state: 'different', tone: 'bad', blocksStock: true, text: '시리얼이 IT재고와 달라요 — 이 기기는 IT재고에 안 써요' };
 }
@@ -321,6 +332,31 @@ export function existingSameDay(existing: readonly { rawHash: string }[], rawHas
   return existing.some((e) => e.rawHash !== '' && e.rawHash === rawHash) ? 'same' : 'different_raw';
 }
 
+/** 늦은 기록이 앞 — pickLatestRecord 와 **같은 차례**(DB 정렬에 안 기댐) */
+function laterThan(a: { overhaulDate: string | null; createdAt: string }, b: { overhaulDate: string | null; createdAt: string }): boolean {
+  const x = a.overhaulDate ?? '';
+  const y = b.overhaulDate ?? '';
+  return x > y || (x === y && String(a.createdAt ?? '') > String(b.createdAt ?? ''));
+}
+
+/**
+ * 가장 최근 둘(2026-12-18 "지난 오버홀과 달라진 것" ② 묶음) — [가장 최근, 그 앞]. 없으면 null.
+ * 취소된 기록은 부르는 쪽이 빼고 넣을 것(pickLatestRecord 와 같음).
+ */
+export function pickTwoLatest<T extends { overhaulDate: string | null; createdAt: string }>(records: readonly T[]): [T | null, T | null] {
+  let first: T | null = null;
+  let second: T | null = null;
+  for (const r of records) {
+    if (!first || laterThan(r, first)) {
+      second = first;
+      first = r;
+    } else if (!second || laterThan(r, second)) {
+      second = r;
+    }
+  }
+  return [first, second];
+}
+
 /** 가장 최근 기록 하나(오버홀 날짜 → 같으면 나중에 만든 것, 날짜 없는 기록은 맨 뒤). 취소된 기록은 부르는 쪽이 빼고 넣을 것 */
 export function pickLatestRecord<T extends { overhaulDate: string | null; createdAt: string }>(records: readonly T[]): T | null {
   let best: T | null = null;
@@ -347,7 +383,8 @@ export function pickLatestRecord<T extends { overhaulDate: string | null; create
  */
 export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
   const { record, stock, today } = input;
-  const serial = checkSerial(record.serialRaw, stock ? stock.serialNo : null);
+  // 시리얼은 **네 군데서 읽은 값**을 같이 봄(§11) — alts 가 없으면 예전과 똑같이 serialRaw 하나
+  const serial = checkSerial(record.serialAlts?.length ? [record.serialRaw, ...record.serialAlts] : record.serialRaw, stock ? stock.serialNo : null);
   const assetId = checkAssetId(record.rawAssetId, record.assetId);
   const base = findBaseDate({
     assetId: stock?.assetId || record.assetId,
@@ -377,6 +414,10 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
   const checkReasons: string[] = [];
   if (isPc) {
     if (serial.blocksStock) checkReasons.push('시리얼이 IT재고와 달라요');
+    // IT재고 시리얼 칸만 비어 있는 기기(원문엔 쓸 만한 번호가 있음) — 막지는 않지만 사람이 채워 줘야 함.
+    // 2026-12-18 사용자 신고 "재고에 시리얼이 없었는데 … 사양만 반영됬어" — 전에는 어느 목록에도 안 떠서 채울 길이 없었음.
+    // 판매·폐기는 뺌(채울 까닭이 없음). `확인 필요` 숫자가 그만큼 늘어나는 것은 정상.
+    if (serial.state === 'stock_empty' && st !== '판매' && st !== '폐기') checkReasons.push('IT재고 시리얼 칸이 비어 있어요');
     if (placeCheck.reason === 'reshipped') checkReasons.push(`오버홀 뒤 출고 기록(${shortDate(reshipped, today)})이 있어요`);
     if (stockSide && (verdict.state === 'no_date' || verdict.state === 'bad_date')) checkReasons.push(verdict.text);
   }
@@ -391,7 +432,9 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
     specToStockDefault,
     lists: {
       place: placeCheck.place,
-      specDiff: specDiffers && !serial.blocksStock,
+      // 2026-12-18 2차 — `&& !serial.blocksStock` 를 **뗐습니다**(D17). 시리얼이 달라도 목록에 보이고,
+      // 넣는 것은 화면 확인 창 + 서버 apply.ts 가 막습니다(막이를 뚫어야 씀). 그래서 `사양 다름` 숫자가 늘어납니다(D14).
+      specDiff: specDiffers,
       check: checkReasons.length > 0,
       waiting: placeCheck.reason === 'waiting',
       rentedLater: isPc && st === '임대중' && verdict.state === 'done',

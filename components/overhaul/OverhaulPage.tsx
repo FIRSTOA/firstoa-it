@@ -15,6 +15,7 @@ import {
   voidOverhaulRecord,
 } from '@/app/overhaul/actions';
 import {
+  getOverhaulInboxDiff,
   listOverhaulInbox,
   markOverhaulInboxDone,
   resolveOverhaulInbox,
@@ -29,7 +30,7 @@ import {
   OVERHAUL_STOCK_WRITE,
 } from '@/lib/overhaulSpec/config';
 import type { OverhaulHideKind } from '@/lib/overhaulSpec/hide';
-import type { OverhaulHideRow, OverhaulInboxListResult } from '@/lib/overhaulSpec/types';
+import type { OverhaulHideRow, OverhaulInboxListResult, OverhaulOverrideCode, OverhaulSeenValues } from '@/lib/overhaulSpec/types';
 import OverhaulApplyDialog, { type ApplyPhase } from './OverhaulApplyDialog';
 import OverhaulHiddenList, { type HiddenRow } from './OverhaulHiddenList';
 import OverhaulInboxBox from './OverhaulInboxBox';
@@ -263,11 +264,18 @@ export default function OverhaulPage() {
   };
 
   /** [이 번호로 저장](④단계) — 보류 줄을 그 자리에서. 끝나면 목록을 다시 읽음(줄이 사라지거나 이유가 바뀜) */
-  const resolveInbox = async (id: string, assetId: string, confirmMac: boolean) => {
+  const resolveInbox = async (
+    id: string,
+    assetId: string,
+    confirmMac: boolean,
+    overrides?: OverhaulOverrideCode[],
+    seen?: OverhaulSeenValues,
+    fixSerial?: boolean,
+  ) => {
     lockInbox([id], true);
     setInboxError('');
     try {
-      const res = await resolveOverhaulInbox({ id, assetId: assetId || undefined, confirmMac, by: worker.trim() });
+      const res = await resolveOverhaulInbox({ id, assetId: assetId || undefined, confirmMac, by: worker.trim(), overrides, seen, fixSerial });
       if (!res.ok) {
         if (res.missingTable) setSqlMissing(res.error);
         return { ok: false, message: res.error || '처리하지 못했어요' };
@@ -282,6 +290,20 @@ export default function OverhaulPage() {
       return { ok: false, message: '처리하다가 끊겼어요. 🔄 로 어떻게 됐는지 확인해 주세요.' };
     } finally {
       lockInbox([id], false);
+    }
+  };
+
+  /** [왜 다른지 보기] — 누를 때만 그 줄 하나를 읽음(IT재고 1회). 목록·폴링에는 안 붙임 */
+  const diffInbox = async (id: string, assetId: string) => {
+    try {
+      const res = await getOverhaulInboxDiff({ id, assetId: assetId || undefined });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        return { ok: false as const, error: res.error || '읽지 못했어요' };
+      }
+      return { ok: true as const, row: res.row };
+    } catch {
+      return { ok: false as const, error: '읽다가 끊겼어요 — 잠시 뒤 다시 눌러 주세요.' };
     }
   };
 
@@ -430,21 +452,34 @@ export default function OverhaulPage() {
   };
 
   const place = async (items: PlaceItem[]): Promise<PlaceOutcome[] | { error: string }> => {
-    const res = await placeOverhaulDevices({ devices: items.map((i) => ({ assetId: i.assetId, location: i.location, spec: i.spec })) });
+    const res = await placeOverhaulDevices({
+      by: worker.trim(),
+      // 2026-12-18 2차 — overrides·seen·fixSerial 은 `왜 다른지 보기` 창을 거친 줄에만 붙음(서버가 seen 으로 다시 봄)
+      devices: items.map((i) => ({
+        assetId: i.assetId,
+        location: i.location,
+        spec: i.spec,
+        ...(i.overrides?.length ? { overrides: i.overrides } : {}),
+        ...(i.seen ? { seen: i.seen } : {}),
+        ...(i.fixSerial ? { fixSerial: true } : {}),
+      })),
+    });
     if (!res.ok) {
       if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
       return { error: res.error || '저장하지 못했어요' };
     }
     const out: PlaceOutcome[] = res.results.map((r) => {
-      // 위치를 안 보낸 줄(사양 다름 목록) = 사양 결과로 성공 여부를 봄
-      const specOnly = !items.find((i) => i.assetId === r.assetId)?.location;
-      const ok = specOnly ? stockOk(r.spec) : stockOk(r.location);
+      const sent = items.find((i) => i.assetId === r.assetId);
+      // 위치를 안 보낸 줄(사양 다름·확인 필요 목록) = 사양 또는 시리얼 결과로 성공 여부를 봄
+      const specOnly = !sent?.location;
+      const ok = specOnly ? (sent?.spec ? stockOk(r.spec) : false) || (sent?.fixSerial ? stockOk(r.serial) : false) : stockOk(r.location);
       return {
         assetId: r.assetId,
         ok,
-        reason: ok ? undefined : specOnly ? r.spec?.text || '사양을 쓰지 못했어요' : r.location.text,
-        location: items.find((i) => i.assetId === r.assetId)?.location,
+        reason: ok ? undefined : specOnly ? r.spec?.text || r.serial?.text || '사양을 쓰지 못했어요' : r.location.text,
+        location: sent?.location,
         specNote: r.spec ? stockInfo(r.spec) : undefined,
+        serialNote: r.serial ? stockInfo(r.serial) : undefined,
       };
     });
     setPlacedCount((n) => n + out.filter((o) => o.ok).length);
@@ -701,6 +736,7 @@ export default function OverhaulPage() {
             onVoid={(ids) => void voidInbox(ids)}
             onRestore={(ids) => void restoreInbox(ids)}
             onResolve={resolveInbox}
+            onDiff={diffInbox}
             onPlace={placeFromInbox}
             busyIds={inboxBusy}
           />
@@ -823,7 +859,7 @@ export default function OverhaulPage() {
             mode={tab}
             devices={groups[tab]}
             stockWriteOn={stockWriteOn}
-            onPlace={tab === 'place' || tab === 'specDiff' ? place : undefined}
+            onPlace={tab === 'place' || tab === 'specDiff' || tab === 'check' ? place : undefined}
             onHide={canHideMode(tab) ? (rows) => hideRows(tab, rows) : undefined}
             hideBusy={hideBusy}
             hideBlocked={hideNoColumn}

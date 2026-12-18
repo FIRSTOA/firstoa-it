@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { autoHoldText, isAutoHoldReason } from '@/lib/overhaulSpec/autoRules';
-import type { OverhaulInboxListResult, OverhaulInboxRowView } from '@/lib/overhaulSpec/types';
+import type { OverhaulInboxDiffView, OverhaulInboxListResult, OverhaulInboxRowView, OverhaulOverrideCode, OverhaulSeenValues } from '@/lib/overhaulSpec/types';
+import OverhaulConfirmDialog from './OverhaulConfirmDialog';
 import { OhBadge } from './OverhaulRowsTable';
 import './overhaulInbox.css';
 
@@ -22,8 +23,21 @@ type Props = {
   onVoid: (ids: string[]) => void;
   /** [↩ 되살리기] — 치운 줄을 다시 목록으로(잘못 치웠을 때) */
   onRestore: (ids: string[]) => void;
-  /** [이 번호로 저장] — 보류 줄을 그 자리에서(번호를 고쳤으면 그 번호로, confirmMac = "번호가 맞아요") */
-  onResolve: (id: string, assetId: string, confirmMac: boolean) => Promise<InboxActionOutcome>;
+  /**
+   * [이 번호로 저장] — 보류 줄을 그 자리에서(번호를 고쳤으면 그 번호로, confirmMac = "번호가 맞아요").
+   * overrides·seen = 확인 창에서 사람이 체크한 막이와 그때 본 값(§7-3 — 서버가 방금 읽은 값과 견줌). 없으면 예전 그대로.
+   * fixSerial = "IT재고 시리얼도 이 번호로"(값은 안 보냄 — 서버가 기록에서 가져옴).
+   */
+  onResolve: (
+    id: string,
+    assetId: string,
+    confirmMac: boolean,
+    overrides?: OverhaulOverrideCode[],
+    seen?: OverhaulSeenValues,
+    fixSerial?: boolean,
+  ) => Promise<InboxActionOutcome>;
+  /** [왜 다른지 보기] — 누를 때만 IT재고를 읽어 "바뀐 것"을 돌려줌(목록은 안 읽음) */
+  onDiff: (id: string, assetId: string) => Promise<{ ok: true; row: OverhaulInboxDiffView } | { ok: false; error: string }>;
   /** 📍 위치 [넣기] — 기존 placeOverhaulDevices 한 길(위치만) */
   onPlace: (assetId: string, location: string) => Promise<InboxActionOutcome>;
   /** 이 줄들은 단추를 잠금 */
@@ -93,13 +107,16 @@ function stateBadge(r: OverhaulInboxRowView) {
  * 값은 전부 props(서버 액션은 위 OverhaulPage 가 부름). 원문 글자는 여기 오지 않음 — 번호·6조각 요약·시각·이유뿐.
  * 자동 처리가 꺼져 있으면(list.autoOn=false) 예전 [담기] 화면 그대로.
  */
-export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTake, onVoid, onRestore, onResolve, onPlace, busyIds }: Props) {
+export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTake, onVoid, onRestore, onResolve, onDiff, onPlace, busyIds }: Props) {
   const busy = new Set(busyIds);
   /** 번호 칸(줄 id → 글) · 위치 칸(줄 id → 글) · 처리 중 줄 · 맨 위 알림 */
   const [assetEdits, setAssetEdits] = useState<Record<string, string>>({});
   const [placeEdits, setPlaceEdits] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string[]>([]);
   const [notice, setNotice] = useState<InboxActionOutcome | null>(null);
+  /** [왜 다른지 보기] 창 — 누를 때만 읽어 둔 한 줄(열려 있는 동안만 기억) */
+  const [diffRow, setDiffRow] = useState<OverhaulInboxDiffView | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
 
   const refreshBtn = (
     <button type="button" className="btn oh-btn" disabled={loading} onClick={onRefresh} aria-label="받은 원문 다시 읽기">
@@ -159,15 +176,57 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
 
   const lock = (id: string, on: boolean) => setWorking((p) => (on ? [...new Set([...p, id])] : p.filter((x) => x !== id)));
 
-  const resolve = async (r: OverhaulInboxRowView, confirmMac: boolean) => {
+  const resolve = async (
+    r: OverhaulInboxRowView,
+    confirmMac: boolean,
+    overrides?: OverhaulOverrideCode[],
+    seen?: OverhaulSeenValues,
+    fixSerial?: boolean,
+  ) => {
     lock(r.id, true);
     setNotice(null);
     try {
       const typed = (assetEdits[r.id] ?? '').trim();
-      const res = await onResolve(r.id, typed, confirmMac);
+      const res = await onResolve(r.id, typed, confirmMac, overrides, seen, fixSerial);
       setNotice(res);
+      return res;
     } finally {
       lock(r.id, false);
+    }
+  };
+
+  /** [왜 다른지 보기] — 그 줄만 한 번 읽어 창을 엶(목록은 그대로) */
+  const openDiff = async (r: OverhaulInboxRowView) => {
+    lock(r.id, true);
+    setNotice(null);
+    try {
+      const res = await onDiff(r.id, (assetEdits[r.id] ?? '').trim());
+      if (!res.ok) {
+        setNotice({ ok: false, message: res.error });
+        return;
+      }
+      setDiffRow(res.row);
+    } finally {
+      lock(r.id, false);
+    }
+  };
+
+  /** 확인 창 [맞아요, 넣어요] — 체크한 막이·시리얼 고치기와 **그 창이 본 값**을 같이 보냄 */
+  const confirmDiff = async (overrides: OverhaulOverrideCode[], fixSerial: boolean) => {
+    const row = diffRow;
+    if (!row) return;
+    const target = list && list.ok ? list.rows.find((x) => x.id === row.id) : undefined;
+    if (!target) {
+      setDiffRow(null);
+      setNotice({ ok: false, message: '그 줄이 목록에서 사라졌어요 — 🔄 로 다시 읽어 주세요.' });
+      return;
+    }
+    setDiffBusy(true);
+    try {
+      const res = await resolve(target, false, overrides, row.seen, fixSerial);
+      if (res.ok) setDiffRow(null);
+    } finally {
+      setDiffBusy(false);
     }
   };
 
@@ -264,6 +323,17 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
                   {canResolve && r.problem !== 'unreadable' ? (
                     <button type="button" className="btn oh-btn btn-primary" disabled={locked} onClick={() => void resolve(r, false)}>
                       이 번호로 저장
+                    </button>
+                  ) : null}
+                  {canResolve && r.problem !== 'unreadable' ? (
+                    <button
+                      type="button"
+                      className="btn oh-btn"
+                      disabled={locked}
+                      onClick={() => void openDiff(r)}
+                      title="IT재고·지난 기록과 무엇이 어떻게 다른지 보고, 넣을지 고릅니다"
+                    >
+                      왜 다른지 보기
                     </button>
                   ) : null}
                   {macHold ? (
@@ -425,6 +495,20 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
 
   const noticeBand = notice ? <div className={`oh-band ${notice.ok ? 'is-good' : 'is-warn'} oh-ib-msg`}>{notice.message}</div> : null;
 
+  // 확인 창 — createPortal 이라 어디에 두어도 화면 가운데에 뜸(한 대씩만)
+  const confirmWin = diffRow ? (
+    <OverhaulConfirmDialog
+      row={diffRow}
+      busy={diffBusy}
+      onConfirm={(codes, fixSerial) => void confirmDiff(codes, fixSerial)}
+      onFix={() => {
+        setDiffRow(null);
+        setNotice({ ok: false, message: '자산번호 칸에 맞는 번호를 적고 다시 눌러 주세요.' });
+      }}
+      onClose={() => setDiffRow(null)}
+    />
+  ) : null;
+
   // ───── 자동 처리 꺼짐: 예전 화면(담기 방식) 그대로 ─────
   if (!autoOn) {
     if (todo.length === 0) {
@@ -473,6 +557,7 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
         {errorBand}
         {noticeBand}
         {allDetails}
+        {confirmWin}
       </div>
     );
   }
@@ -510,6 +595,7 @@ export default function OverhaulInboxBox({ list, loading, error, onRefresh, onTa
         </>
       ) : null}
       {allDetails}
+      {confirmWin}
     </div>
   );
 }
