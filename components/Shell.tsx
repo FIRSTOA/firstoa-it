@@ -16,7 +16,6 @@ const SIDEBAR_SECTIONS = [
     label: '재고관리',
     items: [
       { label: 'IT 재고 리스트', href: '/' },
-      { label: '자산기번 발번', href: '/asset-no' },
       { label: '입고', href: '/receiving' },
       { label: '출고', href: '/dispatch' },
       // 일하는 순서: 확인서(기기 적기·출력) → 출고 준비 리스트(준비·완료 보고) — 2026-11-27 사용자 요청
@@ -25,6 +24,7 @@ const SIDEBAR_SECTIONS = [
       { label: '반출 보고', href: '/withdrawal' },
       { label: '오버홀 사양', href: '/overhaul' },
       { label: '판매리스트', href: '/sales' },
+      { label: '자산기번 발번', href: '/asset-no' },
       { label: '자산 이력', href: '/asset-history' },
       { label: '실재고 조사', href: '/stocktake' },
       { label: '재고 현황판', href: '/inventory-status' },
