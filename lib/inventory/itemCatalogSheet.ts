@@ -117,7 +117,7 @@ export function isItemCatalogWriteUncertain(err: unknown): err is ItemCatalogWri
 
 /**
  * 구글 API 오류 → 상태·문구만 남긴 오류(구글 오류 객체엔 보낸 요청 본문이 붙어 있어 그대로 로그에 찍으면 값이 샘).
- * lib/inventory/consumablesSheet.ts plainError 와 같은 방식.
+ * (예전 소모품 시트 코드에서 쓰던 방식 — 그 파일은 2026-12-19 에 지웠습니다.)
  */
 function plainError(err: unknown): Error & { status?: number } {
   if (isItemCatalogWriteRefused(err) || isItemCatalogWriteUncertain(err)) return err;

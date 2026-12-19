@@ -6,8 +6,8 @@ import type { SaleEntry } from '@/lib/sales';
  * 판매 리스트(lib/sales.ts, Supabase it_sales_log가 원본)를 "현재 연동된" IT재고 스프레드시트에도
  * 그대로 반영합니다 — 다른 직원이 구글시트에서 바로 볼 수 있게. Supabase가 항상 우선이고 이
  * 시트 반영은 최선노력(실패해도 Supabase 쓰기 자체는 성공 처리 — app/sales/actions.ts에서
- * try/catch로 감쌈). GOOGLE_INVENTORY_SHEET_ID와 실제로 같은 스프레드시트임을 확인함(소모품
- * 가격표에 쓰는 GOOGLE_CONSUMABLES_SHEET_ID와 값이 동일).
+ * try/catch로 감쌈). 소모품 가격표(예전 GOOGLE_CONSUMABLES_SHEET_ID)와 같은 워크북이었는데,
+ * 소모품은 2026-12-19 에 앱 DB 로 옮겨 시트를 안 씁니다.
  */
 const SHEET_ID = process.env.GOOGLE_INVENTORY_SHEET_ID || process.env.GOOGLE_RENTAL_SHEET_ID;
 const TAB = process.env.GOOGLE_SALES_SHEET_TAB || '판매리스트';
@@ -124,7 +124,7 @@ async function findRowBySeq(header: HeaderMap, seq: number): Promise<number | nu
 /**
  * 시트에서 실제로 데이터가 있는 마지막 행 다음 번호를 계산합니다. values.append(INSERT_ROWS)는
  * 중간에 빈 행이 있으면 표의 끝을 잘못 판단해 엉뚱한 위치에 끼워넣는 문제가 있었어서(소모품
- * 가격표에서 실제로 겪은 사고 — lib/inventory/consumablesSheet.ts 참고), 항상 이 방식(실제
+ * 가격표에서 실제로 겪은 사고 — 그 코드는 2026-12-19 에 지웠습니다), 항상 이 방식(실제
  * 마지막 행을 직접 계산해서 values.update로 명시적으로 씀)을 씁니다.
  */
 async function getNextRowNumber(): Promise<number> {

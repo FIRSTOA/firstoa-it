@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import type { ConsumableInput } from '@/lib/consumables';
 
-/** 일괄로 바꿀 수 있는 칸 — 마진은 없음(구매·판매단가를 바꾸면 줄마다 서버가 다시 계산, 수식 줄은 시트가 계산) */
-type BulkField = Exclude<keyof ConsumableInput, 'margin'>;
+/** 일괄로 바꿀 수 있는 칸 — 마진율을 고르면 줄마다 자기 구매단가로 판매단가를 다시 계산(구매단가 없는 줄은 판매단가 그대로) */
+type BulkField = keyof ConsumableInput;
 
 const FIELD_LABELS: Record<BulkField, string> = {
   gubun: '구분',
@@ -15,6 +15,7 @@ const FIELD_LABELS: Record<BulkField, string> = {
   model: '모델명',
   manufacturer: '제조사',
   salePrice: '판매단가',
+  margin: '마진율(%)',
   internetPrice: '인터넷가격',
   note: '비고',
 };
@@ -28,6 +29,7 @@ const BASE_ORDER: BulkField[] = [
   'model',
   'manufacturer',
   'salePrice',
+  'margin',
   'internetPrice',
 ];
 
@@ -47,14 +49,12 @@ type Props = {
   open: boolean;
   pending: boolean;
   count: number;
-  /** 시트에 '비고' 머리칸이 있을 때만 비고를 일괄로 */
-  noteColumn: boolean;
   onClose: () => void;
   onSave: (patch: Partial<ConsumableInput>) => void;
 };
 
 /** 체크된 필드만 선택된 건들에 한꺼번에 적용합니다(체크 안 한 필드는 각 건 값 그대로 유지). */
-export default function ConsumablesBulkEditModal({ open, pending, count, noteColumn, onClose, onSave }: Props) {
+export default function ConsumablesBulkEditModal({ open, pending, count, onClose, onSave }: Props) {
   const [enabled, setEnabled] = useState<Record<BulkField, boolean>>(() => blank(false));
   const [form, setForm] = useState<FormState>(() => blank(''));
 
@@ -67,7 +67,7 @@ export default function ConsumablesBulkEditModal({ open, pending, count, noteCol
 
   if (!open) return null;
 
-  const order: BulkField[] = noteColumn ? [...BASE_ORDER, 'note'] : BASE_ORDER;
+  const order: BulkField[] = [...BASE_ORDER, 'note'];
   const anyEnabled = order.some((key) => enabled[key]);
 
   function toggle(key: BulkField) {
@@ -91,7 +91,7 @@ export default function ConsumablesBulkEditModal({ open, pending, count, noteCol
       <div className="modal" style={{ width: '480px' }}>
         <h2>일괄 수정</h2>
         <div className="sub">
-          선택한 {count}건에 체크한 항목만 같은 값으로 적용돼요. 나머지 값은 그대로 유지돼요. 구매·판매단가를 바꾸면 마진은 줄마다 자동 계산돼요.
+          선택한 {count}건에 체크한 항목만 같은 값으로 적용돼요. 나머지 값은 그대로 유지돼요. 판매단가나 구매단가를 바꾸면 마진율은 줄마다 다시 계산돼요. 마진율을 고르면 줄마다 자기 구매단가로 판매단가가 계산돼요(마진율과 판매단가를 같이 고르면 마진율이 우선).
         </div>
 
         <div style={{ display: 'grid', gap: '8px', marginTop: '14px', maxHeight: '55vh', overflowY: 'auto' }}>
@@ -106,7 +106,7 @@ export default function ConsumablesBulkEditModal({ open, pending, count, noteCol
                   value={form[key]}
                   onChange={(e) => set(key, e.target.value)}
                   disabled={!enabled[key]}
-                  placeholder={key === 'note' ? '예: 12/5 대표님 측정' : undefined}
+                  placeholder={key === 'note' ? '예: 12/5 대표님 측정' : key === 'margin' ? '예: 30' : undefined}
                 />
               </div>
             </div>

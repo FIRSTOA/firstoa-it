@@ -1,29 +1,16 @@
 import { Suspense } from 'react';
 import ConsumablesPage from '@/components/consumables/ConsumablesPage';
 import PageLoading from '@/components/PageLoading';
-import SetupGuide from '@/components/SetupGuide';
 import Shell from '@/components/Shell';
-import { isConsumablesSheetConfigured, listConsumablesFromSheet } from '@/lib/inventory/consumablesSheet';
+import { listConsumables } from '@/lib/consumablesStore';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Page() {
-  if (!isConsumablesSheetConfigured()) {
-    return (
-      <Shell activeMenu="소모품 가격표" title="🧰 소모품 가격표">
-        <SetupGuide source="sheets" />
-      </Shell>
-    );
-  }
-
-  // 메뉴·제목은 바로 보내고, 소모품 시트를 읽는 동안 본문 자리에 "불러오는 중"을 보여 줍니다.
+  // 메뉴·제목은 바로 보내고, 앱 DB 를 읽는 동안 본문 자리에 "불러오는 중"을 보여 줍니다.
   return (
-    <Shell
-      activeMenu="소모품 가격표"
-      title="🧰 소모품 가격표"
-      note="IT 소모품 판매 단가 기준표 — 구글시트 소모품구매판매 탭과 연동"
-    >
-      <Suspense fallback={<PageLoading label="소모품 시트를 읽는 중이에요" />}>
+    <Shell activeMenu="소모품 가격표" title="🧰 소모품 가격표" note="IT 소모품 판매 단가 기준표 — 이 화면(앱 DB)이 원본이에요">
+      <Suspense fallback={<PageLoading label="소모품 가격표를 읽는 중이에요" />}>
         <ConsumablesContent />
       </Suspense>
     </Shell>
@@ -31,11 +18,21 @@ export default async function Page() {
 }
 
 async function ConsumablesContent() {
-  let read;
-  try {
-    read = await listConsumablesFromSheet();
-  } catch (err) {
-    return <SetupGuide source="sheets" error={err instanceof Error ? err.message : String(err)} />;
+  const read = await listConsumables();
+  if (!read.ok) {
+    return (
+      <div className="app">
+        <div className="panel setup" style={{ paddingBottom: '20px' }}>
+          <h2>{read.code === 'no_table' ? '🗄️ SQL 68번을 먼저 실행해 주세요' : '⚠️ 소모품 가격표를 못 읽었어요'}</h2>
+          <div className="setup-alert">{read.error}</div>
+          {read.code === 'no_table' && (
+            <p>
+              `supabase/consumables_schema.sql` 전체를 IT 웹앱 Supabase 의 SQL Editor 에서 한 번 실행한 뒤 이 화면을 새로 고쳐 주세요.
+            </p>
+          )}
+        </div>
+      </div>
+    );
   }
-  return <ConsumablesPage items={read.items} noteColumn={read.noteColumn} headerRow={read.headerRow} />;
+  return <ConsumablesPage items={read.items} notice={read.notice} />;
 }

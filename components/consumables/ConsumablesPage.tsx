@@ -1,30 +1,36 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import {
   createConsumable,
   deleteConsumable,
   deleteConsumables,
+  saveConsumablesNoticeAction,
   updateConsumable,
   updateConsumablesBulk,
 } from '@/app/consumables/actions';
 import { consumableInputOf, filterConsumables, type ConsumableInput, type ConsumableItem } from '@/lib/consumables';
+import type { ConsumablesNotice } from '@/lib/consumablesStore';
 import ConsumableModal from './ConsumableModal';
 import ConsumablesBulkEditModal from './ConsumablesBulkEditModal';
 import ConsumablesTable from './ConsumablesTable';
+import './consumables.css';
 
 type Props = {
   items: ConsumableItem[];
-  /** 시트 머리줄에 '비고' 칸이 있는지 — 없으면 비고 칸을 숨기고 안내 한 줄 */
-  noteColumn: boolean;
-  headerRow: number;
+  /** 머리 안내 글(예: 책정날짜) — 화면에서 고칠 수 있음 */
+  notice: ConsumablesNotice;
 };
 
-export default function ConsumablesPage({ items, noteColumn, headerRow }: Props) {
+export default function ConsumablesPage({ items, notice }: Props) {
+  const router = useRouter();
+  const [noticeEditing, setNoticeEditing] = useState(false);
+  const [noticeDraft, setNoticeDraft] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ConsumableItem | null>(null);
-  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [toast, setToast] = useState({ msg: '', show: false });
   const [pending, startTransition] = useTransition();
@@ -43,7 +49,7 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
     const target = editing;
     startTransition(async () => {
       const result = target
-        ? await updateConsumable(target.rowNumber, consumableInputOf(target), entry)
+        ? await updateConsumable(target.id, target.updatedAt, entry)
         : await createConsumable(entry);
       if (!result.ok) {
         showToast(result.error);
@@ -52,38 +58,41 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
       setModalOpen(false);
       setEditing(null);
       showToast(result.message);
+      router.refresh();
     });
   }
 
   function handleInlineSave(item: ConsumableItem, entry: ConsumableInput) {
     startTransition(async () => {
-      const result = await updateConsumable(item.rowNumber, consumableInputOf(item), entry);
+      const result = await updateConsumable(item.id, item.updatedAt, entry);
       showToast(result.ok ? result.message : result.error);
+      router.refresh(); // 저장이 막혀도 화면을 DB 값으로 맞춤(칸에 적던 값이 남아 있지 않게)
     });
   }
 
   function handleDelete(item: ConsumableItem) {
     if (!confirm(`"${item.item || item.model}" 항목을 삭제할까요?`)) return;
     startTransition(async () => {
-      const result = await deleteConsumable(item.rowNumber, consumableInputOf(item));
+      const result = await deleteConsumable(item.id, item.updatedAt);
       showToast(result.ok ? result.message : result.error);
+      router.refresh();
     });
   }
 
-  function toggleSelect(rowNumber: number) {
+  function toggleSelect(id: string) {
     setSelectedRows((prev) => {
       const next = new Set(prev);
-      if (next.has(rowNumber)) next.delete(rowNumber);
-      else next.add(rowNumber);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
 
   function toggleSelectAll() {
     setSelectedRows((prev) => {
-      const allSelected = visible.length > 0 && visible.every((c) => prev.has(c.rowNumber));
+      const allSelected = visible.length > 0 && visible.every((c) => prev.has(c.id));
       if (allSelected) return new Set();
-      return new Set(visible.map((c) => c.rowNumber));
+      return new Set(visible.map((c) => c.id));
     });
   }
 
@@ -91,16 +100,17 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
     setSelectedRows(new Set());
   }
 
-  const selectedItems = items.filter((c) => selectedRows.has(c.rowNumber));
+  const selectedItems = items.filter((c) => selectedRows.has(c.id));
 
   function handleBulkDelete() {
     if (selectedItems.length === 0) return;
     if (!confirm(`선택한 ${selectedItems.length}건을 삭제할까요?`)) return;
-    const targets = selectedItems.map((item) => ({ rowNumber: item.rowNumber, before: consumableInputOf(item) }));
+    const targets = selectedItems.map((item) => ({ id: item.id, updatedAt: item.updatedAt }));
     startTransition(async () => {
       const result = await deleteConsumables(targets);
       clearSelection();
       showToast(result.ok ? result.message : result.error);
+      router.refresh();
     });
   }
 
@@ -109,16 +119,27 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
     startTransition(async () => {
       const updates = selectedItems.map((item) => {
         const before = consumableInputOf(item);
-        return { rowNumber: item.rowNumber, before, entry: { ...before, ...patch } };
+        return { id: item.id, updatedAt: item.updatedAt, entry: { ...before, ...patch } };
       });
       const result = await updateConsumablesBulk(updates);
       if (!result.ok) {
         showToast(result.error);
+        router.refresh();
         return;
       }
       setBulkEditOpen(false);
       clearSelection();
       showToast(result.message);
+      router.refresh();
+    });
+  }
+
+  function handleNoticeSave() {
+    startTransition(async () => {
+      const result = await saveConsumablesNoticeAction(noticeDraft, notice.updatedAt);
+      showToast(result.ok ? result.message : result.error);
+      if (result.ok) setNoticeEditing(false);
+      router.refresh();
     });
   }
 
@@ -143,20 +164,54 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
         </div>
       </div>
 
+      <div className="panel cs-notice">
+        {noticeEditing ? (
+          <div className="cs-notice-edit">
+            <textarea
+              value={noticeDraft}
+              onChange={(e) => setNoticeDraft(e.target.value)}
+              maxLength={300}
+              placeholder="예: 책정날짜 : 2026-12-19 (가격 기준일 등 머리에 보일 안내)"
+            />
+            <div className="cs-btnrow">
+              <button type="button" className="btn btn-primary" disabled={pending} onClick={handleNoticeSave}>
+                안내 글 저장
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => setNoticeEditing(false)}>
+                취소
+              </button>
+              <span style={{ fontSize: '11px', color: 'var(--ink-500)' }}>{noticeDraft.length}/300자</span>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className={`cs-notice-text${notice.text ? '' : ' cs-notice-empty'}`}>
+              {notice.text || '안내 글이 없어요 (예: 책정날짜 같은 가격 기준 안내를 적어 둘 수 있어요).'}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={pending}
+              onClick={() => {
+                setNoticeDraft(notice.text);
+                setNoticeEditing(true);
+              }}
+            >
+              ✎ 안내 글 고치기
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="panel">
         <div className="search-row">
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder={noteColumn ? '구분 / 품목 / 모델명 / 제조사 / 매입처 / 비고 검색' : '구분 / 품목 / 모델명 / 제조사 / 매입처 검색'}
+            placeholder="구분 / 품목 / 모델명 / 제조사 / 매입처 / 비고 검색"
           />
         </div>
-        {!noteColumn && (
-          <div style={{ fontSize: '12px', color: 'var(--ink-500)', marginTop: '8px' }}>
-            비고 칸이 아직 없어요 — 시트 &apos;소모품구매판매&apos; 머리줄({headerRow}행) 오른쪽 빈 칸에 &apos;비고&apos; 라고 적으면 이 칸이 생겨요.
-          </div>
-        )}
       </div>
 
       {selectedRows.size > 0 && (
@@ -177,7 +232,6 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
       <ConsumablesTable
         items={visible}
         disabled={pending}
-        noteColumn={noteColumn}
         selectedRows={selectedRows}
         onToggleSelect={toggleSelect}
         onToggleSelectAll={toggleSelectAll}
@@ -193,8 +247,6 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
         open={modalOpen}
         editing={editing}
         pending={pending}
-        noteColumn={noteColumn}
-        headerRow={headerRow}
         onClose={() => {
           setModalOpen(false);
           setEditing(null);
@@ -206,7 +258,6 @@ export default function ConsumablesPage({ items, noteColumn, headerRow }: Props)
         open={bulkEditOpen}
         pending={pending}
         count={selectedRows.size}
-        noteColumn={noteColumn}
         onClose={() => setBulkEditOpen(false)}
         onSave={handleBulkEditSave}
       />
