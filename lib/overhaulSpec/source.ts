@@ -8,7 +8,8 @@ import 'server-only';
  */
 import { getSheetsClient, isGoogleServiceAccountConfigured } from '@/lib/googleAuth';
 import { DATA_SOURCE } from '@/lib/dataSource';
-import { isInventorySheetConfigured, listAllAssets } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured } from '@/lib/inventory/sheets';
 import { failAllTabs, isQuotaFailure } from '@/lib/inventory/tabRead';
 import type { TabReadFailure } from '@/lib/stocktake';
 import { ASSET_MOVEMENTS_TABLE, createAdminClient, isSupabaseConfigured, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
@@ -124,7 +125,13 @@ export type OverhaulInventory = {
   pcFailed: Set<string>;
 };
 
-/** IT재고 5탭 한 번(listAllAssets). 설정 없음·시트 모드 아님 = 전부 못 읽음으로 */
+/**
+ * IT재고 한 번 읽기. 설정 없음·시트 모드 아님 = 전부 못 읽음으로.
+ * ③ W-E1 ⓓ(2026-12-19): 읽기 입구 한 곳으로 — 구글시트면 예전과 같은 5탭 batchGet 1번,
+ * 앱 DB('overhaul' 스위치가 켜졌을 때)면 Supabase 한 번. 돌려주는 모양(pcByKey·pcKeyCount·otherKeys·failed…)은 그대로입니다.
+ * 칸 묶음 'list' 로 넉넉합니다 — 쓰는 칸은 assetId·category·location·history·specLabel·serialNo·model·brand·gubunCode·screen
+ * (화면 OverhaulStockView · 판정 apply.ts · 추천 선반 shelfHints · 이력 whatOf)이고 전부 'list' 안입니다.
+ */
 export async function readOverhaulInventory(): Promise<OverhaulInventory> {
   let assets: Asset[] = [];
   let failed: TabReadFailure[];
@@ -132,7 +139,7 @@ export async function readOverhaulInventory(): Promise<OverhaulInventory> {
     failed = failAllTabs(null, 'IT재고 시트 설정이 없어요');
   } else {
     try {
-      const read = await listAllAssets();
+      const read = await readInventoryAssets('overhaul', { fields: 'list' });
       assets = read.assets;
       failed = read.failed;
     } catch (err) {

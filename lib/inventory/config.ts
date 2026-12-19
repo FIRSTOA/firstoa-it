@@ -325,7 +325,26 @@ export type InventoryReadScope =
   /** ③ W-B — 영업웹 IT 재고 목록 창구(it-stock/1, lib/stockExport/serve.ts) */
   | 'export-stock'
   /** ③ W-B — 영업웹 기기 상세 창구(it-device/1, lib/stockExport/deviceServe.ts — 요청받은 품목 하나만 읽음) */
-  | 'export-device';
+  | 'export-device'
+  // ───── ③ W-E1(2026-12-19) — **쓰기 직전에 "지금 값"을 읽는 곳**(②가 미룬 M4). 쓰기는 아직 전부 구글시트입니다.
+  //   설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-E 표 ⓐ~ⓖ · W15.
+  //   ★ 이 일곱은 **W-E2(줄 수정을 앱 DB 로)와 가까이** 켜세요 — 읽기만 먼저 켜면 `listAllAssets` 가 덤으로 갈아 주던
+  //     **쓰기용 줄 번호 색인**(sheets.ts getCache)이 안 갱신돼 `updateAssetInSheet`·`createAssetInSheet` 가 색인을
+  //     스스로 새로 만듭니다(구글 읽기가 오히려 늘 수 있음 — 설계 §3-1 ⑥).
+  /** ③ W-E1 ⓐ — 자산번호로 기존 기기 찾기(app/actions.ts lookupKnownAsset — 입고 등록 폼·청구·일정 창 미리 채우기) */
+  | 'asset-action'
+  /** ③ W-E1 ⓑ — 출고 준비(app/shipment-prep/reportActions.ts — 기기 조회 + 재고 반영 전 그 줄 읽기) */
+  | 'prep-stock'
+  /** ③ W-E1 ⓒ — 반출 회수 입고(lib/withdrawal/stock.ts — 실행·미리 보기) */
+  | 'withdrawal-stock'
+  /** ③ W-E1 ⓓ — 오버홀 판·CMD 자동 처리(lib/overhaulSpec/source.ts readOverhaulInventory) */
+  | 'overhaul'
+  /** ③ W-E1 ⓔ — 실재고 조사(app/stocktake/actions.ts — 조사 시작·위치 목록·사진 반영) */
+  | 'stocktake'
+  /** ③ W-E1 ⓕ — 입고완료의 귀환자산 판별(app/receiving/actions.ts findExistingAsset) */
+  | 'receiving-complete'
+  /** ③ W-E1 ⓖ — 확인서·출고 준비가 쓰는 자산번호 색인(lib/inventory/assetIndex.ts — 5분 공유 캐시) */
+  | 'asset-index';
 
 /**
  * **앱 DB 로 읽는 화면 목록** — 비어 있으면 `INVENTORY_READ_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
@@ -369,6 +388,19 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   //   내리면 부품 칸이 비어 specStatus 가 'none' 이 되고 영업웹이 견적 넣기를 막습니다.
   'export-stock',
   'export-device', // 2026-12-19 켬 — W-E(사양·줄 수정)를 켜기 전에 먼저(연동희: 안 켜면 영업웹 견적 사양이 낡음)
+  // ③ W-E1(2026-12-19) — 쓰기 판단에 쓰는 읽기 일곱. **코드만 넣고 꺼 둡니다**(줄 앞 주석을 풀면 그 자리만 앱 DB 로).
+  //   켜는 커밋은 사용자 승인 뒤이고, 켜기 전에 꼭 볼 것:
+  //    ⓐ `/inventory-migration` 의 **겹친 자산번호 0**(2026-12-17 실측 12건) — 겹친 번호는 앱 DB 가 "앞 탭 · 뒤 줄" 한 줄만 골라 줍니다.
+  //    ⓑ 담기가 10분 안에 돌고 있는지(띠 「📦 n분 전 재고 기준」). 사람이 구글시트를 직접 고치면 그만큼 낡은 값을 봅니다 —
+  //       그래도 **잘못 쓰지는 않습니다**: updateAssetInSheet 가 쓰기 직전 그 줄을 다시 읽어 before 와 달라 **충돌(거절)** 로 끝납니다.
+  //    ⓒ W-E2(줄 수정을 앱 DB 로)와 **가까이** 켤 것(위 ★ 줄 번호 색인).
+  // 'asset-action',
+  // 'prep-stock',
+  // 'withdrawal-stock',
+  // 'overhaul',
+  // 'stocktake',
+  // 'receiving-complete',
+  // 'asset-index',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */

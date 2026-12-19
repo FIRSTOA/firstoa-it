@@ -65,8 +65,13 @@ export default function BillingLineModal({ open, editing, pending, onClose, onSa
   async function handleAssetIdBlur() {
     const assetId = (form.assetId ?? '').trim();
     if (!assetId || form.vendorName.trim()) return; // 거래처가 이미 있으면 덮어쓰지 않음
-    const result = await lookupKnownAsset(assetId);
-    setLookupMsg(result.found ? `${assetId} 자산을 찾았어요(${result.category}·${result.model}).` : `${assetId}을(를) 찾지 못했어요 — 자산번호를 확인해주세요.`);
+  // IT재고를 못 읽으면 lookupKnownAsset 이 던집니다(못 읽음을 "없음"으로 안 보려고 — 2026-12-20 W-E1). 안내·미리 채우기라 조용히 넘어갑니다
+    try {
+      const result = await lookupKnownAsset(assetId);
+      setLookupMsg(result.found ? `${assetId} 자산을 찾았어요(${result.category}·${result.model}).` : `${assetId}을(를) 찾지 못했어요 — 자산번호를 확인해주세요.`);
+    } catch {
+      setLookupMsg('');
+    }
   }
 
   // works 임대 건 줄은 자산번호를 "자산번호 확인"에서만 지정 — 여기선 잠금

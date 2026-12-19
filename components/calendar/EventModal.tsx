@@ -257,9 +257,10 @@ function ItemRow({
     const assetId = item.assetId.trim();
     if (!assetId) return;
     setLooking(true);
-    const result = await lookupKnownAsset(assetId);
+  // IT재고를 못 읽으면 lookupKnownAsset 이 던집니다(못 읽음을 "없음"으로 안 보려고 — 2026-12-20 W-E1). 안내·미리 채우기라 조용히 넘어갑니다
+    const result = await lookupKnownAsset(assetId).catch(() => null);
     setLooking(false);
-    if (!result.found) return;
+    if (!result || !result.found) return;
     onChange({
       ...item,
       category: item.category || result.category,

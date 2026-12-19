@@ -3,7 +3,8 @@
 import { headers } from 'next/headers';
 import { after } from 'next/server';
 import { findAssetBriefs } from '@/lib/inventory/assetIndex';
-import { getAssetFromSheets, updateAssetInSheet } from '@/lib/inventory/sheets';
+import { findInventoryAssets } from '@/lib/inventory/readSource';
+import { updateAssetInSheet } from '@/lib/inventory/sheets';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { stripNewTag } from '@/lib/inventory/history';
@@ -38,7 +39,33 @@ import {
 } from '@/lib/shipmentPrep';
 import { CALENDAR_TABLE, createAdminClient, RENTAL_TABLE } from '@/lib/supabase/server';
 import { sheetFailReason } from '@/lib/syncFailure';
+import type { Asset } from '@/lib/types';
 import { requireUser } from '@/lib/auth/session';
+
+/**
+ * ③ W-E1 ⓑ(2026-12-19) — 이 화면이 IT재고에서 "지금 값"을 읽는 길 **한 곳**(읽기 입구 lib/inventory/readSource.ts).
+ * 구글시트면 5탭 batchGet **1회**(예전 getAssetFromSheets 는 서버가 새로 뜨면 번호 하나에 최대 11회),
+ * 앱 DB('prep-stock' 스위치가 켜졌을 때)면 그 번호 줄만 읽습니다.
+ *
+ * 칸 묶음 **'list'** 로 넉넉합니다 — 세어 보면:
+ *  · 시트에 쓰는 칸(sheetCellPlan WRITABLE_ROLES = 사양·비고·모델명·제조사·위치·시리얼·화면크기)이 **전부 'list' 안**이고,
+ *    쓰기는 `{...asset, location, history}` 에 **before = 같은 asset** 이라 그 두 칸 말고는 애초에 "바뀐 칸"이 안 됩니다.
+ *  · 판정·이력·예약에 쓰는 칸도 전부 'list' 안(location·history·category·assetId · whatOf 의 gubunCode·specLabel·screen·model ·
+ *    예약 풀기의 reservedBy·reservedAt · 기기 조회의 serialNo·brand·model·specLabel·gubunCode).
+ *  → 'detail' 로 올리면 오버홀 펼침·금액까지 받아 전송량만 커집니다.
+ *
+ * **쓰기 직전 안전장치는 그대로** — updateAssetInSheet 가 그 줄을 다시 읽어 자산번호를 확인하고,
+ * before 와 지금 시트 값이 다르면 **아무 칸도 안 씁니다**(충돌로 거절).
+ */
+async function findPrepAssets(ids: readonly string[]): Promise<{ found: Map<string, Asset>; readFailed: boolean }> {
+  const { found, failed } = await findInventoryAssets('prep-stock', ids, { fields: 'list' });
+  return { found, readFailed: failed.length > 0 };
+}
+
+/** 자산번호 한 개 — 못 읽으면 조용히 null(지금처럼 "안내·미리 채우기"에만 쓰는 곳) */
+async function findPrepAsset(assetId: string): Promise<Asset | null> {
+  return (await findPrepAssets([assetId])).found.get(assetId) ?? null;
+}
 
 const REPORTS_TABLE = 'it_prep_reports';
 const PHOTO_ITEMS_TABLE = 'it_prep_photo_items';
@@ -377,7 +404,7 @@ export async function lookupUnitByAsset(assetId: string, hint = ''): Promise<Uni
   const briefs = await findAssetBriefs(key, hint).catch(() => []);
   const brief =
     briefs[0] ??
-    (await getAssetFromSheets(key)
+    (await findPrepAsset(key)
       .then((a) =>
         a ? { serialNo: a.serialNo, brand: a.brand, model: a.model, specLabel: a.specLabel ?? '', gubun: a.gubunCode || '', category: a.category } : null,
       )
@@ -431,7 +458,7 @@ export async function lookupSerialsByAsset(assetId: string): Promise<string[]> {
   const { data } = await createAdminClient().from(RENTAL_TABLE).select('serial_number').eq('asset_code', key).limit(50);
   const serials = [...new Set(((data ?? []) as { serial_number: string }[]).map((r) => (r.serial_number ?? '').trim()).filter(Boolean))];
   if (serials.length) return serials;
-  const asset = await getAssetFromSheets(key).catch(() => null);
+  const asset = await findPrepAsset(key).catch(() => null);
   return asset?.serialNo ? [asset.serialNo] : [];
 }
 
@@ -639,11 +666,24 @@ async function releaseReservationAfterOutbound(
   }
 }
 
-/** 한 대 반영 — 예전 after() 안의 동작 그대로(무엇을·어디에 쓰는지 같음) + 읽은 줄 재확인. */
-async function applyStockUnit(id: string, ctx: StockContext): Promise<StockOutcome> {
+/** IT재고 "지금 값" — 보고 하나에 **한 번** 읽어 기기마다 나눠 씀(③ W-E1 ⓑ) */
+type PrepStockRead = { found: Map<string, Asset>; readFailed: boolean };
+
+/**
+ * 한 대 반영 — 예전 after() 안의 동작 그대로(무엇을·어디에 쓰는지 같음) + 읽은 줄 재확인.
+ * ③ W-E1 ⓑ: IT재고 "지금 값"은 기기마다 읽지 않고 **보고 하나에 한 번 읽은 것**(inv)을 씁니다
+ * (반출 회수 lib/withdrawal/stock.ts · 실재고 조사와 같은 모양 — 구글 읽기 N회 → 1회).
+ * 쓰기 직전 그 줄 다시 읽기·자산번호 확인·동시 수정 검사는 updateAssetInSheet 가 **그대로** 합니다.
+ */
+async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead): Promise<StockOutcome> {
   try {
-    const asset = await getAssetFromSheets(id);
+    const asset = inv.found.get(id);
     if (!asset) {
+      // 못 읽은 것을 "없음"으로 보지 않음 — not_found 로 적으면 사람이 자산번호가 틀린 줄 압니다
+      if (inv.readFailed) {
+        console.warn('[prep] IT재고를 못 읽어 재고 반영 못 함:', id);
+        return { id, result: 'error', message: 'IT재고를 못 읽었어요 — 잠시 뒤 🔁 재고 다시 반영을 눌러 주세요' };
+      }
       console.warn('[prep] IT재고에 없는 자산번호:', id);
       return { id, result: 'not_found', message: 'IT재고에 없는 자산번호예요 — 번호가 맞는지 확인해 주세요' };
     }
@@ -746,8 +786,17 @@ async function applyStockForReport(reportId: string, ids: string[], ctx: StockCo
   } catch (err) {
     console.error('[prep] 예전 반영 결과 지우기 실패(반영은 계속):', reportId, err);
   }
-  for (const id of [...new Set(ids)]) {
-    const o = await applyStockUnit(id, ctx);
+  const unique = [...new Set(ids)];
+  // ③ W-E1 ⓑ — IT재고는 **이 보고에 한 번만** 읽습니다. 읽기가 통째로 실패하면 기기마다 '못 읽음'으로 적고 계속
+  let inv: PrepStockRead;
+  try {
+    inv = await findPrepAssets(unique);
+  } catch (err) {
+    console.error('[prep] IT재고 읽기 실패(기기마다 못 읽음으로 적음):', err instanceof Error ? err.name : 'unknown');
+    inv = { found: new Map(), readFailed: true };
+  }
+  for (const id of unique) {
+    const o = await applyStockUnit(id, ctx, inv);
     try {
       await recordStockOutcome(reportId, o);
     } catch (err) {

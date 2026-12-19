@@ -15,7 +15,8 @@ import 'server-only';
  * - 입고 대장 넘기기 = 앱 표 it_receiving_log 한 줄(시트 0), receiving_links 로 두 번 눌러도 한 줄.
  */
 import { logAssetMovement } from '@/lib/inventory/movements';
-import { isInventorySheetConfigured, isSheetWriteRefused, listAllAssets, updateAssetInSheet } from '@/lib/inventory/sheets';
+import { readInventoryAssets } from '@/lib/inventory/readSource';
+import { isInventorySheetConfigured, isSheetWriteRefused, updateAssetInSheet } from '@/lib/inventory/sheets';
 import { isNonStockShelf } from '@/lib/inventory/status';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { receivingInputToRow } from '@/lib/receiving';
@@ -324,11 +325,15 @@ async function runClaimed(
   }
   if (early && !(await flush())) return;
 
-  // 2) IT재고 5탭 batchGet 1번(이 실행의 유일한 목록 읽기 — 반복문 안 시트 읽기는 updateAssetInSheet 의 줄 다시 읽기 1개뿐)
+  // 2) IT재고 한 번 읽기(이 실행의 유일한 목록 읽기 — 반복문 안 시트 읽기는 updateAssetInSheet 의 줄 다시 읽기 1개뿐).
+  //    ③ W-E1 ⓒ(2026-12-19): 읽기 입구 한 곳으로 — 구글시트면 예전과 같은 5탭 batchGet 1번, 앱 DB('withdrawal-stock'
+  //    스위치가 켜졌을 때)면 Supabase 한 번. 칸 묶음 'list' 로 넉넉합니다(찾기 assetId·serialNo·category,
+  //    판정·쓰기 location·history — 시트에 쓰는 칸은 위치·비고 둘뿐이고 before = 방금 읽은 줄이라 나머지는 "바뀐 칸"이 안 됨).
+  //    쓰기 직전 줄 다시 읽기·자산번호 확인은 updateAssetInSheet 가 **그대로** 합니다.
   let rows: Asset[];
   let failedTabs: string[];
   try {
-    const read = await listAllAssets();
+    const read = await readInventoryAssets('withdrawal-stock', { fields: 'list' });
     rows = read.assets;
     failedTabs = read.failed.map((f) => f.tab);
     if (failedEveryTab(read.failed)) {
@@ -519,7 +524,8 @@ export async function previewStock(
   let assets: Asset[];
   let failedTabs: string[];
   try {
-    const read = await listAllAssets();
+    // ③ W-E1 ⓒ — 실행과 **같은 입구·같은 칸 묶음**(미리 보기와 실행 판정이 갈라지지 않게)
+    const read = await readInventoryAssets('withdrawal-stock', { fields: 'list' });
     if (failedEveryTab(read.failed)) {
       return {
         ok: false,

@@ -1,7 +1,7 @@
 import 'server-only';
 import { revalidateTag, unstable_cache } from 'next/cache';
 import type { Asset } from '@/lib/types';
-import { listAllAssets } from './sheets';
+import { readInventoryAssets } from './readSource';
 import { isQuotaFailure } from './tabRead';
 
 /**
@@ -20,12 +20,17 @@ export type AssetBrief = {
 };
 
 /**
- * 5탭 한 번에 읽기(listAllAssets — 구글 읽기 1회, 예전엔 탭마다 1회). 못 읽은 탭이 전부 읽기 한도(429)면
+ * 한 번에 읽기 — 구글 읽기 1회(5탭 batchGet), 예전엔 탭마다 1회. 못 읽은 탭이 전부 읽기 한도(429)면
  * 4초·8초 뒤 두 번까지 다시(예전 탭별 재시도와 같은 간격), 그래도 못 읽었거나 다른 이유면 throw(빈 결과를 캐시하지 않게).
+ *
+ * ③ W-E1 ⓖ(2026-12-19): 읽기 입구 한 곳으로 — 'asset-index' 스위치를 켜면 앱 DB 한 번을 읽습니다.
+ * 칸 묶음 'list' 로 넉넉합니다(AssetBrief 가 쓰는 assetId·category·brand·model·serialNo·specLabel·gubunCode 가 전부 'list' 안).
+ * 앱 DB 읽기는 실패해도 던지지 않고 failed 를 다섯 탭으로 채워 주므로, 아래 throw 가 **빈 색인이 굳는 것**을 그대로 막습니다
+ * (DB 실패는 429 가 아니라 다시 시도하지 않고 바로 throw — 예전 "한도가 아닌 실패"와 같은 길).
  */
 async function readAllTabs(): Promise<Asset[]> {
   for (let attempt = 0; ; attempt++) {
-    const read = await listAllAssets();
+    const read = await readInventoryAssets('asset-index', { fields: 'list' });
     if (read.failed.length === 0) return read.assets;
     if (attempt < 2 && read.failed.every(isQuotaFailure)) {
       await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));

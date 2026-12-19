@@ -4,12 +4,12 @@ import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
 import { logAssetMovement } from '@/lib/inventory/movements';
+import { findInventoryAssets } from '@/lib/inventory/readSource';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { RENTED_STATUS } from '@/lib/inventory/repairPendingRules';
 import {
   createAssetInSheet,
   deleteAssetFromSheet,
-  getAssetFromSheets,
   isSheetWriteRefused,
   readAssetSpecFromSheet,
   updateAssetInSheet,
@@ -522,7 +522,17 @@ export async function lookupKnownAsset(assetId: string): Promise<KnownAssetLooku
   if (!trimmed) return { found: false };
 
   if (DATA_SOURCE === 'sheets') {
-    const asset = await getAssetFromSheets(trimmed);
+    // ③ W-E1 ⓐ(2026-12-19) — 읽기 입구 한 곳으로. 구글시트면 예전 getAssetFromSheets(서버가 새로 뜨면 번호 하나에
+    // 최대 11회) 대신 **batchGet 1회**, 앱 DB 면 그 번호 줄만 읽습니다.
+    // 칸 묶음은 **'detail'** 이어야 합니다 — 이 답이 ram·storage(= DB memory·ssd·hdd)까지 돌려주는데 'list' 에는
+    // 그 세 칸이 없어 **조용히 빈칸**이 됩니다(입고 등록 폼이 사양을 못 채움).
+    const { found, failed } = await findInventoryAssets('asset-action', [trimmed], { fields: 'detail' });
+    const asset = found.get(trimmed);
+    // 못 읽었으면 "없음"으로 보지 않음 — 예전 getAssetFromSheets 도 탭을 못 읽으면 던졌습니다(임대리스트로 넘어가면
+    // IT재고에 있는 기기를 "임대리스트에 있음"으로 잘못 채웁니다).
+    if (!asset && failed.length > 0) {
+      throw new Error('IT재고를 못 읽어서 자산번호를 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.');
+    }
     if (asset) {
       return {
         found: true,

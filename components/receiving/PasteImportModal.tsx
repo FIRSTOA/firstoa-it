@@ -37,8 +37,9 @@ export default function PasteImportModal({ open, pending, onClose, onImport }: P
     return Promise.all(
       parsed.map(async (g) => {
         if (g.assetIds.length === 0) return g;
-        const result = await lookupKnownAsset(g.assetIds[0]);
-        if (!result.found) return g;
+        // IT재고를 못 읽으면 lookupKnownAsset 이 던집니다(못 읽음을 "없음"으로 안 보려고 — 2026-12-20 W-E1). 안내·미리 채우기라 조용히 넘어갑니다
+        const result = await lookupKnownAsset(g.assetIds[0]).catch(() => null);
+        if (!result || !result.found) return g;
         return {
           ...g,
           category: g.category || result.category,

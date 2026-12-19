@@ -6,7 +6,8 @@ import { createAsset, updateAsset } from '@/app/actions';
 import { writeReceivedPurchaseInfo } from '@/lib/inventory/purchaseInfo';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { isFormulaCategory } from '@/lib/inventory/formulaFill';
-import { fillAutoFormulas, getAssetFromSheets } from '@/lib/inventory/sheets';
+import { findInventoryAssets } from '@/lib/inventory/readSource';
+import { fillAutoFormulas } from '@/lib/inventory/sheets';
 import { checkSpecLabel, upperSpecLabel } from '@/lib/inventory/specLabel';
 import { isKakaoBotConfigured, KAKAO_ROOM_PURCHASE_APPROVAL, queueKakaoBotMessage } from '@/lib/kakaoBot';
 import {
@@ -462,9 +463,27 @@ function generateAssetId(): string {
   return `AUTO-${y}${m}${d}-${rand}`;
 }
 
-/** DATA_SOURCE에 맞는 쪽에서 자산번호로 기존 자산을 찾습니다 (귀환자산 판별용). */
+/**
+ * DATA_SOURCE에 맞는 쪽에서 자산번호로 기존 자산을 찾습니다 (귀환자산 판별용).
+ *
+ * ③ W-E1 ⓕ(2026-12-19): 읽기 입구 한 곳으로 — 구글시트면 5탭 batchGet **1회**(예전 getAssetFromSheets 는
+ * 서버가 새로 뜨면 번호 하나에 최대 11회), 앱 DB('receiving-complete' 스위치가 켜졌을 때)면 그 번호 줄만.
+ * 칸 묶음 'list' 로 넉넉합니다 — 쓰는 것은 "있나 없나" 와 {...existing, location} 로 넘기는 위치 한 칸뿐이고,
+ * 시트에 쓰는 칸(사양·비고·모델명·제조사·위치·시리얼·화면크기)은 **전부 'list' 안**이며 before = 같은 existing 이라
+ * 위치 말고는 "바뀐 칸"이 안 됩니다. validate 가 보는 assetId·model 도 'list' 안.
+ *
+ * **못 읽은 것을 "없음"으로 보지 않습니다** — 없음으로 보면 귀환자산에 IT재고 **새 줄**을 만들어 버립니다
+ * (createAssetInSheet 의 중복 검사가 한 번 더 막지만, 여기서 먼저 멈추는 게 맞습니다).
+ */
 async function findExistingAsset(assetId: string): Promise<Asset | null> {
-  if (DATA_SOURCE === 'sheets') return getAssetFromSheets(assetId);
+  if (DATA_SOURCE === 'sheets') {
+    const { found, failed } = await findInventoryAssets('receiving-complete', [assetId], { fields: 'list' });
+    const asset = found.get(assetId) ?? null;
+    if (!asset && failed.length > 0) {
+      throw new Error('IT재고를 못 읽어서 이미 있는 기기인지 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.');
+    }
+    return asset;
+  }
 
   const supabase = createAdminClient();
   const { data } = await supabase.from(ASSETS_TABLE).select('*').eq('asset_id', assetId).maybeSingle();

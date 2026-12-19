@@ -3,7 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { createAsset, updateAsset } from '@/app/actions';
 import { DATA_SOURCE } from '@/lib/dataSource';
-import { findAssetsInSheets, listAllAssets } from '@/lib/inventory/sheets';
+import { findInventoryAssets, readInventoryAssets } from '@/lib/inventory/readSource';
+// listAllAssets 는 아래 listAllAssetsUnified 만 씀(다른 화면이 Supabase 모드에서 부르는 공용 함수 — ③에서 안 건드림).
+// 실재고 조사 자신의 읽기는 전부 읽기 입구(readInventoryAssets·findInventoryAssets)로 갑니다.
+import { listAllAssets } from '@/lib/inventory/sheets';
 import { isQuotaFailure, type InventoryRead } from '@/lib/inventory/tabRead';
 import {
   buildInitialResults,
@@ -44,12 +47,19 @@ export async function listAllAssetsUnified(): Promise<InventoryRead> {
 }
 
 /**
- * 실재고 조사용 IT재고 읽기 — listAllAssetsUnified 와 같은 곳(5탭 한 번에 읽기)을 읽고, 못 읽은 탭을 조사 쪽 모양으로
- * (못 읽은 탭이 빠진 채 조사 목록이 저장되지 않게 — mergeTabReads 설명). 탭별 실패 로그는 listAllAssets 가 남김.
+ * 실재고 조사용 IT재고 읽기 — 한 번에 읽고, 못 읽은 탭을 조사 쪽 모양으로
+ * (못 읽은 탭이 빠진 채 조사 목록이 저장되지 않게 — mergeTabReads 설명). 탭별 실패 로그는 읽기 쪽이 남김.
  * Supabase 모드는 오류면 throw.
+ *
+ * ③ W-E1 ⓔ(2026-12-19): 시트 모드는 읽기 입구 한 곳으로 — 구글시트면 예전과 같은 5탭 batchGet 1번,
+ * 앱 DB('stocktake' 스위치가 켜졌을 때)면 Supabase 한 번. 칸 묶음 'list' 로 넉넉합니다
+ * (조사 목록 buildInitialResults 의 assetId·category·model·brand·location, 선반 목록의 location,
+ *  위치 쓰기 updateAsset 의 before = 방금 읽은 줄 — 시트에 쓰는 칸은 전부 'list' 안).
+ * **Supabase 모드(DATA_SOURCE='supabase')는 예전 그대로 listAllAssetsUnified** — 앱 DB 사본은 시트 거울이라 그 모드에서 쓰면 안 됩니다.
  */
 async function readInventoryForStocktake(): Promise<{ assets: Asset[]; failedTabs: string[]; quota: boolean }> {
-  const { assets, failed } = await listAllAssetsUnified();
+  const { assets, failed } =
+    DATA_SOURCE === 'sheets' ? await readInventoryAssets('stocktake', { fields: 'list' }) : await listAllAssetsUnified();
   return { assets, failedTabs: failed.map((f) => f.tab), quota: failed.some(isQuotaFailure) };
 }
 
@@ -217,13 +227,16 @@ async function lookupInventoryMany(
     return out;
   }
 
-  let res: Awaited<ReturnType<typeof findAssetsInSheets>>;
+  // ③ W-E1 ⓔ(2026-12-19) — 읽기 입구 한 곳으로. 구글시트면 예전 findAssetsInSheets 와 같은 batchGet 1회,
+  // 앱 DB('stocktake' 스위치가 켜졌을 때)면 그 번호 줄만. 같은 번호가 여러 줄일 때 고르는 규칙(앞 탭 · 같은 탭이면 뒤 줄)은
+  // 두 갈래가 같습니다(readSource pickByAssetId). 앱 DB 실패는 429 가 아니라 다시 읽지 않고 바로 "모름"(error)으로 갑니다.
+  let res: Awaited<ReturnType<typeof findInventoryAssets>>;
   try {
-    res = await findAssetsInSheets(ids);
+    res = await findInventoryAssets('stocktake', ids, { fields: 'list' });
     if (opts.retryOnQuota && res.failed.length > 0 && res.failed.some(isQuotaFailure)) {
       console.warn(`[stocktake] 자산번호 ${ids.length}개 찾기 — 읽기 한도로 IT재고를 못 읽어 ${QUOTA_RETRY_WAIT_MS / 1000}초 뒤 한 번 더 읽어요`);
       await wait(QUOTA_RETRY_WAIT_MS);
-      res = await findAssetsInSheets(ids);
+      res = await findInventoryAssets('stocktake', ids, { fields: 'list' });
     }
   } catch (err) {
     const { status, message } = describeSheetReadError(err);
