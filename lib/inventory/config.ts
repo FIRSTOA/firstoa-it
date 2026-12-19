@@ -102,14 +102,14 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //      그 함수가 칸 주인을 안 봐서 앱이 고친 비고를 덮기 때문). 그런데 'row-update' 가 켜지면 **겹친 자산번호 기기는
   //      줄 수정 자체가 거절**(duplicate)되므로, 고칠 유일한 길인 자산번호 바꾸기까지 같이 막으면 손쓸 방법이 없어집니다.
   //   ⓖ **품목 바꾸기는 막힙니다**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
-  // 'row-update',
+  'row-update',
   // ③ W-G(2026-12-20) — 자산번호 바꾸기(`🔢`)를 앱 DB 로. **코드만 넣고 꺼 둡니다.**
   //   켜는 한 줄 = 아래 주석을 풀기. **위 'row-update' 와 같은 커밋에서 켤 것**(ⓕ) — 'row-update' 가 꺼져 있으면
   //   이 줄만 켜도 아무 품목에서도 앱 DB 길로 가지 않습니다(`inventoryAssetIdToDb` 가 둘 다 봅니다).
   //   켜면: 구글시트 자산번호(M)·비고(F) 칸에 **더는 안 씁니다** — 시트 그 줄은 **옛 번호 그대로** 남습니다.
   //         그 줄은 담기에서 `ownerConflict`(시트 번호 ≠ 앱 번호)로 걸려 **시트에서 아무 칸도 안 가져옵니다** — 일부러 그렇습니다.
   //   되돌리기 = 이 줄만 다시 주석(그다음 바꾸기부터 시트 길). 이미 앱 DB 에만 바뀐 번호는 시트에 안 돌아갑니다.
-  // 'asset-id',
+  'asset-id',
 ];
 
 /**
@@ -125,7 +125,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
  * **되돌리기** = 이 목록에서 그 품목 이름만 빼기(그 품목만) 또는 `'row-update'` 를 빼기(전부). 위 ★ 경고를 꼭 읽을 것.
  */
 export const INVENTORY_DB_WRITE_CATEGORIES: readonly string[] = [
-  // '기타주변기기',
+  '기타주변기기',
   // '빔프로젝트',
   // '모니터',
   // '노트북',
@@ -193,7 +193,7 @@ export function inventoryAssetIdToDbAny(): boolean {
  * 켜면 Supabase 가 죽었을 때 **새 기기 등록이 막힙니다**(읽기 실패를 "없음"으로 보면 중복 줄이 생기므로 일부러).
  * 그래서 켜는 커밋은 **`'row-update'`·`'asset-id'`(W-E2·W-G)와 같은 커밋**이어야 합니다 — 비상 끄기 = 이 줄을 false 로.
  */
-export const INVENTORY_CREATE_DB_GUARD = false;
+export const INVENTORY_CREATE_DB_GUARD = true;
 
 /**
  * ③~④ 앱 DB 에 쓴 것을 구글시트에도 따라 적을지(거울). **아직 아무 코드도 읽지 않는 값**.
@@ -509,13 +509,13 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   //    ⓑ 담기가 10분 안에 돌고 있는지(띠 「📦 n분 전 재고 기준」). 사람이 구글시트를 직접 고치면 그만큼 낡은 값을 봅니다 —
   //       그래도 **잘못 쓰지는 않습니다**: updateAssetInSheet 가 쓰기 직전 그 줄을 다시 읽어 before 와 달라 **충돌(거절)** 로 끝납니다.
   //    ⓒ W-E2(줄 수정을 앱 DB 로)와 **가까이** 켤 것(위 ★ 줄 번호 색인).
-  // 'asset-action',
-  // 'prep-stock',
-  // 'withdrawal-stock',
-  // 'overhaul',
-  // 'stocktake',
-  // 'receiving-complete',
-  // 'asset-index',
+  'asset-action',
+  'prep-stock',
+  'withdrawal-stock',
+  'overhaul',
+  'stocktake',
+  'receiving-complete',
+  'asset-index',
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */
