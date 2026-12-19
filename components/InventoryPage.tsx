@@ -111,7 +111,7 @@ function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): {
 export default function InventoryPage({ items: serverItems, dataSource, spreadsheetUrl, stocktakeConfirmations, initialAssetId, failedCategories = NO_FAILED }: Props) {
   // 주소 없이 메뉴로 들어오면 **내부재고**부터 보여 줍니다(2026-12-17 사용자 "기본화면이 내부재고로").
   // `?asset=`·`?q=`·`?status=` 링크로 들어오면 그 링크를 그대로 따릅니다.
-  const { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, resetAll } =
+  const { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, clearFilters, resetAll } =
     useFilterState(INVENTORY_DEFAULT_FILTERS);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
@@ -671,7 +671,14 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
 
       {/* 세부리스트 바로 위 — 사양그룹별/CPU종류별/세부 구분코드 집계 */}
       {/* 자산번호가 겹친 기기 — 앱이 어느 줄을 고칠지 못 고르는 위험이라 세부 구분보다 위 */}
-      <DupAssetWarn items={items} onPick={setSearchTerm} />
+      <DupAssetWarn
+        items={items}
+        onPick={(assetId) => {
+          // 기본 거르기가 **내부재고**라 임대 중인 겹침 기기가 안 보입니다 — 거르기를 비우고 번호만.
+          clearFilters();
+          setSearchTerm(assetId);
+        }}
+      />
 
       <SpecBreakdownPanels
         items={items}

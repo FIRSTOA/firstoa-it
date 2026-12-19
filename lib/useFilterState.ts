@@ -113,6 +113,12 @@ export function useFilterState(defaults: FilterDefaults = null) {
     setFilters((prev) => applyCategoryChange(prev, newCategory));
   }, []);
 
+  // 거르기를 **전부** 비웁니다(기본값으로도 안 돌아감) — "이 자산번호만 보기"처럼
+  // 지금 거르기(기본 내부재고)에 가려 안 보일 수 있는 줄을 꼭 보여 줘야 할 때만.
+  const clearFilters = useCallback(() => {
+    setFilters(EMPTY_FILTERS);
+  }, []);
+
   // "전체 해제" 는 기본값으로 되돌아갑니다(처음 열었을 때와 같은 화면).
   const resetAll = useCallback(() => {
     const base = defaultsRef.current;
@@ -121,5 +127,5 @@ export function useFilterState(defaults: FilterDefaults = null) {
     setDebouncedSearchTerm('');
   }, []);
 
-  return { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, resetAll };
+  return { filters, searchTerm, debouncedSearchTerm, setSearchTerm, setFilter, setCategory, clearFilters, resetAll };
 }
