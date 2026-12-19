@@ -129,7 +129,7 @@ export const INVENTORY_DB_WRITE_CATEGORIES: readonly string[] = [
   '빔프로젝트',
   '모니터',
   '노트북',
-  // '데스크탑',
+  '데스크탑',
 ];
 
 /**
