@@ -16,7 +16,8 @@ import 'server-only';
  */
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { readInventoryAssets } from '@/lib/inventory/readSource';
-import { isInventorySheetConfigured, isSheetWriteRefused, updateAssetInSheet } from '@/lib/inventory/sheets';
+import { updateInventoryAsset } from '@/lib/inventory/rowUpdate';
+import { isInventorySheetConfigured, isSheetWriteRefused } from '@/lib/inventory/sheets';
 import { isNonStockShelf } from '@/lib/inventory/status';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import { receivingInputToRow } from '@/lib/receiving';
@@ -382,7 +383,7 @@ async function runClaimed(
       else {
         try {
           // 위치·비고 두 칸만 다름(나머지는 방금 읽은 줄 그대로) → 함수가 바뀐 칸만 씀. before = 방금 읽은 줄(동시 수정 검사)
-          await updateAssetInSheet(row.assetId, { ...row, location: j.location, history: j.history }, row);
+          await updateInventoryAsset(row.assetId, { ...row, location: j.location, history: j.history }, row);
           done(unit.key);
           const logged = await logAssetMovement({
             assetNumber: row.assetId,

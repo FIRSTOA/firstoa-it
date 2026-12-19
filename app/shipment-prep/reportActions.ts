@@ -4,7 +4,7 @@ import { headers } from 'next/headers';
 import { after } from 'next/server';
 import { findAssetBriefs } from '@/lib/inventory/assetIndex';
 import { findInventoryAssets } from '@/lib/inventory/readSource';
-import { updateAssetInSheet } from '@/lib/inventory/sheets';
+import { updateInventoryAsset } from '@/lib/inventory/rowUpdate';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { stripNewTag } from '@/lib/inventory/history';
@@ -703,7 +703,7 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
     //   지금 쓰는 비고 칸에 묻어가므로 **시트 호출 추가 0**. 스위치가 꺼져 있으면 removed=false → 예전과 같은 글자·같은 호출.
     const stripped = OUTBOUND_CLEAR_NEW_TAG ? stripNewTag(asset.history) : { history: asset.history, removed: false };
     const history = already ? stripped.history : [stripped.history.trim(), tag].filter(Boolean).join(' / ');
-    if (!already || stripped.removed) await updateAssetInSheet(id, { ...asset, location: '임대중', history }, asset);
+    if (!already || stripped.removed) await updateInventoryAsset(id, { ...asset, location: '임대중', history }, asset);
     if (!already)
       await logAssetMovement({
         assetNumber: id,

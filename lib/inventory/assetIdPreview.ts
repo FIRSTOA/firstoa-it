@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { DATA_SOURCE } from '@/lib/dataSource';
+import { inventoryRowUpdateToDbAny } from '@/lib/inventory/config';
 import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { listAllAssets } from '@/lib/inventory/sheets';
 import { assetIdKey, isAssetIdCategory, maskSerialTail } from '@/lib/inventory/assetIdRules';
@@ -68,6 +69,10 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
   if (!rawId || !key) return { ok: false, code: 'empty', message: '지금 자산번호가 비어 있어요.' };
   if (DATA_SOURCE !== 'sheets') {
     return { ok: false, code: 'off', message: '지금은 구글시트 연동 중이 아니라 이 기능이 꺼져 있어요.' };
+  }
+  // ③ W-E2 ★2 — 바꾸기가 막혀 있으면 미리 보기도 열지 않습니다(시트 1회 읽기도 아낌)
+  if (inventoryRowUpdateToDbAny()) {
+    return { ok: false, code: 'paused', message: '자산번호 바꾸기는 지금 잠시 막혀 있어요 — IT재고를 앱 DB 로 옮기는 중이에요(그 사이에 번호를 바꾸면 앱에서 고친 비고가 조용히 사라집니다).' };
   }
 
   // 1) 시트 1회 — 전체를 열쇠로 비교(findAssetsInSheets 는 한 줄만 돌려줘서 중복을 못 셈)

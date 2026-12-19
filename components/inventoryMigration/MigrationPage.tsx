@@ -308,8 +308,15 @@ export default function MigrationPage() {
       const r: MigrationImportResult = await runMigrationImportNow();
       if (r.ok) {
         const failed = r.run ? [...r.run.tabs.filter((t) => !t.ok).map((t) => t.tab), ...r.run.skippedTabs] : [];
+        const stuck = r.run?.ownerConflict ?? 0;
         if (failed.length > 0) {
           setImportMsg({ tone: 'amber', text: `담았지만 못 읽은 탭이 있어요: ${failed.join(', ')}. 그 품목 숫자는 믿지 마세요.` });
+        } else if (stuck > 0) {
+          // ③ W-E2 ★1 — 시트에서 줄을 지웠거나 끼워 넣어 줄 번호가 밀린 것. 그 줄은 앱이 고친 값을 그대로 둡니다.
+          setImportMsg({
+            tone: 'amber',
+            text: `앱에서 고친 ${stuck}줄은 시트 자산번호가 달라 건드리지 않았어요 — 시트에서 줄을 지웠거나 끼워 넣었을 수 있어요. 점검 › 겹친 자산번호를 봐 주세요.`,
+          });
         } else {
           setImportMsg(null);
         }

@@ -254,6 +254,7 @@ export async function runMigrationImportNow(): Promise<MigrationImportResult> {
         removed: r.counts.removed,
         failed: r.counts.failed,
         models: r.counts.models,
+        ownerConflict: r.counts.ownerConflict,
         skippedTabs: [...r.skippedTabs],
         tabs: r.tabs.map((t) => ({
           tab: t.tab,

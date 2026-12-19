@@ -48,6 +48,31 @@ const PC_CATEGORIES: ReadonlySet<string> = new Set(['노트북', '데스크탑']
 /** '품목' 칸이 세부 이름(나스·마우스 …)으로 실제 쓰이는 탭 — dbAsset.ts `SUB_ITEM_CATEGORIES` 와 같아야 함 */
 const SUB_ITEM_CATEGORIES: ReadonlySet<string> = new Set(['기타주변기기']);
 
+/**
+ * 화면크기(인치)를 **모델명으로 계산**하는 품목 — sheets.ts `SCREEN_FORMULA_CATEGORIES` 와 같아야 합니다
+ * (시트에서 그 칸이 수식이라 앱이 한 번도 못 썼던 품목 = 이제 앱이 계산하는 품목).
+ * 그 밖 품목의 화면크기는 사람이 적는 값이라 그대로 둡니다.
+ */
+const SCREEN_DERIVED_CATEGORIES: ReadonlySet<string> = new Set(['노트북', '모니터']);
+
+/** 사양(B)이 `제조사 & " " & 화면크기` 수식인 품목 — 지금은 모니터 하나 */
+const MONITOR_SPEC_CATEGORIES: ReadonlySet<string> = new Set(['모니터']);
+
+/** 이 품목의 화면크기는 앱이 계산하나(= 화면이 보낸 값을 버림) */
+export function isScreenDerived(category: string): boolean {
+  return SCREEN_DERIVED_CATEGORIES.has(String(category ?? ''));
+}
+
+/** 이 품목의 사양(B)은 앱이 계산하나(= 제조사·화면크기에서) */
+export function isMonitorSpecDerived(category: string): boolean {
+  return MONITOR_SPEC_CATEGORIES.has(String(category ?? ''));
+}
+
+/** 이 품목에 구분(A)·사양(PC라벨 B)이 있나(= 사람이 사양을 적고 앱이 구분을 계산) */
+export function isPcCategory(category: string): boolean {
+  return PC_CATEGORIES.has(String(category ?? ''));
+}
+
 // ───────── 구분(A) ─────────
 
 /**

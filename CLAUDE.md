@@ -1269,6 +1269,26 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **켜기 전에 할 것**: SQL 67번 실행(안 하면 앱 DB 길이 **아예 거절** — 반쯤 쓰지 않음) · 담기를 한 번 돌려 시트 예약 값을 앱 DB 에 맞춰 두기 · 겹친 번호 확인(P1024 하나는 사용자가 "넘어가" — 둘 다 임대 중이라 예약 대상 아님) · 사용자 승인 · 기기 1대 시험(걸기 → 영업웹에 보이나 → 영업웹에서 풀기 → IT 화면에서 사라지나 → `✎` 그대로인가).
 - 실측 기준(12-19 16:09 담김): **예약된 기기 27대 · 출고일 지남 0대** — 켠 뒤에도 같아야 함.
 - 알고 감: ⓐ 걸기 조건을 `.eq('reserved_by','')` 가 아니라 **방금 읽은 원문**으로 걺(공백만 든 드문 줄까지 맞게 — 같거나 더 엄격) ⓑ DB 읽기·쓰기 실패가 `sheet_unavailable|network`(503 + Retry-After 60)로 내려감 — 글에 "시트"가 들어 있지만 code·Retry-After 는 그대로라 영업웹 재시도 약속 유지 ⓒ **W-D 이후 다른 쓰기 입구가 생기면** 같은 줄의 `app_fields` 를 동시에 쓸 때 한쪽 이름이 밀릴 수 있음 → 그때 `array_append`(RPC)나 입구별 잠금을 다시 볼 것.
+### ③단계 W-E1·W-E2 — 줄 수정·사양·줄 지우기를 앱 DB 로 (스위치 꺼진 채 배포) — 2026-12-19~20
+
+설계 §4 W-E. **W-D(사양)는 따로 안 함 — W-E 에 합쳤음**(사양도 `'row-update'` 한 스위치).
+- **W-E1(읽기)** = 쓰기 **직전에 읽는** 일곱 자리를 앱 DB 입구(`readInventoryAssets`·`findInventoryAssets`)로 옮김 — scope `asset-action`·`prep-stock`·`withdrawal-stock`·`overhaul`·`stocktake`·`receiving-complete`·`asset-index`. `INVENTORY_DB_SCOPES` 에 **주석으로만** 들어 있음.
+  출고 준비는 **읽는 시점을 기기마다 → 보고당 한 번**으로 바꿈. 입고완료(`app/receiving/actions.ts`)는 못 읽음을 "없음"으로 보지 않게 새 throw.
+- **W-E2(쓰기)** = **갈래를 가르는 유일한 곳 `lib/inventory/rowUpdate.ts`**(server-only) 네 함수 — `updateInventoryAsset`·`updateInventoryAssetSpec`·`readInventoryAssetSpec`·`deleteInventoryAsset`. 화면·서버 액션은 스위치를 **안 봄**.
+  **`lib/inventory/sheets.ts`·`sheetCellPlan.ts`·`writeThrough.ts` 는 diff 0**(지우는 것은 W-H 몫). `assetStore.ts`·`derive.ts` 는 **추가만**.
+- **켜기 = 두 줄**(둘 다 있어야 켜짐): `INVENTORY_DB_WRITE_SCOPES` 에 `'row-update'` + **`INVENTORY_DB_WRITE_CATEGORIES` 에 품목 이름**. **품목(탭)별로** 켬 — 시트 줄 번호는 탭마다 세므로 한 품목만 옮겨도 다른 탭이 안 흔들림. **호출처별(수정 창·반출·오버홀 …)로 쪼개면 안 됨**(한 줄에 두 길이 섞이면 `writeThrough` 가 앱이 원본인 칸을 시트 낡은 값으로 덮음).
+  켜는 차례 = 기타주변기기 → 빔프로젝트 → 모니터 → 노트북·데스크탑. **되돌리기 = 그 품목만 빼기**.
+- **★ 켜는 커밋에 읽기 scope 넷을 같이 켤 것** — `asset-action`·`prep-stock`·`withdrawal-stock`·`overhaul`. 안 켜면 그 넷이 **구글시트 값을 `before` 로** 들고 와 거의 다 충돌로 거절됨 = 반출 회수 입고·오버홀 사양 쓰기·출고 준비 재고 반영·수정 창이 **통째로 멈춤**.
+- **★ 되돌리기가 사실상 한 방향**(설계 ★3 — 사용자 승인): 켠 뒤 시트의 위치·비고·모델·제조사·시리얼·사양은 **그날부터 낡음**. 스위치를 내리면 그다음 쓰기가 시트로 가는데 `before`(앱 DB 값)가 시트 현재값과 달라 **거의 다 conflict**. 정말 되돌리려면 일회 스크립트(주인 칸 있는 줄만, 사용자 승인 + integration-rules).
+- **`app_fields`(칸 주인) 8칸** = `spec_label`·`gubun_code`·`model`·`brand`·`location`·`serial_no`·`history`·`screen`(`ROW_UPDATE_VALUE_FIELDS`). **값 update 와 같은 문장**에서 중복 없이 합치고 **지우지 않음**. 안 넣으면 담기(10분)가 시트 값으로 덮음.
+  쓰기 = **조건부 update 한 문장**(`id` + `removed_at is null` + `app_deleted_at is null` + `updated_at` + **바꾸는 칸마다 방금 읽은 원문**). 영향 0 줄 = `conflict`(쓰기 재시도 0). 글자가 칸 길이를 넘으면 **자르지 않고 한 칸도 안 씀**(`too_long` — 비고 꼬리가 잘리면 회수·출고 판정이 깨짐).
+- **계산 칸은 `derive.ts` 한 곳**: 사양(B) 바꾸면 `gubun_code`, 모델명 바꾸면 `screen`(모델 사전 1회 — 모델명을 바꾸는 쓰기에서만), 모니터는 `spec_label`. 노트북·모니터의 `screen` 은 화면이 보낸 값을 **버리고** 계산. 비고(`history`)는 **`.trim()` 만**(`tidySpace` 금지), `model`·`spec_label` 만 `tidySpace`.
+- **스스로 막는 것 둘**: ⓐ **자산번호 바꾸기**(`assetIdChange`·`assetIdPreview` 가 `inventoryRowUpdateToDbAny()` 면 `paused` — 그 길이 시트 비고를 읽어 `noteAssetIdWritten` 으로 되적는데 칸 주인을 안 봐서 앱이 고친 비고를 덮음. **W-G 에서 풂**) ⓑ **품목 바꾸기**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4).
+- **★1 담기 방어 `owner_conflict`**(`importFromSheets`): 주인 칸이 있는 줄인데 **시트 자산번호가 다르면 한 칸도 안 씀**(시트에서 줄을 지워 (품목, 줄 번호)가 남의 줄을 가리키는 것). 숫자는 `/inventory-migration` 주황 안내 + 로그. **W-C(예약)만 켜진 지금도 돎**.
+- **★ K-1(2026-12-20 고침)** — `readRowUpdateRow` 에 **`app_deleted` 갈래**를 따로 둠. 앱에서 지운 줄을 `not_found` 로 보면 부르는 쪽이 **시트 길로 넘겨 `deleteAssetFromSheet` 가 시트 줄을 진짜로 지움** → 그 탭 아래 줄 번호가 전부 밀려 **앱이 고친 값이 남의 기기에 붙음**(★1 이 막으려던 바로 그 사고). 네 함수와 `rowOrThrow` 가 `app_deleted` 면 **시트로 안 가고 거절**.
+  `deleteInventoryAsset` 은 한 겹 더 — **품목을 알고 그 품목이 앱 DB 길이면 `not_found` 여도 시트 줄을 안 지움**(아직 안 담긴 새 줄일 수 있음). `readRowUpdateRow` 는 이제 `removed_at`·`app_deleted_at` 으로 **거르지 않고 다 읽어 JS 에서 가름**(limit 10).
+- **알고 감**: ⓐ **앱에서 지운 줄이 시트에 남음**(일부러 — ★1). 시트를 읽는 곳(실재고 조사·`rentalGapRegister`)에 계속 보이고, **같은 번호로 새로 등록하면 `createAssetInSheet` 가 "이미 존재하는 자산번호"로 거절** → 품목 바꾸기를 할 길이 사실상 없어짐(**W-F 와 같이 풀 것**) ⓑ "응답 모름"은 확실히 안 쓴 게 아님(다시 누르면 `updated_at` 이 달라 `conflict` 라 두 번 쓰이진 않음) ⓒ 겹친 자산번호가 있으면 그 품목에서 **수정·지우기·사양이 전부 막힘**(어느 줄인지 못 골라서) — 켜기 전 `/inventory-migration` 에서 0 으로 ⓓ 사양 창 `autoCalc` 가 늘 true → "굳은 줄" 경고가 사라짐.
+- **켜기 전 체크**(`config.ts` 주석 ⓐ~ⓖ): SQL 67번 · 겹친 자산번호 0 · `앱 계산 대조` 「다른 칸」 0 · `export-device` 켜짐 · **읽기 scope 넷** · 켤 때 **integration-rules 전·후 2회**(W20) · 첫 한 대는 사용자와 같이.
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

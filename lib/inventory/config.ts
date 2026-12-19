@@ -41,6 +41,11 @@ export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'db'; // 2026-12-18 M1 —
  * **비상 되돌리기 = 이 줄을 'sheets' 로**(전부) 또는 아래 목록에서 그 입구 이름만 빼기(그 입구만).
  * 되돌리면 그다음 쓰기부터 다시 구글시트로 갑니다 — 다만 **되돌린 때까지 앱에서만 바뀐 값은 시트에 없습니다**
  * (시트를 다시 '원본'으로 삼을 수는 없음 — 설계 §3-4 🟡). 화면 값은 `app_fields`(칸 주인)가 지켜 주므로 안 깨집니다.
+ *
+ * ★ **W-E2(줄 수정·사양·지우기, 2026-12-19)부터는 되돌리기가 사실상 한 방향입니다**(설계 ★3 — 사용자가 알고 승인).
+ *   켠 뒤로 시트의 위치·비고·모델·제조사·시리얼·사양은 **그날부터 낡습니다**. 스위치를 내리면 그다음 쓰기는 다시
+ *   시트로 가는데, 그때 `before`(= 앱 DB 값) 가 시트 현재값과 달라 **거의 다 "그 사이 바뀌었어요"(conflict) 로 거절**됩니다.
+ *   정말 되돌리려면 "앱 DB 값을 시트에 한 번 맞춰 쓰는 일회 스크립트"(주인 칸이 있는 줄만, 사용자 승인 + integration-rules)가 필요합니다.
  */
 export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'db';
 
@@ -51,9 +56,13 @@ export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'db';
 export type InventoryWriteScope =
   /** ③ W-C — 예약 걸기·풀기(lib/stockReserve/apply.ts — IT 화면·영업웹 창구가 같이 쓰는 한 길) */
   | 'reserve'
-  /** ③ W-D — 사양(B) 바꾸기 */
+  /** ③ W-D — 사양(B) 바꾸기. **2026-12-19 부터 안 씁니다** — 사양도 'row-update' 한 스위치로 같이 갑니다(설계 ★ 범위 수정) */
   | 'spec'
-  /** ③ W-E — 이미 있는 줄 수정(위치·비고·모델·제조사·시리얼·화면크기) */
+  /**
+   * ③ W-E2 — **이미 있는 줄 수정**(위치·비고·모델·제조사·시리얼·화면크기 **+ 사양(B)·구분(A) + 줄 지우기**).
+   * ★ 넷(수정·사양·지우기)이 **한 스위치**인 까닭: 줄 지우기만 시트로 남으면 시트 줄 번호가 밀려
+   *   담기 열쇠 (품목, 줄 번호)가 어긋나고 **앱이 쓴 위치·비고가 남의 기기에 붙습니다**(설계 ★1).
+   */
   | 'row-update'
   /** ③ W-F — 새 줄 만들기·품목 바꾸기 */
   | 'create'
@@ -76,6 +85,37 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   // 켜면: 구글시트 예약자·예약일 두 칸에 **더는 안 씁니다**(시트 값이 그날부터 낡음).
   //       영업웹 쓰기 창구(it-reserve/1)도 같은 길이라 **IT·영업웹이 한 원본**을 봅니다(설계 §6 ⚠ 두 원본 막기).
   'reserve', // 2026-12-19 켬 — 사용자 "켜"
+  // ③ W-E2(2026-12-19) — 이미 있는 줄 수정·사양·줄 지우기를 앱 DB 로. **코드만 넣고 꺼 둡니다.**
+  //   켜는 한 줄 = 아래 주석을 풀기 + 바로 아래 `INVENTORY_DB_WRITE_CATEGORIES` 에 품목 이름을 적기(둘 다 있어야 켜짐).
+  //   켜기 전에 꼭 볼 것: ⓐ SQL 67번 ⓑ `/inventory-migration` 의 **겹친 자산번호 0** ⓒ `앱 계산 대조` 의 「다른 칸」
+  //   ⓓ 영업웹 기기 상세 창구 'export-device' 가 켜져 있을 것(안 켜면 견적 사양이 낡음).
+  //   ⓔ ★ **읽기 scope 넷을 같이 켤 것** — 위 INVENTORY_DB_SCOPES 의 'asset-action'·'prep-stock'·'withdrawal-stock'·'overhaul'.
+  //      쓰기만 앱 DB 로 가면 그 넷은 **구글시트 값을 `before` 로 들고 와** 앱 DB 값과 달라 거의 다 '그 사이 바뀌었어요'(충돌)로 거절됩니다
+  //      (= 반출 회수 입고·오버홀 사양 쓰기·출고 준비 재고 반영·수정 창이 통째로 멈춤). W-E1 이 그 넷의 읽기 길을 이미 깔아 뒀습니다.
+  //   ⓕ 켜는 동안 **자산번호 바꾸기는 스스로 막힙니다**(lib/inventory/assetIdChange.ts 'paused' — 그 길이 시트 비고를 읽어
+  //      writeThrough 로 되적는데 칸 주인을 안 봐서 앱이 고친 비고를 덮기 때문). W-G 에서 풉니다.
+  //   ⓖ **품목 바꾸기도 막힙니다**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
+  // 'row-update',
+];
+
+/**
+ * ③ W-E2 — **품목(탭)별로** 줄 수정을 앱 DB 로 켜는 목록. 비어 있으면 `'row-update'` 가 목록에 있어도 **전부 구글시트**입니다.
+ *
+ * 왜 품목별인가(설계 "쪼갤 수 있는 유일한 선"): 시트 줄 번호는 **탭마다** 세므로, 한 품목만 앱 DB 로 옮겨도
+ * 다른 품목의 줄 번호가 흔들리지 않습니다. **호출처별(수정 창·반출·오버홀 …)로 쪼개면 안 됩니다** —
+ * 한 줄에 두 길이 섞이면 `writeThrough.noteSheetCellWrites` 가 앱이 원본인 칸을 시트의 낡은 값으로 덮습니다.
+ *
+ * 켜는 차례(피해가 작은 것부터): 기타주변기기(파생 칸 없음) → 빔프로젝트 → 모니터(파생 `screen`·`spec_label`) →
+ * 노트북·데스크탑(사양(B)·구분(A)).
+ *
+ * **되돌리기** = 이 목록에서 그 품목 이름만 빼기(그 품목만) 또는 `'row-update'` 를 빼기(전부). 위 ★ 경고를 꼭 읽을 것.
+ */
+export const INVENTORY_DB_WRITE_CATEGORIES: readonly string[] = [
+  // '기타주변기기',
+  // '빔프로젝트',
+  // '모니터',
+  // '노트북',
+  // '데스크탑',
 ];
 
 /**
@@ -85,6 +125,22 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
  */
 export function inventoryWritesToDb(scope: InventoryWriteScope): boolean {
   return INVENTORY_WRITE_SOURCE === 'db' && (INVENTORY_DB_WRITE_SCOPES as readonly string[]).includes(scope);
+}
+
+/**
+ * ③ W-E2 — **이 품목의 줄 수정·사양·지우기를 앱 DB 로 하나** — 스위치 세 겹이 전부 켜졌을 때만.
+ * ★ 갈래를 가르는 곳은 `lib/inventory/rowUpdate.ts` **한 곳**입니다 — 화면·서버 액션에서 이 함수를 부르지 마세요.
+ */
+export function inventoryRowUpdateToDb(category: string): boolean {
+  return inventoryWritesToDb('row-update') && INVENTORY_DB_WRITE_CATEGORIES.includes(String(category ?? ''));
+}
+
+/**
+ * 한 품목이라도 앱 DB 로 켜져 있나 — **꺼져 있으면 앱 DB 를 한 번도 안 읽고** 예전 시트 길 그대로 갑니다
+ * (품목을 모르는 입구 = 줄 지우기·사양 창이 "어느 품목인지" 찾으려고 DB 를 읽기 전에 먼저 봅니다).
+ */
+export function inventoryRowUpdateToDbAny(): boolean {
+  return inventoryWritesToDb('row-update') && INVENTORY_DB_WRITE_CATEGORIES.length > 0;
 }
 
 /**
@@ -196,6 +252,13 @@ export const STOCK_IMPORT_BY = '담기';
 
 /** it_stock_assets.updated_by — write-through 가 적는 글자(= 앱이 시트에 쓴 값을 그대로 옮긴 줄) */
 export const STOCK_WRITE_THROUGH_BY = '앱쓰기';
+
+/**
+ * it_stock_assets.app_deleted_by — ③ W-E2 에서 **앱이 지운 줄**에 적는 글자(SQL 67번 ⓒ, 50자 한도).
+ * 지금은 지우기 길에 **사람 이름이 없어서**(`deleteAsset` 액션이 이름을 안 받음) 고정 글자를 적습니다 —
+ * 이름을 받게 되면(W-F·W-G) 그 이름으로 바꾸세요. 사람 이름은 **DB·화면에만**(로그·창구 응답 금지).
+ */
+export const STOCK_APP_DELETED_BY = '앱삭제';
 
 /** 로그 머리 — 로그에는 code·건수·ms 만 적습니다(자산번호·업체명·값 금지) */
 export const INVENTORY_LOG_TAG = '[inventory-import]';

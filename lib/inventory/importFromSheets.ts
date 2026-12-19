@@ -99,6 +99,12 @@ export type InventoryImportCounts = {
   models: number;
   /** 못 읽어서 건너뛴 탭 수 */
   skippedTabs: number;
+  /**
+   * ③ W-E2 — **주인 칸이 있는 줄인데 시트 자산번호가 달라** 한 칸도 안 쓴 줄 수(설계 ★1).
+   * 시트에서 줄을 지웠거나 끼워 넣어 줄 번호가 밀리면 (품목, 줄 번호) 열쇠가 **남의 줄**을 가리킵니다.
+   * 그때 담으면 앱이 고쳐 둔 값 위에 **다른 기기 값**이 덮이므로, 세어서 보여 주기만 하고 건드리지 않습니다.
+   */
+  ownerConflict: number;
 };
 
 export type InventoryImportResultCode = 'ok' | 'import_off' | InventoryImportCode;
@@ -121,6 +127,7 @@ export type InventoryImportResult = {
 };
 
 const EMPTY_COUNTS: InventoryImportCounts = {
+  ownerConflict: 0,
   read: 0,
   added: 0,
   updated: 0,
@@ -243,8 +250,12 @@ function tabsForState(tabs: readonly InventoryImportTab[]): Record<string, unkno
   return out;
 }
 
-function sumCounts(tabs: readonly InventoryImportTab[], modelTab: InventoryImportTab | null): InventoryImportCounts {
-  const counts = { ...EMPTY_COUNTS };
+function sumCounts(
+  tabs: readonly InventoryImportTab[],
+  modelTab: InventoryImportTab | null,
+  extra?: { ownerConflict?: number },
+): InventoryImportCounts {
+  const counts = { ...EMPTY_COUNTS, ownerConflict: extra?.ownerConflict ?? 0 };
   for (const t of tabs) {
     counts.read += t.rows;
     counts.added += t.added;
@@ -355,6 +366,8 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
     const tabOf = new Map(tabs.map((t) => [t.tab, t]));
 
     const seenKeys = new Set<string>();
+    /** ③ W-E2 ★1 — 줄이 밀려 손대지 않은 줄 수 */
+    let ownerConflict = 0;
     const planRows: NewStockAsset[] = [];
     /** 칸 주인이 있는 줄 — 묶음 upsert 가 칸을 달리 보낼 수 없어 한 줄씩(주인 칸을 뺀 채) 고칩니다 */
     const ownedPlans: { row: NewStockAsset; excludeFields: string[] }[] = [];
@@ -381,6 +394,13 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
       const values = valuesOf(asset);
       const fingerprint = assetFingerprint(values);
       const prev = existing.get(key);
+      // ③ W-E2 ★1 — 주인 칸이 있는 줄인데 시트 자산번호가 다르면 **한 칸도 안 씁니다**(줄이 밀려 남의 줄을 가리키는 것).
+      // 사라짐 표시도 안 합니다(seenKeys 에는 이미 넣었음) — 사람이 시트를 보고 고칠 때까지 앱 값을 그대로 둡니다.
+      if (prev && prev.ownedFields.length > 0 && prev.assetId && text(asset.assetId).toUpperCase() !== prev.assetId.toUpperCase()) {
+        ownerConflict += 1;
+        if (tab) tab.same += 1;
+        continue;
+      }
       // 앱에서 지운 줄은 시트에 그대로 있어도 되살리지 않습니다(진짜 삭제 없음 — removed_at 도 앱이 이미 찍어 둠)
       if (prev?.appDeleted) {
         if (tab) tab.same += 1;
@@ -431,7 +451,7 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
     // 7) '품목항목' 탭(모델 → 인치) — 다섯 탭을 하나라도 읽었을 때만 한 번 더 읽습니다
     const modelTab = await importModelScreen(runId);
 
-    const counts = sumCounts(tabs, modelTab);
+    const counts = sumCounts(tabs, modelTab, { ownerConflict });
     const allTabs = [...tabs, modelTab];
     const saved = await noteState({
       last_success_at: new Date().toISOString(),
@@ -445,6 +465,7 @@ export async function runInventoryImport(input: { trigger: ImportTrigger }): Pro
     console.log(
       `${INVENTORY_LOG_TAG} code=ok trigger=${trigger} read=${counts.read} added=${counts.added} updated=${counts.updated}` +
         ` same=${counts.same} removed=${counts.removed} failed=${counts.failed} models=${counts.models}` +
+        ` ownerConflict=${counts.ownerConflict}` +
         ` skippedTabs=${counts.skippedTabs} ms=${Date.now() - started}`,
     );
     return result('ok', messageOf(counts, [...failedTabs], modelTab), {
@@ -502,6 +523,8 @@ type ExistingDigest = {
   ownedFields: string[];
   /** 앱에서 지운 줄 */
   appDeleted: boolean;
+  /** 지금 담겨 있는 자산번호(주인 칸이 있는 줄에서 시트 값과 견줌 — ③ W-E2 ★1) */
+  assetId: string;
 };
 
 const KNOWN_VALUE_FIELDS: ReadonlySet<string> = new Set(STOCK_VALUE_FIELDS);
@@ -524,6 +547,7 @@ async function readExistingDigests(
       removed: Boolean(r.removed_at),
       ownedFields: ownerAware ? ownedFieldsOf(r) : [],
       appDeleted: ownerAware ? Boolean(r.app_deleted_at) : false,
+      assetId: text(r.asset_id),
     });
   }
   return out;
@@ -623,6 +647,11 @@ function messageOf(counts: InventoryImportCounts, skipped: readonly string[], mo
   const tail: string[] = [];
   if (counts.removed) tail.push(`시트에서 사라진 ${counts.removed}줄은 "사라짐"으로 표시했어요`);
   if (counts.failed) tail.push(`값이 너무 긴 ${counts.failed}줄은 담지 못했어요`);
+  if (counts.ownerConflict) {
+    tail.push(
+      `앱에서 고친 ${counts.ownerConflict}줄은 시트 자산번호가 달라 건드리지 않았어요 — 시트에서 줄을 지웠거나 끼워 넣었을 수 있어요`,
+    );
+  }
   if (skipped.length) tail.push(`${skipped.join('·')} 탭은 못 읽어 통째로 건너뛰었어요(그 품목 줄은 건드리지 않았어요)`);
   if (!modelTab.ok) tail.push(`'${STOCK_MODEL_TAB_LABEL}' 탭은 못 읽었어요`);
   return tail.length ? `${head}. ${tail.join('. ')}.` : `${head}.`;

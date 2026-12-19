@@ -88,7 +88,7 @@ export default function SpecChangeDialog({
         setSaveError(r.error);
       }
     } catch {
-      setSaveError('저장 중 연결이 끊겼어요 — 시트에 반영됐는지 다시 열어 확인해 주세요.');
+      setSaveError('저장 중 연결이 끊겼어요 — 반영됐는지 다시 열어 확인해 주세요.');
     } finally {
       setSaving(false);
     }
@@ -110,10 +110,10 @@ export default function SpecChangeDialog({
       <div className="modal spec-dialog" role="dialog" aria-label="사양 바꾸기">
         <h2>✎ 사양 바꾸기 — {assetId}</h2>
         <div className="sub">
-          IT재고 시트의 &apos;사양(PC라벨)&apos; 칸만 바뀌어요. 구분(등급)은 시트가 알아서 다시 계산해요 — 아래에 바뀔 구분이 미리 보여요.
+          IT재고의 &apos;사양(PC라벨)&apos; 칸만 바뀌어요. 구분(등급)은 사양 글자로 저절로 다시 계산돼요 — 아래에 바뀔 구분이 미리 보여요.
         </div>
 
-        {read === null && <div className="detail-empty">지금 시트 값을 읽는 중…</div>}
+        {read === null && <div className="detail-empty">지금 값을 읽는 중…</div>}
 
         {read && !read.ok && (
           <>
@@ -134,7 +134,7 @@ export default function SpecChangeDialog({
         {read && read.ok && !saved && (
           <>
             <div className="sub" style={{ margin: '6px 0' }}>
-              {read.category} · 지금 시트 값: <b>{read.label.trim() ? read.label : '(비어 있음)'}</b>
+              {read.category} · 지금 값: <b>{read.label.trim() ? read.label : '(비어 있음)'}</b>
               {read.gubun ? ` · 구분 ${read.gubun}` : ''}
             </div>
             {patchForThisRead && Object.keys(patchForThisRead).length > 0 && read.slots === null && (
@@ -154,7 +154,7 @@ export default function SpecChangeDialog({
 
             <details className="spec-overhaul">
               <summary>오버홀 때 잰 값(참고 · 앱에서 못 바꿈)</summary>
-              <div className="sub">시트 오버홀 기록에서 자동으로 오는 긴 글이에요. 사양을 바꿔도 이 글은 그대로예요.</div>
+              <div className="sub">오버홀 기록에서 자동으로 오는 긴 글이에요. 사양을 바꿔도 이 글은 그대로예요.</div>
               <div className="detail-grid">
                 <OverhaulField label="CPU" value={read.overhaul.cpu} />
                 <OverhaulField label="메모리" value={read.overhaul.ram} />
@@ -166,7 +166,7 @@ export default function SpecChangeDialog({
 
             {conflict !== null && (
               <div className="detail-empty" style={{ color: 'var(--red-600)' }} role="alert">
-                그 사이 시트에서 바뀌었어요(지금: {conflict || '(비어 있음)'}) — 저장 안 했어요. 지금 값으로 다시 열어서 고쳐 주세요.
+                그 사이 IT재고에서 바뀌었어요(지금: {conflict || '(비어 있음)'}) — 저장 안 했어요. 지금 값으로 다시 열어서 고쳐 주세요.
                 <div style={{ marginTop: '6px' }}>
                   <button type="button" className="btn btn-ghost" onClick={load}>
                     지금 값으로 다시 열기
@@ -201,7 +201,7 @@ export default function SpecChangeDialog({
             <div className="detail-empty" style={{ color: 'var(--green-600, #15803d)', fontWeight: 700 }}>
               저장했어요 — {saved.change}
             </div>
-            <div className="sub">시트 사양(PC라벨): {saved.label}</div>
+            <div className="sub">사양(PC라벨): {saved.label}</div>
             {saved.warnings.length > 0 && (
               <div className="toast-warn-inline" role="alert" style={{ background: '#ffedd5', color: '#9a3412', borderRadius: '8px', padding: '8px 10px', marginTop: '8px', fontSize: '13px', lineHeight: 1.5 }}>
                 {saved.warnings.map((w, i) => (

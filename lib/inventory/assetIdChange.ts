@@ -24,6 +24,7 @@ import 'server-only';
  */
 
 import { DATA_SOURCE } from '@/lib/dataSource';
+import { inventoryRowUpdateToDbAny } from './config';
 import { IT_ASSET_ID_CHANGES_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { forgetAssetBriefs } from './assetIndex';
 import {
@@ -159,6 +160,13 @@ export async function changeAssetIdOnce(input: ChangeAssetIdInput): Promise<Chan
   if (DATA_SOURCE !== 'sheets') {
     log('off', category, rowNumber);
     return fail('off', '지금은 구글시트 연동 중이 아니라 이 기능이 꺼져 있어요.');
+  }
+  // ③ W-E2 ★2 — 줄 수정이 앱 DB 로 간 동안은 막습니다.
+  // 이 길은 시트 비고를 읽어 writeThrough.noteAssetIdWritten 으로 앱 DB 에 되적는데, 그 함수는 칸 주인(app_fields)을 안 봐서
+  // **앱이 고쳐 둔 비고가 옛 시트 값으로 조용히 덮입니다**. W-G(자산번호 바꾸기를 앱 DB 로)에서 풉니다.
+  if (inventoryRowUpdateToDbAny()) {
+    log('paused', category, rowNumber);
+    return fail('paused', '자산번호 바꾸기는 지금 잠시 막혀 있어요 — IT재고를 앱 DB 로 옮기는 중이에요(그 사이에 번호를 바꾸면 앱에서 고친 비고가 조용히 사라집니다).');
   }
   if (!isSupabaseConfigured()) {
     log('no_db', category, rowNumber);

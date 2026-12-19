@@ -8,12 +8,14 @@ import { findInventoryAssets } from '@/lib/inventory/readSource';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { RENTED_STATUS } from '@/lib/inventory/repairPendingRules';
 import {
+  deleteInventoryAsset,
+  readInventoryAssetSpec,
+  updateInventoryAsset,
+  updateInventoryAssetSpec,
+} from '@/lib/inventory/rowUpdate';
+import {
   createAssetInSheet,
-  deleteAssetFromSheet,
   isSheetWriteRefused,
-  readAssetSpecFromSheet,
-  updateAssetInSheet,
-  updateAssetSpecInSheet,
   type SheetUpdateOutcome,
 } from '@/lib/inventory/sheets';
 import { splitSpecLabel } from '@/lib/inventory/specLabel';
@@ -129,7 +131,7 @@ export async function updateAsset(originalAssetId: string, asset: Asset, before?
   if (DATA_SOURCE === 'sheets') {
     let out: SheetUpdateOutcome;
     try {
-      out = await updateAssetInSheet(originalAssetId, asset, before);
+      out = await updateInventoryAsset(originalAssetId, asset, before);
     } catch (err) {
       if (isSheetWriteRefused(err) && err.kind === 'partial') {
         // 품목 바꾸기가 반쯤 됨(새 탭엔 줄이 생김) — 목록·색인은 지금 시트대로 다시
@@ -171,7 +173,7 @@ export async function updateAsset(originalAssetId: string, asset: Asset, before?
 export async function deleteAsset(assetId: string, category?: string): Promise<ActionResult> {
   if (DATA_SOURCE === 'sheets') {
     try {
-      await deleteAssetFromSheet(assetId, category);
+      await deleteInventoryAsset(assetId, category);
     } catch (err) {
       return { ok: false, error: toSheetMessage(err) };
     }
@@ -313,7 +315,7 @@ export async function getAssetSpec(assetId: string, categoryHint?: string): Prom
   if (!id || id.length > 40) return { ok: false, error: '자산번호가 올바르지 않아요.' };
   const hint = typeof categoryHint === 'string' ? categoryHint : undefined;
   try {
-    const spec = await readAssetSpecFromSheet(id, hint);
+    const spec = await readInventoryAssetSpec(id, hint);
     return { ok: true, ...spec, slots: splitSpecLabel(spec.label) };
   } catch (err) {
     if (isSheetWriteRefused(err)) return { ok: false, error: err.message };
@@ -354,9 +356,9 @@ export async function updateAssetSpec(input: {
   if (input.source !== 'inventory' && input.source !== 'confirm') return { ok: false, error: '어디서 바꿨는지 알 수 없어요.' };
   const note = cleanSourceNote(input.sourceNote);
 
-  let out: Awaited<ReturnType<typeof updateAssetSpecInSheet>>;
+  let out: Awaited<ReturnType<typeof updateInventoryAssetSpec>>;
   try {
-    out = await updateAssetSpecInSheet({ assetId, category, before, after });
+    out = await updateInventoryAssetSpec({ assetId, category, before, after });
   } catch (err) {
     if (isSheetWriteRefused(err)) {
       if (err.kind === 'conflict') return { ok: false, error: err.message, conflict: { current: err.current ?? '' } };

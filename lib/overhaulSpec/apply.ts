@@ -23,7 +23,8 @@ import 'server-only';
  *    사양 = specChangeMemoText(…, '오버홀 사양')(app/actions.ts specChangeMemo 와 같은 글자). 기록에 stock_spec_at·placed_location(참고).
  * 로그 = `[overhaul-spec]` + 단계·code·건수만.
  */
-import { isSheetWriteRefused, updateAssetInSheet } from '@/lib/inventory/sheets';
+import { updateInventoryAsset } from '@/lib/inventory/rowUpdate';
+import { isSheetWriteRefused } from '@/lib/inventory/sheets';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { normalizeSlot, planSpecEdit, SPEC_SLOTS } from '@/lib/inventory/specLabel';
@@ -357,7 +358,7 @@ export async function applyOverhaulStock(tasks: readonly OverhaulStockTask[], op
       try {
         // B·J·시리얼 칸만 다름(나머지는 방금 읽은 줄 그대로) → 함수가 바뀐 칸만 **한 번의 batchUpdate** 로 씀(구글 쓰기 요청이 안 늘어남).
         // before = 방금 읽은 줄(동시 수정 검사)
-        const res = await updateAssetInSheet(
+        const res = await updateInventoryAsset(
           row.assetId,
           {
             ...row,

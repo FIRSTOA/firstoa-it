@@ -585,6 +585,8 @@ export type MigrationImportView = {
   removed: number;
   failed: number;
   models: number;
+  /** 줄이 밀려 **한 칸도 안 건드린** 줄 수(앱이 고쳐 둔 줄인데 시트 자산번호가 다름 — ③ W-E2 ★1) */
+  ownerConflict: number;
   skippedTabs: string[];
   tabs: InventoryImportTab[];
   /** 담기 기록(상태 줄)까지 남겼는지 */

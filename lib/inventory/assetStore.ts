@@ -22,12 +22,14 @@ import 'server-only';
  */
 import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { CATEGORIES } from '@/lib/types';
+import type { ModelScreenEntry } from './derive';
 import {
   INVENTORY_IMPORT_CHUNK,
   INVENTORY_LOG_TAG,
   INVENTORY_MISSING_TABLE_MESSAGE,
   INVENTORY_READ_PAGE,
   STOCK_ASSETS_TABLE,
+  STOCK_APP_DELETED_BY,
   STOCK_ASSET_ID_MIN,
   STOCK_FIELD_MAX,
   STOCK_IMPORT_BY,
@@ -1020,6 +1022,328 @@ export async function writeReserveRow(input: {
     return { kind: 'failed', code };
   }
   return (Array.isArray(data) ? data.length : 0) > 0 ? { kind: 'written' } : { kind: 'conflict' };
+}
+
+// ───────── ③ W-E2 — 줄 하나 값 수정·지우기(앱 DB) ─────────
+// 부르는 곳은 `lib/inventory/rowUpdate.ts` 하나(시트 길 `sheets.ts` updateAssetInSheet·updateAssetSpecInSheet·deleteAssetFromSheet 의 짝).
+// 위 예약 길(readReserveRow·writeReserveRow)과 **같은 규칙**:
+//   · 줄 지정은 **id 로만**(자산번호로 쓰지 않음 — 겹친 번호가 남의 줄을 고침)
+//   · **한 문장 조건부 update** — 바꾸는 칸마다 `.eq(칸, 방금 읽은 원문)` + `.eq('updated_at', 읽은 값)` → 영향 0 이면 conflict
+//   · 칸 주인(app_fields)은 **같은 문장에서** 합치고 **지우지 않음**
+//   · 사라진 줄(removed_at)·앱에서 지운 줄(app_deleted_at)은 읽기·쓰기 조건에서 똑같이 뺌
+
+/**
+ * 줄 수정 길이 **주인으로 잡는** 칸 묶음(설계 W-E2 — 첫 쓰기에서 여덟 칸 한꺼번에).
+ * 한 칸만 잡으면 그다음 담기가 **나머지 칸을 시트 값으로 되돌려** 한 줄 안에서 값이 섞입니다
+ * (보기: 앱에서 위치만 고쳤는데 담기가 비고를 옛 시트 값으로 덮음).
+ */
+export const ROW_UPDATE_VALUE_FIELDS = [
+  'spec_label',
+  'gubun_code',
+  'model',
+  'brand',
+  'location',
+  'serial_no',
+  'history',
+  'screen',
+] as const satisfies readonly StockValueField[];
+
+/** 줄 수정 길이 읽는 값 칸 — 목록 묶음 + 사양 창이 보여 주는 오버홀 넉 칸(RAM·SSD·HDD·그래픽). 한 줄이라 넓게 읽어도 쌉니다. */
+const ROW_UPDATE_READ_COLS: readonly string[] = [...new Set([...STOCK_READ_SETS.list, 'memory', 'ssd', 'hdd', 'gpu'])];
+
+/** 줄 수정 길이 읽은 줄 하나(쓰기 전 모습) */
+export type RowUpdateDbRow = {
+  /** 줄 id — 조건부 update 는 **반드시 이 값으로** */
+  id: string;
+  category: string;
+  /** 시트에서 온 줄이면 줄 번호, 앱이 만든 줄이면 null */
+  sheetRow: number | null;
+  /** 조건부 update 의 두 번째 겹 — DB 가 준 글자 **그대로**(JS Date 로 바꾸면 µs 가 잘려 늘 충돌) */
+  updatedAt: string;
+  /** 이 줄에서 앱이 원본인 칸 이름(아는 값 칸만) */
+  appFields: string[];
+  /** `lib/inventory/dbAsset.ts dbAssetToAsset` 에 그대로 넣을 수 있는 값 칸 */
+  values: StockAssetPartialRow;
+};
+
+export type RowUpdateReadResult =
+  | { kind: 'ok'; row: RowUpdateDbRow }
+  | { kind: 'not_found' }
+  /**
+   * **앱에서 지운 줄**(app_deleted_at) — 살아 있는 줄은 없고 지운 줄만 있음.
+   * `not_found` 와 꼭 나눠야 합니다(③ W-E2 K-1): 부르는 쪽이 `not_found` 면 시트 길로 넘기는데,
+   * 그러면 `deleteAssetFromSheet` 가 **시트 줄을 진짜로 지워** 그 탭 아래 줄 번호가 전부 밀립니다
+   * (= 앱이 고쳐 둔 값이 남의 기기에 붙음 — ★1 이 막으려던 바로 그 사고).
+   */
+  | { kind: 'app_deleted'; categories: string[] }
+  /**
+   * 같은 자산번호가 두 줄 이상 — 어느 줄인지 못 골라 **아무것도 안 씁니다**(③ 전에 겹침을 0 으로 만들어야 하는 까닭).
+   * `categories` 는 그 줄들의 품목 — 전부 아직 시트 길인 품목이면 부르는 쪽이 **예전처럼 시트로** 보낼 수 있게.
+   */
+  | { kind: 'duplicate'; rows: number; categories: string[] }
+  /** 표가 없음(SQL 57번 전) 또는 칸 주인 칸이 없음(SQL 67번 전) — 앱 DB 쓰기 길을 쓰면 안 되는 상태 */
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/**
+ * 줄 수정 길의 줄 읽기(앱 DB) — 자산번호 하나.
+ * `categories` 를 주면 그 품목들 안에서만 찾습니다(사양 길은 노트북·데스크탑만 — 시트 `findPcAsset` 과 같게).
+ * 예외를 던지지 않습니다 — 결과로 돌려줍니다.
+ */
+export async function readRowUpdateRow(
+  assetId: string,
+  opts: { categories?: readonly string[] } = {},
+): Promise<RowUpdateReadResult> {
+  const key = assetIdKey(assetId);
+  if (!key) return { kind: 'not_found' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  const cols = [...new Set(['id', 'app_fields', 'updated_at', 'removed_at', 'app_deleted_at', ...ROW_UPDATE_READ_COLS])].join(',');
+  // 시트 길 rowOf 가 대소문자를 안 가려서 같게 맞춤(담긴 값은 앞뒤 공백이 이미 떼어져 있음)
+  const raw = String(assetId ?? '').trim();
+  const variants = [...new Set([raw, raw.toUpperCase(), raw.toLowerCase()])];
+  const cats = opts.categories ? [...new Set(opts.categories.map((c) => String(c ?? '')))] : null;
+  let data: unknown;
+  let error: PgErr;
+  try {
+    let q = sb.from(STOCK_ASSETS_TABLE).select(cols).in('asset_id', variants);
+    if (cats) q = q.in('category', cats);
+    // ③ W-E2 K-1 — removed_at·app_deleted_at 으로 거르지 **않고** 다 읽어 아래에서 가릅니다
+    //   (앱에서 지운 줄을 'not_found' 로 보면 부르는 쪽이 시트 길로 넘겨 시트 줄을 진짜로 지웁니다)
+    const res = await q.order('sheet_row', { ascending: true }).limit(10);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    // SQL 67번 전 — 칸 주인을 못 적으므로 앱 DB 에 쓰면 다음 담기가 덮습니다 → 쓰기 길이 거절하게 'no_table'
+    if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readRowUpdateRow pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  type Raw = StockAssetPartialRow & {
+    id?: string | null;
+    updated_at?: string | null;
+    app_fields?: string[] | null;
+    removed_at?: string | null;
+    app_deleted_at?: string | null;
+  };
+  const rows = (Array.isArray(data) ? data : []) as Raw[];
+  const all = rows.filter((r) => assetIdKey(r.asset_id) === key);
+  const hit = all.filter((r) => !r.removed_at && !r.app_deleted_at);
+  if (hit.length === 0) {
+    // ③ W-E2 K-1 — 앱에서 지운 줄이 있으면 'not_found' 가 아니라 'app_deleted'(시트로 넘기면 안 되는 상태)
+    const gone = all.filter((r) => r.app_deleted_at);
+    if (gone.length > 0) {
+      return { kind: 'app_deleted', categories: [...new Set(gone.map((r) => String(r.category ?? '')))] };
+    }
+    // 시트에서 사라진 줄(removed_at 만 찍힘)은 예전처럼 'not_found' — 시트가 "어느 탭에도 없음"을 판단합니다
+    return { kind: 'not_found' };
+  }
+  // 같은 번호가 두 줄 이상이면(같은 탭이든 다른 탭이든) 안 고릅니다 — 시트 길은 한 줄을 골라 쓰지만
+  // 앱 DB 는 줄 번호가 아니라 id 로 쓰기 때문에 잘못 고르면 영영 엉뚱한 줄을 고치게 됩니다.
+  if (hit.length > 1) {
+    return { kind: 'duplicate', rows: hit.length, categories: [...new Set(hit.map((r) => String(r.category ?? '')))] };
+  }
+
+  const r = hit[0];
+  // 칸 이름을 적어 옮겨 담음(펼치기 금지) — id·app_fields·updated_at 이 Asset 쪽으로 새어 나가지 않게
+  const values: Record<string, unknown> = {};
+  for (const c of ROW_UPDATE_READ_COLS) values[c] = (r as unknown as Record<string, unknown>)[c];
+  values.category = String(r.category ?? '');
+  const sheetRow = (r as unknown as Record<string, unknown>).sheet_row;
+  return {
+    kind: 'ok',
+    row: {
+      id: String(r.id ?? ''),
+      category: String(r.category ?? ''),
+      sheetRow: typeof sheetRow === 'number' ? sheetRow : null,
+      updatedAt: String(r.updated_at ?? ''),
+      appFields: Array.isArray(r.app_fields) ? r.app_fields.filter((f) => VALUE_FIELD_SET.has(f)) : [],
+      values: values as StockAssetPartialRow,
+    },
+  };
+}
+
+export type RowUpdateWriteResult =
+  | { kind: 'written' }
+  /** 조건이 안 맞아 **한 줄도 안 바뀜**(그 사이 누가 바꿈 · 줄이 사라짐) — **확실히 안 씀** */
+  | { kind: 'conflict' }
+  | { kind: 'no_table' }
+  /** DB 가 문장을 거절 — **확실히 안 씀**(되돌아감). code 'too_long' 은 보내기 전에 막은 것 */
+  | { kind: 'failed'; code: string }
+  /** 응답을 못 받음(끊김·시간 초과) — 썼는지 **모름** */
+  | { kind: 'uncertain' };
+
+/**
+ * 값 칸 쓰기(앱 DB) — **조건부 update 한 문장**.
+ * `expect` 에 담긴 칸이 **방금 읽은 그 원문**이고 `updated_at` 도 그대로일 때만 바뀝니다. 영향 줄 0 이면 conflict(아무것도 안 씀).
+ * 글자가 칸 길이를 넘으면 **한 칸도 안 쓰고** `failed/too_long`(자르지 않음 — 비고 꼬리가 잘리면 회수·출고 판정이 깨집니다).
+ */
+export async function writeRowUpdateCells(input: {
+  id: string;
+  /** 방금 읽은 updated_at 원문(조건) */
+  updatedAt: string;
+  /** 바꿀 칸 → 새 값 */
+  values: Partial<Record<StockValueField, string>>;
+  /** 조건 — 방금 읽은 **그 칸의 원문**(바꾸는 칸마다. 다듬지 말 것) */
+  expect: Partial<Record<StockValueField, string>>;
+  /** 방금 읽은 칸 주인 */
+  appFields: readonly string[];
+  /** 이 줄에서 앱이 원본이 되는 칸 묶음(보통 ROW_UPDATE_VALUE_FIELDS) */
+  claimFields: readonly StockValueField[];
+}): Promise<RowUpdateWriteResult> {
+  const id = String(input.id ?? '');
+  if (!id) return { kind: 'failed', code: 'no_id' };
+  const updatedAt = String(input.updatedAt ?? '');
+  if (!updatedAt) return { kind: 'failed', code: 'no_version' };
+
+  const values: Record<string, string> = {};
+  for (const [f, v] of Object.entries(input.values)) {
+    if (!VALUE_FIELD_SET.has(f)) return { kind: 'failed', code: 'bad_field' };
+    const text = String(v ?? '');
+    const max = STOCK_FIELD_MAX[f as keyof typeof STOCK_FIELD_MAX];
+    if (typeof max === 'number' && text.length > max) return { kind: 'failed', code: 'too_long' };
+    values[f] = text;
+  }
+  if (Object.keys(values).length === 0) return { kind: 'failed', code: 'nothing' };
+
+  // 칸 주인 합치기(중복 없이) — 주인은 **지우지 않습니다**
+  const appFields = [
+    ...new Set([...input.appFields.filter((f) => VALUE_FIELD_SET.has(f)), ...input.claimFields.filter((f) => VALUE_FIELD_SET.has(f))]),
+  ];
+
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    let q = sb
+      .from(STOCK_ASSETS_TABLE)
+      .update({ ...values, app_fields: appFields, sheet_fingerprint: '', updated_by: STOCK_WRITE_THROUGH_BY })
+      .eq('id', id)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .eq('updated_at', updatedAt);
+    for (const [f, v] of Object.entries(input.expect)) {
+      if (!VALUE_FIELD_SET.has(f)) return { kind: 'failed', code: 'bad_field' };
+      q = q.eq(f, String(v ?? ''));
+    }
+    const res = await q.select('id');
+    data = res.data;
+    error = res.error;
+  } catch {
+    // 문장을 보내 놓고 답을 못 받음 — 썼는지 모릅니다(부르는 쪽이 '확인 필요'로)
+    return { kind: 'uncertain' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=writeRowUpdateCells pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  return (Array.isArray(data) ? data.length : 0) > 0 ? { kind: 'written' } : { kind: 'conflict' };
+}
+
+/**
+ * 앱에서 줄 지우기 — **진짜 삭제가 아닙니다**(service_role 에 delete 권한 없음).
+ * `removed_at`·`app_deleted_at`·`app_deleted_by` 를 **같은 문장**에서 찍습니다(DB 검사 it_stock_assets_app_deleted_shape).
+ * 시트 줄은 그대로 두므로 **아래 줄 번호가 안 밀립니다**(설계 ★1 — 그래서 지우기도 이 조각에서 같이 옮김).
+ */
+export async function markStockAssetAppDeleted(input: {
+  id: string;
+  updatedAt: string;
+  by?: string;
+}): Promise<RowUpdateWriteResult> {
+  const id = String(input.id ?? '');
+  if (!id) return { kind: 'failed', code: 'no_id' };
+  const updatedAt = String(input.updatedAt ?? '');
+  if (!updatedAt) return { kind: 'failed', code: 'no_version' };
+  const by = String(input.by ?? STOCK_APP_DELETED_BY).slice(0, 50);
+
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  const at = new Date().toISOString();
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .update({ removed_at: at, app_deleted_at: at, app_deleted_by: by, sheet_fingerprint: '', updated_by: STOCK_WRITE_THROUGH_BY })
+      .eq('id', id)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .eq('updated_at', updatedAt)
+      .select('id');
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'uncertain' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    if (isMissingStockColumn(error, 'app_deleted_at') || isMissingStockColumn(error, 'app_deleted_by')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=markStockAssetAppDeleted pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  return (Array.isArray(data) ? data.length : 0) > 0 ? { kind: 'written' } : { kind: 'conflict' };
+}
+
+/**
+ * 모델 사전(`it_stock_model_screen`)에서 **열쇠·인치 두 칸만** — ③ 화면크기 계산용(약 290줄).
+ * `readModelScreenRows` 와 달리 **예외를 안 던집니다**(쓰기 길에서 부르므로 — 못 읽으면 사양·인치를 안 바꾸고 멈춰야 함).
+ * 시트 MATCH 처럼 **위 줄이 이김** → 줄 차례(sheet_row)로 돌려줍니다.
+ */
+export async function readModelScreenEntries(): Promise<
+  { kind: 'ok'; entries: ModelScreenEntry[] } | { kind: 'failed'; code: string }
+> {
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_MODEL_SCREEN_TABLE)
+      .select('model_key,screen')
+      .is('removed_at', null)
+      .order('sheet_row', { ascending: true })
+      .limit(INVENTORY_READ_PAGE);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readModelScreenEntries pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  const rows = (Array.isArray(data) ? data : []) as { model_key?: string | null; screen?: string | null }[];
+  return {
+    kind: 'ok',
+    entries: rows.map((r) => ({ model_key: String(r.model_key ?? ''), screen: String(r.screen ?? '') })),
+  };
 }
 
 function modelPayload(row: NewModelScreenRow, runId: string, at: string): Record<string, unknown> {
