@@ -217,6 +217,27 @@ W-H (④ 시트 끄기)
 - **왜 첫 입구인가**: 칸이 둘뿐 · 쓰기 길이 **한 곳** · 자산 이력에 안 남김 · 영업웹은 W-B 에서 이미 앱 DB 라 안 틀어짐 · 잘못돼도 "예약이 안 보임" 정도로 **기기 자체가 안 다침**.
 - **시험**: 기기 1대로 걸기 → 영업웹에서 보임 확인 → 영업웹에서 풀기 → IT 화면에서 사라짐 확인 → `✎ 출고예상일 고치기` 그대로인지.
 
+### ★ 2026-12-19 범위 수정 — **W-D 는 따로 하지 않습니다. W-E 에 합칩니다**
+
+착수 전 검사(연동희)에서 아래 설계가 **실제 코드와 다름**이 드러났습니다.
+- 사양(B)을 시트에 쓰는 길은 `updateAssetSpecInSheet` **하나가 아니라 셋**입니다:
+  ① `updateAssetSpecInSheet` ← `app/actions.ts updateAssetSpec`(`✎ 사양 바꾸기`·확인서·`GubunFixList`·오버홀 확인 창)
+  ② `updateRowInPlace` 의 사양 갈래 ← `app/actions.ts updateAsset`(기기 **수정 창** 저장)
+  ③ `lib/overhaulSpec/apply.ts applyOverhaulStock`(오버홀 사양 넣기 — `updateAssetSpecInSheet` 가 아니라 `updateAssetInSheet` 를 씁니다)
+- **①만 옮기면 ②가 깨집니다** — 수정 창은 화면이 가진 값(앱 DB)을 `before` 로 넘기는데 시트는 옛 값이라 `planCellWrites` 가 늘 `conflict` 를 냅니다.
+- **셋을 다 옮기되 사양만 떼면** ②③ 은 위치·비고·시리얼도 같이 쓰는 길이라 **한 번 저장이 두 곳(사양은 DB, 위치는 시트)으로 갈라집니다** — 부분 실패가 생깁니다.
+→ **사양·위치·비고·모델·제조사·시리얼을 W-E 한 조각에서 같이 옮깁니다.** 아래 W-D 절은 기록으로 남기되 **따로 실행하지 않습니다.**
+
+**W-E 를 켜기 전 전제(연동희 ⓑ — 2026-12-19 끝냄)**: 영업웹 기기 상세 창구 `'export-device'` 를 **먼저** 켤 것. 안 켜면 `deviceServe` 가 구글시트를 읽어 **영업웹 견적에 옛 사양**이 나갑니다(`specLabel`·`brand`·`model`·`status` 는 늘 IT재고 줄). 사양을 고치는 까닭이 대개 견적 정정이라 피해가 큽니다.
+
+**W-E 브리프에 꼭 넣을 것**(착수 전 검사에서):
+- 줄은 `id` 로 지정 · `removed_at`·`app_deleted_at` is null · 같은 `asset_id` 2줄 이상이면 거절.
+- 한 문장 조건부 update 에 **방금 읽은 원문**(+ `updated_at`)을 걸기 · `app_fields` 를 **같은 문장**에서 · `sheet_fingerprint=''`·`updated_by`.
+- `gubun_code` 를 `derive.deriveGubun` 로 **같은 문장에서** 씀 — `dbAsset` 은 `gubun_code` 칸을 **그대로 읽으므로**(계산 안 함) 안 쓰면 새 사양에 옛 구분이 남아 재고 현황판·출고 예정·영업웹 `bucket` 이 갈라집니다.
+- **`getAssetSpec` 읽기도 같이 옮길 것** — 안 옮기면 사양 창이 시트의 낡은 값을 `before` 로 잡아 **늘 충돌**로 보입니다.
+- `planSpecEdit`·`normalizeSlot` 서버 재검사는 **0줄** · 이력 `specChangeMemo` 글자 그대로(`from/to` 위치·상태 **전부 null**) · `forgetAssetBriefs()` · `revalidatePath('/')` 는 `source==="inventory"` 일 때만.
+- 굳은 줄 판정(`rowIsFrozen`)과 경고는 **뺍니다** — 앱 DB 는 늘 계산하는 쪽(W-A 결정 + 사용자 "시트 검증하지 말 것").
+- `SpecChangeDialog` 안내 문구("구분은 시트가 알아서…")가 **사실이 아니게 됩니다** — 설명서 `inventory`·`overhaul` 의 '시트' 문구도 같이.
 ### W-D — 사양(B) 바꾸기 (integration-rules 전·후 · 사용자 승인)
 
 - `sheets.ts updateAssetSpecInSheet`(:1262) → 앱 DB. 구분(A)은 `derive` 가 같이 계산.

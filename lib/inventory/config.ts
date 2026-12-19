@@ -364,11 +364,11 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   // 담기가 3시간보다 낡았으면 503 sheet_unavailable(응답 모양·code·Retry-After 는 그대로).
   // **따로 켜고 따로 되돌립니다** — 되돌리기 = 그 줄을 다시 주석 처리(코드는 예전 길로 돌아감).
   //   · 'export-stock'(it-stock/1 목록·출고 예정) — 2026-12-19 켬(사용자 "영업팀꺼도 진행해", integration-rules 조건부 통과).
-  //   · 'export-device'(it-device/1 견적용 상세) — 목록 창구를 지켜본 뒤.
+  //   · 'export-device'(it-device/1 견적용 상세) — 2026-12-19 켬. W-E 가 사양(B)을 앱 DB 로 옮기므로 **그 전에** 켜야 영업웹 견적 사양이 안 낡습니다.
   // ★ 조건 A(연동희): deviceServe 가 노트북·데스크탑을 'detail' 로 읽는 것을 'list' 로 내리지 말 것 —
   //   내리면 부품 칸이 비어 specStatus 가 'none' 이 되고 영업웹이 견적 넣기를 막습니다.
   'export-stock',
-  // 'export-device',
+  'export-device', // 2026-12-19 켬 — W-E(사양·줄 수정)를 켜기 전에 먼저(연동희: 안 켜면 영업웹 견적 사양이 낡음)
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */
