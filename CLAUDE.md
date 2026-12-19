@@ -1101,6 +1101,10 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **표 이름 상수가 `lib/supabase/server.ts` 가 아니라 `lib/inventory/config.ts` 에** 있습니다(①에서 다른 파일을 안 고치려고). ②에서 옮겨도 됩니다.
 - 스위치 꺼짐일 때 **DB 에 적는 code 는 `'switch_off'`**(SQL 머리 주석의 허용 목록), **함수가 돌려주는 code 는 `'import_off'`** — 두 글자가 다릅니다.
 - **로그인 붙일 때 같이 막을 곳**: `app/inventory-migration/actions.ts` 전부(이미 `requireUser`) · `/inventory-migration` 화면(자산번호·업체명이 나감).
+- **담기가 공백을 다듬음**(2026-12-19 사용자 "공백은 너가 옮기면서 지워") — 순수 `lib/inventory/derive.ts tidySpace`(앞뒤 떼고 사이 겹친 공백 한 칸, 탭·NBSP·전각공백 포함, **줄바꿈은 안 건드림**).
+  닿는 칸은 **`model`·`spec_label` 과 '품목항목' 사본 `model_raw`·`model_key` 넷뿐**. **★ 비고(`history`)에는 절대 쓰지 말 것** — `stripNewTag`·`replaceTailInHistory`·`judge.historySegments`·`stockRules.SEG_DATE_RE` 가 글자를 **그대로 잘라 붙임**.
+  `compare.compareKey` 도 견줄 때 같은 함수로 접음(안 그러면 우리가 정리한 줄이 영영 "칸이 달라요"로 쌓임). `sheetMatchKey` **본문은 안 바꿈**(시트 MATCH 규칙 그대로 — 시트에 쓰는 `itemCatalogSheet` 길이 그걸 씀), 정리는 **부르는 쪽**에서만.
+  실측으로 풀린 것 셋: 모델명 앞 공백 때문에 사전과 짝이 안 맞아 **인치가 비던 노트북 2대** · 제조사 뒤 공백 때문에 사양이 공백 두 칸이던 **모니터 1대**.
 - **★ 서버 액션 결과를 화면에서 `as` 단언·"칸 이름 너그럽게 읽기"로 꺼내지 말 것 — 액션의 결과 타입을 그대로 쓸 것**(2026-12-19 고침: `MigrationPage.tsx` 가 `as Head & Partial<…>` 로 받아 `iss.rows`(진짜는 `iss.issues.rows`)·`cmp.counts`(진짜는 `cmp.compare.counts`)처럼 **한 겹 덜 꺼냈고**, 그 단언이 타입 검사를 무력화해 `tsc` 가 0 인데도 **점검 목록과 품목별 대조가 만든 날부터 늘 비어 보였음**. 겹친 자산번호가 카드엔 12, 목록엔 0 이던 까닭). 점검 목록 칩 이름은 `ISSUE_LABEL` — `MigrationIssueRow.label` 은 **자산번호**라 칩 이름으로 쓰면 안 됨.
 
 ### 사용자 결정 — "시트 연동 끊어" (2026-12-18)

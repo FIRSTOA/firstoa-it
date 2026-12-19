@@ -56,6 +56,7 @@ import {
   type StockDigestRow,
   type StockWriteFail,
 } from './assetStore';
+import { tidySpace } from './derive';
 import { sheetMatchKey } from './itemCatalog';
 import {
   isItemCatalogSheetConfigured,
@@ -177,8 +178,10 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : v == null ? ''
 function valuesOf(a: Asset): StockAssetValues {
   return {
     asset_id: text(a.assetId),
-    spec_label: text(a.specLabel),
-    model: text(a.model),
+    // 모델명·사양만 **공백을 다듬어** 담습니다(2026-12-19 — lib/inventory/derive.ts tidySpace 머리 주석).
+    // 비고(history)는 원문 그대로 — replaceTailInHistory·stripNewTag 가 글자를 그대로 잘라 붙입니다.
+    spec_label: tidySpace(a.specLabel),
+    model: tidySpace(a.model),
     brand: text(a.brand),
     location: text(a.location),
     serial_no: text(a.serialNo),
@@ -549,8 +552,9 @@ async function importModelScreen(runId: string): Promise<InventoryImportTab> {
   const planKind = new Map<number, 'add' | 'update'>();
   for (const r of rows) {
     const values = {
-      model_raw: text(r.model),
-      model_key: sheetMatchKey(r.model),
+      // 사전 모델명도 같은 규칙으로 — 재고 쪽 model 과 짝이 맞아야 인치를 찾습니다
+      model_raw: tidySpace(r.model),
+      model_key: sheetMatchKey(tidySpace(r.model)),
       screen: text(r.inchText),
       item: text(r.item),
       maker: text(r.maker),

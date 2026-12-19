@@ -22,6 +22,27 @@
 import { gubunFromLabel, type GubunCategory } from './gubunRule';
 import { checkInch, inchGubunText, sheetMatchKey } from './itemCatalog';
 
+// ───────── 공백 정리 ─────────
+
+/**
+ * 시트에서 온 글자의 **공백만** 다듬습니다 — 앞뒤를 떼고, 사이에 겹친 공백(탭·전각 공백 포함)을 한 칸으로.
+ * 글자 자체는 **하나도 바꾸지 않습니다**(대소문자·기호·NFKC 모두 그대로).
+ *
+ * ── 왜 필요한가 (2026-12-19 사용자 "공백은 너가 옮기면서 지워") ──
+ *   시트에는 사람이 실수로 넣은 공백이 섞여 있습니다. 실측 둘:
+ *     · 모델명 앞 공백 — 재고 쪽은 읽을 때 떼지는데 '품목항목' 사전 쪽은 안 떼져 **짝이 안 맞아 인치가 빔**
+ *     · 모니터 제조사 뒤 공백 — 시트 수식 `제조사 & " " & 인치` 가 공백 **두 칸**짜리 사양을 만듦
+ *   그래서 **앱 DB 로 담을 때** 정리하고(importFromSheets), 시트와 견줄 때도 같은 함수로 접어
+ *   우리가 일부러 정리한 것이 "다름"으로 쌓이지 않게 합니다(compare.ts).
+ *
+ * ── 쓰면 안 되는 곳 ──
+ *   **비고(history)** — `replaceTailInHistory`·`stripNewTag` 가 글자를 **그대로 잘라 붙입니다**.
+ *   공백을 바꾸면 그 두 함수가 토막을 못 찾습니다. 비고는 담을 때도 견줄 때도 원문 그대로 둡니다.
+ */
+export function tidySpace(v: unknown): string {
+  return (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[ \t\u00A0\u3000]+/g, ' ').trim();
+}
+
 /** 사양(PC라벨) B칸을 쓰고 구분(A) 수식이 있는 품목 — sheets.ts `PC_CATEGORIES`(= SPEC_CLASSIFIED_CATEGORIES)와 같아야 함 */
 const PC_CATEGORIES: ReadonlySet<string> = new Set(['노트북', '데스크탑']);
 /** '품목' 칸이 세부 이름(나스·마우스 …)으로 실제 쓰이는 탭 — dbAsset.ts `SUB_ITEM_CATEGORIES` 와 같아야 함 */
@@ -82,7 +103,8 @@ export type ModelScreenEntry = { model_key: string; screen: string };
  */
 export function deriveScreenInch(model: string, entries: readonly ModelScreenEntry[]): string {
   try {
-    const key = sheetMatchKey(model);
+    // 양쪽(재고 모델명·사전 열쇠)을 같은 규칙으로 다듬어 견줍니다 — 담기도 tidySpace 로 넣습니다.
+    const key = sheetMatchKey(tidySpace(model));
     if (key === '') return '';
     const hit = entries.find((e) => e.model_key === key);
     if (!hit) return '';
@@ -102,8 +124,8 @@ export function deriveScreenInch(model: string, entries: readonly ModelScreenEnt
  * 커브드·높이조절 같은 부가기능 글자는 사람이 **제조사 칸**에 적어 둔 것이라 그대로 따라옵니다.
  */
 export function deriveMonitorSpec(brand: string, screen: string): string {
-  const b = String(brand ?? '').trim();
-  const s0 = String(screen ?? '').trim();
+  const b = tidySpace(brand);
+  const s0 = tidySpace(screen);
   const s = s0 === '-' ? '' : s0;
-  return `${b} ${s}`.trim();
+  return tidySpace(`${b} ${s}`);
 }

@@ -28,6 +28,7 @@ import type {
   StockSyncState,
   StockValueField,
 } from './assetStore';
+import { tidySpace } from './derive';
 import type { InventoryImportResultCode, InventoryImportTab } from './importFromSheets';
 
 // ───────── 밖으로 나가는 모양(화면이 그대로 그림) ─────────
@@ -162,9 +163,16 @@ const FIELDS: { [K in StockValueField]: FieldRule } = {
 /** 견줄 차례 = 위 FIELDS 에 적은 차례(빠진 칸이 생기지 않게 목록을 따로 만들지 않습니다) */
 const FIELD_ORDER = Object.keys(FIELDS) as StockValueField[];
 
-/** 견줄 때 쓰는 글자 — 'head' 만 "길이 + 앞 40자" 로 줄여서 봅니다 */
+/**
+ * 견줄 때 쓰는 글자 — 'head'(비고) 만 "길이 + 앞 40자" 로 줄여서 봅니다.
+ *
+ * **공백은 접어서 견줍니다**(`tidySpace`) — 담기가 모델명·사양의 겹친 공백을 다듬어 넣기 때문에,
+ * 접지 않으면 우리가 일부러 정리한 줄이 영영 "칸이 달라요"로 쌓입니다(2026-12-19).
+ * 비고는 담을 때 원문 그대로 넣지만, 여기서는 **양쪽에 같은 함수**를 쓰므로 길이도 같은 기준이 됩니다.
+ */
 function compareKey(view: FieldView, v: string): string {
-  return view === 'head' ? `${v.length}\u0000${v.slice(0, HEAD_LEN)}` : v;
+  const t = tidySpace(v);
+  return view === 'head' ? `${t.length}\u0000${t.slice(0, HEAD_LEN)}` : t;
 }
 
 /** 보여 줄 글자 — 줄바꿈·겹친 공백은 한 칸으로(표가 깨지지 않게) */
