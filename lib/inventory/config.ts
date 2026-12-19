@@ -42,7 +42,7 @@ export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'db'; // 2026-12-18 M1 —
  * 되돌리면 그다음 쓰기부터 다시 구글시트로 갑니다 — 다만 **되돌린 때까지 앱에서만 바뀐 값은 시트에 없습니다**
  * (시트를 다시 '원본'으로 삼을 수는 없음 — 설계 §3-4 🟡). 화면 값은 `app_fields`(칸 주인)가 지켜 주므로 안 깨집니다.
  */
-export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'sheets';
+export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'db';
 
 /**
  * 앱 DB 에 쓸 수 있는 **쓰기 입구 이름**(scope) — 되돌리기를 **입구 하나씩** 하려고 이름을 지어 둡니다(설계 §7 스위치).
@@ -75,7 +75,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   // ③ W-C(2026-12-19) — 예약을 앱 DB 로. **꺼진 채 배포**합니다(SQL 67번 → 사용자 "켜" 뒤에 이 줄 주석을 풂).
   // 켜면: 구글시트 예약자·예약일 두 칸에 **더는 안 씁니다**(시트 값이 그날부터 낡음).
   //       영업웹 쓰기 창구(it-reserve/1)도 같은 길이라 **IT·영업웹이 한 원본**을 봅니다(설계 §6 ⚠ 두 원본 막기).
-  // 'reserve',
+  'reserve', // 2026-12-19 켬 — 사용자 "켜"
 ];
 
 /**
