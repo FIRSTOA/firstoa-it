@@ -84,6 +84,7 @@ import {
   readOverhaulIndex,
   readOverhaulLatestByKeys,
   readOverhaulRecent,
+  readOverhaulRecentKeys,
   readOverhaulWorkMinutes,
   replaceOverhaulRecord,
   searchOverhaulRecords,
@@ -916,18 +917,22 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
       }
     }
 
-    // 판 대상 기기: 재고 쪽(임대중·판매·폐기 아님) 노트북·데스크탑 + 최근 기록 기기
-    const recent = await readOverhaulRecent({ limit: RECENT_LIMIT, sinceYmd: addDays(today, -RECENT_DAYS) });
+    // 판 대상 기기: 재고 쪽(임대중·판매·폐기 아님) 노트북·데스크탑 + 최근 n일에 기록이 있는 기기
+    const sinceYmd = addDays(today, -RECENT_DAYS);
+    const [recent, recentKeys] = await Promise.all([
+      readOverhaulRecent({ limit: RECENT_LIMIT, sinceYmd }), // 화면 '최근 기록' 표용(100건 그대로)
+      readOverhaulRecentKeys(sinceYmd), // 판 후보용 — asset_key 한 칸, 페이지로 끝까지(2026-12-19)
+    ]);
     const candidates = new Map<string, Asset>();
     for (const [key, a] of inv.pcByKey) {
       if (OUT_OF_STOCK.has(locationStatusOf(a))) continue;
       candidates.set(key, a);
     }
-    for (const r of recent) {
-      // 남의 기기 기록은 판 후보에서 뺌(§8-3 — 번호가 우리 번호와 겹칠 수 있음. 아래 readOverhaulLatestByKeys 도 우리 기기만 봄)
-      if (isForeignRecord(r)) continue;
-      const a = r.asset_key ? inv.pcByKey.get(r.asset_key) : undefined;
-      if (a) candidates.set(r.asset_key, a);
+    // 임대 중인 기기는 위 루프에서 빠지므로 **여기가 유일한 입구**입니다 — 예전엔 화면 표와 같은 100건 창을 써서
+    // 더 새 기록이 쌓이면 조용히 사라졌습니다(2026-12-19 P1672). 남의 기기는 readOverhaulRecentKeys 가 DB 에서 거릅니다(불변식 F).
+    for (const key of recentKeys) {
+      const a = inv.pcByKey.get(key);
+      if (a) candidates.set(key, a);
     }
     // 2026-12-18 2차 — 읽기는 **예전과 같은 한 번**(readOverhaulLatestByKeys 가 속으로 부르던 함수를 바로 부름).
     // 줄을 버리지 않고 기기마다 모아 두었다가 [가장 최근, 그 앞] 둘을 뽑음(② "지난 오버홀과 달라진 것" 비교용 — 추가 읽기 0).

@@ -629,6 +629,37 @@ export async function readOverhaulRecent(opts: { limit: number; sinceYmd?: strin
 }
 
 /**
+ * **판(board) 후보용 자산번호 열쇠만**(2026-12-19 — 임대 중인 기기가 `확인 필요`·`사양 다름` 목록에서 조용히 빠지던 것을 고침).
+ *
+ * 왜 `readOverhaulRecent` 를 안 쓰고 따로 두나: 그 함수는 **화면 '최근 기록' 표용**이라 `listCols`(부품 긴 글 포함) × **최대 100건**입니다.
+ * 임대 중인 기기는 판 후보 1차(창고 기기)에서 빠져 **그 100건 창으로만** 들어올 수 있는데, 더 새 기록이 100건 쌓이면
+ * 그 아래가 통째로 사라져 **판정이 아예 안 돌았습니다**(칩 숫자에도 안 잡혀 고칠 길이 없음 — 2026-12-19 P1672 신고).
+ * 그래서 후보 모으기는 **`asset_key` 한 칸만** 페이지로 끝까지 읽습니다(한 줄 ~60바이트 — CLAUDE.md 의 "1000줄 잘림" 교훈과 같은 고침).
+ *
+ * ★ 불변식 F — `oursOnly()` 를 거칩니다(남의 기기 번호가 우리 번호와 겹칠 수 있어, 거르지 않으면 남의 기록으로 우리 기기를 판정하게 됨).
+ */
+export async function readOverhaulRecentKeys(sinceYmd: string): Promise<string[]> {
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    const rows = await readPages<{ asset_key: string }>(
+      (from, to) => {
+        let q = oursOnly(supabase.from(T).select('asset_key'), hasCols(cols, 'owner')).is('voided_at', null);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(sinceYmd)) q = q.gte('overhaul_date', sinceYmd);
+        // 보조 정렬 id — asset_key 는 같은 값이 여러 줄이라 그것만으로는 페이지 경계에서 차례가 흔들립니다
+        return q.order('asset_key', { ascending: true }).order('id', { ascending: true }).range(from, to);
+      },
+      'read_recent_keys',
+    );
+    const out = new Set<string>();
+    for (const r of rows) {
+      const k = String(r.asset_key ?? '').trim();
+      if (k) out.add(k);
+    }
+    return [...out];
+  });
+}
+
+/**
  * 기록 찾기 결과 한 줄(2026-12-17) — **④ 최근 기록 표에 그리는 칸만**.
  * 원문·지문·MAC·부품 긴 글(os·cpu·memory·ssd …)·열쇠(asset_key·foreign_key)는 **안 읽음**(전송량 — 전 기간 ~1,000줄이 걸릴 수 있음).
  * mac_address 는 선택 칸으로만 둠(recordView 가 ''로 봄) — 찾기 결과에는 MAC 을 안 보여 줌.

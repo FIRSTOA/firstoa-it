@@ -397,6 +397,10 @@ export default function OverhaulRecentList({
         {notice ? <div className="oh-band">{notice}</div> : null}
         {searchMode && findMsg ? <div className="oh-band is-warn">{findMsg}</div> : null}
         {searchMode && capped ? <p className="oh-hint">처음 {rows.length}건만 보여요 — 더 좁혀서 찾아 주세요.</p> : null}
+        {/* 100건에서 잘렸는지 사람이 알 길이 없었어요(2026-12-19) — 위 🔎 기록 찾기 는 전 기간을 봅니다 */}
+        {!searchMode && records.length >= 100 ? (
+          <p className="oh-hint">여기서 잘렸어요 — 더 오래된 기록은 위 <b>🔎 기록 찾기</b> 에 자산번호를 넣어 주세요.</p>
+        ) : null}
         <div className="oh-view-chips">
           <button type="button" className={`chip oh-chip${view === 'summary' ? ' active' : ''}`} onClick={() => setView('summary')}>
             📝 요약
