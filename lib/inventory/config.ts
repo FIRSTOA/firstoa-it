@@ -10,8 +10,10 @@
  *   ③~④ INVENTORY_SHEET_MIRROR   앱 DB → 시트 거울
  *
  * **② 는 2026-12-17 부터 lib/inventory/readSource.ts 가 읽습니다** — 다만 아래 `INVENTORY_DB_SCOPES` 가 비어 있으면 전부 구글시트입니다.
- * **③④ 값은 아직 아무 코드도 읽지 않습니다**(화면 쓰기·창구는 전부 구글시트 그대로).
- * 그 줄들은 단계마다 비상 되돌리기가 "한 줄"이 되게 미리 자리만 잡아 둔 것입니다 — 켜는 커밋은 사용자 승인 뒤입니다.
+ * **③ 은 2026-12-19(W-C) 부터 읽습니다** — 다만 아래 `INVENTORY_DB_WRITE_SCOPES` 가 비어 있으면 전부 구글시트입니다.
+ * **④ 거울(INVENTORY_SHEET_MIRROR)은 아직 아무 코드도 읽지 않습니다** — ③ 설계에서 **거울은 안 만들기로** 했습니다
+ * (docs/tasks/2026-12-19-inventory-write-to-db.md W4 · §3-3). 자리만 남겨 둡니다.
+ * 켜는 커밋은 사용자 승인 뒤입니다.
  */
 
 /**
@@ -33,14 +35,61 @@ export const INVENTORY_IMPORT_ENABLED = true; // 2026-12-17 켬 — 사용자 �
 export const INVENTORY_READ_SOURCE: 'sheets' | 'db' = 'db'; // 2026-12-18 M1 — 아래 INVENTORY_DB_SCOPES 에 적은 화면만
 
 /**
- * ③ 재고 쓰기를 어디에 하나. **아직 아무 코드도 읽지 않는 값**.
- * 'sheets' = 지금처럼 구글시트 / 'db' = 앱 DB(+ 아래 거울). ①에서는 'sheets' 그대로 두세요.
+ * ③ 재고 쓰기를 어디에 하나 — 읽기 쪽(`INVENTORY_READ_SOURCE`)과 **같은 모양**(설계 W14 되돌리기 두 겹).
+ * 'sheets' = 지금처럼 구글시트 / 'db' = 앱 DB. **'db' 로 바꿔도 아래 `INVENTORY_DB_WRITE_SCOPES` 에 적은 입구만** 앱 DB 에 씁니다.
+ *
+ * **비상 되돌리기 = 이 줄을 'sheets' 로**(전부) 또는 아래 목록에서 그 입구 이름만 빼기(그 입구만).
+ * 되돌리면 그다음 쓰기부터 다시 구글시트로 갑니다 — 다만 **되돌린 때까지 앱에서만 바뀐 값은 시트에 없습니다**
+ * (시트를 다시 '원본'으로 삼을 수는 없음 — 설계 §3-4 🟡). 화면 값은 `app_fields`(칸 주인)가 지켜 주므로 안 깨집니다.
  */
 export const INVENTORY_WRITE_SOURCE: 'sheets' | 'db' = 'sheets';
 
 /**
+ * 앱 DB 에 쓸 수 있는 **쓰기 입구 이름**(scope) — 되돌리기를 **입구 하나씩** 하려고 이름을 지어 둡니다(설계 §7 스위치).
+ * 차례는 "터져도 피해가 작은 것부터"(W16): 예약 → 사양 → 줄 수정 → 새 줄·지우기 → 자산번호.
+ */
+export type InventoryWriteScope =
+  /** ③ W-C — 예약 걸기·풀기(lib/stockReserve/apply.ts — IT 화면·영업웹 창구가 같이 쓰는 한 길) */
+  | 'reserve'
+  /** ③ W-D — 사양(B) 바꾸기 */
+  | 'spec'
+  /** ③ W-E — 이미 있는 줄 수정(위치·비고·모델·제조사·시리얼·화면크기) */
+  | 'row-update'
+  /** ③ W-F — 새 줄 만들기·품목 바꾸기 */
+  | 'create'
+  /** ③ W-F — 줄 지우기 */
+  | 'delete'
+  /** ③ W-G — 자산번호 바꾸기 */
+  | 'asset-id';
+
+/**
+ * **앱 DB 에 쓰는 입구 목록** — 비어 있으면 `INVENTORY_WRITE_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
+ *
+ * ★ **SQL 순서표 67번(stock_assets_schema.sql 블록 A)을 먼저 실행해야** 켤 수 있습니다 —
+ *   `app_fields`(칸 주인) 칸이 없으면 앱이 쓴 값을 **다음 담기가 10분 안에 시트 값으로 덮습니다**(조용히 되돌림).
+ *   그래서 칸이 없으면 쓰기 길이 **아예 거절**합니다(not_configured) — 반쯤 쓰지 않습니다.
+ *
+ * 목록을 늘리는 커밋은 **사용자 승인 + integration-rules(전·후) 뒤**(W20).
+ */
+export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
+  // ③ W-C(2026-12-19) — 예약을 앱 DB 로. **꺼진 채 배포**합니다(SQL 67번 → 사용자 "켜" 뒤에 이 줄 주석을 풂).
+  // 켜면: 구글시트 예약자·예약일 두 칸에 **더는 안 씁니다**(시트 값이 그날부터 낡음).
+  //       영업웹 쓰기 창구(it-reserve/1)도 같은 길이라 **IT·영업웹이 한 원본**을 봅니다(설계 §6 ⚠ 두 원본 막기).
+  // 'reserve',
+];
+
+/**
+ * 이 쓰기 입구를 앱 DB 로 쓰나 — 스위치가 'db' 이고 **목록에 이름이 있을 때만**.
+ * ★ **이 함수를 화면·서버 액션·라우트에서 부르지 마세요** — 갈래는 그 입구의 안쪽 한 곳에서만 집니다
+ * (예약은 lib/stockReserve/apply.ts 한 곳). 읽기 쪽 `readSource.readsFromDb` 와 같은 규칙입니다.
+ */
+export function inventoryWritesToDb(scope: InventoryWriteScope): boolean {
+  return INVENTORY_WRITE_SOURCE === 'db' && (INVENTORY_DB_WRITE_SCOPES as readonly string[]).includes(scope);
+}
+
+/**
  * ③~④ 앱 DB 에 쓴 것을 구글시트에도 따라 적을지(거울). **아직 아무 코드도 읽지 않는 값**.
- * 켜는 커밋은 사용자 승인 + integration-rules 뒤입니다(시트 쓰기라서).
+ * 설계 2026-12-19 W4 에서 **거울은 안 만들기로** 했습니다(새 고장 모드·④에서 바로 버릴 코드) — 자리만 남겨 둡니다.
  */
 export const INVENTORY_SHEET_MIRROR = false;
 
@@ -70,7 +119,9 @@ export const INVENTORY_WRITE_THROUGH = true; // 2026-12-18 M3-A
  * true  = 줄의 `app_fields` 에 든 칸은 시트 값으로 덮지 않고, 앱이 만든 줄(sheet_row null)·앱이 지운 줄(app_deleted_at)은
  *         쓸어내기·되살리기에서 뺍니다. **SQL 67번을 실행하기 전에는 칸이 없어 저절로 옛 모양으로 돕니다**(칸 확인 질의 1번).
  * false = 이 분기를 통째로 끔 → 담기가 예전과 **글자까지 같게**(칸 확인 질의도 안 함).
- * 지금은 모든 줄의 app_fields 가 비어 있어 **켜 두어도 동작이 하나도 안 바뀝니다.** 비상 끄기 = 이 줄 false.
+ * 아래 `INVENTORY_DB_WRITE_SCOPES` 가 비어 있는 동안은 모든 줄의 app_fields 가 비어 있어 **켜 두어도 동작이 하나도 안 바뀝니다.**
+ * ★ 쓰기 입구를 하나라도 켠 뒤에는 **이 줄을 false 로 끄지 마세요** — 담기가 앱이 쓴 값을 시트 값으로 덮습니다
+ *   (끄려면 `INVENTORY_WRITE_SOURCE='sheets'` 를 **먼저** 배포할 것). 비상 끄기 차례 = 쓰기 스위치 → 이 줄.
  */
 export const INVENTORY_IMPORT_RESPECT_APP_OWNED = true;
 

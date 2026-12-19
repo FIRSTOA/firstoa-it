@@ -1253,6 +1253,22 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **사람이 할 일(W-C 전까지)**: 겹친 자산번호 **12대** 정리(목록 = `/inventory-migration` 점검 `dup_asset_id`, 고치는 길 = 기기 상세 `🔢 자산번호 바꾸기`).
 - 알고 감: `writeThrough.applyWrittenCells` 가 열쇠 충돌 때 `removed_at: null` 을 보내 앱에서 지운 줄과 같은 열쇠면 23514 가 날 수 있으나 `writeThrough` 가 예외를 삼켜(로그만) 해롭지 않음 · `StockAssetKeyRow.sheet_row`·`StockAssetRow` 타입은 아직 `number` 라 **W-F 때 `number | null` 로 넓혀야 함**(`StockDigestRow` 는 이미 됨) · 앱이 만든 줄은 묶음 upsert 열쇠 `(category, sheet_row)` 로 **영영 안 맞음**(빈 값은 겹침으로 안 봄) → 그 줄은 **`id` 로** 고칠 것.
 
+### ③단계 W-C — 예약을 앱 DB 로 (스위치 꺼진 채 배포) — 2026-12-19
+
+설계 `docs/tasks/2026-12-19-inventory-write-to-db.md` §4 W-C. **앱이 시트 대신 DB 에 쓰는 첫 조각** — 지금까지는 읽기만 옮겼습니다.
+바꾼 파일 **셋뿐**: `lib/inventory/config.ts` · `lib/inventory/assetStore.ts`(`readReserveRow`·`writeReserveRow`) · `lib/stockReserve/apply.ts`(`Target` 타입 통일 + 갈래 둘). **SQL 0**(67번이 이미 실행됨) · 새 환경값 0.
+- **스위치 두 겹** `INVENTORY_WRITE_SOURCE` + 새 `INVENTORY_DB_WRITE_SCOPES`(읽기 `INVENTORY_DB_SCOPES` 와 같은 모양, scope 이름 `reserve|spec|row-update|create|delete|asset-id`). **분기는 `apply.ts` 한 곳**(`inventoryWritesToDb` 를 부르는 곳이 거기뿐 — 화면·액션·라우트가 스위치를 직접 보지 않게).
+  **되돌리기** = `INVENTORY_WRITE_SOURCE = 'sheets'` 또는 `INVENTORY_DB_WRITE_SCOPES` 에서 `'reserve'` 를 다시 주석. **★ 되돌릴 때 `INVENTORY_IMPORT_RESPECT_APP_OWNED` 를 같이 끄지 말 것** — 끄면 담기가 앱이 쓴 예약을 시트 빈 칸으로 덮습니다. 끄는 차례 = 쓰기 스위치 먼저, 칸 주인은 한참 뒤.
+- **★ `app_fields` 를 처음 쓰는 조각** — 그 전에는 읽는 코드만 있었습니다. 예약 두 칸 이름을 **값 update 와 같은 문장**에서 합칩니다(중복 없이, **풀기에서도 안 지움**). 따로 쓰면 그 사이 담기가 돌아 **시트의 빈 값으로 예약이 지워집니다.**
+- **★ C1 이 앱 DB 에서 더 강해짐** — 조건부 update 한 문장(`.eq('id').is('removed_at',null).is('app_deleted_at',null).eq('reserved_by', 방금 읽은 원문)`) + `.select('id')` 로 영향 줄 수. 0 줄이면 다시 읽어 **판단만**(쓰기 재시도 0). 두 칸을 한 문장에 써서 **"날짜만 써진 반쪽 상태"가 구조적으로 사라집니다**(시트는 칸마다 따로 썼음).
+  **뜻을 바꾸지 말 것** — 걸기는 예약자가 비었을 때만 · 풀기는 `expectBy` 가 같을 때만(`planReservation` 이 먼저 보고, 조건 값은 `expectBy` 가 **아니라 방금 읽은 원문**).
+- **줄 지정은 `id` 로만**(자산번호·`(category, sheet_row)` 아님 — 겹친 번호 때문. 앱이 만든 줄은 `sheet_row` 가 null). **같은 `asset_id` 가 2줄 이상이면 거절** = 새 갈래 `not_available`(시트 길은 색인이 앞 줄 하나를 골랐음 — **의미 있는 변화**). 까닭은 서버 로그 `dup_asset` 에만.
+- **응답 `it-reserve/1` 변화 0** — `ReserveFailCode`·`ReserveReason` 를 **하나도 안 늘림**(기존 값으로만 매핑). `lib/stockExport/*`·라우트·`rules.ts`·`store.ts`·`due*.ts`·`app/inventoryReserveActions.ts`·`sheets.ts`·`writeThrough.ts`·`app/globals.css` **diff 0**.
+- **켜면 달라지는 것**: ⓐ 구글시트 `예약자`·`예약일` 에 **더는 안 씀**(읽지도 않음) → 그날부터 시트 예약 칸이 낡음 — **사람도 시트에서 예약을 고치지 말 것**(담기가 그 두 칸을 무시) ⓑ 구글 호출 걸기 3회·풀기 2~3회·일괄 10대 20~30회 → **전부 0회**(분당 60회 한도에서 풀림) ⓒ 영업웹 창구와 IT 화면이 **한 원본**(예약이 바로 보임 — 전에는 담기 최대 10분) ⓓ 시트 고유 거절(`busy|row_moved`·`sheet_unavailable|formula`·429 quota)이 사라짐 ⓔ `dueAttach` 가 보는 예약자가 앱 DB 값이라 표식과 늘 맞음(업체명·출고일이 `—` 로 숨는 일이 줄어듦).
+  **안 바뀌는 것**: `✎ 출고예상일 고치기`(`setReserveDue`)·표식 `it_stock_reserve_marks`·잠금 `it_stock_reserve_log`·폭주 제한·확인서 배정·`planReservation`·`reserveHistoryMemo`.
+- **켜기 전에 할 것**: SQL 67번 실행(안 하면 앱 DB 길이 **아예 거절** — 반쯤 쓰지 않음) · 담기를 한 번 돌려 시트 예약 값을 앱 DB 에 맞춰 두기 · 겹친 번호 확인(P1024 하나는 사용자가 "넘어가" — 둘 다 임대 중이라 예약 대상 아님) · 사용자 승인 · 기기 1대 시험(걸기 → 영업웹에 보이나 → 영업웹에서 풀기 → IT 화면에서 사라지나 → `✎` 그대로인가).
+- 실측 기준(12-19 16:09 담김): **예약된 기기 27대 · 출고일 지남 0대** — 켠 뒤에도 같아야 함.
+- 알고 감: ⓐ 걸기 조건을 `.eq('reserved_by','')` 가 아니라 **방금 읽은 원문**으로 걺(공백만 든 드문 줄까지 맞게 — 같거나 더 엄격) ⓑ DB 읽기·쓰기 실패가 `sheet_unavailable|network`(503 + Retry-After 60)로 내려감 — 글에 "시트"가 들어 있지만 code·Retry-After 는 그대로라 영업웹 재시도 약속 유지 ⓒ **W-D 이후 다른 쓰기 입구가 생기면** 같은 줄의 `app_fields` 를 동시에 쓸 때 한쪽 이름이 밀릴 수 있음 → 그때 `array_append`(RPC)나 입구별 잠금을 다시 볼 것.
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

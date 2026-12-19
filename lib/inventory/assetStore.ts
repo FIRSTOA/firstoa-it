@@ -14,8 +14,9 @@ import 'server-only';
  *  - 오류는 **code 만** 로그·응답에(Supabase 오류의 details 에는 줄 값이 통째로 들어 있음).
  *    로그는 `[inventory-import]` + code·건수·ms 만 — 자산번호·업체명·비고 값은 절대 찍지 않습니다.
  *  - 상태(상품화완료·임대중 …)는 **저장하지 않습니다** — 위치 글자로 매번 계산(lib/inventory/status.ts).
- *  - 기기 줄에 쓰는 함수는 **넷뿐**입니다 — 담기 `upsertStockAssets`·`updateOwnedStockAssets`(칸 주인 있는 줄)·`markRemovedStockAssets` 와
- *    write-through `applyWrittenCells`(앱이 구글시트에 쓴 줄을 바로 옮겨 적기, 2026-12-18 M3-A).
+ *  - 기기 줄에 쓰는 함수는 **다섯뿐**입니다 — 담기 `upsertStockAssets`·`updateOwnedStockAssets`(칸 주인 있는 줄)·`markRemovedStockAssets`,
+ *    write-through `applyWrittenCells`(앱이 구글시트에 쓴 줄을 바로 옮겨 적기, 2026-12-18 M3-A),
+ *    그리고 **앱 DB 가 원본인 예약 칸** `writeReserveRow`(③ W-C, 2026-12-19 — 부르는 곳은 lib/stockReserve/apply.ts 한 곳).
  *
  * 이 파일은 바깥(구글시트·네이버·카톡·works·영업웹)을 **부르지 않습니다**. Supabase 만 씁니다.
  */
@@ -33,6 +34,7 @@ import {
   STOCK_MODEL_FIELD_MAX,
   STOCK_MODEL_ROW_MIN,
   STOCK_MODEL_SCREEN_TABLE,
+  STOCK_READ_SETS,
   STOCK_ROW_MAX,
   STOCK_ROW_MIN,
   STOCK_SOURCE_SHEET,
@@ -803,6 +805,221 @@ export async function applyWrittenCells(input: {
   const { data, error } = await q.select('id');
   if (error) throw storeFail('applyWrittenCells', error);
   return (Array.isArray(data) ? data.length : 0) > 0 ? 'written' : 'no_row';
+}
+
+// ───────── 예약 칸(예약자·예약일)이 **앱 DB 원본** — ③ W-C (2026-12-19) ─────────
+//
+// 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-C · 검사실(연동희) 착수 전 검사.
+// 부르는 곳은 **lib/stockReserve/apply.ts 한 곳**(IT 화면 서버 액션·영업웹 쓰기 창구가 같이 쓰는 한 길)이고,
+// 갈래(시트냐 앱 DB 냐)도 거기서만 집니다 — 화면·라우트가 `INVENTORY_WRITE_SOURCE` 를 직접 보지 않습니다.
+//
+// 시트 길(sheets.ts readReservationRow·writeReservation)에서 **사라지는 것**(시트에만 있던 것):
+//   머리줄 글자 정확 일치 검사 · 줄 번호 색인 · 쓰기 직전 줄 재확인 · 스냅샷 WeakMap · RAW/USER_ENTERED ·
+//   수식 칸 검사(앱 DB 는 늘 false) · 한 칸씩 두 번 쓰기와 그 중간 상태(completed 0/1) · 429 한도.
+// 시트 길에서 **그대로 옮겨 온 것**:
+//   ★ 걸기는 예약자가 비었을 때만(남의 예약을 덮지 않음) · ★ 풀기는 방금 읽은 그 예약자일 때만 ·
+//   ★ 날짜만 남은 줄 정리(C14) · 이름 다듬기·50자·제어문자 막기(그건 부르는 쪽에서 — 여기는 길이만 봄) ·
+//   "열쇠를 다시 확인한다 · 바꾸려는 칸만 쓴다 · 계산 칸은 안 쓴다".
+// 시트에는 없던 **더 강해진 것**: 두 칸을 **한 문장**에서 조건부로 쓰므로 읽기~쓰기 틈이 아예 없고,
+//   날짜만 써진 반쪽 상태가 생길 수 없습니다.
+//
+// ★ 꼭 지킬 것
+//  1) 줄 지정은 **반드시 `id`** — 자산번호(겹친 번호 12건)·(category, sheet_row)(앱이 만든 줄은 비어 있음)로 찾지 말 것.
+//  2) **`app_fields` 에 'reserved_by'·'reserved_at' 을 같은 문장에서** 넣습니다 — 안 넣으면 다음 담기(10분)가
+//     시트의 빈 예약 칸으로 덮어 **예약이 조용히 사라집니다**. 그래서 칸이 없으면(SQL 67번 전) **아예 안 씁니다**.
+//  3) `app_fields` 는 **중복 없이 합치기** — 걸기에서 넣은 주인을 풀기에서 지우지 않습니다(옛 예약 줄은 비어 있을 수 있음).
+//  4) `sheet_fingerprint=''` + `updated_by` 는 write-through(`applyWrittenCells`)와 **같은 규약**.
+
+/** 예약 길이 쓰는 두 칸 — `app_fields`(칸 주인)에 넣는 이름과 같습니다 */
+const RESERVE_VALUE_FIELDS = ['reserved_by', 'reserved_at'] as const satisfies readonly StockValueField[];
+
+/** `app_fields` 에 들어갈 수 있는 이름(DB 검사가 받는 29개) — 모르는 이름은 읽을 때 버립니다 */
+const VALUE_FIELD_SET: ReadonlySet<string> = new Set(STOCK_VALUE_FIELDS);
+
+/** 자산번호 열쇠 = 앞뒤 공백 빼고 대문자 — 시트 길 `rowOf`(정확히 → 대문자 비교)와 **같은 결과** */
+function assetIdKey(v: unknown): string {
+  return String(v ?? '').trim().toUpperCase();
+}
+
+/** 예약 길이 읽은 줄 하나(쓰기 전 모습) — lib/inventory/sheets.ts `ReservationTarget` 의 앱 DB 짝 */
+export type ReserveDbRow = {
+  /** 줄 id — 조건부 update 는 **반드시 이 값으로**(위 ★1) */
+  id: string;
+  /** `lib/inventory/dbAsset.ts dbAssetToAsset` 에 그대로 넣을 수 있는 값 칸(`STOCK_READ_SETS.list` 묶음) */
+  values: StockAssetPartialRow;
+  /** 지금 예약자·예약일 **원문** — 조건부 update 의 조건에 **그대로** 씁니다(다듬지 말 것) */
+  reservedByRaw: string;
+  reservedAtRaw: string;
+  /** 이 줄에서 앱이 원본인 칸 이름(아는 값 칸만) */
+  appFields: string[];
+};
+
+export type ReserveDbReadResult =
+  | { kind: 'ok'; row: ReserveDbRow }
+  | { kind: 'not_found' }
+  /** 같은 자산번호가 두 줄 이상 — 어느 줄인지 못 골라 **아무것도 안 씁니다**(③ 전에 겹침을 0 으로 만들어야 하는 까닭) */
+  | { kind: 'duplicate'; rows: number }
+  /** 표가 없음(SQL 57번 전) 또는 칸 주인 칸이 없음(SQL 67번 전) — 앱 DB 쓰기 길을 쓰면 안 되는 상태 */
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/**
+ * 예약 길의 줄 읽기(앱 DB) — 그 품목 탭에서 자산번호 하나.
+ * 사라진 줄(`removed_at`)·앱에서 지운 줄(`app_deleted_at`)은 **없는 것으로** 봅니다(쓰기 조건과 같은 거르기).
+ * 예외를 던지지 않습니다 — 결과로 돌려줍니다(부르는 쪽 apply.ts 와 같은 방식).
+ */
+export async function readReserveRow(category: string, assetId: string): Promise<ReserveDbReadResult> {
+  const key = assetIdKey(assetId);
+  if (!key) return { kind: 'not_found' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  // 값 칸은 목록 묶음 그대로 — 상태 판정(위치·비고)·구분·사양·모델·예약까지 다 들어 있습니다(config.ts STOCK_READ_SETS 주석)
+  const cols = [...new Set(['id', 'app_fields', 'removed_at', ...STOCK_READ_SETS.list])].join(',');
+  // 시트 길 rowOf 가 대소문자를 안 가려서 같게 맞춤(담긴 값은 앞뒤 공백이 이미 떼어져 있음)
+  const raw = String(assetId ?? '').trim();
+  const variants = [...new Set([raw, raw.toUpperCase(), raw.toLowerCase()])];
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .select(cols)
+      .eq('category', category)
+      .in('asset_id', variants)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .order('sheet_row', { ascending: true })
+      .limit(5);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    // SQL 67번 전 — 칸 주인을 못 적으므로 앱 DB 에 쓰면 다음 담기가 덮습니다 → 쓰기 길이 거절하게 'no_table'
+    if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readReserveRow pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  type Raw = StockAssetPartialRow & { id?: string | null; app_fields?: string[] | null };
+  const rows = (Array.isArray(data) ? data : []) as Raw[];
+  const hit = rows.filter((r) => assetIdKey(r.asset_id) === key);
+  if (hit.length === 0) return { kind: 'not_found' };
+  if (hit.length > 1) return { kind: 'duplicate', rows: hit.length };
+
+  const r = hit[0];
+  // 칸 이름을 적어 옮겨 담음(펼치기 금지) — id·app_fields 가 Asset 쪽으로 새어 나가지 않게
+  const values: Record<string, unknown> = {};
+  for (const c of STOCK_READ_SETS.list) values[c] = (r as unknown as Record<string, unknown>)[c];
+  // 품목은 상태·구분·사양 판정의 바탕이라 비면 안 됩니다(읽을 때 쓴 값으로 한 번 더 못 박음)
+  values.category = String(r.category ?? category);
+  return {
+    kind: 'ok',
+    row: {
+      id: String(r.id ?? ''),
+      values: values as StockAssetPartialRow,
+      reservedByRaw: r.reserved_by == null ? '' : String(r.reserved_by),
+      reservedAtRaw: r.reserved_at == null ? '' : String(r.reserved_at),
+      appFields: Array.isArray(r.app_fields) ? r.app_fields.filter((f) => VALUE_FIELD_SET.has(f)) : [],
+    },
+  };
+}
+
+/** 예약 쓰기 한 번 — 걸기(set) · 풀기(clear) · 날짜만 정리(date_only) */
+export type ReserveDbOp =
+  | { kind: 'set'; by: string; date: string }
+  | { kind: 'clear' }
+  | { kind: 'date_only' };
+
+export type ReserveDbWriteResult =
+  | { kind: 'written' }
+  /** 조건이 안 맞아 **한 줄도 안 바뀜**(그 사이 누가 바꿈 · 줄이 사라짐) — **확실히 안 씀** */
+  | { kind: 'conflict' }
+  | { kind: 'no_table' }
+  /** DB 가 문장을 거절 — **확실히 안 씀**(되돌아감) */
+  | { kind: 'failed'; code: string }
+  /** 응답을 못 받음(끊김·시간 초과) — 썼는지 **모름** */
+  | { kind: 'uncertain' };
+
+/**
+ * 예약 칸 쓰기(앱 DB) — **조건부 update 한 문장**.
+ *  - 걸기: `reserved_by` 가 **방금 읽은 그 값**(= 빈 글자)일 때만 → 남의 예약을 덮지 않습니다.
+ *  - 풀기: `reserved_by` 가 **방금 읽은 그 예약자 원문**일 때만(`expectBy` 일치는 planReservation 이 먼저 봄).
+ *  - 날짜만 정리: 예약자가 그대로 비어 있고 예약일도 방금 읽은 그 값일 때만.
+ * 어느 쪽이든 사라진 줄·앱에서 지운 줄은 조건에서 빠집니다. 영향 줄 0 이면 `conflict`(아무것도 안 씀).
+ */
+export async function writeReserveRow(input: {
+  id: string;
+  op: ReserveDbOp;
+  /** 방금 읽은 예약자 **원문**(조건) */
+  expectByRaw: string;
+  /** 날짜만 정리할 때 방금 읽은 예약일 원문(조건) */
+  expectAtRaw?: string;
+  /** 방금 읽은 칸 주인 — 여기에 예약 두 칸을 더해 **같은 문장**에서 적습니다 */
+  appFields: readonly string[];
+}): Promise<ReserveDbWriteResult> {
+  const id = String(input.id ?? '');
+  if (!id) return { kind: 'failed', code: 'no_id' };
+
+  const op = input.op;
+  const values: Record<string, string> = {};
+  if (op.kind === 'set') {
+    const by = String(op.by ?? '');
+    const date = String(op.date ?? '');
+    // 길이만 봅니다(다듬기·제어문자·빈 이름은 부르는 쪽이 이미 막음 — sheets.ts writeReservation 과 같은 기준)
+    if (!by || by.length > STOCK_FIELD_MAX.reserved_by || date.length > STOCK_FIELD_MAX.reserved_at) {
+      return { kind: 'failed', code: 'bad_value' };
+    }
+    values.reserved_by = by;
+    values.reserved_at = date;
+  } else if (op.kind === 'clear') {
+    values.reserved_by = '';
+    values.reserved_at = '';
+  } else {
+    values.reserved_at = '';
+  }
+
+  // 칸 주인 합치기(중복 없이) — 주인은 **지우지 않습니다**(풀기도 그대로 둠)
+  const appFields = [...new Set([...input.appFields.filter((f) => VALUE_FIELD_SET.has(f)), ...RESERVE_VALUE_FIELDS])];
+
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    let q = sb
+      .from(STOCK_ASSETS_TABLE)
+      .update({ ...values, app_fields: appFields, sheet_fingerprint: '', updated_by: STOCK_WRITE_THROUGH_BY })
+      .eq('id', id)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .eq('reserved_by', input.expectByRaw);
+    if (op.kind === 'date_only') q = q.eq('reserved_at', String(input.expectAtRaw ?? ''));
+    const res = await q.select('id');
+    data = res.data;
+    error = res.error;
+  } catch {
+    // 문장을 보내 놓고 답을 못 받음 — 썼는지 모릅니다(부르는 쪽이 '확인 필요'로)
+    return { kind: 'uncertain' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=writeReserveRow pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  return (Array.isArray(data) ? data.length : 0) > 0 ? { kind: 'written' } : { kind: 'conflict' };
 }
 
 function modelPayload(row: NewModelScreenRow, runId: string, at: string): Record<string, unknown> {

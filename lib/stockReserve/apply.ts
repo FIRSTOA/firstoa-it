@@ -3,15 +3,35 @@ import 'server-only';
 /**
  * IT 기기 예약 걸기·풀기 — **한 길** (설계 docs/tasks/2026-12-10-it-stock-reserve.md §6-1 · RS4~RS20 · 검사실 C1~C16 — C 가 우선).
  * 영업웹 쓰기 창구(app/api/export/it-stock/reserve/route.ts, source 'sales')와 IT 화면 서버 액션(source 'it')이 **이것만** 부름.
- * IT재고 시트 예약 칸을 쓰는 곳은 여기서 부르는 lib/inventory/sheets.ts writeReservation 하나.
+ *
+ * ── 예약을 **어디에 쓰나** (③ W-C, 2026-12-19 — 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-C) ──
+ *  이 파일이 **갈래를 가르는 단 한 곳**입니다(`inventoryWritesToDb('reserve')`). 화면·서버 액션·라우트는 스위치를 안 봅니다.
+ *   · 'sheets'(지금) = lib/inventory/sheets.ts `readReservationRow`·`writeReservation` — 구글시트 예약자·예약일 두 칸.
+ *   · 'db'           = lib/inventory/assetStore.ts `readReserveRow`·`writeReserveRow` — 앱 DB `it_stock_assets` 두 칸
+ *                      (+ `app_fields` 칸 주인 — 안 적으면 다음 담기가 시트 빈 칸으로 덮어 **예약이 조용히 사라집니다**).
+ *  **두 길의 응답 모양(`it-reserve/1`)은 같습니다** — 잠금·폭주 막기·품목 거절·확인서 배정·표식·`planReservation`·
+ *  `reserveHistoryMemo`·자산 이력·기록 줄은 **한 줄도 안 바뀝니다**. 바뀌는 것은 "줄을 어디서 읽고 어디에 쓰나" 뿐입니다.
+ *  되돌리기 = `INVENTORY_WRITE_SOURCE='sheets'`(전부) 또는 `INVENTORY_DB_WRITE_SCOPES` 에서 'reserve' 빼기.
  *
  * 순서: 본문 검사 → 설정 → 잠금(= 기록 줄, 줄 읽기 전 — C5) → 폭주(영업웹, 자기 줄 넣은 뒤 셈 — C6) → 품목(기타주변기기 거절 — C3)
- *   → 확인서 배정(영업웹 걸기만, 줄 읽기 전 — RS5·RS10) → 표식 → **시트 줄 읽기 → 판단(동기) → 시트 쓰기**(사이에 다른 await 없음 — C1)
+ *   → 확인서 배정(영업웹 걸기만, 줄 읽기 전 — RS5·RS10) → 표식 → **줄 읽기 → 판단(동기) → 쓰기**(사이에 다른 await 없음 — C1)
  *   → 표식 → 기록 마침(잠금 풂) → 자산 이력(바뀐 때만).
+ *   앱 DB 길에서는 C1 이 **더 강해집니다** — "방금 읽은 그 값일 때만"을 조건부 update 한 문장으로 걸어 틈이 아예 없습니다.
  * SQL 전(표 없음 42P01·PGRST205)만: 영업웹 = 503 no_table, IT = 잠금·기록·표식 없이 줄 확인 쓰기(C13). 그 밖 DB 오류는 쓰지 않고 거절.
  * 로그 = `[it-stock-reserve] …` + 단계·HTTP 상태·오류 code 만(자산번호·이름·메모·키 없음 — RS19).
  */
+import { kstTodayYmd } from '@/lib/contracts/renewal';
 import { DATA_SOURCE } from '@/lib/dataSource';
+import { whatOf, type AssetWhat } from '@/lib/inventory/assetWhat';
+import {
+  readReserveRow,
+  writeReserveRow,
+  type ReserveDbOp,
+  type ReserveDbReadResult,
+  type ReserveDbRow,
+} from '@/lib/inventory/assetStore';
+import { inventoryWritesToDb } from '@/lib/inventory/config';
+import { dbAssetToAsset } from '@/lib/inventory/dbAsset';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import {
   isInventorySheetConfigured,
@@ -42,6 +62,7 @@ import {
 } from './rules';
 import { claimLock, countRecentSales, deleteMark, finishLog, readMark, upsertMark, type MarkDue, type ReserveLogFinish } from './store';
 import {
+  RESERVE_BY_MAX_IT,
   RESERVE_NO_COLUMN_CATEGORIES,
   RESERVE_RATE_PER_MIN,
   RESERVE_WRITE_DEADLINE_MS,
@@ -233,6 +254,63 @@ function readFailOf(action: ReserveAction, err: unknown): ApplyReservationFail {
 type Prev = { by: string; date: string };
 type WritePlan = Extract<PlanResult, { kind: 'write' }>;
 
+// ───────── 시트 길·앱 DB 길이 **같은 모양**으로 주는 "방금 읽은 줄"(③ W-C) ─────────
+
+/**
+ * 아래 단계 함수(판단·쓰기·응답·자산 이력)는 전부 이 모양만 봅니다 — 그래서 갈래가 읽기·쓰기 두 군데로 끝납니다.
+ * `sheet`·`db` 중 **정확히 하나**만 값이 있습니다.
+ */
+type Target = {
+  readonly assetId: string;
+  readonly asset: Asset;
+  readonly what: AssetWhat;
+  /** 예약자·예약일 보이는 글자(앞뒤 공백 뗌) — 판단·기록·응답은 이 값 */
+  readonly byText: string;
+  readonly dateText: string;
+  readonly byFormula: boolean;
+  readonly dateFormula: boolean;
+  /** 시트 길 — 쓰기에 그대로 넘겨야 하는 스냅샷(WeakMap) */
+  readonly sheet: ReservationTarget | null;
+  /** 앱 DB 길 — 줄 id·지금 값 원문·칸 주인 */
+  readonly db: ReserveDbRow | null;
+};
+
+const targetOfSheet = (t: ReservationTarget): Target => ({
+  assetId: t.assetId,
+  asset: t.asset,
+  what: t.what,
+  byText: t.byText,
+  dateText: t.dateText,
+  byFormula: t.byFormula,
+  dateFormula: t.dateFormula,
+  sheet: t,
+  db: null,
+});
+
+/** 앱 DB 줄 → 같은 모양. 수식 칸은 앱 DB 에 없으므로 늘 false(= planReservation 의 'formula' 거절이 안 나옴) */
+function targetOfDb(row: ReserveDbRow): Target {
+  const asset = dbAssetToAsset(row.values);
+  return {
+    assetId: asset.assetId,
+    asset,
+    // 시트 길 whatFromSnap 과 같은 값 — dbAssetToAsset 이 gubunCode·subItem 을 이미 같은 기준으로 비워 둠
+    what: whatOf(asset),
+    byText: row.reservedByRaw.trim(),
+    dateText: row.reservedAtRaw.trim(),
+    byFormula: false,
+    dateFormula: false,
+    sheet: null,
+    db: row,
+  };
+}
+
+/** 예약 칸만 바꾼 뒤의 모습(응답용 — 다시 읽지 않음). 다른 칸은 읽은 그대로 */
+function assetAfter(t: Target, after: { by: string; date: string }): Asset {
+  if (t.sheet) return reservationAssetAfter(t.sheet, after);
+  if (!t.db) return t.asset;
+  return dbAssetToAsset({ ...t.db.values, reserved_by: after.by, reserved_at: after.date });
+}
+
 /** 한 요청의 맥락(잠금 줄·요청·경고) — 아래 단계 함수들이 같이 씀 */
 type Ctx = {
   source: ReserveSource;
@@ -291,7 +369,7 @@ function markWrite(ctx: Ctx, by: string, reservedOn: string, logId: string) {
 async function completeWrite(
   ctx: Ctx,
   p: WritePlan,
-  t: ReservationTarget,
+  t: Target,
   date: string | null,
   dateLeft: boolean,
   markBefore: ReserveMarkView | null | undefined,
@@ -338,7 +416,7 @@ async function completeWrite(
   const warnings = [...ctx.warnings];
   if (!marksOk || !logged || !moved) warnings.push('log_failed');
 
-  const after = reservationAssetAfter(t, { by: afterBy, date: afterDate });
+  const after = assetAfter(t, { by: afterBy, date: afterDate });
   const markAfter: ReserveMarkView | null | undefined =
     op.kind === 'set' ? { source: ctx.source, byName: op.by } : op.dateOnly ? markBefore : null;
   const ok = okOf(ctx.action, p.changesReservation, after, markAfter, warnings, p.code);
@@ -347,13 +425,13 @@ async function completeWrite(
 }
 
 /**
- * 쓰기 실패 나누기 — RS10 순서(걸기: 예약일 → 예약자 / 풀기: 예약자 → 예약일) 덕분에 "예약 상태"는 대부분 확실.
- * 결과를 모를 때만 uncertain(같은 본문을 다시 보내면 안전 — RS6).
+ * **시트 길** 쓰기 실패 나누기 — RS10 순서(걸기: 예약일 → 예약자 / 풀기: 예약자 → 예약일) 덕분에 "예약 상태"는 대부분 확실.
+ * 결과를 모를 때만 uncertain(같은 본문을 다시 보내면 안전 — RS6). 앱 DB 길은 아래 `writeDb`.
  */
 async function writeFailed(
   ctx: Ctx,
   p: WritePlan,
-  t: ReservationTarget,
+  t: Target,
   prev: Prev,
   markBefore: ReserveMarkView | null | undefined,
   err: unknown,
@@ -396,6 +474,152 @@ async function writeFailed(
   return completeWrite(ctx, p, t, null, true, markBefore);
 }
 
+// ───────── 앱 DB 길(③ W-C) — 읽기 실패 옮기기 · 쓰기 · 조건이 안 맞았을 때 ─────────
+
+/** 이름 마지막 방어 — 시트 길 sheets.ts `RESERVE_CONTROL` 과 같은 글자(제어 문자) */
+const DB_NAME_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const DB_DATE_FORM = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * 앱 DB 줄 읽기 실패 → 응답(아무것도 안 씀). **외부 응답 code·reason 집합은 늘리지 않습니다**(it-reserve/1 약속).
+ *  - 겹친 자산번호(`duplicate`)는 시트 길에 없던 갈래 — 어느 줄인지 못 골라 `not_available`(409)로 거절하고
+ *    **까닭은 서버 로그 code 로만** 남깁니다(설계 W13 — ③ 첫 쓰기 전에 겹침을 0 으로 만들어야 하는 까닭).
+ *  - `no_table` = 표가 없음(SQL 57번 전) 또는 칸 주인 칸이 없음(SQL 67번 전) → 쓰면 다음 담기가 덮으므로 **안 씁니다**.
+ */
+function dbReadFailOf(action: ReserveAction, r: Exclude<ReserveDbReadResult, { kind: 'ok' }>): ApplyReservationFail {
+  if (r.kind === 'not_found') return failOf(action, 'not_found', '');
+  if (r.kind === 'duplicate') {
+    logStep('db_read', `code=dup_asset rows=${r.rows}`);
+    return failOf(action, 'not_available', '');
+  }
+  if (r.kind === 'no_table') {
+    logStep('db_read', 'code=no_table');
+    return failOf(action, 'not_configured', 'no_table');
+  }
+  logStep('db_read', `code=${r.code}`);
+  return failOf(action, 'sheet_unavailable', 'network');
+}
+
+/** 앱 DB 에서 그 줄을 다시 읽어 같은 판단을 돌림(조건이 안 맞았을 때만) */
+type ReplanInput = {
+  mark: ReserveMarkView | null | undefined;
+  assignment: readonly ReserveAssignmentRef[] | null | undefined;
+};
+
+/**
+ * 조건부 update 가 **한 줄도 못 바꿨을 때**(= 읽은 뒤 누가 바꿨거나 줄이 사라짐) — **아무것도 안 쓴 상태**에서
+ * 그 줄을 다시 읽고 **같은 순수 규칙(planReservation)** 으로 다시 판단합니다. 쓰기를 다시 하지는 않습니다(자동 재시도 0).
+ *  - 이미 바라던 상태(같은 사람 예약 / 이미 비어 있음) → 성공·바뀐 것 없음
+ *  - 남이 예약함 → already_reserved / 예약자가 바뀜 → cannot_release 'changed'(= 시트 길과 같은 code)
+ *  - 값이 왔다 갔다 함 → busy 'locked'
+ */
+async function dbConflict(ctx: Ctx, p: WritePlan, prev: Prev, re: ReplanInput): Promise<ApplyReservationResult> {
+  const { action, req } = ctx;
+  const again = await readReserveRow(req.category, req.assetId);
+  if (again.kind !== 'ok') {
+    return refuse(ctx, dbReadFailOf(action, again), prev, again.kind === 'failed' ? 'failed' : 'refused');
+  }
+  const fresh = targetOfDb(again.row);
+  const plan = planReservation({
+    source: ctx.source,
+    action,
+    by: req.by,
+    expectBy: req.expectBy,
+    salesId: req.salesId,
+    current: { by: fresh.byText, date: fresh.dateText, byFormula: false, dateFormula: false },
+    status: fresh.asset.status,
+    mark: re.mark,
+    assignment: re.assignment,
+    canRelease: SALES_CAN_RELEASE,
+  });
+
+  if (plan.kind === 'refuse') {
+    const fail = failOf(action, plan.code, plan.reason, {
+      reservedBy: plan.reservedBy,
+      reservedVia: plan.reservedVia,
+      status: plan.status,
+      assignedSalesId: plan.assignedSalesId,
+    });
+    return refuse(ctx, fail, prev);
+  }
+  const okNow = async (reason: ReserveLogFinish['reason']) => {
+    const logged = await finish(ctx, { state: 'done', changed: false, code: 'ok', reason, prevBy: prev.by, prevDate: prev.date });
+    return okOf(action, false, fresh.asset, re.mark, logged ? ctx.warnings : [...ctx.warnings, 'log_failed'], 'ok');
+  };
+  // 이미 바라던 상태 — 시트·앱 DB·표식·자산 이력 안 씀(C7 noop 과 같은 뜻)
+  if (plan.kind === 'noop') return okNow('');
+  // 날짜만 정리하려다 못 썼는데 예약자는 여전히 비어 있음 — 풀기 요청은 이미 그 상태(시트 길 writeFailed 와 같은 뜻 — RS6·C14)
+  if (p.op.kind === 'clear' && p.op.dateOnly) return okNow('date_left');
+  logStep('db_write', 'code=conflict');
+  return refuse(ctx, failOf(action, 'busy', 'locked'), prev);
+}
+
+/**
+ * **앱 DB 길** 쓰기 — 조건부 update 한 문장(읽기~쓰기 틈 없음 · 반쯤 쓴 상태 없음).
+ * 결과: 썼음 → completeWrite(시트 길과 같은 마무리) · 조건 안 맞음 → dbConflict(아무것도 안 씀) ·
+ *       DB 가 거절 → 확실히 안 씀 · 응답 없음 → 모름(uncertain, 같은 본문을 다시 보내면 안전 — RS6).
+ */
+async function writeDb(
+  ctx: Ctx,
+  p: WritePlan,
+  t: Target,
+  prev: Prev,
+  mark: ReserveMarkView | null | undefined,
+  re: ReplanInput,
+): Promise<ApplyReservationResult> {
+  const { action } = ctx;
+  const row = t.db;
+  if (!row) return refuse(ctx, failOf(action, 'internal', ''), prev, 'failed');
+
+  const op = p.op;
+  let date: string | null = null;
+  let dbOp: ReserveDbOp;
+  if (op.kind === 'set') {
+    // 마지막 방어 — 시트 길 writeReservation 과 **같은 기준**(NFC·공백 하나·앞뒤 자르기·50자·제어문자).
+    // parseReserveRequest 가 이미 같은 검사를 해서 여기까지 오면 통과가 정상입니다.
+    const by = String(op.by ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    if (!by || by.length > RESERVE_BY_MAX_IT || DB_NAME_CONTROL.test(String(op.by ?? ''))) {
+      logStep('db_write', 'code=bad_name');
+      return refuse(ctx, failOf(action, 'bad_request', '', { field: 'by' }), prev);
+    }
+    date = kstTodayYmd();
+    if (!DB_DATE_FORM.test(date)) {
+      logStep('db_write', 'code=bad_date');
+      return refuse(ctx, failOf(action, 'internal', ''), prev, 'failed');
+    }
+    dbOp = { kind: 'set', by, date };
+  } else if (op.dateOnly) {
+    dbOp = { kind: 'date_only' };
+  } else {
+    dbOp = { kind: 'clear' };
+  }
+
+  const res = await writeReserveRow({
+    id: row.id,
+    op: dbOp,
+    // ★ 조건은 `expectBy` 가 아니라 **방금 읽은 실제 값 원문**(50자로 잘린 이름·공백도 그대로 맞음)
+    expectByRaw: row.reservedByRaw,
+    expectAtRaw: row.reservedAtRaw,
+    appFields: row.appFields,
+  });
+
+  if (res.kind === 'written') return completeWrite(ctx, p, t, date, false, mark);
+  if (res.kind === 'conflict') return dbConflict(ctx, p, prev, re);
+  if (res.kind === 'no_table') {
+    logStep('db_write', 'code=no_table');
+    return refuse(ctx, failOf(action, 'not_configured', 'no_table'), prev);
+  }
+  if (res.kind === 'failed') {
+    // DB 가 문장을 거절 = **확실히 안 씀**
+    logStep('db_write', `code=${res.code}`);
+    return refuse(ctx, failOf(action, 'sheet_unavailable', 'network'), prev, 'failed');
+  }
+  // 답을 못 받음 — 썼는지 모름. 걸기였으면 표식은 남김(이름이 안 맞으면 저절로 무시됨 — 시트 길과 같은 처리)
+  logStep('db_write', 'code=uncertain');
+  if (ctx.logId && dbOp.kind === 'set') await upsertMark(markWrite(ctx, dbOp.by, dbOp.date, ctx.logId));
+  return refuse(ctx, uncertainOf(action), prev, 'failed', true);
+}
+
 /**
  * 예약 걸기·풀기 한 번(기기 한 대). 예외를 던지지 않음 — 결과로 돌려줌.
  * IT 화면(source 'it'): 상태·배정·풀기 권한(RS8) 검사 없음, 그 밖은 같음(잠금·줄 확인·기록·한국 날짜·예약자 RAW).
@@ -408,7 +632,10 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
   const req = parsed.value;
   const action = req.action;
 
-  if (DATA_SOURCE !== 'sheets' || !isInventorySheetConfigured() || !isSupabaseConfigured()) {
+  // ③ W-C — 갈래는 **여기 한 곳**. 'db' 면 구글시트 예약 칸을 읽지도 쓰지도 않습니다
+  const toDb = inventoryWritesToDb('reserve');
+  // 앱 DB 길은 구글시트 설정이 없어도 돕니다(④ 시트 끄기 대비) — 'sheets' 길은 예전과 글자까지 같은 조건
+  if (DATA_SOURCE !== 'sheets' || !isSupabaseConfigured() || (!toDb && !isInventorySheetConfigured())) {
     return failOf(action, 'not_configured', 'off');
   }
 
@@ -469,12 +696,20 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
       }
     }
 
-    // ⑥ 시트 줄 읽기(스냅샷 하나) → ⑦ 판단(동기) → ⑧ 쓰기. 사이에 다른 await 없음(C1)
-    let target: ReservationTarget;
-    try {
-      target = await readReservationRow(req.category, req.assetId);
-    } catch (err) {
-      return await refuse(ctx, readFailOf(action, err), null, isSheetWriteRefused(err) ? 'refused' : 'failed');
+    // ⑥ 줄 읽기(스냅샷 하나) → ⑦ 판단(동기) → ⑧ 쓰기. 사이에 다른 await 없음(C1)
+    let target: Target;
+    if (toDb) {
+      const read = await readReserveRow(req.category, req.assetId);
+      if (read.kind !== 'ok') {
+        return await refuse(ctx, dbReadFailOf(action, read), null, read.kind === 'failed' ? 'failed' : 'refused');
+      }
+      target = targetOfDb(read.row);
+    } else {
+      try {
+        target = targetOfSheet(await readReservationRow(req.category, req.assetId));
+      } catch (err) {
+        return await refuse(ctx, readFailOf(action, err), null, isSheetWriteRefused(err) ? 'refused' : 'failed');
+      }
     }
     prev = { by: target.byText, date: target.dateText };
 
@@ -513,9 +748,11 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
     }
 
     writeStarted = true;
+    if (toDb) return await writeDb(ctx, plan, target, prev, mark, { mark, assignment });
+    if (!target.sheet) return await refuse(ctx, failOf(action, 'internal', ''), prev, 'failed');
     let wrote: { date: string | null };
     try {
-      wrote = await writeReservation(target, plan.op);
+      wrote = await writeReservation(target.sheet, plan.op);
     } catch (err) {
       return await writeFailed(ctx, plan, target, prev, mark, err);
     }
