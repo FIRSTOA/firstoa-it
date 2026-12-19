@@ -98,7 +98,8 @@ steps (no, label) as (
     (64, 'stock_reserve_schema.sql 블록 A (예약 업체명·출고예상일)'),
     (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)'),
     (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)'),
-    (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)')
+    (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)'),
+    (68, 'consumables_schema.sql (소모품 가격표를 앱 DB 로 — 가격표 줄·머리 안내 글)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -919,7 +920,20 @@ want (no, kind, tbl, item, needle) as (
     (67, 'con',     'it_stock_assets',      'it_stock_assets_app_deleted_shape',          null),
     (67, 'con_has', 'it_stock_assets',      'it_stock_assets_row_range',                  'sheet_row IS NULL'),
     (67, 'idx',     'it_stock_assets',      'it_stock_assets_app_rows_idx',               null),
-    (67, 'idx',     'it_stock_assets',      'it_stock_assets_app_fields_idx',             null)
+    (67, 'idx',     'it_stock_assets',      'it_stock_assets_app_fields_idx',             null),
+    -- 68 consumables_schema.sql (소모품 가격표를 앱 DB 로 — 새 표 둘. 검사는 DO 블록으로 더해서 하나씩,
+    --    create table 안에 같이 적힌 열쇠(pkey)는 표와 같이 생기므로 따로 보지 않음)
+    (68, 'table', 'it_consumables',          null,                                        null),
+    (68, 'con',   'it_consumables',          'it_consumables_sort_range',                 null),
+    (68, 'con',   'it_consumables',          'it_consumables_lengths',                    null),
+    (68, 'con',   'it_consumables',          'it_consumables_prices',                     null),
+    (68, 'con',   'it_consumables',          'it_consumables_deleted_shape',              null),
+    (68, 'idx',   'it_consumables',          'it_consumables_sort_idx',                   null),
+    (68, 'trg',   'it_consumables',          'it_consumables_set_updated_at',             null),
+    (68, 'table', 'it_consumables_settings', null,                                        null),
+    (68, 'con',   'it_consumables_settings', 'it_consumables_settings_id_values',         null),
+    (68, 'con',   'it_consumables_settings', 'it_consumables_settings_lengths',           null),
+    (68, 'trg',   'it_consumables_settings', 'it_consumables_settings_set_updated_at',    null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (
