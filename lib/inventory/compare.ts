@@ -28,6 +28,7 @@ import type {
   StockSyncState,
   StockValueField,
 } from './assetStore';
+import { dupAssetKey, skipAssetIdCheck } from './assetIdDup';
 import { tidySpace } from './derive';
 import type { InventoryImportResultCode, InventoryImportTab } from './importFromSheets';
 
@@ -335,13 +336,9 @@ export function compareSheetAndDb(input: CompareInput): MigrationCompare {
 // ───────── 점검(중복 자산번호·빈 칸) ─────────
 
 /**
- * 자산번호를 묶을 때만 쓰는 **느슨한 열쇠**(NFKC · 공백 전부 뗌 · 대문자).
- * 이 화면에서 "사람 눈에 같은 번호"를 모으려고만 씁니다 — 다른 곳의 자산번호 열쇠
- * (오버홀 `overhaulAssetKey` 등)와 **섞어 쓰지 말 것**(그쪽은 시트에서 똑같이 찾기용).
+ * 자산번호 묶는 열쇠 — 규칙은 `./assetIdDup` **한 곳**(IT 재고 리스트 경고와 숫자가 같아야 합니다).
  */
-function loseAssetKey(v: unknown): string {
-  return str(v).normalize('NFKC').replace(/\s+/g, '').toUpperCase();
-}
+const loseAssetKey = dupAssetKey;
 
 /** 모델 사전에서 "같은 모델"로 보는 열쇠 — 담기가 넣어 둔 model_key 를 그대로 씁니다(없으면 소문자) */
 function modelKeyOf(row: ModelScreenRow): string {
@@ -376,6 +373,8 @@ export function countDupAssetIds(
   const seen = new Map<string, number>();
   for (const row of rows) {
     if (row.removed_at) continue;
+    // 번호가 원래 없는 기기(`없음`·`미부착` …)는 겹침으로 세지 않습니다 — assetIdDup 머리 주석
+    if (skipAssetIdCheck(row.asset_id)) continue;
     const key = loseAssetKey(row.asset_id);
     if (key === '') continue;
     seen.set(key, (seen.get(key) ?? 0) + 1);
@@ -414,8 +413,11 @@ export function findStockIssues(input: IssuesInput): MigrationIssues {
   for (const row of input.dbRows) {
     if (row.removed_at) continue;
     const category = str(row.category);
-    const key = loseAssetKey(row.asset_id);
-    if (key === '') blankAssetId.push(row);
+    // 번호가 원래 없는 기기는 겹침·빈칸 **어느 쪽으로도** 세지 않습니다(사람이 일부러 적은 글자).
+    const noId = skipAssetIdCheck(row.asset_id);
+    const key = noId ? '' : loseAssetKey(row.asset_id);
+    if (noId) { /* 세지 않음 */ }
+    else if (key === '') blankAssetId.push(row);
     else {
       const list = byAssetKey.get(key);
       if (list) list.push(row);

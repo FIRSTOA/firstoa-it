@@ -6,8 +6,10 @@ import { showNewTag, showStocktakeCheck } from '@/lib/inventory/outboundClear';
 import { STATUS_ICON_LEGEND, STOCKTAKE_ICON, statusIconOf } from '@/lib/inventory/statusIcon';
 import { formatKstDateTime, type StocktakeConfirmation } from '@/lib/stocktake';
 import { kstTodayNow, shortYmd, ymdFromSheetText } from '@/lib/stockReserve/due';
+import { dupAssetKey } from '@/lib/inventory/assetIdDup';
 import type { Asset, RepairPendingMark } from '@/lib/types';
 import './inventory/statusIcon.css';
+import './inventory/dupAsset.css';
 
 // 2,800줄 가까이를 한 번에 그리면 화면이 1초쯤 멈춰서, 처음엔 앞부분만 그려 바로 보여 주고
 // 나머지는 이어서(startTransition — 그리는 동안에도 스크롤·클릭이 막히지 않게) 그립니다.
@@ -216,6 +218,8 @@ type Props = {
   onToggleSelectAll: () => void;
   onEdit: (item: Asset) => void;
   onDelete: (assetId: string, category: string) => void;
+  /** 자산번호가 겹친 줄에 ⚠ 를 붙임 — 열쇠는 전체 목록으로 만든 것(lib/inventory/assetIdDup) */
+  dupKeys?: ReadonlySet<string>;
   onReserve: (item: Asset) => void;
   onCancelReservation: (item: Asset) => void;
   onEditReserve: (item: Asset) => void;
@@ -237,6 +241,7 @@ export default function InventoryTable({
   onToggleSelectAll,
   onEdit,
   onDelete,
+  dupKeys,
   onReserve,
   onCancelReservation,
   onEditReserve,
@@ -319,6 +324,11 @@ export default function InventoryTable({
                 >
                   {item.assetId}
                 </button>
+                {dupKeys?.has(dupAssetKey(item.assetId)) && (
+                  <span className="dup-tag" title="같은 자산번호가 두 줄이에요 — 앱에서 고치면 다른 기기가 바뀔 수 있어요">
+                    번호 겹침
+                  </span>
+                )}
               </td>
               <td>{item.brand}</td>
               <td>{item.model}</td>

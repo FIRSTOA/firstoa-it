@@ -26,6 +26,7 @@ import {
   toggleInternalStock,
   toggleMultiValue,
 } from '@/lib/filters';
+import { dupAssetKeySet } from '@/lib/inventory/assetIdDup';
 import { countStaleRepair, RENTED_STATUS, REPAIR_STALE_DAYS } from '@/lib/inventory/repairPendingRules';
 import type { InquiryResult } from '@/lib/inventoryInquiry';
 import type { StocktakeConfirmation } from '@/lib/stocktake';
@@ -44,6 +45,7 @@ import SpreadsheetLinkButton from './SpreadsheetLinkButton';
 import StatsRow from './StatsRow';
 import StockForecastBox from './StockForecastBox';
 import StockInquiryModal from './StockInquiryModal';
+import DupAssetWarn from './inventory/DupAssetWarn';
 import ScreenInchFix from './inventory/ScreenInchFix';
 import ReserveDialog, {
   type ReserveDialogResult,
@@ -139,6 +141,9 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
     });
   }, [serverItems, dueOverrides]);
   useEffect(() => setDueOverrides(new Map()), [serverItems]);
+
+  // 자산번호가 겹친 줄 — 전체 목록으로 한 번만 셈(서버 질의 0). 규칙은 lib/inventory/assetIdDup 한 곳.
+  const dupKeys = useMemo(() => dupAssetKeySet(items), [items]);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -665,6 +670,9 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
       />
 
       {/* 세부리스트 바로 위 — 사양그룹별/CPU종류별/세부 구분코드 집계 */}
+      {/* 자산번호가 겹친 기기 — 앱이 어느 줄을 고칠지 못 고르는 위험이라 세부 구분보다 위 */}
+      <DupAssetWarn items={items} onPick={setSearchTerm} />
+
       <SpecBreakdownPanels
         items={items}
         filters={filters}
@@ -722,6 +730,7 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
           setModalOpen(true);
         }}
         onDelete={handleDelete}
+        dupKeys={dupKeys}
         onReserve={handleReserveFromRow}
         onCancelReservation={handleCancelFromRow}
         onEditReserve={handleEditReserve}

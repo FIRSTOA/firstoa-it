@@ -1107,6 +1107,11 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   실측으로 풀린 것 셋: 모델명 앞 공백 때문에 사전과 짝이 안 맞아 **인치가 비던 노트북 2대** · 제조사 뒤 공백 때문에 사양이 공백 두 칸이던 **모니터 1대**.
 - **★ 서버 액션 결과를 화면에서 `as` 단언·"칸 이름 너그럽게 읽기"로 꺼내지 말 것 — 액션의 결과 타입을 그대로 쓸 것**(2026-12-19 고침: `MigrationPage.tsx` 가 `as Head & Partial<…>` 로 받아 `iss.rows`(진짜는 `iss.issues.rows`)·`cmp.counts`(진짜는 `cmp.compare.counts`)처럼 **한 겹 덜 꺼냈고**, 그 단언이 타입 검사를 무력화해 `tsc` 가 0 인데도 **점검 목록과 품목별 대조가 만든 날부터 늘 비어 보였음**. 겹친 자산번호가 카드엔 12, 목록엔 0 이던 까닭). 점검 목록 칩 이름은 `ISSUE_LABEL` — `MigrationIssueRow.label` 은 **자산번호**라 칩 이름으로 쓰면 안 됨.
 
+- **자산번호가 겹친 기기 경고**(2026-12-19 사용자 "임대중인 노트북과 모니터는 중복자산번호로 경고창 따로만들어놔"): 세는 규칙은 순수 `lib/inventory/assetIdDup.ts` **한 곳**(import 0 — `dupAssetKey`·`isNoAssetIdText`·`skipAssetIdCheck`·`dupAssetKeySet`). `compare.ts` 의 `loseAssetKey` 사본을 없애고 `const loseAssetKey = dupAssetKey;` 로 합쳤음 — **IT 재고 리스트 띠와 `재고 DB 옮기기` 점검 목록의 숫자가 같아야 함**(규칙이 갈라지면 "경고는 뜨는데 목록엔 없다"가 됨).
+  - **번호가 원래 없는 기기는 겹침·빈칸 어느 쪽으로도 안 셈**(`없음`·`미부착`·`위탁`·`-` 처럼 **영문·숫자가 하나도 없는** 글자 — 2026-12-19 사용자 "604는 공유기야 자산번호 원래없어"). **진짜 빈칸(`''`)은 그대로 `blank_asset_id`** 로 셈.
+  - 화면 = `components/inventory/DupAssetWarn.tsx`(목록 맨 위 빨간 띠 — 세부 구분 패널 **앞**, 펼치면 번호마다 `이 번호만 보기`) + `InventoryTable` 자산번호 옆 `번호 겹침` 배지(`dupKeys` prop — `InventoryPage` 가 `useMemo` 로 전체 목록에서 한 번만 만듦, **서버 질의 0**). CSS 따로 파일 `components/inventory/dupAsset.css`(접두 `.dup-` — `app/globals.css` 안 건드림).
+  - 고치는 길 = 실물 라벨을 보고 `🔢 자산번호 바꾸기`, 또는 잘못 등록된 줄 지우기. **③단계 첫 쓰기(W-C) 전에 0 이어야 함**(설계 W13).
+
 ### 사용자 결정 — "시트 연동 끊어" (2026-12-18)
 
 사용자 2026-12-18: **"구글시트는 연동을 끊을거야 더이상 연연하지말고 시트연동 끊어"** → **새로 만드는 기능은 구글시트에 칸을 더하지 않고 앱 DB 로만 간다**(그날 시작한 예약 넓히기부터 적용 — 업체명·출고일을 `it_stock_reserve_marks` 에만).
