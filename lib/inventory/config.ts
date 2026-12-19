@@ -309,9 +309,14 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   //   write-through 자체를 끄려면 INVENTORY_WRITE_THROUGH = false 한 줄.
   'rental-gap',
   'inventory',
-  // ③ W-B(2026-12-19) — 영업웹 창구 둘의 읽기 소스. **아직 안 켬 — 켜는 커밋은 사용자 승인 뒤**(따로 되돌릴 수 있게 둘로 나눔).
-  //   켜면 읽기 앞에 담기를 깨우고(8초까지), 담기가 3시간보다 낡았으면 503 sheet_unavailable. 응답 모양은 그대로.
-  // 'export-stock',
+  // ③ W-B(2026-12-19) — 영업웹 창구 둘의 읽기 소스. 켜면 읽기 앞에 담기를 깨우고(8초까지),
+  // 담기가 3시간보다 낡았으면 503 sheet_unavailable(응답 모양·code·Retry-After 는 그대로).
+  // **따로 켜고 따로 되돌립니다** — 되돌리기 = 그 줄을 다시 주석 처리(코드는 예전 길로 돌아감).
+  //   · 'export-stock'(it-stock/1 목록·출고 예정) — 2026-12-19 켬(사용자 "영업팀꺼도 진행해", integration-rules 조건부 통과).
+  //   · 'export-device'(it-device/1 견적용 상세) — 목록 창구를 지켜본 뒤.
+  // ★ 조건 A(연동희): deviceServe 가 노트북·데스크탑을 'detail' 로 읽는 것을 'list' 로 내리지 말 것 —
+  //   내리면 부품 칸이 비어 specStatus 가 'none' 이 되고 영업웹이 견적 넣기를 막습니다.
+  'export-stock',
   // 'export-device',
 ];
 
