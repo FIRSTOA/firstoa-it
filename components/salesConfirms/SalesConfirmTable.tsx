@@ -11,19 +11,11 @@ import {
   type SalesConfirmListRow,
   type PrepLinkState,
   type SalesConfirmStatus,
-  type SheetCompareEntry,
 } from '@/lib/salesConfirms/types';
 import DeliveryBadges from '@/components/DeliveryBadges';
 import { returnBadgeLabel, type ReturnDone } from '@/lib/withdrawal/returnProgress';
 import type { ReturnSummary } from '@/lib/stockForecast/incoming';
 import { addDays, fmtDate, fmtDateTime, headAndMore, statusClass } from './format';
-
-/** "시트" 칸 상태 — 부모(SalesConfirmListPage)가 들고 있음 */
-export type SheetColumnState =
-  | { state: 'idle' }
-  | { state: 'loading' }
-  | { state: 'fail'; error: string }
-  | { state: 'ok'; byConfirm: Record<string, SheetCompareEntry> };
 
 interface Props {
   rows: SalesConfirmListRow[];
@@ -44,9 +36,6 @@ interface Props {
   wdProgress?: Record<string, ReturnDone>;
   /** 철수·교체 줄 '품목 · 사양' 칸의 회수 요약(확인서 id → 요약). 없으면 칸은 예전 그대로 */
   returnSummaries?: Record<string, ReturnSummary>;
-  /** 📄 시트와 비교 를 켰는지(PC 만 — 핸드폰에선 칸이 숨음) */
-  showSheet: boolean;
-  sheet: SheetColumnState;
   /** 저장 중인 줄 id */
   busyIds: ReadonlySet<string>;
   onOpen: (row: SalesConfirmListRow) => void;
@@ -87,18 +76,17 @@ function prepChip(st: PrepLinkState | undefined) {
   }
 }
 
-export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, wdProgress, returnSummaries, showSheet, sheet, busyIds, onOpen, onStatus, onProcessors }: Props) {
+export default function SalesConfirmTable({ rows, people, today, other = false, prepBadges, wdProgress, returnSummaries, busyIds, onOpen, onStatus, onProcessors }: Props) {
   const tomorrow = addDays(today, 1);
   const widths = other ? OTHER_COL_WIDTHS : COL_WIDTHS;
   return (
     <div className="sc-scroll">
       {/* 핸드폰에선 카드(m-cards) — data-m 은 components/MobileTableCards.tsx 참고 */}
-      <table className={`m-cards sc-table${other ? ' sc-table-other' : ''}${showSheet ? ' sc-with-sheet' : ''}`}>
+      <table className={`m-cards sc-table${other ? ' sc-table-other' : ''}`}>
         <colgroup>
           {widths.map((w, i) => (
             <col key={i} style={{ width: `${w}px` }} />
           ))}
-          {showSheet && <col style={{ width: '120px' }} />}
         </colgroup>
         <thead>
           <tr>
@@ -120,7 +108,6 @@ export default function SalesConfirmTable({ rows, people, today, other = false, 
             <th data-m="inline" data-label="품목">품목 · 사양</th>
             {!other && <th data-m="full" data-label="자산번호">자산번호 · 시리얼</th>}
             <th data-m="sub" data-label="소모품/특이사항">메모</th>
-            {showSheet && <th data-m="hide">시트</th>}
           </tr>
         </thead>
         <tbody>
@@ -135,8 +122,6 @@ export default function SalesConfirmTable({ rows, people, today, other = false, 
               prep={other ? undefined : (prepBadges?.[row.id] ?? row.prepBadge)}
               wd={wdProgress?.[row.id]}
               returnSummary={returnSummaries?.[row.id]}
-              showSheet={showSheet}
-              sheet={sheet}
               busy={busyIds.has(row.id)}
               onOpen={onOpen}
               onStatus={onStatus}
@@ -158,8 +143,6 @@ function Row({
   prep,
   wd,
   returnSummary,
-  showSheet,
-  sheet,
   busy,
   onOpen,
   onStatus,
@@ -173,8 +156,6 @@ function Row({
   prep: PrepLinkState | undefined;
   wd: ReturnDone | undefined;
   returnSummary?: ReturnSummary;
-  showSheet: boolean;
-  sheet: SheetColumnState;
   busy: boolean;
   onOpen: (row: SalesConfirmListRow) => void;
   onStatus: (row: SalesConfirmListRow, status: SalesConfirmStatus) => void;
@@ -377,32 +358,8 @@ function Row({
         )}
         {!extra && !row.note && <Dash />}
       </td>
-      {showSheet && <td className="sc-small">{sheetCell(row, sheet)}</td>}
     </tr>
   );
-}
-
-function sheetCell(row: SalesConfirmListRow, sheet: SheetColumnState) {
-  if (sheet.state === 'idle') return <span className="sc-muted">-</span>;
-  if (sheet.state === 'loading') return <span className="sc-muted">비교 중…</span>;
-  if (sheet.state === 'fail') {
-    return (
-      <span className="sc-sheet-warn" title={sheet.error}>
-        {sheet.error}
-      </span>
-    );
-  }
-  const e = sheet.byConfirm[row.id];
-  if (!e) return <span className="sc-muted" title="이 줄은 아직 비교하지 않았어요">비교 전</span>;
-  if (e.state === 'same') return <span className="sc-sheet-ok">✓ 같음</span>;
-  if (e.state === 'diff') {
-    return (
-      <span className="sc-sheet-warn" title={e.diffs.length ? `다른 칸: ${e.diffs.join(', ')}` : '시트와 다른 칸이 있어요'}>
-        ⚠ 다름{e.diffs.length ? `: ${e.diffs.join(', ')}` : ''}
-      </span>
-    );
-  }
-  return <span className="sc-muted">— 시트에 없음</span>;
 }
 
 /** 처리자: 현재 이름들을 작은 칩으로 보이고, 누르면 명단에서 체크로 고름(체크할 때마다 바로 저장) */

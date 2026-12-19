@@ -6,9 +6,8 @@
  * 있으면 updated_at 이 같을 때만 update(아니면 conflict). 로그·오류 문구에 영업 원문(payload)·연락처를 안 넣음.
  * 'use server' 파일이라 async 함수만 export — 상수·타입은 lib/salesConfirms/ 에.
  */
-import { isMissingSalesTable, loadListRowsByIds, loadSalesConfirmList } from '@/lib/salesConfirms/listQuery';
+import { isMissingSalesTable, loadSalesConfirmList } from '@/lib/salesConfirms/listQuery';
 import { normalizeSalesConfirm } from '@/lib/salesConfirms/normalize';
-import { compareConfirmsWithSheet } from '@/lib/salesConfirms/sheetCompare';
 import {
   SALES_CONFIRMS_TABLE,
   SALES_CONFIRM_VERSIONS_TABLE,
@@ -27,7 +26,6 @@ import {
   type SalesConfirmStatus,
   type SalesConfirmSupply,
   type SalesWorkSaveResult,
-  type SheetCompareResult,
 } from '@/lib/salesConfirms/types';
 import { requireUser } from '@/lib/auth/session';
 
@@ -368,28 +366,4 @@ export async function acknowledgeSalesConfirmChange(input: {
     logFail('확인함 저장', err);
     return { ok: false, error: GENERIC };
   }
-}
-
-/** 시트와 비교(읽기만) — 고른 목록 줄들을 'IT확인서리스트' 탭과 맞춰 봄. 시트는 1번만 읽음 */
-export async function compareSalesConfirmsWithSheet(ids: string[]): Promise<SheetCompareResult> {
-  await requireUser();
-  if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
-  let rows;
-  try {
-    rows = await loadListRowsByIds(Array.isArray(ids) ? ids : []);
-  } catch (err) {
-    logFail('비교용 목록 읽기', err);
-    return { ok: false, error: '영업 확인서를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' };
-  }
-  return compareConfirmsWithSheet(
-    rows.map((r) => ({
-      id: r.id,
-      company: r.company,
-      deliveryDate: r.deliveryDate,
-      type: r.type,
-      receivedAt: r.receivedAt,
-      status: r.status,
-      assetIds: r.assetIds,
-    })),
-  );
 }

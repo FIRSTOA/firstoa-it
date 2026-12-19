@@ -807,7 +807,6 @@ tbody tr:hover{background:var(--indigo-50);}
 }
 /* 지역(영업 웹앱 수도권A~E — 배송 동선) — 영업 확인서 양식처럼 눈에 띄게 */
 .sc-region-tag{display:inline-block; padding:1px 7px; border-radius:6px; background:#ecfdf3; color:#166534; border:1px solid #bbf7d0; font-weight:700; font-size:12px; white-space:nowrap;}
-.sc-table.sc-with-sheet{min-width:1684px;}
 .sc-table thead th{white-space:nowrap;}
 .sc-table td{vertical-align:top; line-height:1.45; word-break:keep-all; overflow-wrap:anywhere;}
 .sc-row{cursor:pointer;}
@@ -887,11 +886,6 @@ tbody tr:hover{background:var(--indigo-50);}
 }
 .sc-proc-opt{padding:5px 0;}
 .sc-proc-close{padding:6px 10px; font-size:12px; margin-top:6px; justify-content:center;}
-/* 시트와 비교 */
-.sc-sheet-ok{color:var(--green-600); font-weight:700;}
-.sc-sheet-warn{color:var(--amber-600); font-weight:700; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;}
-.sc-sheet-only{padding:12px 16px;}
-.sc-sheet-only summary{cursor:pointer; font-weight:800; font-size:13px; margin-bottom:8px;}
 /* 반출 보고 끝 — 표 줄 배지(누르면 그 반출 보고)와 표 아래 접힌 "✅ 반출 보고 끝 n장" */
 .sc-wd-badge{text-decoration:none; cursor:pointer;}
 .sc-wd-badge.done{background:var(--green-50); color:var(--green-600);}
@@ -3426,7 +3420,6 @@ textarea.ais-note{min-height:60px;}
   .sc-viewbar{padding-bottom:0;}
   .sc-viewbar .chip{white-space:normal; text-align:left; line-height:1.35;}
   .sc-page{padding-top:8px;}
-  .sc-pc-only{display:none !important;} /* 시트 비교는 PC 만 */
   .sc-importtext{flex-basis:100%;}
   .sc-importbar > .sc-refresh-wrap{flex:1 1 auto;}
   .sc-refresh-wrap .btn{width:100%; justify-content:center;}
@@ -4424,7 +4417,6 @@ a.chip{text-decoration:none; display:inline-flex; align-items:center;}
 .chip.sc-chip-deleted.active{background:var(--red-600); border-color:var(--red-600); color:#fff;}
 /* 따로 보기 표 — 자산번호·시리얼 칸이 없어 좁음(SalesConfirmTable OTHER_COL_WIDTHS 합계) */
 .sc-table.sc-table-other{min-width:1394px;}
-.sc-table.sc-table-other.sc-with-sheet{min-width:1514px;}
 /* 지운 줄 — 왼쪽 빨간 줄 + 빨간 배지 옆에 지운 시각·사람 작게 */
 .sc-row.sc-deleted td:first-child{box-shadow:inset 3px 0 0 var(--red-600);}
 .sc-del-flag{display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;}

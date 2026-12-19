@@ -747,7 +747,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   (2026-11-27 고침: 예전엔 "같은 ver hash 다름"도 셌는데, 영업이 export 칸을 넓힌 날 9건 전부 "v1→v1"로 잘못 뜸. 영업은 저장마다 ver = 판 개수+1 이라 내용이 바뀌면 ver 가 꼭 오름.
   hash 는 ② 판 구분·원문 저장·"무엇이 바뀌었나" 기준 판 찾기에만.)
   미리보기 열기·확인함은 ③ updated_at 을 바꾸므로 화면이 그 줄 `workUpdatedAt` 을 갱신해야 가짜 충돌이 안 남.
-- 시트와 비교(`sheetCompare.ts`): 켰을 때만 IT확인서리스트 batchGet 1회, **연락처 N칸은 읽지 않음**, 쓰기 0. 처리여부 대응은 `sheetMatch.ts` `statusSame` 한 곳.
+- **확인서리스트 시트 연결은 2026-12-19 에 끊음**(사용자 "확인서 리스트 시트 이제 안쓰자나 기록이 12월 2일까지만 있자나 끊고 버튼도 지워"): `📄 시트와 비교`·`🔁 다시 비교`·`시트에만 있는 건` 상자·`📊 확인서 시트 열기`를 화면에서 지우고 읽는 코드(`lib/confirmSheetServer.ts`·`sheetCompare.ts`·`sheetMatch.ts`)를 파일째 지움. **앱은 이제 이 시트를 읽지도 쓰지도 않음** — 환경값 `GOOGLE_CONFIRM_SHEET_ID` 도 코드 어디에서도 안 읽음(Vercel 에서 지우는 건 사람이, 두 사람 합의 뒤). 시트 탭·값·`it_confirm_docs` 표는 그대로 둠. 되살리려면 git 기록(2026-12-19 이전)에서.
 - 상세 주소(2단계) = `salesConfirmHref(id)` 로만(encodeURIComponent). `app/confirm-form/` 아래 정적 하위 폴더 만들지 말 것(id 를 가림).
 - docUrl 은 `safeDocUrl`(https + 영업 웹앱 호스트만, `/api/export/`·`key=` 주소는 숨김 — 2026-11-27부터 영업 docUrl 이 키가 있어야 열리는 export 주소라 누르면 401.
   **키를 주소에 붙이지 말 것**). 로그·오류 문구·⑤·라우트 응답에 payload·연락처 금지.
@@ -817,7 +817,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 사용자 결정(2026-12-15) "확인서 출고준비에 예전 방식은 이제 없애줘" + 답(추천안 둘): 영업이 확인서를 영업 웹앱에서 만들게 되어(위 '영업 확인서 가져오기' 절) 예전 화면을 통째로 지움.
 - 지운 것: `/confirm-form?view=legacy`(🗂 예전 방식 칩 — 확인서 출고 기재(시트 기재)·간단 등록(사진/글 → 출고 대장)·정식 납품확인서), 홈 '확인서 출고 기재' 카드, `components/confirmForm/*`·`app/confirmForm/*`·`lib/confirmLink.ts`·`lib/confirmForm.ts`·`lib/deliveryConfirmForm.ts`.
   **출고 준비 완료 보고 저장 뒤 'IT확인서리스트' 시트 탭 출고시 기재 칸 채우기(`syncPrepToConfirm` after())도 멈춤** — 완료 보고의 카톡·IT재고 반영은 그대로. `?view=legacy` 로 와도 영업 확인서 목록.
-- 남긴 것: 표(it_confirm_docs·it_delivery_confirm_forms — SQL·데이터 안 지움), 시트 탭·값, 왼쪽 메뉴 '출고'(/dispatch — 예전 간단 등록 기록도 거기 그대로 보임), 영업 확인서 목록의 `시트와 비교`(읽기만 — `lib/salesConfirms/sheetCompare.ts` 가 `lib/confirmSheetServer.ts`·`lib/confirmSheet.ts` 읽기 함수를 씀), `app/calendar/duplicateActions.ts` 가 it_confirm_docs 연결을 '기록'으로 세는 것(복제본 정리가 예전 확인서와 이어진 앱 줄을 안 지우게)·`titleBody`.
+- 남긴 것: 표(it_confirm_docs·it_delivery_confirm_forms — SQL·데이터 안 지움), 시트 탭·값, 왼쪽 메뉴 '출고'(/dispatch — 예전 간단 등록 기록도 거기 그대로 보임), ~~영업 확인서 목록의 `시트와 비교`~~(2026-12-19 에 이것도 지움 — 위 절), `lib/confirmSheet.ts` 의 `titleBody`(캘린더 복제본 정리가 씀 — 시트를 안 읽는 순수 함수), `app/calendar/duplicateActions.ts` 가 it_confirm_docs 연결을 '기록'으로 세는 것(복제본 정리가 예전 확인서와 이어진 앱 줄을 안 지우게)·`titleBody`.
 - 다시 만들자고 하면 git 기록(2026-12-15 이전)에서 되살릴 수 있지만, 시트에 쓰는 길이라 integration-rules 와 같이.
 
 ### 동기화 주의 (지침서 4장)
@@ -869,7 +869,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - **입고완료 창 사진 스캔**(2026-12-02 신고 "20개 골라 스캔하면 잘 안 들어감"): 사진→줄 자리 정하기는 `lib/receivingScan.ts` `applyPhotoScans` 한 곳(순수 — 사진마다 처음부터 다시 계산: 같은 번호 한 번·이미 적힌 줄·S/N·모델 섞이면 모델로·나머지 위에서부터). **setState 함수 안에서 커서로 넣지 말 것**(StrictMode 두 번 부름·한 장 실패면 뒤가 밀림), 못 넣은 사진은 번호·이유로 보여 줌. 사진으로 일괄 등록(`PhotoBatchImportModal`)은 OCR 실패 사진이 조용히 사라지는 같은 모양이 남음(안 고침).
   - IT 재고 표는 앞 120줄 먼저 그리고 나머지는 이어서(`InventoryTable`).
 - 메뉴 누르면 `Shell`이 맨 위 진행 막대 + 누른 메뉴 빙글 표시.
-- **시트 ID 는 Vercel 환경값만**(2026-12-10 — 공개 저장소): `GOOGLE_INVENTORY_SHEET_ID`·`GOOGLE_CONSUMABLES_SHEET_ID`·`GOOGLE_RENTAL_SHEET_ID`·`GOOGLE_OVERHAUL_SPEC_SHEET_ID`·`GOOGLE_CONFIRM_SHEET_ID`·`GOOGLE_AS_SHEET_ID`. 코드에 `|| '<ID>'` 기본값으로 적지 말 것 — 비면 시트를 부르기 전에 멈춤(`isConfirmSheetConfigured`·`isAsSheetConfigured`·`itasSheetReady`). 로컬 `.env.local` 에 없으면 그 화면은 "설정 없음"이 정상. 예전 커밋 기록엔 ID 가 남아 있음 → 막는 것은 시트 공유 설정.
+- **시트 ID 는 Vercel 환경값만**(2026-12-10 — 공개 저장소): `GOOGLE_INVENTORY_SHEET_ID`·`GOOGLE_CONSUMABLES_SHEET_ID`·`GOOGLE_RENTAL_SHEET_ID`·`GOOGLE_OVERHAUL_SPEC_SHEET_ID`·`GOOGLE_AS_SHEET_ID`(~~`GOOGLE_CONFIRM_SHEET_ID`~~ 는 2026-12-19 부터 코드에서 안 읽음). 코드에 `|| '<ID>'` 기본값으로 적지 말 것 — 비면 시트를 부르기 전에 멈춤(`isAsSheetConfigured`·`itasSheetReady`). 로컬 `.env.local` 에 없으면 그 화면은 "설정 없음"이 정상. 예전 커밋 기록엔 ID 가 남아 있음 → 막는 것은 시트 공유 설정.
 - **Supabase 전송량(egress) — 조직 한도 250GB/월을 영업웹·택배 등과 같이 씀**(2026-12-01 87% 신고): 출고 준비·확인서 목록을 켜 둔 PC 가 밤새 1분마다 돌아 우리 몫의 ~60% 가 밤이었음.
   - **자동 새로 고침은 `lib/useAttentivePolling.ts` 로만**(탭이 보이고 15분 안에 사람이 손댔을 때만, 멈추면 `AutoRefreshPausedNote` 띠) — `setInterval` 로 서버·DB 를 직접 부르지 말 것. 시계 표시용 interval 은 괜찮음.
   - 큰 표 통째 읽기는 바뀌었을 때만(네이버 동기화는 ctag 를 먼저 보고 처리할 캘린더가 없으면 `it_naver_sync_state` 를 안 읽음). 새 select 는 필요한 칸만(jsonb 통째 금지).

@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AutoRefreshPausedNote from '@/components/AutoRefreshPausedNote';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import {
-  compareSalesConfirmsWithSheet,
   listSalesConfirms,
   setSalesConfirmProcessors,
   setSalesConfirmStatus,
@@ -31,17 +30,15 @@ import {
   type SalesImportRouteResult,
   type SalesImportTrigger,
   type SalesWorkSaveResult,
-  type SheetOnlyRow,
 } from '@/lib/salesConfirms/types';
 import { nextBusinessDay } from '@/lib/businessDay';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
 import { addDays, digitsOnly, fmtDate, kstToday, weekRange } from './format';
 import ImportStatusBar from './ImportStatusBar';
-import SalesConfirmTable, { type SheetColumnState } from './SalesConfirmTable';
+import SalesConfirmTable from './SalesConfirmTable';
 
 /** 자동 가져오기 간격(화면이 보이고 사람이 쓰는 동안만 — useAttentivePolling) — 설계 E2(2026-11-27): 3분 → 1분. 겹침 막기 60초는 서버(importer)가 그대로 */
 const INTERVAL_MS = 60 * 1000;
-const COMPARE_KEY = 'firstoa-it.sales-confirm-sheet-compare';
 
 /** 'deleted' = 영업에서 지운 건만(칩 "영업에서 지움 n") */
 type StatusFilter = 'default' | 'all' | 'deleted' | SalesConfirmStatus;
@@ -181,11 +178,8 @@ function matchSearch(row: SalesConfirmListRow, q: string): boolean {
  */
 export default function SalesConfirmListPage({
   initial,
-  confirmSheetUrl = null,
 }: {
   initial: SalesConfirmListResult;
-  /** 확인서리스트 구글시트 주소(서버가 환경값으로 만듦 — 없으면 단추를 안 보임) */
-  confirmSheetUrl?: string | null;
 }) {
   const router = useRouter();
   const initialError = initial.ok ? '' : 'error' in initial ? initial.error : '영업 확인서 표가 아직 없어요.';
@@ -232,12 +226,6 @@ export default function SalesConfirmListPage({
   const [netError, setNetError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // 시트 비교(PC 만)
-  const [compare, setCompare] = useState(false);
-  const [isPhone, setIsPhone] = useState(false);
-  const [sheet, setSheet] = useState<SheetColumnState>({ state: 'idle' });
-  const [sheetOnly, setSheetOnly] = useState<SheetOnlyRow[]>([]);
-
   // 줄 저장·이름·알림
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [actor, setActor] = useState('');
@@ -250,8 +238,6 @@ export default function SalesConfirmListPage({
   const reloadingRef = useRef(false);
   const loadErrorRef = useRef(initialError);
   const lastRunRef = useRef(0);
-  const compareBusyRef = useRef(false);
-  const visibleIdsRef = useRef<string[]>([]);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   loadErrorRef.current = loadError;
   const rowsRef = useRef(rows);
@@ -455,28 +441,6 @@ export default function SalesConfirmListPage({
     [reload, showToast, loadBadges, loadWithdrawalProgress],
   );
 
-  // ───────── 시트와 비교(켰을 때만, 화면 열 때·켤 때 1번) ─────────
-  const doCompare = useCallback(async () => {
-    if (compareBusyRef.current) return;
-    compareBusyRef.current = true;
-    setSheet({ state: 'loading' });
-    try {
-      const res = await compareSalesConfirmsWithSheet(visibleIdsRef.current);
-      if (res.ok) {
-        setSheet({ state: 'ok', byConfirm: res.byConfirm });
-        setSheetOnly(res.sheetOnly);
-      } else {
-        setSheet({ state: 'fail', error: res.error || '시트를 못 읽었어요(1분 뒤 다시).' });
-        setSheetOnly([]);
-      }
-    } catch (e) {
-      setSheet({ state: 'fail', error: e instanceof Error ? e.message : '시트를 못 읽었어요(1분 뒤 다시).' });
-      setSheetOnly([]);
-    } finally {
-      compareBusyRef.current = false;
-    }
-  }, []);
-
   // ───────── 이름(처리한 사람) ─────────
   const askName = useCallback((initialName: string): Promise<string | null> => {
     return new Promise((resolve) => {
@@ -522,17 +486,6 @@ export default function SalesConfirmListPage({
     } catch {
       // 브라우저 저장소를 못 읽으면 이름은 필요할 때 묻기
     }
-    const phone = window.matchMedia('(max-width: 640px)').matches;
-    setIsPhone(phone);
-    let wantCompare = false;
-    try {
-      wantCompare = localStorage.getItem(COMPARE_KEY) === '1';
-    } catch {
-      wantCompare = false;
-    }
-    setCompare(wantCompare);
-    if (wantCompare && !phone) void doCompare();
-
     void loadBadges();
     void loadWithdrawalProgress();
     void runImport({ trigger: 'page' });
@@ -565,17 +518,6 @@ export default function SalesConfirmListPage({
   const { paused: autoPaused } = useAttentivePolling(() => void runImport({ trigger: 'interval' }), INTERVAL_MS, {
     lastRunAt: () => lastRunRef.current,
   });
-
-  function toggleCompare() {
-    const next = !compare;
-    setCompare(next);
-    try {
-      localStorage.setItem(COMPARE_KEY, next ? '1' : '0');
-    } catch {
-      // 기억 못 해도 이번엔 동작
-    }
-    if (next && !isPhone) void doCompare();
-  }
 
   // ───────── 보이는 줄 계산 ─────────
   const today = useMemo(() => kstToday(nowMs), [nowMs]);
@@ -669,8 +611,6 @@ export default function SalesConfirmListPage({
     return prepMode ? [...list].sort(comparePrep) : list;
   }, [groupRows, prepMode, target, statusF, cardF, newsF, noEventF, prepBadges, typeF, regionF, dateF, procF, q, today]);
 
-  // 화면을 그릴 때마다 맞춰 둠 — 열 때 비교(effect)가 첫 줄 목록을 바로 쓰게
-  visibleIdsRef.current = visible.map((r) => r.id);
 
   // 반출 보고가 끝난 철수 확인서 접기(R6·R7) — 철수·이전·판매 항목의 철수 줄만, 처리여부 기본 + 검색 없음일 때만.
   // 교체(출고 준비 확인서 항목)는 안 접고 배지만. isHiddenByDefault·groupCounts·홈 숫자는 그대로.
@@ -805,11 +745,9 @@ export default function SalesConfirmListPage({
     barError = netError;
   }
 
-  // 시트 비교는 출고 준비 확인서에서만(철수·이전·판매는 예전 시트와 맞출 게 없음)
   const isOtherGroup = group === 'other';
   const isDirectGroup = group === 'direct';
   const isShipGroup = group === 'ship';
-  const showSheet = compare && !isPhone && isShipGroup;
   const groupLabel = isOtherGroup ? '철수·이전·판매' : isDirectGroup ? '직송' : '출고 준비 확인서';
   const targetLabel = fmtDate(target);
   const newsParts: { key: NewsFilter; label: string; n: number }[] = [
@@ -1140,34 +1078,6 @@ export default function SalesConfirmListPage({
               </button>
             )}
             <span className="sc-toolbar-right">
-              {isShipGroup && (
-                <button
-                  type="button"
-                  className={`chip sc-pc-only${compare ? ' active' : ''}`}
-                  aria-pressed={compare}
-                  onClick={toggleCompare}
-                  title="예전 확인서리스트 시트와 같은지 나란히 봐요(읽기만 해요)"
-                >
-                  📄 시트와 비교
-                </button>
-              )}
-              {showSheet && (
-                <button type="button" className="chip sc-pc-only" disabled={sheet.state === 'loading'} onClick={() => void doCompare()}>
-                  🔁 다시 비교
-                </button>
-              )}
-              {confirmSheetUrl && (
-                <a
-                  href={confirmSheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="chip"
-                  style={{ textDecoration: 'none' }}
-                  title="예전 확인서리스트 구글시트를 새 탭에서 열어요(앱은 읽기만 해요)"
-                >
-                  📊 확인서 시트 열기
-                </a>
-              )}
               {hasReturnRows && (
                 <button type="button" className="chip" disabled={retReading} onClick={reloadReturnSummaries} title="철수·교체 확인서의 회수 기기 구분·사양을 IT재고에서 다시 읽어요(읽기만 해요)">
                   {retReading ? '회수 기기 읽는 중…' : '🔄 회수 기기 다시 읽기'}
@@ -1205,12 +1115,6 @@ export default function SalesConfirmListPage({
             </div>
           )}
 
-          {showSheet && sheet.state === 'fail' && (
-            <div className="ct-band warn sc-pc-only" role="alert">
-              <span>시트를 못 읽었어요 — {sheet.error} (잠시 뒤 [다시 비교]를 눌러 보세요. 시트에는 아무것도 쓰지 않았어요.)</span>
-            </div>
-          )}
-
           <div className={`panel sc-listpanel${reloading ? ' ct-refreshing' : ''}`}>
             {mainRows.length > 0 && (
               <SalesConfirmTable
@@ -1222,8 +1126,6 @@ export default function SalesConfirmListPage({
                 prepBadges={prepBadges}
                 wdProgress={wdProgress}
                 returnSummaries={returnSummaries}
-                showSheet={showSheet}
-                sheet={sheet}
                 busyIds={busyIds}
                 onOpen={(r) => router.push(salesConfirmHref(r.id))}
                 onStatus={(r, s) => void onStatus(r, s)}
@@ -1242,8 +1144,6 @@ export default function SalesConfirmListPage({
                   prepBadges={prepBadges}
                   wdProgress={wdProgress}
                   returnSummaries={returnSummaries}
-                  showSheet={false}
-                  sheet={sheet}
                   busyIds={busyIds}
                   onOpen={(r) => router.push(salesConfirmHref(r.id))}
                   onStatus={(r, s) => void onStatus(r, s)}
@@ -1264,8 +1164,6 @@ export default function SalesConfirmListPage({
                   prepBadges={prepBadges}
                   wdProgress={wdProgress}
                   returnSummaries={returnSummaries}
-                  showSheet={false}
-                  sheet={sheet}
                   busyIds={busyIds}
                   onOpen={(r) => router.push(salesConfirmHref(r.id))}
                   onStatus={(r, s) => void onStatus(r, s)}
@@ -1327,48 +1225,6 @@ export default function SalesConfirmListPage({
             )}
           </div>
 
-          {showSheet && sheet.state === 'ok' && (
-            <details className="panel sc-sheet-only sc-pc-only">
-              <summary>시트에만 있는 건 {sheetOnly.length}</summary>
-              {sheetOnly.length === 0 ? (
-                <div className="detail-empty">시트에만 있는 줄이 없어요.</div>
-              ) : (
-                <div className="sc-scroll">
-                  <table className="sc-mini">
-                    <thead>
-                      <tr>
-                        <th>시트 줄</th>
-                        <th>납품/교체일</th>
-                        <th>접수</th>
-                        <th>처리여부</th>
-                        <th>구분</th>
-                        <th>상호</th>
-                        <th>품목</th>
-                        <th>자산번호</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sheetOnly.map((s) => (
-                        <tr key={s.sheetRow}>
-                          <td>{s.sheetRow}</td>
-                          <td>{s.deliveryDateText || '-'}</td>
-                          <td>{s.receivedText || '-'}</td>
-                          <td>{s.status || '-'}</td>
-                          <td>{s.type || '-'}</td>
-                          <td>{s.company || '-'}</td>
-                          <td>{s.items || '-'}</td>
-                          <td>{s.assetIds.length ? s.assetIds.join(', ') : '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <div className="sc-muted" style={{ padding: '8px 0 10px' }}>
-                영업 웹앱을 거치지 않고 시트에만 적힌 건이에요(확인용). 오늘({fmtDate(today)}) 기준으로 맞춰 봤어요.
-              </div>
-            </details>
-          )}
         </>
       )}
 

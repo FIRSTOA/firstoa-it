@@ -4,7 +4,6 @@ import SalesConfirmListPage from '@/components/salesConfirms/SalesConfirmListPag
 import SetupGuide from '@/components/SetupGuide';
 import Shell from '@/components/Shell';
 import { loadSalesConfirmList } from '@/lib/salesConfirms/listQuery';
-import { getConfirmSpreadsheetUrl } from '@/lib/spreadsheetLink';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +25,7 @@ async function SalesBody() {
   if (!result.ok && result.missingTable) {
     return <SetupGuide schemaFile="supabase/sales_confirms_schema.sql" />;
   }
-  return <SalesConfirmListPage initial={result} confirmSheetUrl={getConfirmSpreadsheetUrl()} />;
+  return <SalesConfirmListPage initial={result} />;
 }
 
 export default async function Page() {

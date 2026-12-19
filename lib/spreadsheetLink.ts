@@ -21,18 +21,6 @@ export function getInventorySpreadsheetUrl(): string | null {
   return isSafeSpreadsheetUrl(derived) ? derived : null;
 }
 
-/**
- * 영업 확인서리스트 워크북(GOOGLE_CONFIRM_SHEET_ID) 주소 — 확인서 목록의 "시트 열기" 단추용.
- * 앱은 이 시트를 '시트와 비교'에서 읽기만 해요(2026-12-15 부터 쓰는 코드 없음).
- * 서버 컴포넌트에서만 호출하세요 — env 값을 직접 읽습니다.
- */
-export function getConfirmSpreadsheetUrl(): string | null {
-  const sheetId = (process.env.GOOGLE_CONFIRM_SHEET_ID ?? '').trim();
-  if (!sheetId) return null;
-  const derived = `https://docs.google.com/spreadsheets/d/${sheetId}/edit`;
-  return isSafeSpreadsheetUrl(derived) ? derived : null;
-}
-
 /** javascript:, data: 같은 위험한 스킴을 걸러내고, https://docs.google.com 만 허용합니다. */
 export function isSafeSpreadsheetUrl(url: string): boolean {
   try {

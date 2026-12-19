@@ -12,7 +12,6 @@
  *   app/api/sales-confirms/import/route.ts                developer A — POST { force?, since? } → SalesImportRouteResult (원문 없음)
  *   lib/salesConfirms/listQuery.ts  (server-only)         developer B — loadSalesConfirmList() → SalesConfirmListResult
  *   app/confirm-form/salesActions.ts ('use server')       developer B — 아래 "서버 액션" 주석
- *   lib/salesConfirms/sheetMatch.ts (순수) · sheetCompare.ts (server-only, 시트 읽기만)  developer B
  *   components/salesConfirms/*                            ui-designer — SalesConfirmListPage · SalesConfirmTable · ImportStatusBar · SalesConfirmPreview
  *   app/confirm-form/page.tsx                             팀장
  *
@@ -585,37 +584,6 @@ export interface SalesConfirmPreviewData {
   workUpdatedAt: string | null;
 }
 
-// ───────────────────────── 시트와 비교(전환 기간, 읽기만 §3-8) ─────────────────────────
-
-export type SheetMatchState = 'same' | 'diff' | 'missing';
-
-export interface SheetCompareEntry {
-  state: SheetMatchState;
-  /** 다른 칸 이름(예: ['처리여부', '자산번호']) */
-  diffs: string[];
-  /** 맞은 시트 줄 번호(1부터, 머리줄 포함) */
-  sheetRow: number | null;
-  /** 맞은 줄의 시트 값 요약(표시용 — 연락처 N칸은 읽지도 않음) */
-  sheetStatus: string;
-  sheetAssetIds: string[];
-}
-
-/** 시트에만 있는 줄(영업 웹앱 밖에서 들어온 건 확인용) — 연락처 없음 */
-export interface SheetOnlyRow {
-  sheetRow: number;
-  deliveryDateText: string; // 시트 그대로 '11월27일'
-  receivedText: string; // '11.25 16:32'
-  status: string;
-  type: string;
-  company: string;
-  items: string;
-  assetIds: string[];
-}
-
-export type SheetCompareResult =
-  | { ok: true; byConfirm: Record<string, SheetCompareEntry>; sheetOnly: SheetOnlyRow[]; readAt: string }
-  | { ok: false; error: string };
-
 // ───────────────────────── 서버 액션(app/confirm-form/salesActions.ts — developer B) ─────────────────────────
 /*
  *   listSalesConfirms(): Promise<SalesConfirmListResult>
@@ -632,7 +600,6 @@ export type SheetCompareResult =
  *       seen_ver 가 비었으면 지금 ver·hash 로 채움(처음 본 판 = 확인한 판).
  *   acknowledgeSalesConfirmChange(input: { id: string; ver: number; payloadHash: string; actor: string })
  *       : Promise<SalesWorkSaveResult>      ← "영업에서 수정됨" [확인함] — seen_ver·seen_hash 를 그 값으로
- *   compareSalesConfirmsWithSheet(ids: string[]): Promise<SheetCompareResult>
  *
  * 가져오기는 서버 액션이 아니라 라우트(POST /api/sales-confirms/import) — 서버 액션은 한 화면에서 차례로 돌아 버튼을 붙잡음.
  */
