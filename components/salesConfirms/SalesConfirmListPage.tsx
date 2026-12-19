@@ -179,7 +179,14 @@ function matchSearch(row: SalesConfirmListRow, q: string): boolean {
  * 이 화면이 열려 있는 동안 영업 웹앱에서 가져오기(열 때 1번 · 화면이 보이면 1분마다 · 🔄 · ⋯)를 API 라우트로 부름.
  * 영업 웹앱이 안 돼도 저장된 목록은 그대로 보임(띠에만 이유).
  */
-export default function SalesConfirmListPage({ initial }: { initial: SalesConfirmListResult }) {
+export default function SalesConfirmListPage({
+  initial,
+  confirmSheetUrl = null,
+}: {
+  initial: SalesConfirmListResult;
+  /** 확인서리스트 구글시트 주소(서버가 환경값으로 만듦 — 없으면 단추를 안 보임) */
+  confirmSheetUrl?: string | null;
+}) {
   const router = useRouter();
   const initialError = initial.ok ? '' : 'error' in initial ? initial.error : '영업 확인서 표가 아직 없어요.';
   const [rows, setRows] = useState<SalesConfirmListRow[]>(initial.ok ? initial.data.rows : []);
@@ -1148,6 +1155,18 @@ export default function SalesConfirmListPage({ initial }: { initial: SalesConfir
                 <button type="button" className="chip sc-pc-only" disabled={sheet.state === 'loading'} onClick={() => void doCompare()}>
                   🔁 다시 비교
                 </button>
+              )}
+              {confirmSheetUrl && (
+                <a
+                  href={confirmSheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="chip"
+                  style={{ textDecoration: 'none' }}
+                  title="예전 확인서리스트 구글시트를 새 탭에서 열어요(앱은 읽기만 해요)"
+                >
+                  📊 확인서 시트 열기
+                </a>
               )}
               {hasReturnRows && (
                 <button type="button" className="chip" disabled={retReading} onClick={reloadReturnSummaries} title="철수·교체 확인서의 회수 기기 구분·사양을 IT재고에서 다시 읽어요(읽기만 해요)">
