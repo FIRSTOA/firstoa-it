@@ -16,7 +16,7 @@ export default function Page() {
     );
   }
   return (
-    <Shell activeMenu="재고 DB 옮기기" title="🗄️ 재고 DB 옮기기" note="시트를 읽어 앱 DB 에 담아 두기만 해요 — 재고 화면은 안 바뀌어요">
+    <Shell activeMenu="재고 DB 옮기기" title="🗄️ 재고 DB 옮기기" note="이제 앱 DB 가 원본이에요 — 구글시트는 담아 두기만 하고, 고친 값은 시트에 안 가요">
       <MigrationPage />
     </Shell>
   );

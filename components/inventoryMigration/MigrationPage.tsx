@@ -366,7 +366,7 @@ export default function MigrationPage() {
   return (
     <div className="mg-page">
       <div className="mg-intro">
-        지금은 <b>담아 두기만</b> 해요. 재고 화면·숫자는 하나도 바뀌지 않아요. 시트와 앱 DB 가 같은지 눈으로 확인하는 화면이에요.
+        <b>2026-12-20 부터 앱 DB 가 원본</b>이에요. 기기를 고치면 앱에만 적히고 <b>구글시트에는 안 가요</b> — 시트에서 직접 고치지 말아 주세요. 시트는 아직 새 기기 등록에만 쓰고, 담기는 그 줄을 앱으로 가져오는 일만 해요.
       </div>
 
       {ov && !ov.ok && <Band tone={failTone(ov.code)}>{failMessage(ov)}</Band>}
