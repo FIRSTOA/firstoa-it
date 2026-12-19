@@ -425,6 +425,10 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
     // 2026-12-18 사용자 신고 "재고에 시리얼이 없었는데 … 사양만 반영됬어" — 전에는 어느 목록에도 안 떠서 채울 길이 없었음.
     // 판매·폐기는 뺌(채울 까닭이 없음). `확인 필요` 숫자가 그만큼 늘어나는 것은 정상.
     if (serial.state === 'stock_empty' && st !== '판매' && st !== '폐기') checkReasons.push('IT재고 시리얼 칸이 비어 있어요');
+    // 2026-12-19 W-C — 'close'(한쪽 번호가 다른 쪽을 품음)는 blocksStock=false 라 어느 목록에도 안 떴는데,
+    // buildSerialFix 는 close 에도 'IT재고 시리얼 고치기' 체크를 띄웁니다(기본 꺼짐) = 할 일이 있는데 닿을 길이 없던 자리.
+    // 판정·막이는 한 글자도 안 바꿈 — '확인 필요' 에 한 줄만 더합니다.
+    if (serial.state === 'close' && st !== '판매' && st !== '폐기') checkReasons.push('시리얼이 거의 같아요(한쪽이 더 길어요) — 확인해 주세요');
     if (placeCheck.reason === 'reshipped') checkReasons.push(`오버홀 뒤 출고 기록(${shortDate(reshipped, today)})이 있어요`);
     if (stockSide && (verdict.state === 'no_date' || verdict.state === 'bad_date')) checkReasons.push(verdict.text);
   }

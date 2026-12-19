@@ -39,7 +39,7 @@ export const PART_LABELS: { key: keyof OverhaulParts; label: string }[] = [
 export const SLOT_NAMES = ['CPU', '세대', 'RAM', 'SSD', 'HDD', '그래픽'] as const;
 
 /** 목록 칩 — waiting 은 숫자만(기기 목록 없음), hidden 은 치워 둔 줄 목록, rented 는 접힌 참고 목록 */
-export type DeviceGroup = 'place' | 'specDiff' | 'check' | 'waiting' | 'hidden';
+export type DeviceGroup = 'place' | 'specDiff' | 'check' | 'waiting' | 'hidden' | 'rented';
 export type ListMode = 'place' | 'specDiff' | 'check' | 'rented';
 
 /** 그 줄을 치울 수 있는 목록인지 — 규칙·글자는 lib/overhaulSpec/hide.ts 한 곳(사본 만들지 말 것) */

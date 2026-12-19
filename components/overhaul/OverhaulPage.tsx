@@ -62,6 +62,9 @@ const TABS: { key: DeviceGroup; label: string }[] = [
   { key: 'check', label: '확인 필요' },
   { key: 'waiting', label: '오버홀 기다림' },
   { key: 'hidden', label: '숨긴 것' },
+  // 2026-12-19 W-D(D17) — 예전엔 칩 줄 밖 접힌 <details> 라 사람도 화면 점검도 못 봤습니다.
+  // 읽기만 하는 목록(단추 없음) — 흐린 칩으로 올려 숫자가 늘 보이게 합니다.
+  { key: 'rented', label: '참고' },
 ];
 
 /** 줄 치우기 칸(SQL 순서표 56번 = 오버홀 블록 F)이 아직 없을 때 — 단추 자리 안내 한 줄 */
@@ -702,6 +705,8 @@ export default function OverhaulPage() {
       ? board?.counts.waiting ?? 0
       : k === 'hidden'
         ? groups.hidden.length
+        : k === 'rented'
+          ? groups.rented.length
         : k === 'place'
           ? Math.max(0, groups.place.length - placedCount)
           : groups[k].length;
@@ -858,7 +863,7 @@ export default function OverhaulPage() {
               type="button"
               role="tab"
               aria-selected={tab === t.key}
-              className={`chip oh-tab${tab === t.key ? ' active' : ''}${t.key === 'waiting' || t.key === 'hidden' ? ' is-muted' : ''}`}
+              className={`chip oh-tab${tab === t.key ? ' active' : ''}${t.key === 'waiting' || t.key === 'hidden' || t.key === 'rented' ? ' is-muted' : ''}`}
               onClick={() => setTab(t.key)}
             >
               {t.label} <span className="oh-tab-n">{board ? tabCount(t.key) : '-'}</span>
@@ -897,6 +902,10 @@ export default function OverhaulPage() {
           </div>
         ) : null}
         {boardError && board ? <div className="oh-band is-warn">{boardError}</div> : null}
+        {board && tab === 'rented' ? (
+          // 읽기만 하는 참고 목록 — 아래 공용 갈래가 mode="rented" 로 그립니다(단추는 안 붙음)
+          <p className="oh-hint">임대중인데 오버홀 기록이 더 늦은 기기예요 — 예전에 손으로 출고해 비고에 날짜가 없습니다. 할 일은 없고 보기만 하세요.</p>
+        ) : null}
         {board && tab !== 'waiting' && tab !== 'hidden' ? (
           <OverhaulPlaceList
             key={`${tab}-${board.readAt}`}
@@ -922,13 +931,6 @@ export default function OverhaulPage() {
             <div>⏳</div>
             오버홀을 기다리는 기기 <b>{board.counts.waiting}대</b> — 반출 뒤 아직 오버홀 기록이 안 맞는 기기예요. 숫자만 알려 드리고 할 일은 없어요.
           </div>
-        ) : null}
-        {board && groups.rented.length > 0 ? (
-          <details className="oh-recent oh-rented">
-            <summary>참고: 임대중인데 오버홀 기록이 더 늦음 {groups.rented.length}대</summary>
-            <p className="oh-hint">예전에 손으로 출고해 비고에 날짜가 없는 기기들이에요. 할 일은 없고 참고만 하세요.</p>
-            <OverhaulPlaceList key={`rented-${board.readAt}`} mode="rented" devices={groups.rented} stockWriteOn={stockWriteOn} />
-          </details>
         ) : null}
       </section>
 
