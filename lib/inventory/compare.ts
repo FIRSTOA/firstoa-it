@@ -67,7 +67,22 @@ export type MigrationDiffRow = {
   fields: MigrationFieldDiff[];
 };
 
-export type MigrationCompare = { counts: MigrationCountRow[]; rows: MigrationDiffRow[]; rowsCapped: boolean };
+export type MigrationCompare = {
+  counts: MigrationCountRow[];
+  rows: MigrationDiffRow[];
+  rowsCapped: boolean;
+  /**
+   * **앱이 만든 줄**(시트 줄 번호가 없음 — ③ W-F 뒤에 생김). 시트와 짝지을 자리가 없으므로
+   * 대조(시트에만·DB에만·다름)에서 **빼고** 여기에만 셉니다.
+   * 예전에는 `Number(null)` 이 **0** 이 되어 `품목#0` 한 자리에 몰려 "DB에만"으로 보였습니다(2026-12-20 고침).
+   */
+  appOnly: number;
+  /**
+   * **앱에서 지운 줄**(`app_deleted_at` — 시트에는 그대로 남아 있음, ③ W-E2).
+   * 그 시트 줄은 "시트에만"으로 세지 않습니다(지운 게 맞으니 손볼 것이 아님).
+   */
+  appDeleted: number;
+};
 
 export type MigrationIssueKind = 'dup_asset_id' | 'blank_asset_id' | 'blank_model' | 'blank_spec' | 'dup_model_key';
 
@@ -222,6 +237,11 @@ export type CompareInput = {
   dbRows: readonly StockAssetKeyRow[] | readonly StockAssetRow[];
   /** 이번에 못 읽은 탭(품목) 이름 */
   failedTabs: readonly string[];
+  /**
+   * **앱에서 지운 줄**(`assetStore.readAppDeletedStockRows`) — 그 시트 줄을 "시트에만"으로 세지 않으려고 받습니다.
+   * 안 주면 예전과 글자까지 같습니다(운영에서는 ③ W-E2 를 켜기 전까지 늘 0줄).
+   */
+  appDeleted?: readonly { category: string; sheetRow: number | null }[];
   /** 화면에 보낼 다른 줄 수(기본 MIGRATION_ROW_MAX) */
   rowMax?: number;
   /**
@@ -259,20 +279,38 @@ export function compareSheetAndDb(input: CompareInput): MigrationCompare {
     rows.set(firstRow + rows.size, asset);
   }
 
-  // ⓑ 앱 DB 쪽 — "사라짐" 표시가 붙은 줄은 세지 않습니다
+  // ⓑ 앱 DB 쪽 — "사라짐" 표시가 붙은 줄은 세지 않습니다.
+  //    **앱이 만든 줄(시트 줄 번호 없음)은 짝지을 자리가 없어** 대조에서 빼고 따로 셉니다(appOnly).
   const dbByCategory = new Map<string, Map<number, StockAssetKeyRow | StockAssetRow>>();
+  const appOnlyByCategory = new Map<string, number>();
+  let appOnly = 0;
   for (const row of input.dbRows) {
     if (row.removed_at) continue;
     const category = str(row.category);
     if (category === '') continue;
     addCategory(category);
+    const sheetRow = row.sheet_row;
+    if (typeof sheetRow !== 'number' || !Number.isFinite(sheetRow)) {
+      appOnly += 1;
+      appOnlyByCategory.set(category, (appOnlyByCategory.get(category) ?? 0) + 1);
+      continue;
+    }
     let rows = dbByCategory.get(category);
     if (!rows) {
       rows = new Map<number, StockAssetKeyRow | StockAssetRow>();
       dbByCategory.set(category, rows);
     }
-    rows.set(Number(row.sheet_row), row);
+    rows.set(sheetRow, row);
   }
+
+  // ⓒ 앱에서 지운 줄 — 그 시트 줄은 "시트에만"으로 세지 않습니다(지운 게 맞으니 손볼 것이 아님)
+  const appDeletedKeys = new Set<string>();
+  for (const r of input.appDeleted ?? []) {
+    const category = str(r.category);
+    if (category === '' || typeof r.sheetRow !== 'number' || !Number.isFinite(r.sheetRow)) continue;
+    appDeletedKeys.add(`${category}#${r.sheetRow}`);
+  }
+  const appDeleted = input.appDeleted?.length ?? 0;
 
   for (const tab of failed) addCategory(tab);
 
@@ -290,7 +328,8 @@ export function compareSheetAndDb(input: CompareInput): MigrationCompare {
     const line: MigrationCountRow = {
       category,
       sheet: sheetRows.size,
-      db: dbRows.size,
+      // 앱 DB 줄 수 = 시트와 짝지을 줄 + 앱이 만든 줄(둘 다 살아 있는 줄이라 "앱 DB 줄" 숫자는 예전 그대로)
+      db: dbRows.size + (appOnlyByCategory.get(category) ?? 0),
       onlySheet: 0,
       onlyDb: 0,
       diff: 0,
@@ -309,6 +348,8 @@ export function compareSheetAndDb(input: CompareInput): MigrationCompare {
       const row = dbRows.get(sheetRow);
       const key = `${category}#${sheetRow}`;
       if (asset && !row) {
+        // 앱에서 지운 줄이면 시트에 남아 있는 게 맞습니다 — "시트에만"으로 세지 않습니다(위 appDeleted 로 따로 셈)
+        if (appDeletedKeys.has(key)) continue;
         line.onlySheet += 1;
         push({ key, category, sheetRow, assetId: brief(asset.assetId), kind: 'only_sheet', fields: [] });
         continue;
@@ -330,7 +371,7 @@ export function compareSheetAndDb(input: CompareInput): MigrationCompare {
     counts.push(line);
   }
 
-  return { counts, rows, rowsCapped };
+  return { counts, rows, rowsCapped, appOnly, appDeleted };
 }
 
 // ───────── 점검(중복 자산번호·빈 칸) ─────────
@@ -351,10 +392,15 @@ const MODEL_ISSUE_CATEGORY = '품목항목';
 
 type Sample = MigrationIssueRow['samples'][number];
 
+/** 앱이 만든 줄은 시트 줄 번호가 없습니다(null) → 0 으로 두면 화면이 '-' 로 그립니다 */
+function sheetRowNum(v: number | null | undefined): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
 function sampleOf(row: StockAssetRow): Sample {
   return {
     category: str(row.category),
-    sheetRow: Number(row.sheet_row),
+    sheetRow: sheetRowNum(row.sheet_row),
     assetId: brief(row.asset_id),
     model: brief(row.model, 80),
   };

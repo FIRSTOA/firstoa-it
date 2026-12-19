@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
 import {
   isStockStoreError,
+  readAppDeletedStockRows,
   readModelScreenCount,
   readModelScreenRows,
   readStockAssetCount,
@@ -152,11 +153,17 @@ export async function getMigrationCompare(category?: string): Promise<MigrationC
     const assets = want ? read.assets.filter((a) => a.category === want) : read.assets;
     const failedTabs = read.failed.map((f) => f.tab).filter((tab) => !want || tab === want);
     // 품목 하나 = 값까지 보는 전체 읽기 / 전부 = 가벼운 읽기(자산번호만)
-    const dbRows = want ? await readStockAssets({ categories: [want] }) : await readStockAssetKeys();
+    // 앱에서 지운 줄은 `removed_at` 때문에 위 읽기에 안 들어와, 시트 쪽만 "시트에만"으로 남습니다 →
+    // 따로 한 번 읽어 그 줄을 빼 줍니다(③ W-E2 를 켜기 전까지는 늘 0줄짜리 가벼운 질의).
+    const [dbRows, appDeleted] = await Promise.all([
+      want ? readStockAssets({ categories: [want] }) : readStockAssetKeys(),
+      readAppDeletedStockRows(want ? [want] : undefined),
+    ]);
     const compare = compareSheetAndDb({
       assets,
       dbRows,
       failedTabs,
+      appDeleted,
       firstDataRow: STOCK_SHEET_FIRST_DATA_ROW,
     });
 
@@ -171,7 +178,8 @@ export async function getMigrationCompare(category?: string): Promise<MigrationC
 
     console.log(
       `${LOG} code=ok step=compare cat=${want || 'all'} sheet=${assets.length} db=${dbRows.length}` +
-        ` differs=${differs} failedTabs=${failedTabs.length} ms=${Date.now() - started}`,
+        ` differs=${differs} appOnly=${compare.appOnly} appDeleted=${compare.appDeleted}` +
+        ` failedTabs=${failedTabs.length} ms=${Date.now() - started}`,
     );
     return {
       ok: true,

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
+import { newAssetIdProblem } from '@/lib/inventory/createGuard';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { findInventoryAssets } from '@/lib/inventory/readSource';
 import { whatOf } from '@/lib/inventory/assetWhat';
@@ -96,6 +97,11 @@ export async function createAsset(
   if (invalid) return { ok: false, error: invalid };
 
   if (DATA_SOURCE === 'sheets') {
+    // ③ W-F0 — 시트 색인만으로는 못 잡는 중복(앱에서 번호를 바꾼 줄)을 **만들기 전에** 막습니다.
+    //   스위치(INVENTORY_CREATE_DB_GUARD)가 꺼져 있으면 앱 DB 를 한 번도 안 읽고 그냥 지나갑니다.
+    const dup = await newAssetIdProblem(asset.assetId);
+    if (dup) return { ok: false, error: dup };
+
     let out: Awaited<ReturnType<typeof createAssetInSheet>>;
     try {
       out = await createAssetInSheet(

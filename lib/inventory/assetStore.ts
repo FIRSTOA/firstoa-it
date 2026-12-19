@@ -22,6 +22,8 @@ import 'server-only';
  */
 import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { CATEGORIES } from '@/lib/types';
+// 느슨한 자산번호 열쇠(NFKC·공백 전부 뗌·대문자) — 규칙은 그 파일 **한 곳**(정규식 사본 금지)
+import { dupAssetKey } from './assetIdDup';
 import type { ModelScreenEntry } from './derive';
 import {
   INVENTORY_IMPORT_CHUNK,
@@ -117,7 +119,12 @@ export type NewModelScreenRow = StockModelValues & {
 export type StockAssetKeyRow = {
   id: string;
   category: string;
-  sheet_row: number;
+  /**
+   * 시트 줄 번호 — **앱이 만든 줄(③ W-F)은 null** 입니다(SQL 67번 ⓑ 로 not null 을 풀었음).
+   * 2026-12-20 W-F0 에서 `number` → `number | null` 로 넓혔습니다: `Number(null)` 이 **0** 이 되어
+   * 앱이 만든 줄이 `품목#0` 으로 대조에 섞여 들어가던 것을 막으려고요(lib/inventory/compare.ts).
+   */
+  sheet_row: number | null;
   asset_id: string;
   sheet_fingerprint: string;
   removed_at: string | null;
@@ -1516,6 +1523,146 @@ export async function readAssetIdDbRowsByNumber(assetId: string): Promise<AssetI
         history: r.history == null ? '' : String(r.history),
       })),
   };
+}
+
+// ───────── ③ W-F0 — 새 줄 중복 막기 · 앱이 지운 줄 (2026-12-20) ─────────
+//
+// 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-F(겹친 자산번호 막기는 **앱 쓰기 길에서** — W13).
+// 부르는 곳: `lib/inventory/createGuard.ts`(중복 막기) · `app/inventory-migration/actions.ts`(대조 정리) 둘뿐입니다.
+// 둘 다 **읽기만** 하고 **예외를 던지지 않습니다**(쓰기 길에서 부르므로 — 못 읽으면 부르는 쪽이 멈춰야 함).
+
+/** 그 자산번호를 쓰고 있는 **살아 있는** 줄 하나(중복 막기에 필요한 칸만 — 비고·사양·금액은 안 읽음) */
+export type LiveAssetIdRow = {
+  id: string;
+  category: string;
+  /** 앱이 만든 줄이면 null */
+  sheetRow: number | null;
+  /** 담긴 글자 그대로(열쇠로 접기 전) */
+  assetId: string;
+};
+
+export type LiveAssetIdResult =
+  | { kind: 'ok'; rows: LiveAssetIdRow[] }
+  /** 표가 없음(SQL 57번 전) 또는 칸 주인 칸이 없음(SQL 67번 전) — 중복을 못 보는 상태 */
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/**
+ * 자산번호 여러 개를 **한 번에** 보고 "이미 쓰고 있는 살아 있는 줄"을 돌려줍니다(③ W-F0 중복 막기).
+ *
+ * 거르기는 쓰기 길과 **같습니다** — 시트에서 사라진 줄(`removed_at`)·앱에서 지운 줄(`app_deleted_at`)은
+ * **없는 것으로** 봅니다(= 그 번호로 다시 등록할 수 있음 — W-E2 로 지운 기기를 다시 넣는 길이 막히지 않게).
+ *
+ * 글자 변형은 `readRowUpdateRow`·`readReserveRow` 와 **같은 방식**(앞뒤 공백 뗀 글자 · 대문자 · 소문자)에
+ * **공백을 뗀 느슨한 열쇠**(`A 0001` 로 적고 `A0001` 로 담긴 줄) 둘을 더해 찾습니다.
+ * 알고 가는 것: 반대 경우(담긴 값에 가운데 공백이 있고 찾는 값엔 없음)는 못 찾습니다 —
+ * 그런 줄은 `/inventory-migration` 의 **겹친 자산번호** 점검에 잡힙니다.
+ */
+export async function readLiveAssetIdRows(assetIds: readonly string[]): Promise<LiveAssetIdResult> {
+  const wanted: string[] = [];
+  for (const raw of assetIds) {
+    const text = String(raw ?? '').trim();
+    if (!text) continue;
+    const loose = dupAssetKey(text);
+    for (const v of [text, text.toUpperCase(), text.toLowerCase(), loose, loose.toLowerCase()]) {
+      if (v) wanted.push(v);
+    }
+  }
+  const variants = [...new Set(wanted)];
+  if (!variants.length) return { kind: 'ok', rows: [] };
+
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+
+  type Raw = {
+    id?: string | null;
+    category?: string | null;
+    sheet_row?: number | null;
+    asset_id?: string | null;
+  };
+  const out: LiveAssetIdRow[] = [];
+  for (const part of chunks(variants, KEY_CHUNK)) {
+    for (let from = 0; ; from += INVENTORY_READ_PAGE) {
+      let data: unknown;
+      let error: PgErr;
+      try {
+        const res = await sb
+          .from(STOCK_ASSETS_TABLE)
+          .select('id,category,sheet_row,asset_id')
+          .in('asset_id', part)
+          .is('removed_at', null)
+          .is('app_deleted_at', null)
+          .order('id', { ascending: true })
+          .range(from, from + INVENTORY_READ_PAGE - 1);
+        data = res.data;
+        error = res.error;
+      } catch {
+        return { kind: 'failed', code: 'network' };
+      }
+      if (error) {
+        if (isMissingStockTable(error)) return { kind: 'no_table' };
+        if (isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+        const code = String(error?.code ?? 'unknown');
+        console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readLiveAssetIdRows pg=${code}`);
+        return { kind: 'failed', code };
+      }
+      const rows = (Array.isArray(data) ? data : []) as Raw[];
+      for (const r of rows) {
+        out.push({
+          id: String(r.id ?? ''),
+          category: String(r.category ?? ''),
+          sheetRow: typeof r.sheet_row === 'number' ? r.sheet_row : null,
+          assetId: String(r.asset_id ?? ''),
+        });
+      }
+      if (rows.length < INVENTORY_READ_PAGE) break;
+    }
+  }
+  return { kind: 'ok', rows: out };
+}
+
+/** **앱에서 지운 줄**(시트에는 그대로 남아 있음) — 대조 화면이 그 시트 줄을 '시트에만' 으로 세지 않게 */
+export type AppDeletedStockRow = { category: string; sheetRow: number | null; assetId: string };
+
+/**
+ * 앱에서 지운 줄 목록(③ W-E2 `markStockAssetAppDeleted` 가 찍은 줄).
+ * **칸이 없으면(SQL 67번 전) 빈 목록** — 그때는 앱이 지운 줄이 있을 수 없습니다. 그 밖 오류는 던집니다.
+ * 운영에서는 보통 0줄이라 아주 가벼운 질의입니다.
+ */
+export async function readAppDeletedStockRows(categories?: readonly string[]): Promise<AppDeletedStockRow[]> {
+  const sb = admin();
+  const cats = categories && categories.length ? [...new Set(categories.map((c) => String(c ?? '')))] : null;
+  type Raw = { category?: string | null; sheet_row?: number | null; asset_id?: string | null };
+  const out: AppDeletedStockRow[] = [];
+  for (let from = 0; ; from += INVENTORY_READ_PAGE) {
+    let q = sb
+      .from(STOCK_ASSETS_TABLE)
+      .select('category,sheet_row,asset_id')
+      .not('app_deleted_at', 'is', null);
+    if (cats) q = q.in('category', cats);
+    const { data, error } = await q
+      .order('category', { ascending: true })
+      .order('sheet_row', { ascending: true, nullsFirst: false })
+      .range(from, from + INVENTORY_READ_PAGE - 1);
+    if (error) {
+      // SQL 67번 전 — 칸이 없으면 앱이 지운 줄도 있을 수 없습니다(옛 모양 그대로 돌아감)
+      if (isMissingStockColumn(error, 'app_deleted_at')) return [];
+      throw storeFail('readAppDeletedStockRows', error);
+    }
+    const rows = (Array.isArray(data) ? data : []) as Raw[];
+    for (const r of rows) {
+      out.push({
+        category: String(r.category ?? ''),
+        sheetRow: typeof r.sheet_row === 'number' ? r.sheet_row : null,
+        assetId: String(r.asset_id ?? ''),
+      });
+    }
+    if (rows.length < INVENTORY_READ_PAGE) return out;
+  }
 }
 
 /**

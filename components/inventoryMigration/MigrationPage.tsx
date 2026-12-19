@@ -436,6 +436,16 @@ export default function MigrationPage() {
                 <Band tone="amber">못 읽은 탭이 있어요. 주황으로 표시한 품목의 숫자는 믿지 마세요.</Band>
               )}
               <CountTable rows={cmpCounts} />
+              {/* 앱이 만든 줄·앱에서 지운 줄은 시트와 짝지을 자리가 없어 위 대조에서 뺐습니다(③ W-F0) */}
+              {(cmp.compare.appOnly > 0 || cmp.compare.appDeleted > 0) && (
+                <div className="mg-note">
+                  {cmp.compare.appOnly > 0 && <>앱에서 만든 줄 {n(cmp.compare.appOnly)}줄(시트에 없는 게 맞아요). </>}
+                  {cmp.compare.appDeleted > 0 && (
+                    <>앱에서 지운 줄 {n(cmp.compare.appDeleted)}줄(시트에는 남아 있는 게 맞아요). </>
+                  )}
+                  위 대조 숫자에는 넣지 않았어요.
+                </div>
+              )}
 
               <h3 className="mg-h">다른 줄 목록</h3>
               <MobileFilterRows>

@@ -15,6 +15,8 @@ import 'server-only';
  *  - works 읽기가 실패하면 `it_rental_list` 사본으로 **대신하지 않고 등록 전체를 거절**(사본은 마지막 반영 때 값이라
  *    이미 끝난 임대를 임대중으로 넣을 수 있음).
  *  - IT재고 탭이 **하나라도** 못 읽히면 등록 전체를 거절(못 읽음을 "없음"으로 보면 멀쩡한 기기의 중복 줄이 생김).
+ *  - ③ W-F0 — 시트에 더해 **앱 DB 에도 그 번호가 있는지** 묶음 앞에서 한 번에 봄(`createGuard.checkNewAssetIds`).
+ *    스위치가 꺼져 있으면 앱 DB 를 안 읽고, 못 살펴봤으면(표·연결) **한 대도 만들지 않습니다**.
  *  - 비고는 `임대리스트 등록` 여섯 글자만(`새기기`·날짜·업체명·'/' 금지), 자산 이력 메모만 거래처·순번·납품일(YYYY-MM-DD).
  *  - 자산 이력 `to_location`·`to_status` 는 **null**(위치가 '임대중' 이면 "오늘 나간 기기"로 세어짐 — 설계 §6-3).
  *  - append 에서 던진 기기는 "안 만들어짐"이 아니라 **"모름(시트 확인)"** — 다시 하기는 works·IT재고를 처음부터 다시 읽습니다.
@@ -23,6 +25,7 @@ import 'server-only';
  */
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
+import { checkNewAssetIds, createGuardKey } from '@/lib/inventory/createGuard';
 import { createAssetInSheet, fillAutoFormulas, isSheetWriteRefused, listAllAssets } from '@/lib/inventory/sheets';
 import { isQuotaFailure } from '@/lib/inventory/tabRead';
 import { overhaulAssetKey } from '@/lib/overhaulSpec/config';
@@ -240,6 +243,18 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
 
   const head = keys.slice(0, REGISTER_BATCH_MAX);
   const over = keys.slice(REGISTER_BATCH_MAX);
+
+  // 4') ③ W-F0 — 앱 DB 에도 그 번호가 있는지 **묶음 앞에서 한 번에**(기기마다 왕복이 늘지 않게, 최대 20개 → 질의 1번).
+  //     시트에 옛 번호가 남은 기기(앱에서 번호를 바꾼 줄)는 시트만 보면 "없음"으로 보여 줄이 하나 더 생깁니다.
+  //     스위치가 꺼져 있으면 앱 DB 를 한 번도 안 읽습니다. 못 살펴봤으면 **한 대도 만들지 않습니다**.
+  const dbGuard = await checkNewAssetIds(head);
+  if (dbGuard.kind === 'blocked') {
+    console.error('[rental-gap] 등록 — 앱 DB 중복 확인 실패 code=%s ms=%d', dbGuard.code, Date.now() - t0);
+    return fail(dbGuard.code, dbGuard.message);
+  }
+  const dbTaken = dbGuard.kind === 'ok' ? dbGuard.taken : null;
+  const dbWhere = dbGuard.kind === 'ok' ? dbGuard.where : null;
+
   const targets: { key: string; line: GapRentalLine; category: GapCategory }[] = [];
   for (const key of head) {
     const line = candidate.get(key) ?? null;
@@ -258,6 +273,11 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
     }
     if (stockKeys.has(key)) {
       put(key, line, 'exists', 'IT재고에 이미 줄이 있어요 — 만들지 않았어요.');
+      continue;
+    }
+    if (dbTaken?.has(createGuardKey(key))) {
+      const where = dbWhere?.get(createGuardKey(key)) ?? '';
+      put(key, line, 'exists', `IT재고(앱 DB)${where ? ` ${where}` : ''}에 이미 같은 자산번호가 있어요 — 만들지 않았어요.`);
       continue;
     }
     targets.push({ key, line, category: line.category });
