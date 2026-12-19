@@ -127,7 +127,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
 export const INVENTORY_DB_WRITE_CATEGORIES: readonly string[] = [
   '기타주변기기',
   '빔프로젝트',
-  // '모니터',
+  '모니터',
   // '노트북',
   // '데스크탑',
 ];
