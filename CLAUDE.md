@@ -1289,6 +1289,20 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
   `deleteInventoryAsset` 은 한 겹 더 — **품목을 알고 그 품목이 앱 DB 길이면 `not_found` 여도 시트 줄을 안 지움**(아직 안 담긴 새 줄일 수 있음). `readRowUpdateRow` 는 이제 `removed_at`·`app_deleted_at` 으로 **거르지 않고 다 읽어 JS 에서 가름**(limit 10).
 - **알고 감**: ⓐ **앱에서 지운 줄이 시트에 남음**(일부러 — ★1). 시트를 읽는 곳(실재고 조사·`rentalGapRegister`)에 계속 보이고, **같은 번호로 새로 등록하면 `createAssetInSheet` 가 "이미 존재하는 자산번호"로 거절** → 품목 바꾸기를 할 길이 사실상 없어짐(**W-F 와 같이 풀 것**) ⓑ "응답 모름"은 확실히 안 쓴 게 아님(다시 누르면 `updated_at` 이 달라 `conflict` 라 두 번 쓰이진 않음) ⓒ 겹친 자산번호가 있으면 그 품목에서 **수정·지우기·사양이 전부 막힘**(어느 줄인지 못 골라서) — 켜기 전 `/inventory-migration` 에서 0 으로 ⓓ 사양 창 `autoCalc` 가 늘 true → "굳은 줄" 경고가 사라짐.
 - **켜기 전 체크**(`config.ts` 주석 ⓐ~ⓖ): SQL 67번 · 겹친 자산번호 0 · `앱 계산 대조` 「다른 칸」 0 · `export-device` 켜짐 · **읽기 scope 넷** · 켤 때 **integration-rules 전·후 2회**(W20) · 첫 한 대는 사용자와 같이.
+### ③단계 W-G — 자산번호 바꾸기를 앱 DB 로 (스위치 꺼진 채 배포) — 2026-12-20
+
+설계 §4 W-G. **W-E2 와 같은 커밋에서 켤 것** — 겹친 자산번호를 고치는 유일한 길이 `🔢 자산번호 바꾸기`인데, W-E2 가 켜지면 겹친 번호 기기는 쓰기가 거절되므로(`duplicate`) 고칠 길까지 막히면 안 됨. 그래서 순서를 W-F(새 줄)보다 앞으로 당겼음(사용자 2026-12-20 질문 "e2켜지면 자산번호를 계속 바꿀 수 없다고?").
+- **켜기 = 한 줄** `INVENTORY_DB_WRITE_SCOPES` 의 `// 'asset-id',` 주석 풀기. **★ 반드시 `// 'row-update',` 와 같은 커밋에서** — `inventoryAssetIdToDb(category)` 가 **둘 다** 보므로 `'asset-id'` 만 켜면 아무 품목에서도 앱 DB 길로 안 감(동작 변화 0). `'row-update'` 만 켜면 자산번호 바꾸기가 `paused` 로 막힘. 품목은 `INVENTORY_DB_WRITE_CATEGORIES` 가 또 거름(빠진 품목 = `category_off` 거절 — 시트가 원본인 품목에서 번호만 앱에 바꾸면 그 줄이 시트와 끊기므로 **일부러 막음**).
+- **줄은 `id` 로 지정** — 미리 보기(`assetIdPreview.ts`)가 `rowId`(= `it_stock_assets.id`)를 주고 화면이 되돌려 보냄. **`Asset` 타입에는 넣지 말 것**(영업웹 창구로 샘). 쓰기 직전 **네 가지 재확인**(품목·옛 번호 열쇠·시리얼 뒤 4자리·모델명) — 겹친 번호에서 엉뚱한 줄을 막는 마지막 벽. `sheet_row` 가 null 이면 `app_made` 거절(기록 표 `row_number` 가 not null — W-F 때 SQL 로 풂).
+- **겹친 번호를 뚫는 새 읽기 `readAssetIdDbRow(id)`** — W-E2 의 `readRowUpdateRow`(같은 번호 2줄↑ = `duplicate` 거절)를 **쓰지 않음**. `id` 한 줄만 읽고 **번호로 줄을 찾지 않음**. 미리 보기 후보는 `readAssetIdDbRowsByNumber`(limit 20).
+- **쓰기 = 한 문장**(`writeRowUpdateCells`) — 자산번호와 비고를 **같이** 씀(시트 길의 "비고 먼저 → 번호 나중" 반쯤 쓴 상태가 구조적으로 사라짐). 조건 = `id` + `removed_at is null` + `app_deleted_at is null` + `updated_at` + `asset_id` 원문 (+ **비고를 쓸 때만** `history` 원문). 영향 0 줄 = `row_changed`(재시도 0).
+  **비고를 안 쓸 때 `.eq('history')` 를 뺀 것은 일부러** — `set_updated_at` 트리거가 BEFORE UPDATE FOR EACH ROW 라 `updated_at` 조건이 줄 전체를 지키고, 8,000자 비고를 조건에 넣으면 PostgREST 질의 주소가 2만 자를 넘어 **414** 가 남(연동희 확인).
+- **`app_fields` = `['asset_id','history']`**(`ASSET_ID_VALUE_FIELDS`) — 값 update 와 **같은 문장**. **비고를 안 쓰는 경우(`already`·`unsafe`)에도 둘 다 claim**(안 하면 나중에 담기가 되살아나며 꼬리가 사라짐).
+- **`noteAssetIdWritten` 방어 한 줄**(`writeThrough.ts` — 이 파일의 유일한 로직 수정): 그 품목의 줄 수정이 앱 DB 로 켜져 있으면 **비고를 안 적음**. 그 함수는 칸 주인을 안 봐서 시트에서 읽은 **옛 비고**로 앱이 고쳐 둔 비고를 덮음(위치·회수 꼬리·`새기기` 가 통째로 사라짐). 지금 구조에선 닿을 일이 없지만 스위치 조합이 바뀌어도 값이 안 사라지게 막아 둠.
+- **새 번호 "이미 있음" 검사** = 살아 있는 앱 DB 줄만(`removed_at`·`app_deleted_at` null), 공백 변형 둘 다, **읽기 실패 = 거절**(`stock_read` — "없음"으로 안 봄). `listAllAssets` 안 부름. **`asset_id` 에 DB 유일 색인이 없어(④단계 예정) 이 검사가 유일한 방어.**
+- 구글 호출 = 미리 보기 1·쓰기 2 → **전부 0**. 자산 이력 두 줄·`followAssetId` 여섯 표·잠금 기록 표 `it_asset_id_changes`·꼬리 `구번호 …` 규칙·한 요청 한 대·60초 쿨다운·핸드폰 숨김은 **그대로**.
+- **알고 감**: ⓐ 바꾼 줄은 구글시트와 **영구히 끊김** — 담기가 `ownerConflict` 로 그 줄을 통째로 건너뜀(안내 글을 두 까닭 다 적게 고침) ⓑ **두 사람이 서로 다른 줄을 동시에 같은 새 번호로** 바꾸면 둘 다 통과할 수 있음(줄 잠금은 줄마다 — 확률 낮음, 켜기 전 보완 권고) ⓒ 가운데 공백 든 번호(`A 0001` vs `A0001`)는 `ilike` 가 못 잡음(겹침 점검은 잡음) ⓓ 시트에 막 추가했지만 아직 안 담긴 번호는 중복 검사에 안 보임(시트가 IT 전용 읽기라 허용 범위) ⓔ 잠금보다 **먼저** 줄을 읽음(잠금 열쇠를 DB 값으로 잡아야 하므로 — 그 틈의 변화는 조건부 update 가 `row_changed` 로 잡음).
+- integration-rules 통과 · qa-checker 통과(2026-12-20).
 ### '수리중' = 시트 위치 ∪ 수리 보냄(입고대기 수리입고예정) — 2026-12-17
 
 사용자 "입고대기에 수리입고 대기면 메인화면에 수리중에도 카운트가 되어야해". 수리를 보내는 길이 둘인데 한쪽만 세어지고 있었음:

@@ -33,7 +33,12 @@ import 'server-only';
  */
 import type { Asset } from '@/lib/types';
 import { applyWrittenCells, isStockStoreError, type StockCellPatch, type StockValueField } from './assetStore';
-import { INVENTORY_IMPORT_ENABLED, INVENTORY_WRITE_LOG_TAG, INVENTORY_WRITE_THROUGH } from './config';
+import {
+  INVENTORY_IMPORT_ENABLED,
+  INVENTORY_WRITE_LOG_TAG,
+  INVENTORY_WRITE_THROUGH,
+  inventoryRowUpdateToDb,
+} from './config';
 import type { CellWrite, WritableRole } from './sheetCellPlan';
 
 /**
@@ -202,6 +207,13 @@ export async function noteReservationWritten(input: {
 /**
  * 자산번호 바꾸기(자산번호·비고 두 칸)가 **성공한 뒤** — `writeAssetIdCells` 가 부릅니다.
  * 찾을 때는 **옛 자산번호**로(아직 앱 DB 에는 옛 번호가 들어 있음), 적을 때는 새 번호로.
+ *
+ * ★ ③ W-G 방어 한 줄 — **그 품목의 줄 수정이 앱 DB 로 켜져 있으면 비고(history)를 적지 않습니다.**
+ *   이 파일의 다른 함수와 달리 여기만 예외를 두는 까닭: 그 품목은 비고가 **앱이 원본**(`app_fields` 에 'history')인데
+ *   `applyWrittenCells` 는 칸 주인을 보지 않아, 시트에서 읽은 **옛 비고**로 앱이 고쳐 둔 비고를 조용히 덮습니다
+ *   (위치·회수 꼬리·`새기기` 가 통째로 사라짐). 자산번호 칸은 그 길에서 앱이 안 쓰므로 그대로 적습니다.
+ *   지금 구조에서는 여기까지 올 일이 없지만(그 품목은 `assetIdChange` 가 앱 DB 길로 보내거나 'paused'),
+ *   스위치 조합이 바뀌어도 값이 조용히 사라지지 않게 막아 둡니다.
  */
 export async function noteAssetIdWritten(input: {
   category: string;
@@ -213,7 +225,7 @@ export async function noteAssetIdWritten(input: {
 }): Promise<void> {
   if (!writeThroughOn()) return;
   const values: StockCellPatch = { asset_id: String(input.newAssetId ?? '').trim() };
-  if (input.history !== null) values.history = String(input.history).trim();
+  if (input.history !== null && !inventoryRowUpdateToDb(input.category)) values.history = String(input.history).trim();
   await run('assetid', input.category, () =>
     applyWrittenCells({
       category: input.category,

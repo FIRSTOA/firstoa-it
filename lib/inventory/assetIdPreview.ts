@@ -1,21 +1,33 @@
 import 'server-only';
 
 import { DATA_SOURCE } from '@/lib/dataSource';
-import { inventoryRowUpdateToDbAny } from '@/lib/inventory/config';
+import { inventoryAssetIdToDb, inventoryAssetIdToDbAny, inventoryRowUpdateToDbAny } from '@/lib/inventory/config';
+import { readAssetIdDbRowsByNumber } from '@/lib/inventory/assetStore';
 import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { listAllAssets } from '@/lib/inventory/sheets';
+import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { assetIdKey, isAssetIdCategory, maskSerialTail } from '@/lib/inventory/assetIdRules';
 
 /**
  * 자산번호 바꾸기 ① — 영향 미리 보기(읽기만). 설계 docs/tasks/2026-12-17-asset-id-change.md §3·§5-1·A18.
- * 구글시트 listAllAssets 1회 + Supabase 숫자 세기(count head)만. 쓰기 0 · 캐시 0 · revalidatePath 0.
- * 로그는 code·품목·줄번호·ms 만(자산번호·모델·시리얼·비고 금지). Supabase 오류는 code 만.
+ * 쓰기 0 · 캐시 0 · revalidatePath 0. 로그는 code·건수·ms 만(자산번호·모델·시리얼·비고 금지). Supabase 오류는 code 만.
+ *
+ * 읽는 곳은 둘 중 하나(③ W-G, 2026-12-20):
+ *  - **시트 길**(기본) — `listAllAssets` 1회 + Supabase 숫자 세기(count head).
+ *  - **앱 DB 길**(`inventoryAssetIdToDbAny()`) — 그 번호 줄만 Supabase 에서 1회 + 숫자 세기. 구글시트 호출 0.
+ *    켠 뒤에는 시트 자산번호 칸이 낡기 시작하므로(앱 DB 에만 새 번호를 씀) **시트로 보면 틀린 답**이 나옵니다.
  */
 
 export type AssetIdPreviewInput = { assetId: string; category?: string };
 
 export type AssetIdPreviewRow = {
+  /**
+   * ③ W-G — 앱 DB 줄 id(`it_stock_assets.id`). 화면이 그대로 돌려보내면 서버가 **이 id 로만** 그 줄을 고칩니다.
+   * 시트 길에서는 빈 글자. **`Asset` 타입에는 넣지 마세요**(영업웹 창구로 샙니다).
+   */
+  rowId: string;
   category: string;
+  /** 시트 줄 번호. 앱이 만든 줄(W-F 뒤)은 0 */
   sheetRow: number;
   assetId: string;
   model: string;
@@ -23,6 +35,12 @@ export type AssetIdPreviewRow = {
   serialTail: string;
   location: string;
   status: string;
+  /**
+   * 지금 이 줄은 못 바꿈 —
+   *  `app_made` 앱이 만든 줄(시트 줄 번호가 없어 기록 표에 못 남김) ·
+   *  `category_off` 그 품목은 아직 구글시트가 원본(그 품목을 앱 DB 로 켠 뒤에)
+   */
+  blocked?: 'app_made' | 'category_off';
 };
 
 export type AssetIdUses = {
@@ -41,6 +59,8 @@ export type AssetIdUses = {
 export type AssetIdPreview =
   | {
       ok: true;
+      /** 어디서 읽었나 — 'db' 면 구글시트를 한 번도 안 읽었고, 바꾸기도 앱 DB 에만 씁니다 */
+      from: 'sheets' | 'db';
       /** 같은 번호를 가진 줄 전부(힌트 품목이 있으면 그 품목 줄이 먼저) */
       rows: AssetIdPreviewRow[];
       /** inSheet = 못 읽은 탭이 있으면 null(모름) */
@@ -70,43 +90,89 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
   if (DATA_SOURCE !== 'sheets') {
     return { ok: false, code: 'off', message: '지금은 구글시트 연동 중이 아니라 이 기능이 꺼져 있어요.' };
   }
-  // ③ W-E2 ★2 — 바꾸기가 막혀 있으면 미리 보기도 열지 않습니다(시트 1회 읽기도 아낌)
-  if (inventoryRowUpdateToDbAny()) {
+  const from: 'sheets' | 'db' = inventoryAssetIdToDbAny() ? 'db' : 'sheets';
+  // ③ W-E2 ★2 — 줄 수정이 앱 DB 로 갔는데 자산번호 바꾸기는 아직 시트 길이면 막습니다
+  //   (시트 길이 시트 비고를 읽어 앱 DB 에 되적는데, 그러면 앱에서 고친 비고가 조용히 사라집니다).
+  //   ③ W-G 로 `'asset-id'` 를 같이 켜면 여기를 지나 앱 DB 길로 갑니다.
+  if (from === 'sheets' && inventoryRowUpdateToDbAny()) {
     return { ok: false, code: 'paused', message: '자산번호 바꾸기는 지금 잠시 막혀 있어요 — IT재고를 앱 DB 로 옮기는 중이에요(그 사이에 번호를 바꾸면 앱에서 고친 비고가 조용히 사라집니다).' };
   }
 
-  // 1) 시트 1회 — 전체를 열쇠로 비교(findAssetsInSheets 는 한 줄만 돌려줘서 중복을 못 셈)
-  let read;
-  try {
-    read = await listAllAssets();
-  } catch {
-    console.warn(`${logTag} code=sheet_fail ms=${Date.now() - started}`);
-    return { ok: false, code: 'sheet', message: '시트를 읽지 못했어요 — 잠시 뒤 다시 열어 주세요.' };
-  }
-  const sheetFailed = read.failed.map((f) => f.tab);
-  const matches = read.assets.filter((a) => assetIdKey(a.assetId) === key);
-  const categories = Array.from(new Set(matches.map((a) => a.category)));
+  // 1) 그 번호의 줄 찾기 — 앱 DB 길이면 Supabase 1회(구글시트 0회), 아니면 시트 1회
+  //    (시트 길은 전체를 열쇠로 비교 — findAssetsInSheets 는 한 줄만 돌려줘서 중복을 못 셉니다)
+  let sheetFailed: string[] = [];
+  let categories: string[] = [];
   let missingRow = false;
   const rows: AssetIdPreviewRow[] = [];
-  for (const a of matches) {
-    if (!isAssetIdCategory(a.category) || typeof a.sheetRow !== 'number') {
-      missingRow = true;
-      continue;
+
+  if (from === 'db') {
+    const read = await readAssetIdDbRowsByNumber(rawId);
+    if (read.kind === 'no_table') {
+      console.warn(`${logTag} code=db_no_table ms=${Date.now() - started}`);
+      return { ok: false, code: 'stock_no_table', message: 'IT재고 표(앱 DB)가 아직 준비되지 않았어요 — SQL 67번을 먼저 해 주세요.' };
     }
-    rows.push({
-      category: a.category,
-      sheetRow: a.sheetRow,
-      assetId: a.assetId,
-      model: a.model,
-      serialTail: maskSerial(a.serialNo),
-      location: a.location,
-      status: a.status,
-    });
+    if (read.kind !== 'ok') {
+      console.warn(`${logTag} code=db_fail ms=${Date.now() - started}`);
+      return { ok: false, code: 'stock_read', message: 'IT재고(앱 DB)를 읽지 못했어요 — 잠시 뒤 다시 열어 주세요.' };
+    }
+    categories = Array.from(new Set(read.rows.map((r) => r.category)));
+    for (const r of read.rows) {
+      if (!isAssetIdCategory(r.category)) {
+        missingRow = true;
+        continue;
+      }
+      rows.push({
+        rowId: r.id,
+        category: r.category,
+        sheetRow: r.sheetRow ?? 0,
+        assetId: r.assetId,
+        model: r.model,
+        serialTail: maskSerial(r.serialNo),
+        location: r.location,
+        // 비고(history)는 **상태 계산에만** — 업체명이 섞여 있어 브라우저로 안 내보냅니다
+        status: parseLocationStatus_(r.location, r.category, r.history).status,
+        blocked: r.sheetRow == null ? 'app_made' : inventoryAssetIdToDb(r.category) ? undefined : 'category_off',
+      });
+    }
+  } else {
+    let read;
+    try {
+      read = await listAllAssets();
+    } catch {
+      console.warn(`${logTag} code=sheet_fail ms=${Date.now() - started}`);
+      return { ok: false, code: 'sheet', message: '시트를 읽지 못했어요 — 잠시 뒤 다시 열어 주세요.' };
+    }
+    sheetFailed = read.failed.map((f) => f.tab);
+    const matches = read.assets.filter((a) => assetIdKey(a.assetId) === key);
+    categories = Array.from(new Set(matches.map((a) => a.category)));
+    for (const a of matches) {
+      if (!isAssetIdCategory(a.category) || typeof a.sheetRow !== 'number') {
+        missingRow = true;
+        continue;
+      }
+      rows.push({
+        rowId: '',
+        category: a.category,
+        sheetRow: a.sheetRow,
+        assetId: a.assetId,
+        model: a.model,
+        serialTail: maskSerial(a.serialNo),
+        location: a.location,
+        status: a.status,
+      });
+    }
   }
   if (hint) rows.sort((x, y) => Number(y.category === hint) - Number(x.category === hint));
   if (rows.length === 0 && sheetFailed.length === 0) {
     console.warn(`${logTag} code=row_missing ms=${Date.now() - started}`);
-    return { ok: false, code: 'row_missing', message: '시트에서 이 기기를 찾지 못했어요 — 🔄 다시 읽은 뒤 열어 주세요.' };
+    return {
+      ok: false,
+      code: 'row_missing',
+      message:
+        from === 'db'
+          ? 'IT재고에서 이 기기를 찾지 못했어요 — 🔄 다시 읽은 뒤 열어 주세요.'
+          : '시트에서 이 기기를 찾지 못했어요 — 🔄 다시 읽은 뒤 열어 주세요.',
+    };
   }
 
   // 2) 앱 DB 숫자 — 표·칸이 없거나 실패하면 그 항목만 null
@@ -144,18 +210,32 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
     ]);
   }
 
-  // 3) 경고 — 고정 글자만
-  const warnings: string[] = [
-    '업체명·종료일·오버홀 칸이 비게 돼요(시트 수식이 자산번호로 찾아요).',
-    '임대리스트(works)는 앱이 못 고쳐요 — works 에서 사람이 바꿔야 해요.',
-  ];
+  // 3) 경고 — 고정 글자만(자산번호·모델·업체명 금지)
+  const warnings: string[] =
+    from === 'db'
+      ? [
+          // 시트 수식(업체명·종료일·오버홀 펼침) 이야기는 앱 DB 길에서는 해당 없음 — 대신 시트가 낡는다는 것을 알림
+          '구글시트에는 안 바뀌어요 — 그 줄은 옛 번호 그대로 남아요(이제 앱이 원본이에요).',
+          '임대리스트(works)는 앱이 못 고쳐요 — works 에서 사람이 바꿔야 해요.',
+        ]
+      : [
+          '업체명·종료일·오버홀 칸이 비게 돼요(시트 수식이 자산번호로 찾아요).',
+          '임대리스트(works)는 앱이 못 고쳐요 — works 에서 사람이 바꿔야 해요.',
+        ];
   if (missingRow) warnings.push('줄 번호를 알 수 없는 줄이 있어 목록에서 뺐어요.');
   if (rows.length > 1) warnings.push('같은 번호가 IT재고에 여러 줄 있어요 — 바꾸려는 줄이 맞는지 꼭 확인하세요.');
   if (sheetFailed.length > 0) warnings.push('못 읽은 탭이 있어 같은 번호가 몇 줄인지 알 수 없어요.');
+  if (rows.some((r) => r.blocked === 'category_off')) {
+    warnings.push('그 품목은 아직 구글시트가 원본이라 지금은 못 바꿔요 — 그 품목을 앱 DB 로 켠 뒤에 해 주세요.');
+  }
+  if (rows.some((r) => r.blocked === 'app_made')) {
+    warnings.push('앱에서 만든 줄은 아직 자산번호를 못 바꿔요(시트 줄 번호가 없어 기록을 못 남겨요).');
+  }
 
-  console.info(`${logTag} code=ok rows=${rows.length} ms=${Date.now() - started}`);
+  console.info(`${logTag} code=ok from=${from} rows=${rows.length} ms=${Date.now() - started}`);
   return {
     ok: true,
+    from,
     rows,
     sameNumber: { inSheet: sheetFailed.length > 0 ? null : rows.length, categories },
     uses,

@@ -19,6 +19,9 @@
 .aid-row input{grid-row:1 / span 2; width:18px; height:18px;}
 .aid-row-main{overflow-wrap:anywhere;}
 .aid-row-sub{font-size:12px; color:var(--ink-500); overflow-wrap:anywhere;}
+/* ③ W-G — 지금은 못 바꾸는 줄(앱이 만든 줄 · 아직 시트가 원본인 품목) */
+.aid-row.off,.aid-one.off{opacity:.6; cursor:default; background:var(--ink-50, #f8fafc);}
+.aid-row-off{margin-top:4px; font-size:12px; color:#92400e;}
 
 .aid-uses{display:flex; flex-wrap:wrap; gap:6px;}
 .aid-use{font-size:12px; padding:3px 10px; border-radius:999px; background:var(--ink-100); color:var(--ink-700); white-space:nowrap;}

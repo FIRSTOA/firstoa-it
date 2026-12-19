@@ -649,7 +649,7 @@ function messageOf(counts: InventoryImportCounts, skipped: readonly string[], mo
   if (counts.failed) tail.push(`값이 너무 긴 ${counts.failed}줄은 담지 못했어요`);
   if (counts.ownerConflict) {
     tail.push(
-      `앱에서 고친 ${counts.ownerConflict}줄은 시트 자산번호가 달라 건드리지 않았어요 — 시트에서 줄을 지웠거나 끼워 넣었을 수 있어요`,
+      `시트 자산번호가 다른 ${counts.ownerConflict}줄은 건드리지 않았어요 — 앱에서 자산번호를 바꿨거나(정상), 시트에서 줄을 지웠거나 끼워 넣은 거예요`,
     );
   }
   if (skipped.length) tail.push(`${skipped.join('·')} 탭은 못 읽어 통째로 건너뛰었어요(그 품목 줄은 건드리지 않았어요)`);

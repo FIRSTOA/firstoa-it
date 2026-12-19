@@ -1306,6 +1306,218 @@ export async function markStockAssetAppDeleted(input: {
   return (Array.isArray(data) ? data.length : 0) > 0 ? { kind: 'written' } : { kind: 'conflict' };
 }
 
+// ───────── ③ W-G — 자산번호 바꾸기(앱 DB) ─────────
+//
+// 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-G · 검사실(연동희) 사전 검사 매듭 ①~⑥.
+// 부르는 곳은 `lib/inventory/assetIdChange.ts`(바꾸기)·`assetIdPreview.ts`(미리 보기) 둘뿐입니다.
+//
+// ★ 위 줄 수정 길(readRowUpdateRow)과 **일부러 다른 점 하나** — 여기서는 **같은 번호가 두 줄이어도 거절하지 않습니다.**
+//   이 기능이 고치려는 것이 바로 **겹친 자산번호**라서요. 대신 안전핀을 넷 둡니다:
+//     ⓐ 사람이 미리 보기 목록에서 **줄 하나(id)를 직접 고름** → 번호로 줄을 찾지 않음
+//     ⓑ 쓰기 직전 그 `id` 한 줄을 다시 읽어 **품목·옛 자산번호·시리얼 뒤 4자리·모델명**이 화면이 본 값과 같은지
+//     ⓒ 한 문장 조건부 update — `updated_at` + `asset_id` + `history` **원문**이 그대로일 때만(영향 0 이면 conflict)
+//     ⓓ 새 번호는 **살아 있는 줄 어디에도 없어야** 함(`findAssetIdInUse` — 읽기가 실패하면 거절, '없음'으로 보지 않음)
+//
+// 쓰기는 **새 함수를 만들지 않고** 위 `writeRowUpdateCells` 를 그대로 씁니다
+// (`values`/`expect` 에 asset_id·history, `claimFields` 에 `ASSET_ID_VALUE_FIELDS`) — 조건·칸 주인 합치기·길이 검사가 똑같아야 하니까.
+
+/**
+ * 자산번호 바꾸기가 **주인으로 잡는** 칸 — 자산번호와 비고 둘.
+ * ★ 비고(`history`)는 꼬리를 **안 붙인 경우에도** 같이 잡습니다: 안 잡으면 나중에 사람이 시트 번호를 손으로 맞춘 뒤
+ *   담기가 되살아나면서 **시트의 옛 비고(= 꼬리 없는 글자)로 덮어** `구번호 …` 꼬리가 사라집니다.
+ */
+export const ASSET_ID_VALUE_FIELDS = ['asset_id', 'history'] as const satisfies readonly StockValueField[];
+
+/** 자산번호 바꾸기 길이 읽은 줄 하나(쓰기 전 모습) — 시트 길 `sheets.ts AssetIdTarget` 의 앱 DB 짝 */
+export type AssetIdDbRow = {
+  /** 줄 id — 조건부 update 는 **반드시 이 값으로** */
+  id: string;
+  category: string;
+  /** 시트에서 온 줄이면 줄 번호, 앱이 만든 줄(W-F 뒤)이면 null → 바꾸기가 `app_made` 로 거절 */
+  sheetRow: number | null;
+  /** 조건부 update 의 두 번째 겹 — DB 가 준 글자 **그대로** */
+  updatedAt: string;
+  appFields: string[];
+  /** 지금 자산번호·비고 **원문** — 조건과 꼬리 계획의 재료(다듬지 말 것) */
+  assetIdRaw: string;
+  historyRaw: string;
+  /** 줄 확인용(브라우저로는 시리얼 뒤 4자리만 나갑니다 — 부르는 쪽이 가림) */
+  serialNo: string;
+  model: string;
+  location: string;
+};
+
+export type AssetIdDbReadResult =
+  | { kind: 'ok'; row: AssetIdDbRow }
+  | { kind: 'not_found' }
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/** 줄 id 로 한 줄만 — `.in`·자산번호로 찾지 않습니다(겹친 번호가 남의 줄을 고침) */
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+const ASSET_ID_ROW_COLS =
+  'id,category,sheet_row,updated_at,app_fields,asset_id,history,serial_no,model,location,removed_at,app_deleted_at';
+
+/**
+ * 자산번호 바꾸기 길의 줄 읽기 — **줄 id 로만**. 살아 있는 줄(사라짐·앱 삭제 아님)만 돌려줍니다.
+ * 예외를 던지지 않습니다 — 결과로 돌려줍니다.
+ */
+export async function readAssetIdDbRow(id: string): Promise<AssetIdDbReadResult> {
+  const rowId = String(id ?? '').trim();
+  if (!rowId || !UUID_RE.test(rowId)) return { kind: 'not_found' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .select(ASSET_ID_ROW_COLS)
+      .eq('id', rowId)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .limit(1);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    // SQL 67번 전 — 칸 주인을 못 적으므로 앱 DB 에 쓰면 다음 담기가 덮습니다 → 쓰기 길이 거절하게 'no_table'
+    if (isMissingStockColumn(error, 'app_fields') || isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readAssetIdDbRow pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  type Raw = {
+    id?: string | null;
+    category?: string | null;
+    sheet_row?: number | null;
+    updated_at?: string | null;
+    app_fields?: string[] | null;
+    asset_id?: string | null;
+    history?: string | null;
+    serial_no?: string | null;
+    model?: string | null;
+    location?: string | null;
+  };
+  const rows = (Array.isArray(data) ? data : []) as Raw[];
+  if (rows.length === 0) return { kind: 'not_found' };
+  const r = rows[0];
+  return {
+    kind: 'ok',
+    row: {
+      id: String(r.id ?? ''),
+      category: String(r.category ?? ''),
+      sheetRow: typeof r.sheet_row === 'number' ? r.sheet_row : null,
+      updatedAt: String(r.updated_at ?? ''),
+      appFields: Array.isArray(r.app_fields) ? r.app_fields.filter((f) => VALUE_FIELD_SET.has(f)) : [],
+      assetIdRaw: r.asset_id == null ? '' : String(r.asset_id),
+      historyRaw: r.history == null ? '' : String(r.history),
+      serialNo: String(r.serial_no ?? ''),
+      model: String(r.model ?? ''),
+      location: String(r.location ?? ''),
+    },
+  };
+}
+
+/** 미리 보기 한 줄 — `history` 는 **상태 계산 재료**라 같이 주지만 브라우저로 내보내지 마세요(업체명이 섞여 있음) */
+export type AssetIdDbListRow = {
+  id: string;
+  category: string;
+  sheetRow: number | null;
+  assetId: string;
+  model: string;
+  serialNo: string;
+  location: string;
+  history: string;
+};
+
+export type AssetIdDbListResult =
+  | { kind: 'ok'; rows: AssetIdDbListRow[] }
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/** ilike 패턴에서 `% _ \` 를 글자 그대로 취급 — 대소문자만 무시하고 **정확히 같은 글자**를 찾습니다 */
+function ilikeExactText(v: string): string {
+  return v.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/**
+ * 그 자산번호를 쓰는 **살아 있는 줄 전부**(미리 보기 목록 · 새 번호 "이미 있나" 검사 둘 다 이 함수).
+ * 대소문자는 무시(`ilike`)하고, 받은 줄을 다시 `assetIdKey`(앞뒤 공백 뗌 + 대문자)로 걸러 정확히 같은 것만 돌려줍니다.
+ *
+ * 알고 가는 것: `A 0001` 처럼 **가운데에 공백이 든** 번호는 같은 번호로 안 봅니다(`ilike` 가 글자 그대로 찾으므로).
+ * 그런 줄은 `/inventory-migration` 의 겹친 자산번호 점검에 잡힙니다.
+ */
+export async function readAssetIdDbRowsByNumber(assetId: string): Promise<AssetIdDbListResult> {
+  const key = assetIdKey(assetId);
+  const raw = String(assetId ?? '').trim();
+  if (!key || !raw) return { kind: 'ok', rows: [] };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .select('id,category,sheet_row,asset_id,model,serial_no,location,history')
+      .ilike('asset_id', ilikeExactText(raw))
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .order('category', { ascending: true })
+      .order('sheet_row', { ascending: true, nullsFirst: false })
+      .limit(20);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    if (isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readAssetIdDbRowsByNumber pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  type Raw = {
+    id?: string | null;
+    category?: string | null;
+    sheet_row?: number | null;
+    asset_id?: string | null;
+    model?: string | null;
+    serial_no?: string | null;
+    location?: string | null;
+    history?: string | null;
+  };
+  const rows = (Array.isArray(data) ? data : []) as Raw[];
+  return {
+    kind: 'ok',
+    rows: rows
+      .filter((r) => assetIdKey(r.asset_id) === key)
+      .map((r) => ({
+        id: String(r.id ?? ''),
+        category: String(r.category ?? ''),
+        sheetRow: typeof r.sheet_row === 'number' ? r.sheet_row : null,
+        assetId: String(r.asset_id ?? ''),
+        model: String(r.model ?? ''),
+        serialNo: String(r.serial_no ?? ''),
+        location: String(r.location ?? ''),
+        history: r.history == null ? '' : String(r.history),
+      })),
+  };
+}
+
 /**
  * 모델 사전(`it_stock_model_screen`)에서 **열쇠·인치 두 칸만** — ③ 화면크기 계산용(약 290줄).
  * `readModelScreenRows` 와 달리 **예외를 안 던집니다**(쓰기 길에서 부르므로 — 못 읽으면 사양·인치를 안 바꾸고 멈춰야 함).

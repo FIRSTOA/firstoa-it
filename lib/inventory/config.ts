@@ -68,7 +68,12 @@ export type InventoryWriteScope =
   | 'create'
   /** ③ W-F — 줄 지우기 */
   | 'delete'
-  /** ③ W-G — 자산번호 바꾸기 */
+  /**
+   * ③ W-G — **자산번호 바꾸기**(`🔢`). 품목별 스위치(`INVENTORY_DB_WRITE_CATEGORIES`)와 **같이** 봅니다 —
+   * 판정은 `inventoryAssetIdToDb(품목)` 한 곳. `'row-update'` 가 그 품목에 켜져 있지 않으면 앱 DB 길로 가지 않습니다
+   * (그 품목은 아직 시트가 원본이라, 앱 DB 에만 새 번호를 쓰면 write-through 의 `expectAssetId` 가 영영 안 맞아
+   *  그 줄이 시트와 완전히 끊깁니다).
+   */
   | 'asset-id';
 
 /**
@@ -92,10 +97,19 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //   ⓔ ★ **읽기 scope 넷을 같이 켤 것** — 위 INVENTORY_DB_SCOPES 의 'asset-action'·'prep-stock'·'withdrawal-stock'·'overhaul'.
   //      쓰기만 앱 DB 로 가면 그 넷은 **구글시트 값을 `before` 로 들고 와** 앱 DB 값과 달라 거의 다 '그 사이 바뀌었어요'(충돌)로 거절됩니다
   //      (= 반출 회수 입고·오버홀 사양 쓰기·출고 준비 재고 반영·수정 창이 통째로 멈춤). W-E1 이 그 넷의 읽기 길을 이미 깔아 뒀습니다.
-  //   ⓕ 켜는 동안 **자산번호 바꾸기는 스스로 막힙니다**(lib/inventory/assetIdChange.ts 'paused' — 그 길이 시트 비고를 읽어
-  //      writeThrough 로 되적는데 칸 주인을 안 봐서 앱이 고친 비고를 덮기 때문). W-G 에서 풉니다.
-  //   ⓖ **품목 바꾸기도 막힙니다**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
+  //   ⓕ ★ **'row-update' 를 켤 때 바로 아래 'asset-id' 도 같이 켤 것**(한 커밋에서 두 줄).
+  //      안 켜면 `🔢 자산번호 바꾸기`가 스스로 막힙니다('paused' — 시트 길이 시트 비고를 읽어 writeThrough 로 되적는데
+  //      그 함수가 칸 주인을 안 봐서 앱이 고친 비고를 덮기 때문). 그런데 'row-update' 가 켜지면 **겹친 자산번호 기기는
+  //      줄 수정 자체가 거절**(duplicate)되므로, 고칠 유일한 길인 자산번호 바꾸기까지 같이 막으면 손쓸 방법이 없어집니다.
+  //   ⓖ **품목 바꾸기는 막힙니다**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
   // 'row-update',
+  // ③ W-G(2026-12-20) — 자산번호 바꾸기(`🔢`)를 앱 DB 로. **코드만 넣고 꺼 둡니다.**
+  //   켜는 한 줄 = 아래 주석을 풀기. **위 'row-update' 와 같은 커밋에서 켤 것**(ⓕ) — 'row-update' 가 꺼져 있으면
+  //   이 줄만 켜도 아무 품목에서도 앱 DB 길로 가지 않습니다(`inventoryAssetIdToDb` 가 둘 다 봅니다).
+  //   켜면: 구글시트 자산번호(M)·비고(F) 칸에 **더는 안 씁니다** — 시트 그 줄은 **옛 번호 그대로** 남습니다.
+  //         그 줄은 담기에서 `ownerConflict`(시트 번호 ≠ 앱 번호)로 걸려 **시트에서 아무 칸도 안 가져옵니다** — 일부러 그렇습니다.
+  //   되돌리기 = 이 줄만 다시 주석(그다음 바꾸기부터 시트 길). 이미 앱 DB 에만 바뀐 번호는 시트에 안 돌아갑니다.
+  // 'asset-id',
 ];
 
 /**
@@ -141,6 +155,28 @@ export function inventoryRowUpdateToDb(category: string): boolean {
  */
 export function inventoryRowUpdateToDbAny(): boolean {
   return inventoryWritesToDb('row-update') && INVENTORY_DB_WRITE_CATEGORIES.length > 0;
+}
+
+/**
+ * ③ W-G — **이 품목의 자산번호 바꾸기를 앱 DB 로 하나**. scope `'asset-id'` **와** 그 품목의 `'row-update'` 가 둘 다 켜졌을 때만.
+ *
+ * ★ 왜 둘 다 보나: `'row-update'` 가 꺼진 품목은 아직 **구글시트가 원본**이라, 그 줄의 수정이 시트로 가고
+ *   `writeThrough.applyWrittenCells` 가 **시트의 자산번호**(`expectAssetId`)로 앱 DB 줄을 찾습니다.
+ *   그런 품목에서 앱 DB 번호만 바꿔 버리면 그 열쇠가 영영 안 맞아 **그 줄이 시트와 완전히 끊깁니다**
+ *   (사람이 시트에서 고쳐도 화면에 안 들어옴). 그래서 켜지 않은 품목은 아예 거절합니다.
+ *
+ * ★ 갈래를 가르는 곳은 `lib/inventory/assetIdChange.ts`·`assetIdPreview.ts` 두 곳입니다 — 화면·서버 액션에서 부르지 마세요.
+ */
+export function inventoryAssetIdToDb(category: string): boolean {
+  return inventoryWritesToDb('asset-id') && inventoryRowUpdateToDb(category);
+}
+
+/**
+ * 한 품목이라도 자산번호 바꾸기가 앱 DB 로 켜져 있나 — 켜져 있으면 **미리 보기도 앱 DB 에서 읽습니다**(모든 품목).
+ * 켠 뒤에는 시트의 자산번호 칸이 낡기 시작해, "그 번호가 이미 있나"를 시트로 보면 **틀린 답**이 나오기 때문입니다.
+ */
+export function inventoryAssetIdToDbAny(): boolean {
+  return inventoryWritesToDb('asset-id') && inventoryRowUpdateToDbAny();
 }
 
 /**

@@ -65,9 +65,23 @@ type Done = {
   unsafeTail: boolean;
 };
 
+/**
+ * 줄 고르기 열쇠 — 앱 DB 길이면 **줄 id**(서버가 그 id 로만 고침), 시트 길이면 품목 + 줄 번호.
+ * ③ W-G 전에는 `품목#줄번호` 하나였는데, 앱 DB 에서는 줄 번호가 없는 줄(앱이 만든 줄)이 생겨 열쇠가 될 수 없습니다.
+ */
 function rowKey(r: AssetIdPreviewRow): string {
-  return `${r.category}#${r.sheetRow}`;
+  return r.rowId || `${r.category}#${r.sheetRow}`;
 }
+
+/** 줄 한 개를 한 줄 글자로 — 시트 줄 번호가 없으면(앱이 만든 줄) 그렇게 적습니다 */
+function rowWhere(r: AssetIdPreviewRow): string {
+  return r.sheetRow > 0 ? `${r.sheetRow}번째 줄` : '앱에서 만든 줄';
+}
+
+const BLOCKED_TEXT: Record<NonNullable<AssetIdPreviewRow['blocked']>, string> = {
+  app_made: '앱에서 만든 줄이라 아직 못 바꿔요',
+  category_off: '이 품목은 아직 구글시트가 원본이라 지금은 못 바꿔요',
+};
 
 export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: Props) {
   const [mounted, setMounted] = useState(false);
@@ -115,7 +129,8 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
         if (no !== loadNo.current) return;
         if (r.ok && 'rows' in r) {
           setPreview(r as AssetIdPreview);
-          if (r.rows.length === 1) setPickedKey(rowKey(r.rows[0]));
+          // 한 줄뿐이고 바꿀 수 있는 줄이면 저절로 고름
+          if (r.rows.length === 1 && !r.rows[0].blocked) setPickedKey(rowKey(r.rows[0]));
         } else {
           setPreview(r as AssetIdPreview);
         }
@@ -144,6 +159,8 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
   const picked = rows.find((r) => rowKey(r) === pickedKey) ?? null;
   const sheetFailed = okPreview?.sheetFailed ?? [];
   const noTable = !!preview && !preview.ok && preview.code === 'no_table';
+  /** 'db' = 앱 DB 가 원본(③ W-G) — 구글시트에는 안 바뀝니다 */
+  const toDb = okPreview?.from === 'db';
 
   const idCheck = newId ? checkNewAssetId(newId, picked?.assetId ?? assetId) : null;
   const byClean = cleanAssetIdBy(by);
@@ -158,6 +175,7 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
   const canSubmit =
     !!okPreview &&
     !!picked &&
+    !picked.blocked &&
     !!idCheck &&
     idCheck.ok &&
     !!reason &&
@@ -170,7 +188,7 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
     !noTable;
 
   async function submit() {
-    if (!canSubmit || !picked || !idCheck || !idCheck.ok || !reason || !isAssetIdCategory(picked.category)) return;
+    if (!canSubmit || !picked || picked.blocked || !idCheck || !idCheck.ok || !reason || !isAssetIdCategory(picked.category)) return;
     setBusy(true);
     setFailMsg('');
     setUnknown(false);
@@ -183,6 +201,8 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
       const r = await changeAssetIdAction({
         category: picked.category,
         rowNumber: picked.sheetRow,
+        // ③ W-G — 앱 DB 길에서 줄을 가리키는 값(미리 보기가 준 그대로 되돌려 보냄). 시트 길에서는 빈 글자라 안 씀
+        rowId: picked.rowId,
         oldAssetId: picked.assetId,
         serialNo: picked.serialTail, // 뒤 4자리 그대로 — 서버가 뒤 4자리로 맞춰 봄
         model: picked.model,
@@ -232,10 +252,12 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
       <div className="modal aid-modal" role="dialog" aria-label="자산번호 바꾸기">
         <h2>🔢 자산번호 바꾸기 — {assetId}</h2>
         <div className="aid-lead">
-          IT재고 시트의 자산번호 칸을 바꾸고, 앱에 있는 기록이 새 번호를 따라오게 해요. 한 번 바꾸면 앱에서 되돌릴 수 없어요.
+          {toDb
+            ? 'IT재고의 자산번호를 바꾸고, 앱에 있는 기록이 새 번호를 따라오게 해요. 구글시트에는 안 바뀌어요(이제 앱이 원본이에요). 한 번 바꾸면 되돌릴 수 없어요.'
+            : 'IT재고 시트의 자산번호 칸을 바꾸고, 앱에 있는 기록이 새 번호를 따라오게 해요. 한 번 바꾸면 앱에서 되돌릴 수 없어요.'}
         </div>
 
-        {preview === null && !loadError && <div className="detail-empty">지금 시트와 기록을 읽는 중…</div>}
+        {preview === null && !loadError && <div className="detail-empty">지금 재고와 기록을 읽는 중…</div>}
 
         {loadError && (
           <>
@@ -300,11 +322,12 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
             {/* 1. 줄 고르기 */}
             <div className="aid-label">1. 어느 줄의 번호를 바꾸나요</div>
             {rows.length === 0 ? (
-              <div className="aid-note aid-bad">시트에서 이 번호의 줄을 찾지 못했어요. 시트를 확인해 주세요.</div>
+              <div className="aid-note aid-bad">IT재고에서 이 번호의 줄을 찾지 못했어요. 🔄 다시 읽은 뒤 열어 주세요.</div>
             ) : rows.length === 1 ? (
-              <div className="aid-one">
-                <b>{rows[0].category}</b> · {rows[0].sheetRow}번째 줄 · {rows[0].model || '(모델 없음)'}
+              <div className={`aid-one${rows[0].blocked ? ' off' : ''}`}>
+                <b>{rows[0].category}</b> · {rowWhere(rows[0])} · {rows[0].model || '(모델 없음)'}
                 {rows[0].serialTail ? ` · ${rows[0].serialTail}` : ''} · {rows[0].location || '위치 없음'}
+                {rows[0].blocked && <div className="aid-row-off">⛔ {BLOCKED_TEXT[rows[0].blocked]}</div>}
               </div>
             ) : (
               <div className="aid-rows" role="radiogroup" aria-label="바꿀 줄">
@@ -312,20 +335,21 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
                 {rows.map((r) => {
                   const k = rowKey(r);
                   return (
-                    <label key={k} className={`aid-row${pickedKey === k ? ' on' : ''}`}>
+                    <label key={k} className={`aid-row${pickedKey === k ? ' on' : ''}${r.blocked ? ' off' : ''}`}>
                       <input
                         type="radio"
                         name="aid-row"
                         checked={pickedKey === k}
-                        disabled={busy}
+                        disabled={busy || !!r.blocked}
                         onChange={() => setPickedKey(k)}
                       />
                       <span className="aid-row-main">
-                        <b>{r.category}</b> · {r.sheetRow}번째 줄
+                        <b>{r.category}</b> · {rowWhere(r)}
                       </span>
                       <span className="aid-row-sub">
                         {r.model || '(모델 없음)'}
                         {r.serialTail ? ` · ${r.serialTail}` : ''} · {r.location || '위치 없음'}
+                        {r.blocked ? ` · ⛔ ${BLOCKED_TEXT[r.blocked]}` : ''}
                       </span>
                     </label>
                   );
@@ -432,7 +456,9 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
               <div className={`aid-note ${unknown ? 'aid-warn' : 'aid-bad'}`} role="alert">
                 {unknown ? (
                   <>
-                    시트에 썼는지 알 수 없어요 — 시트에서 그 줄을 보고, 이미 바뀌었으면 다시 누르지 마세요.
+                    {toDb
+                      ? '바꿨는지 확인이 안 됐어요 — 🔄 다시 읽어 지금 번호를 보고, 이미 바뀌었으면 다시 누르지 마세요.'
+                      : '시트에 썼는지 알 수 없어요 — 시트에서 그 줄을 보고, 이미 바뀌었으면 다시 누르지 마세요.'}
                     <div className="aid-sub">{failMsg}</div>
                   </>
                 ) : (
@@ -475,6 +501,7 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
             <div className="aid-todo">
               <div className="aid-label">사람이 할 일</div>
               <ul>
+                {toDb && <li>구글시트에는 <b>옛 번호가 그대로</b> 남아 있어요 — 이제 앱이 원본이라 고치지 않아도 돼요</li>}
                 <li>임대리스트(works)는 앱이 못 고쳐요 — 임대 담당에게 알려 주세요</li>
                 <li>기기에 붙은 라벨도 새 번호로 바꿔 주세요</li>
                 <li>
