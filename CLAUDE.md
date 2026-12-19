@@ -1101,6 +1101,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **표 이름 상수가 `lib/supabase/server.ts` 가 아니라 `lib/inventory/config.ts` 에** 있습니다(①에서 다른 파일을 안 고치려고). ②에서 옮겨도 됩니다.
 - 스위치 꺼짐일 때 **DB 에 적는 code 는 `'switch_off'`**(SQL 머리 주석의 허용 목록), **함수가 돌려주는 code 는 `'import_off'`** — 두 글자가 다릅니다.
 - **로그인 붙일 때 같이 막을 곳**: `app/inventory-migration/actions.ts` 전부(이미 `requireUser`) · `/inventory-migration` 화면(자산번호·업체명이 나감).
+- **★ 서버 액션 결과를 화면에서 `as` 단언·"칸 이름 너그럽게 읽기"로 꺼내지 말 것 — 액션의 결과 타입을 그대로 쓸 것**(2026-12-19 고침: `MigrationPage.tsx` 가 `as Head & Partial<…>` 로 받아 `iss.rows`(진짜는 `iss.issues.rows`)·`cmp.counts`(진짜는 `cmp.compare.counts`)처럼 **한 겹 덜 꺼냈고**, 그 단언이 타입 검사를 무력화해 `tsc` 가 0 인데도 **점검 목록과 품목별 대조가 만든 날부터 늘 비어 보였음**. 겹친 자산번호가 카드엔 12, 목록엔 0 이던 까닭). 점검 목록 칩 이름은 `ISSUE_LABEL` — `MigrationIssueRow.label` 은 **자산번호**라 칩 이름으로 쓰면 안 됨.
 
 ### 사용자 결정 — "시트 연동 끊어" (2026-12-18)
 

@@ -11,44 +11,25 @@ import {
   runMigrationImportNow,
 } from '@/app/inventory-migration/actions';
 import type {
-  MigrationCompare,
+  MigrationCompareResult,
   MigrationCountRow,
   MigrationDiffRow,
+  MigrationImportResult,
   MigrationIssueKind,
   MigrationIssueRow,
-  MigrationIssues,
+  MigrationIssuesResult,
+  MigrationOverviewResult,
 } from '@/lib/inventory/compare';
 import { DERIVE_FIELD_LABEL, type DeriveResult } from '@/lib/inventory/deriveCompare';
 import './migration.css';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
 
-/** 모든 액션 공통 머리 — throw 하지 않고 이 모양으로 돌아옴 */
-type Head = { ok: boolean; code: string; message: string };
-
-/** 숫자 카드·마지막 담기 — 액션 계약에 칸 이름이 없어 여러 이름을 너그럽게 읽음 */
-type Loose = Record<string, unknown>;
-function pickNum(o: Loose, ...names: string[]): number | null {
-  for (const k of names) {
-    const v = o[k];
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-  }
-  return null;
-}
-function pickStr(o: Loose, ...names: string[]): string {
-  for (const k of names) {
-    const v = o[k];
-    if (typeof v === 'string' && v) return v;
-  }
-  return '';
-}
-function pickList(o: Loose, ...names: string[]): string[] {
-  for (const k of names) {
-    const v = o[k];
-    if (Array.isArray(v)) return v.map((x) => String(x));
-  }
-  return [];
-}
+/**
+ * ★ 액션 결과는 **그 액션의 결과 타입 그대로** 받습니다 — `as` 단언이나 "칸 이름을 너그럽게 읽기"를 쓰지 마세요.
+ * 예전에는 `as Head & Partial<…>` 로 받아 `iss.rows`(실제는 `iss.issues.rows`)처럼 **한 겹 덜 꺼내는 실수**를
+ * 타입 검사가 못 잡았고, 그 탓에 점검 목록과 품목별 대조가 만든 날부터 늘 비어 보였습니다(2026-12-19 고침).
+ */
 
 function atText(iso: string): string {
   const d = new Date(iso);
@@ -67,8 +48,21 @@ const KIND_LABEL = { only_sheet: '시트에만', only_db: 'DB에만', diff: '칸
 const KIND_CLASS = { only_sheet: 'is-amber', only_db: 'is-amber', diff: 'is-red' } as const;
 
 const ISSUE_ORDER: MigrationIssueKind[] = ['dup_asset_id', 'blank_asset_id', 'blank_model', 'blank_spec', 'dup_model_key'];
+/** 칩 이름 — `MigrationIssueRow.label` 은 **자산번호**라 칩 이름으로 쓰면 안 됩니다 */
+const ISSUE_LABEL: Record<MigrationIssueKind, string> = {
+  dup_asset_id: '겹친 자산번호',
+  blank_asset_id: '자산번호 빔',
+  blank_model: '모델명 빔',
+  blank_spec: '사양 빔',
+  dup_model_key: '겹친 모델',
+};
 
-function failMessage(r: Head): string {
+/** 띠 색 — 아직 못 하는 것(표 없음·담기 꺼짐)은 주황, 진짜 고장은 빨강 */
+function failTone(code: string): 'red' | 'amber' {
+  return code === 'no_table' || code === 'import_off' ? 'amber' : 'red';
+}
+
+function failMessage(r: { code: string; message: string }): string {
   if (r.code === 'no_table') return 'SQL 순서표 57번을 먼저 실행해 주세요. 표가 아직 없어요.';
   if (r.code === 'import_off') return '지금은 담기가 꺼져 있어요.';
   return r.message || '읽지 못했어요. 잠시 뒤 다시 눌러 주세요.';
@@ -183,7 +177,8 @@ function IssueTable({ row }: { row: MigrationIssueRow }) {
   return (
     <div className="mg-issue">
       <div className="mg-issue-t">
-        {row.label} <span>· {n(row.count)}건</span>
+        {/* 갈래 이름을 같이 적음 — row.label 은 자산번호라 "전체" 보기에서는 무엇 때문에 걸렸는지 안 보입니다 */}
+        <span className="mg-issue-k">{ISSUE_LABEL[row.kind]}</span> {row.label} <span>· {n(row.count)}건</span>
       </div>
       {row.samples.length === 0 ? (
         <div className="mg-none">보여 줄 줄이 없어요.</div>
@@ -223,15 +218,15 @@ function IssueTable({ row }: { row: MigrationIssueRow }) {
 type View = '' | 'compare' | 'issues' | 'derived';
 
 export default function MigrationPage() {
-  const [ov, setOv] = useState<(Head & Loose) | null>(null);
+  const [ov, setOv] = useState<MigrationOverviewResult | null>(null);
   const [ovLoading, setOvLoading] = useState(true);
 
   const [view, setView] = useState<View>('');
-  const [cmp, setCmp] = useState<(Head & Partial<MigrationCompare>) | null>(null);
+  const [cmp, setCmp] = useState<MigrationCompareResult | null>(null);
   const [cmpLoading, setCmpLoading] = useState(false);
   const [cat, setCat] = useState('');
 
-  const [iss, setIss] = useState<(Head & Partial<MigrationIssues>) | null>(null);
+  const [iss, setIss] = useState<MigrationIssuesResult | null>(null);
   const [issLoading, setIssLoading] = useState(false);
   const [kind, setKind] = useState<MigrationIssueKind | ''>('');
 
@@ -244,9 +239,9 @@ export default function MigrationPage() {
   const loadOverview = useCallback(async () => {
     setOvLoading(true);
     try {
-      setOv((await getMigrationOverview()) as Head & Loose);
+      setOv(await getMigrationOverview());
     } catch {
-      setOv({ ok: false, code: 'error', message: '읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
+      setOv({ ok: false, code: 'internal', message: '읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
     } finally {
       setOvLoading(false);
     }
@@ -255,9 +250,9 @@ export default function MigrationPage() {
   const loadCompare = useCallback(async () => {
     setCmpLoading(true);
     try {
-      setCmp((await getMigrationCompare()) as Head & Partial<MigrationCompare>);
+      setCmp(await getMigrationCompare());
     } catch {
-      setCmp({ ok: false, code: 'error', message: '시트를 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
+      setCmp({ ok: false, code: 'internal', message: '시트를 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
     } finally {
       setCmpLoading(false);
     }
@@ -266,9 +261,9 @@ export default function MigrationPage() {
   const loadIssues = useCallback(async () => {
     setIssLoading(true);
     try {
-      setIss((await getMigrationIssues()) as Head & Partial<MigrationIssues>);
+      setIss(await getMigrationIssues());
     } catch {
-      setIss({ ok: false, code: 'error', message: '시트를 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
+      setIss({ ok: false, code: 'internal', message: '앱 DB 를 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.' });
     } finally {
       setIssLoading(false);
     }
@@ -310,9 +305,9 @@ export default function MigrationPage() {
     setImporting(true);
     setImportMsg(null);
     try {
-      const r = (await runMigrationImportNow()) as Head & Loose;
+      const r: MigrationImportResult = await runMigrationImportNow();
       if (r.ok) {
-        const failed = pickList(r, 'failedTabs', 'failed', 'tabsFailed');
+        const failed = r.run ? [...r.run.tabs.filter((t) => !t.ok).map((t) => t.tab), ...r.run.skippedTabs] : [];
         if (failed.length > 0) {
           setImportMsg({ tone: 'amber', text: `담았지만 못 읽은 탭이 있어요: ${failed.join(', ')}. 그 품목 숫자는 믿지 마세요.` });
         } else {
@@ -336,24 +331,29 @@ export default function MigrationPage() {
   // 숫자 카드
   // 시트 줄·다른 줄은 **구글시트를 읽어야** 나오는 값이라 [대조]를 누른 뒤에만 채웁니다
   // (화면을 열 때마다 시트를 읽으면 분당 60회 한도를 다른 화면과 같이 씁니다).
-  const sheetN = cmp?.counts ? cmp.counts.reduce((t, c) => t + c.sheet, 0) : null;
-  const dbN = ov ? pickNum(ov, 'dbRows', 'db', 'dbCount', 'dbTotal') : null;
-  const diffN = cmp?.counts ? cmp.counts.reduce((t, c) => t + c.onlySheet + c.onlyDb + c.diff, 0) : null;
-  const dupN = ov ? pickNum(ov, 'dupAssetIds', 'dupAssetId', 'dupCount', 'dup') : null;
-  const lastAt = ov ? pickStr(ov, 'lastAt', 'lastImportAt', 'importedAt', 'lastRunAt', 'finishedAt') : '';
-  const lastFailed = ov ? pickList(ov, 'failedTabs', 'lastFailedTabs', 'tabsFailed') : [];
-  const lastErr = ov ? pickStr(ov, 'lastError', 'lastMessage') : '';
-  const lastOk = ov ? ov.lastOk : undefined;
+  // ★ 액션 결과는 `ok` 를 먼저 보고 **그 안의 칸**을 꺼냅니다(대조·점검은 한 겹 안: cmp.compare · iss.issues).
+  const sync = ov?.ok ? ov.sync : null;
+  const cmpOk = cmp?.ok ? cmp.compare : null;
+  const sheetN = cmpOk ? cmpOk.counts.reduce((t, c) => t + c.sheet, 0) : null;
+  const dbN = ov?.ok ? ov.dbTotal : null;
+  const diffN = cmpOk ? cmpOk.counts.reduce((t, c) => t + c.onlySheet + c.onlyDb + c.diff, 0) : null;
+  const dupN = ov?.ok ? ov.dupAssetIds : null;
+  const lastAt = ov?.ok ? ov.lastImportAt : '';
+  const lastFailed = sync ? sync.tabs.filter((t) => !t.ok).map((t) => t.tab) : [];
+  const lastErr = ov?.ok ? ov.lastError : '';
+  // 담기 상태 줄에 까닭이 적혀 있으면 **마지막 시도**가 실패한 것 — 위 시각은 마지막으로 **성공**한 때입니다.
+  const lastOk = sync ? sync.errorCode === null : true;
   const cardVal = (v: number | null) => (v === null ? '-' : n(v));
   // 대조를 누르기 전에는 숫자 대신 안내 글자('-' 는 0 처럼 보여 헷갈립니다)
   const cmpVal = (v: number | null) => (cmpLoading ? '…' : v === null ? '대조를 눌러요' : n(v));
 
-  const cmpRows = cmp?.rows ?? [];
-  const cmpCounts = cmp?.counts ?? [];
+  const cmpRows = cmpOk?.rows ?? [];
+  const cmpCounts = cmpOk?.counts ?? [];
   const shownDiff = useMemo(() => (cat ? cmpRows.filter((r) => r.category === cat) : cmpRows), [cmpRows, cat]);
   const cats = useMemo(() => cmpCounts.map((c) => c.category), [cmpCounts]);
 
-  const issRows = iss?.rows ?? [];
+  const issOk = iss?.ok ? iss.issues : null;
+  const issRows = issOk?.rows ?? [];
   const shownIssues = kind ? issRows.filter((r) => r.kind === kind) : issRows;
 
   return (
@@ -362,9 +362,7 @@ export default function MigrationPage() {
         지금은 <b>담아 두기만</b> 해요. 재고 화면·숫자는 하나도 바뀌지 않아요. 시트와 앱 DB 가 같은지 눈으로 확인하는 화면이에요.
       </div>
 
-      {ov && !ov.ok && ov.code === 'no_table' && <Band tone="amber">{failMessage(ov)}</Band>}
-      {ov && !ov.ok && ov.code === 'import_off' && <Band tone="amber">{failMessage(ov)}</Band>}
-      {ov && !ov.ok && ov.code !== 'no_table' && ov.code !== 'import_off' && <Band tone="red">{failMessage(ov)}</Band>}
+      {ov && !ov.ok && <Band tone={failTone(ov.code)}>{failMessage(ov)}</Band>}
 
       <div className="mg-cards">
         <Card label="시트 줄" value={cmpVal(sheetN)} />
@@ -379,8 +377,9 @@ export default function MigrationPage() {
             <span className="mg-busy">불러오는 중…</span>
           ) : lastAt ? (
             <>
-              마지막 담기 <b>{atText(lastAt)}</b> ·{' '}
-              {lastOk === false ? <span className="mg-bad">실패</span> : <span className="mg-good">성공</span>}
+              {lastOk ? '마지막 담기 ' : '마지막 성공 담기 '}
+              <b>{atText(lastAt)}</b> ·{' '}
+              {lastOk ? <span className="mg-good">성공</span> : <span className="mg-bad">그 뒤 실패</span>}
               {lastErr && <span className="mg-note"> — {lastErr}</span>}
             </>
           ) : (
@@ -423,7 +422,7 @@ export default function MigrationPage() {
         <section className="panel mg-section">
           <h3 className="mg-h">품목별 대조</h3>
           {cmpLoading && !cmp && <div className="mg-busy">시트를 읽는 중이에요…</div>}
-          {cmp && !cmp.ok && <Band tone={cmp.code === 'no_table' || cmp.code === 'import_off' ? 'amber' : 'red'}>{failMessage(cmp)}</Band>}
+          {cmp && !cmp.ok && <Band tone={failTone(cmp.code)}>{failMessage(cmp)}</Band>}
           {cmp && cmp.ok && (
             <>
               {cmpCounts.some((c) => c.tabFailed) && (
@@ -443,7 +442,7 @@ export default function MigrationPage() {
                   </div>
                 </div>
               </MobileFilterRows>
-              {cmp.rowsCapped && <div className="mg-note">줄이 너무 많아 처음 {n(cmpRows.length)}줄만 보여요.</div>}
+              {cmpOk?.rowsCapped && <div className="mg-note">줄이 너무 많아 처음 {n(cmpRows.length)}줄만 보여요.</div>}
               <DiffTable rows={shownDiff} />
             </>
           )}
@@ -531,7 +530,7 @@ export default function MigrationPage() {
           <h3 className="mg-h">점검 목록</h3>
           <div className="mg-note">지금은 다른 화면에서 볼 수 없는 것들이에요. 시트를 고칠지는 사람이 정해요.</div>
           {issLoading && !iss && <div className="mg-busy">시트를 읽는 중이에요…</div>}
-          {iss && !iss.ok && <Band tone={iss.code === 'no_table' || iss.code === 'import_off' ? 'amber' : 'red'}>{failMessage(iss)}</Band>}
+          {iss && !iss.ok && <Band tone={failTone(iss.code)}>{failMessage(iss)}</Band>}
           {iss && iss.ok && (
             <>
               <MobileFilterRows>
@@ -541,8 +540,8 @@ export default function MigrationPage() {
                       전체
                     </button>
                     {ISSUE_ORDER.map((k) => {
-                      const label = issRows.find((r) => r.kind === k)?.label ?? k;
-                      const total = iss.totals?.[k] ?? 0;
+                      const label = ISSUE_LABEL[k];
+                      const total = issOk?.totals[k] ?? 0;
                       return (
                         <button type="button" key={k} className={`chip${kind === k ? ' active' : ''}`} onClick={() => setKind(k)}>
                           {label} {n(total)}
@@ -555,7 +554,7 @@ export default function MigrationPage() {
               {shownIssues.length === 0 ? (
                 <div className="mg-none">걸린 줄이 없어요.</div>
               ) : (
-                shownIssues.map((r) => <IssueTable key={r.kind} row={r} />)
+                shownIssues.map((r, i) => <IssueTable key={`${r.kind}-${i}`} row={r} />)
               )}
             </>
           )}
