@@ -87,6 +87,8 @@ import {
   readOverhaulWorkMinutes,
   replaceOverhaulRecord,
   searchOverhaulRecords,
+  readOverhaulPartsByIds,
+  type OverhaulPartsViewRow,
   setOverhaulListHidden,
   setOverhaulWorkMinutes,
   voidOverhaulRecordRow,
@@ -1083,6 +1085,25 @@ export async function searchOverhaulRecordsAction(q: string): Promise<OverhaulSe
     const res = failFrom(err, 'search');
     const code = 'missingTable' in res ? 'missing_table' : isOverhaulStoreError(err) ? err.code : 'failed';
     return searchFail(code, res.error);
+  }
+}
+
+/**
+ * 📋 사양 표 보기(2026-12-19) — 화면에 보인 기록의 부품 칸(CPU·RAM·SSD…)만. 읽기만(앱 DB 한 번), 원문 없음, revalidatePath 없음.
+ * 화면에 보여 주기 전용(불변식 F — id 로 읽음). 칩을 켤 때·🔄·찾는 글자가 바뀔 때만 부름.
+ */
+export async function getOverhaulPartsAction(ids: string[]): Promise<{ ok: boolean; message: string; rows: OverhaulPartsViewRow[] }> {
+  await requireUser();
+  const g = await guard();
+  if (g) return { ok: false, message: g, rows: [] };
+  const clean = Array.from(new Set((Array.isArray(ids) ? ids : []).map((x) => parseUuid(x)).filter((x): x is string => !!x))).slice(0, 100);
+  if (!clean.length) return { ok: true, message: '', rows: [] };
+  try {
+    if (!isSupabaseConfigured()) return { ok: false, message: 'Supabase 설정이 없어요 — 관리자에게 알려 주세요.', rows: [] };
+    return { ok: true, message: '', rows: await readOverhaulPartsByIds(clean) };
+  } catch (err) {
+    const res = failFrom(err, 'parts');
+    return { ok: false, message: res.error, rows: [] };
   }
 }
 

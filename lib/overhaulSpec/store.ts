@@ -17,7 +17,8 @@ import 'server-only';
  *   우리 기기 판·IT재고·오버홀사양 시트·영업웹 기기 상세로 샌다. 거쳐야 하는 다섯 곳(§8-2) =
  *   readOverhaulActiveByKeys · readOverhaulLatestForExport · readOverhaulMirrorTodo · readOverhaulIndex · countOverhaulMirrorPending.
  *   **일부러 안 좁히는 읽기** = readOverhaulRecent(최근 기록에 남의 기기도 보여야 함) · searchOverhaulRecords(2026-12-17 기록 찾기 —
- *     업체명으로 찾는 일 자체가 남의 기기를 보려는 것. **화면에 보여 주기 전용**으로만 쓸 것) · id 로 읽는 것들 · readOverhaulActiveByForeignKeys.
+ *     업체명으로 찾는 일 자체가 남의 기기를 보려는 것. **화면에 보여 주기 전용**으로만 쓸 것) · id 로 읽는 것들(readOverhaulPartsByIds 포함 —
+ *     2026-12-19 `📋 사양 표` 보기 전용 부품 칸, 원문 안 읽음, 판정·apply·시트·영업웹에 먹이지 말 것) · readOverhaulActiveByForeignKeys.
  *   → 새 읽기를 만들 때 `asset_key` 로 좁히면 **반드시** `oursOnly`. 자세한 까닭은 lib/overhaulSpec/owner.ts 머리 주석.
  */
 import { createAdminClient, isSupabaseConfigured, OVERHAUL_SPECS_TABLE } from '@/lib/supabase/server';
@@ -736,6 +737,45 @@ export async function searchOverhaulRecords(input: { q: string; limit?: number }
     const rows = ((data ?? []) as unknown as OverhaulSearchRow[]).map(searchRowSafe);
     const capped = rows.length > limit;
     return { rows: capped ? rows.slice(0, limit) : rows, capped };
+  });
+}
+
+/** 📋 사양 표 보기용 부품 칸(원문 raw_text 는 안 읽음 — 호스트네임이 섞임). 이 칸 목록에 raw_text 를 넣지 말 것 */
+const PARTS_VIEW_COL_NAMES = ['id', 'os', 'cpu', 'board', 'memory', 'gpu', 'ssd', 'hdd', 'power', 'case_name', 'serial_raw', MAC_COL];
+
+export type OverhaulPartsViewRow = {
+  id: string;
+  os: string;
+  cpu: string;
+  board: string;
+  memory: string;
+  gpu: string;
+  ssd: string;
+  hdd: string;
+  power: string;
+  case_name: string;
+  serial_raw: string;
+  mac_address: string;
+};
+
+/**
+ * 📋 사양 표 보기(2026-12-19) — 화면에 보인 기록 id 의 부품 칸만. **id 로 읽으므로 안 좁힘**(불변식 F 의 "id 로 읽는 것들").
+ * ★ 화면에 보여 주기 전용 — 판정·apply·시트 거울·영업웹 창구에 먹이지 말 것. 최대 100개·원문 없음·쓰기 0.
+ */
+export async function readOverhaulPartsByIds(ids: readonly string[]): Promise<OverhaulPartsViewRow[]> {
+  const list = uniq(ids).slice(0, 100);
+  if (!list.length) return [];
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    const { data, error } = await supabase.from(T).select(colsOf(PARTS_VIEW_COL_NAMES, cols)).in('id', list);
+    if (error) throw storeFail('read_parts', error);
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => {
+      const t = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
+      return {
+        id: t('id'), os: t('os'), cpu: t('cpu'), board: t('board'), memory: t('memory'), gpu: t('gpu'), ssd: t('ssd'), hdd: t('hdd'),
+        power: t('power'), case_name: t('case_name'), serial_raw: t('serial_raw'), mac_address: t(MAC_COL),
+      };
+    });
   });
 }
 

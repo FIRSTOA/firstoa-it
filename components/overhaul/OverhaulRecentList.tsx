@@ -5,8 +5,92 @@ import type { OverhaulRecordView, OverhaulSearchResult, OverhaulVoidInput, Overh
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
 import { cleanOverhaulQuery, OVERHAUL_SEARCH_MAX, OVERHAUL_SEARCH_MIN } from '@/lib/overhaulSpec/search';
 import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
+import { getOverhaulPartsAction } from '@/app/overhaul/actions';
 import { OhBadge, WorkTimeField } from './OverhaulRowsTable';
 import { shortDate, type BoardView, type Tone } from './ohTypes';
+import './overhaulParts.css';
+
+/** 📋 사양 표에 읽어 온 부품 칸(화면 전용 — 원문 없음) */
+type PartsRow = { os: string; cpu: string; board: string; memory: string; gpu: string; ssd: string; hdd: string; power: string; case_name: string; serial_raw: string; mac_address: string };
+type PartKey = 'os' | 'cpu' | 'board' | 'memory' | 'gpu' | 'ssd' | 'hdd' | 'power' | 'case_name';
+/** 칸 → 사양 6조각 이름(spec_unknown 에 들어 있으면 "빈 칸"이 아니라 "못 읽음") */
+const UNKNOWN_SLOT: Partial<Record<PartKey, string>> = { cpu: 'CPU', memory: 'RAM', ssd: 'SSD', hdd: 'HDD', gpu: '그래픽' };
+const PART_COLS: { key: PartKey; label: string; m: string; w: number }[] = [
+  { key: 'os', label: 'OS', m: 'full', w: 120 },
+  { key: 'cpu', label: 'CPU', m: 'sub', w: 220 },
+  { key: 'board', label: '메인보드', m: 'full', w: 170 },
+  { key: 'memory', label: '메모리', m: 'inline', w: 170 },
+  { key: 'gpu', label: '그래픽', m: 'inline', w: 160 },
+  { key: 'ssd', label: 'SSD', m: 'inline', w: 170 },
+  { key: 'hdd', label: 'HDD', m: 'inline', w: 130 },
+  { key: 'power', label: '파워', m: 'hide', w: 110 },
+  { key: 'case_name', label: '케이스', m: 'hide', w: 120 },
+];
+
+/** 📋 사양 표 — 예전 오버홀사양 시트처럼 칸별(원문·시트 거울 칸 없음). 읽기만. */
+function PartsTable({ rows, parts }: { rows: OverhaulRecordView[]; parts: Record<string, PartsRow> }) {
+  return (
+    <div className="sc-scroll oh-parts-scroll">
+      <table className="m-cards oh-table oh-parts-table">
+        <colgroup>
+          <col style={{ width: 70 }} />
+          <col style={{ width: 120 }} />
+          <col style={{ width: 90 }} />
+          {PART_COLS.map((c) => (
+            <col key={c.key} style={{ width: c.w }} />
+          ))}
+          <col style={{ width: 80 }} />
+          <col style={{ width: 200 }} />
+          <col style={{ width: 130 }} />
+          <col style={{ width: 150 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th data-m="badge" data-label="날짜">날짜</th>
+            <th data-m="title">자산번호</th>
+            <th data-m="inline" data-label="구분">구분</th>
+            {PART_COLS.map((c) => (
+              <th key={c.key} data-m={c.m} data-label={c.label}>{c.label}</th>
+            ))}
+            <th data-m="inline" data-label="작업자">작업자</th>
+            <th data-m="full" data-label="사양">사양</th>
+            <th data-m="sub" data-label="시리얼">시리얼</th>
+            <th data-m="hide" data-label="MAC">MAC</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const foreign = r.owner === 'foreign';
+            const p = parts[r.id];
+            const loading = <span className="oh-dim">…</span>;
+            const cell = (k: PartKey) => {
+              if (!p) return loading;
+              if (p[k]) return p[k];
+              const slot = UNKNOWN_SLOT[k];
+              return slot && r.specUnknown.includes(slot) ? <span className="oh-dim" title="원문에서 못 읽었어요">?</span> : '';
+            };
+            return (
+              <tr key={r.id} className="oh-row">
+                <td>{r.overhaulDate ? shortDate(r.overhaulDate) : ''}</td>
+                <td>
+                  <b>{foreign ? `🏢 ${r.vendorName ?? ''}${r.assetId ? ` · ${r.assetId}` : ''}` : r.assetId}</b>
+                </td>
+                <td>{r.gubun}</td>
+                {PART_COLS.map((c) => (
+                  <td key={c.key} className="oh-parts-cell">{cell(c.key)}</td>
+                ))}
+                <td>{r.worker}</td>
+                <td className="oh-spec">{r.specLabel}</td>
+                <td className="oh-parts-cell">{p ? p.serial_raw : loading}</td>
+                <td className="oh-parts-cell">{p ? p.mac_address || r.macAddress : loading}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 const MIRROR_BADGE: Partial<Record<OverhaulRecordView['mirrorState'], { text: string; tone: Tone }>> = {
   done: { text: '시트 적음', tone: 'good' },
@@ -75,6 +159,13 @@ export default function OverhaulRecentList({
   const [findMsg, setFindMsg] = useState('');
   const [capped, setCapped] = useState(false);
   const searchMode = query.trim() !== '';
+
+  // 📋 사양 표 보기 — 켤 때만 부품 칸을 읽음(기본은 요약)
+  const [view, setView] = useState<'summary' | 'table'>('summary');
+  const [parts, setParts] = useState<Record<string, PartsRow>>({});
+  const [partsBusy, setPartsBusy] = useState(false);
+  const [partsMsg, setPartsMsg] = useState('');
+  const [partsTick, setPartsTick] = useState(0);
 
   // 소요시간 — 이 목록에서 고친 값(판을 다시 읽으면 비움)
   const [over, setOver] = useState<Record<string, { minutes: number | null; updatedAt: string }>>({});
@@ -145,6 +236,41 @@ export default function OverhaulRecentList({
     [base, over],
   );
   const canTime = workTimeColumn === 'ready';
+
+  // 사양 표 — 보이는 줄 중 아직 안 읽은 id 만 한 번에(칩을 켤 때·찾는 글자/목록이 바뀔 때·🔄). 폴링 없음.
+  const rowIdsKey = rows.map((r) => r.id).join(',');
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  useEffect(() => {
+    if (view !== 'table' || !rowIdsKey) return;
+    const need = rowIdsKey.split(',').filter((id) => !partsRef.current[id]).slice(0, 100);
+    if (!need.length) return;
+    let dead = false;
+    setPartsBusy(true);
+    setPartsMsg('');
+    getOverhaulPartsAction(need)
+      .then((res) => {
+        if (dead) return;
+        if (!res.ok) {
+          setPartsMsg(res.message || '사양 칸을 못 읽었어요 — 🔄 를 눌러 주세요.');
+          return;
+        }
+        setParts((p) => {
+          const next = { ...p };
+          for (const r of res.rows) next[r.id] = r;
+          return next;
+        });
+      })
+      .catch(() => {
+        if (!dead) setPartsMsg('사양 칸을 못 읽었어요 — 🔄 를 눌러 주세요.');
+      })
+      .finally(() => {
+        if (!dead) setPartsBusy(false);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [view, rowIdsKey, partsTick]);
 
   const openTime = (r: OverhaulRecordView) => {
     setTimeId(r.id);
@@ -271,6 +397,28 @@ export default function OverhaulRecentList({
         {notice ? <div className="oh-band">{notice}</div> : null}
         {searchMode && findMsg ? <div className="oh-band is-warn">{findMsg}</div> : null}
         {searchMode && capped ? <p className="oh-hint">처음 {rows.length}건만 보여요 — 더 좁혀서 찾아 주세요.</p> : null}
+        <div className="oh-view-chips">
+          <button type="button" className={`chip oh-chip${view === 'summary' ? ' active' : ''}`} onClick={() => setView('summary')}>
+            📝 요약
+          </button>
+          <button type="button" className={`chip oh-chip${view === 'table' ? ' active' : ''}`} onClick={() => setView('table')}>
+            📋 사양 표
+          </button>
+          {view === 'table' ? (
+            <button
+              type="button"
+              className="btn btn-ghost oh-btn"
+              disabled={partsBusy}
+              onClick={() => {
+                setParts({});
+                setPartsTick((n) => n + 1);
+              }}
+            >
+              {partsBusy ? '읽는 중…' : '🔄 다시 읽기'}
+            </button>
+          ) : null}
+        </div>
+        {view === 'table' && partsMsg ? <div className="oh-band is-warn">{partsMsg}</div> : null}
         {rows.length === 0 ? (
           emptyText ? (
             <div className="empty-state">
@@ -278,6 +426,8 @@ export default function OverhaulRecentList({
               {emptyText}
             </div>
           ) : null
+        ) : view === 'table' ? (
+          <PartsTable rows={rows} parts={parts} />
         ) : (
           <table className="m-cards oh-table oh-recent-table">
             <thead>

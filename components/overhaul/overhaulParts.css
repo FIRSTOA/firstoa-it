@@ -1,0 +1,11 @@
+/* 📋 사양 표(오버홀 최근 기록) — 접두 .oh-parts-/.oh-view- (app/globals.css 안 건드림) */
+.oh-view-chips{display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0;}
+.oh-parts-scroll{overflow-x:auto;}
+.oh-parts-table{table-layout:fixed; width:max-content; min-width:100%;}
+.oh-parts-table td{vertical-align:top; font-size:12.5px;}
+.oh-parts-table .oh-parts-cell{overflow-wrap:anywhere; word-break:break-word;}
+@media (max-width:640px){
+  .oh-parts-scroll{overflow-x:visible;}
+  .oh-parts-table{table-layout:auto; width:100%;}
+  .oh-view-chips .btn{min-height:44px;}
+}
