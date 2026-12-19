@@ -22,7 +22,7 @@ import type { Asset } from '@/lib/types';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
 import { applyOverhaulStock, stockSpecFromRecord, type OverhaulStockTask } from '@/lib/overhaulSpec/apply';
-import { buildOverhaulConfirm, overhaulDiffValues, parseOverhaulOverrides, parseOverhaulSeen } from '@/lib/overhaulSpec/diff';
+import { boardAbsenceText, buildOverhaulConfirm, overhaulDiffValues, parseOverhaulOverrides, parseOverhaulSeen } from '@/lib/overhaulSpec/diff';
 import {
   OVERHAUL_FIELD_MAX,
   OVERHAUL_IMPORT_AUTO_MAX,
@@ -106,6 +106,7 @@ import type {
   JudgeRecord,
   JudgeWithdrawalUnit,
   MirrorResult,
+  OverhaulAbsenceCode,
   OverhaulAssetMac,
   OverhaulBoardResult,
   OverhaulConfirmView,
@@ -129,6 +130,7 @@ import type {
   OverhaulSaveInput,
   OverhaulSaveResult,
   OverhaulSaveRow,
+  OverhaulSearchDiffResult,
   OverhaulSearchResult,
   OverhaulSeenValues,
   OverhaulSheetStatus,
@@ -1116,6 +1118,115 @@ export async function getOverhaulPartsAction(ids: string[]): Promise<{ ok: boole
   }
 }
 
+/**
+ * "왜 기기 목록(칩)에 안 떠요?" — 판 만들기(loadOverhaulBoard)의 거르는 차례를 그대로 되짚습니다(설계 2026-12-19 §3-1).
+ * 글자는 **순수 diff.boardAbsenceText 한 곳** — 여기서는 어느 코드인지만 고릅니다. 시트·DB 를 더 읽지 않음(이미 읽은 값만).
+ */
+function absenceOf(find: OverhaulDeviceFind, stock: Asset | undefined, rec: OverhaulSpecRow, j: DeviceJudgement, today: string): OverhaulAbsenceCode {
+  if (find === 'not_pc') return 'not_pc';
+  if (!stock) return 'not_in_stock';
+  if (j.dupAsset) return 'dup_asset';
+  // 판 후보 두 입구 = ① 재고 쪽(임대중·판매·폐기 아님) ② 최근 RECENT_DAYS 안에 기록이 있는 기기
+  //   (날짜가 없는 기록은 readOverhaulRecentKeys 의 .gte 가 빼므로 창 밖으로 봄)
+  const inWindow = !!rec.overhaul_date && rec.overhaul_date >= addDays(today, -RECENT_DAYS);
+  if (OUT_OF_STOCK.has(locationStatusOf(stock)) && !inWindow) return 'old_window';
+  const hide = hideStateOf(rec, j, stock.specLabel);
+  if (hide.hidden.length) return 'hidden';
+  const l = hide.lists;
+  // rentedLater(참고만)는 칩이 아니라 접힌 목록이라 '떠 있음'으로 안 셈 — 사람이 거기서 할 수 있는 일이 없음
+  return l.place || l.specDiff || l.check ? 'listed' : 'nothing';
+}
+
+/**
+ * `🔎 기록 찾기` 줄 [왜 다른지 보기](2026-12-19 W-B — 설계 §2-1) — **읽기만**(구글시트 listAllAssets 1회 + Supabase 몇 번, 쓰기 0).
+ * 목록(searchOverhaulRecordsAction)은 IT재고를 안 읽는 약속 그대로 — 이 액션은 사람이 단추를 누를 때만 돕니다.
+ *
+ * ★ 불변식 F — 받는 것은 **기록 줄 id** 입니다(자산번호가 아님, D7·§2-3).
+ *   찾기 결과에는 남의 기기가 **일부러** 섞여 있고 남의 기기도 자산번호를 가집니다. 번호로 받으면
+ *   "남의 줄을 눌렀는데 우리 기기 최신 기록이 잡혀 우리 기기가 바뀌는" 사고가 납니다. 그래서 id 로 받아
+ *   ① 그 줄을 직접 읽어 남의 기기면 거절하고 ② 그 줄이 그 기기 **가장 새 활성 기록**인지까지 봅니다(D11).
+ * 판정 재료(IT재고·반출 보고·자산 이력·지난 기록)는 판과 **똑같이** 모읍니다(D12) — 미리 보기와 쓰기가 같은 판정이어야
+ * "맞아요, 넣어요"가 뜻을 가집니다.
+ */
+export async function getOverhaulSearchDiff(input: { recordId: string }): Promise<OverhaulSearchDiffResult> {
+  await requireUser();
+  const g = await guard();
+  if (g) return fail(g);
+  const recordId = parseUuid(input?.recordId);
+  if (!recordId) return fail('기록을 고르지 못했어요 — 🔄 다시 읽기를 눌러 주세요.');
+  const startedAt = Date.now();
+  let code = 'ok';
+  try {
+    if (!isSupabaseConfigured()) {
+      code = 'no_config';
+      return fail('Supabase 설정이 없어요 — 관리자에게 알려 주세요.');
+    }
+    const [rec] = await readOverhaulByIds([recordId]);
+    if (!rec) {
+      code = 'not_found';
+      return fail('그 기록을 찾지 못했어요 — 🔄 다시 읽기를 눌러 주세요.');
+    }
+    // ★ 세 겹 막기 ⓑ(D8) — 화면도 남의 기기 줄에는 단추를 안 그리지만, 화면 말을 안 믿고 여기서 다시 봅니다
+    if (isForeignRecord(rec)) {
+      code = 'foreign';
+      return fail(boardAbsenceText('foreign'));
+    }
+    if (rec.voided_at) {
+      code = 'voided';
+      return fail('취소된 기록이에요 — IT재고에는 넣지 않아요.');
+    }
+    const assetId = String(rec.asset_id ?? '').trim();
+    if (!assetId) {
+      code = 'no_asset';
+      return fail('그 기록에는 자산번호가 없어요 — 번호를 적어 다시 저장해 주세요.');
+    }
+
+    const inv = await readOverhaulInventory();
+    const f = findOverhaulDevice(inv, assetId);
+    if (f.find === 'read_failed') {
+      code = 'read_failed';
+      return fail('IT재고 탭을 못 읽었어요 — 1분쯤 뒤 다시 눌러 주세요.');
+    }
+
+    // 가장 새 기록인가(D11) + ② 지난 오버홀 비교 — 둘 다 **이미 있는 oursOnly 읽기 하나**로(새 asset_key 읽기를 만들지 않음)
+    const key = String(rec.asset_key ?? '') || overhaulAssetKey(assetId);
+    const rows = key ? await readOverhaulActiveByKeys([key]) : [];
+    const [first, second] = pickTwoLatest(rows.map((r) => ({ overhaulDate: r.overhaul_date, createdAt: r.created_at, r })));
+    if (first && first.r.id !== recordId) {
+      code = 'not_latest';
+      return fail(boardAbsenceText('not_latest', { date: first.r.overhaul_date }));
+    }
+    const prev = second ? second.r : null;
+
+    const today = kstTodayOf(startedAt);
+    const ctx = await loadJudgeCtx(inv, f.asset ? [f.asset] : [], today);
+    const j = judge(ctx, judgeRecordOf(rec), f.asset);
+    const confirm = confirmViewOf({
+      assetId,
+      stock: f.asset,
+      category: rec.category,
+      serialRaw: rec.serial_raw,
+      // 원문을 안 읽으므로 다른 자리 번호는 모름(판 목록과 같음) — 판정은 저장된 serial_raw 하나로
+      serialAlts: [],
+      specLabel: rec.spec_label,
+      gubun: rec.gubun,
+      values: recordDiffValues(rec),
+      prev: prev ? recordDiffValues(prev) : null,
+      prevDate: prev ? prev.overhaul_date ?? '' : '',
+      j,
+    });
+    const absent = absenceOf(f.find, f.asset, rec, j, today);
+    return { ok: true, row: { ...confirm, recordId }, absent: { code: absent, text: boardAbsenceText(absent) } };
+  } catch (err) {
+    const res = failFrom(err, 'search-diff');
+    code = isOverhaulStoreError(err) ? err.code : 'failed';
+    return res;
+  } finally {
+    // 자산번호·시리얼·업체명은 로그에 넣지 않음(code·ms 만)
+    console.info(`${OVERHAUL_LOG_TAG} search-diff`, code, `${Date.now() - startedAt}ms`);
+  }
+}
+
 /** 📥 시트 기록 들여오기 — 한 번에 OVERHAUL_IMPORT_BATCH 줄(시트 위에서부터, 앱 DB 만 씀) */
 export async function importOverhaulSheet(): Promise<OverhaulImportResult | MissingTable> {
   await requireUser();
@@ -1156,6 +1267,8 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
           fixSerial,
           overrides: overrides.length ? overrides : undefined,
           seen: overrides.length || fixSerial ? parseOverhaulSeen(d?.seen) : undefined,
+          // 2026-12-19 W-B — `🔎 기록 찾기` 줄에서 왔을 때만(판 세 목록은 안 보냄 → 아래 확인을 건너뜀 = 예전 그대로)
+          recordId: parseUuid(d?.recordId) ?? '',
         };
       })
       .filter((d) => d.assetId);
@@ -1178,8 +1291,19 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
       (inv.pcKeyCount.get(overhaulAssetKey(id)) ?? 0) >= DUP_MIN_ROWS && !isNoAssetIdText(id);
     const dupped = asked.filter((d) => isDup(d.assetId));
     const work = asked.filter((d) => !isDup(d.assetId));
-    const found = work.map((d) => ({ d, f: findOverhaulDevice(inv, d.assetId) }));
     const latest = await readOverhaulLatestByKeys(work.map((d) => overhaulAssetKey(d.assetId)));
+    // 2026-12-19 W-B(D11) — `🔎 기록 찾기` 줄에서 온 요청은 그 기록이 **지금도 가장 새 활성 기록**일 때만.
+    // 이 함수는 늘 최신 기록의 사양을 쓰므로, 옛 줄에서 누르면 화면이 보여 준 값과 들어가는 값이 조용히 어긋납니다.
+    // recordId 를 안 보낸 기존 호출자(판 세 목록·묶음)는 이 거르기를 지나갑니다 — 예전과 글자까지 같음.
+    const stale: { assetId: string; spec: boolean; fixSerial: boolean; text: string }[] = [];
+    const todo = work.filter((d) => {
+      if (!d.recordId) return true;
+      const rec = latest.get(overhaulAssetKey(d.assetId));
+      if (rec && rec.id === d.recordId) return true;
+      stale.push({ assetId: d.assetId, spec: d.spec, fixSerial: d.fixSerial, text: boardAbsenceText('not_latest', { date: rec?.overhaul_date ?? '' }) });
+      return false;
+    });
+    const found = todo.map((d) => ({ d, f: findOverhaulDevice(inv, d.assetId) }));
     const ctx = await loadJudgeCtx(inv, found.flatMap((x) => (x.f.asset ? [x.f.asset] : [])), today);
 
     const tasks: OverhaulStockTask[] = found.map(({ d, f }) => {
@@ -1215,6 +1339,15 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
         ...(d.spec ? { spec: dupRes } : {}),
         ...(d.fixSerial ? { serial: dupRes } : {}),
       })),
+      ...stale.map((d) => {
+        const res: StockResult = { state: 'skipped', text: d.text };
+        return {
+          assetId: d.assetId,
+          location: res,
+          ...(d.spec ? { spec: res } : {}),
+          ...(d.fixSerial ? { serial: res } : {}),
+        };
+      }),
       ...over.map((d) => ({
         assetId: d.assetId,
         location: stoppedRes,

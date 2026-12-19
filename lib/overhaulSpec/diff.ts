@@ -7,6 +7,7 @@
  *  · buildOverhaulBlockers — 걸린 막이 목록과 **확인 창 글자**(여기 한 곳 — 사본 금지)
  *  · buildOverhaulConfirm — 위 셋을 얹어 확인 창 한 대(OverhaulConfirmView)로. 네 자리(CMD 보류·미리보기·사양 다름·확인 필요)가 같이 씀
  *  · buildSerialFix — "IT재고 시리얼도 이 번호로 바꾸기" 체크를 보일지·기본으로 켤지(D19 — 값은 서버가 기록에서 다시 가져옴)
+ *  · boardAbsenceText — "왜 기기 목록(칩)에 안 떠요?" 한 줄(2026-12-19 W-B D13 — 화면·서버 거절 글이 같은 글자)
  *  · overrideMemoTail / serialMemoTail — 자산 이력 메모 꼬리 `오버홀 사양(확인: 시리얼 다름 · 다시 나감 · 홍길동)`(D12)
  *
  * 지킬 것
@@ -18,6 +19,7 @@ import { splitSpecLabel, SPEC_SLOTS } from '@/lib/inventory/specLabel';
 import { diffOverhaulFields } from './autoRules';
 import { isGenericSerial, overhaulAssetKey, OVERHAUL_FIELD_MAX } from './config';
 import type {
+  OverhaulAbsenceCode,
   OverhaulBlockerView,
   OverhaulConfirmView,
   OverhaulDiffLine,
@@ -356,6 +358,45 @@ export function buildOverhaulConfirm(i: OverhaulConfirmInput): OverhaulConfirmVi
     willWrite: specWrites || serialFix !== null,
     seen: { serialRaw: i.serialRaw, stockSerial: i.stockSerial, location: i.location },
   };
+}
+
+// ───────── "왜 기기 목록에 안 떠요?" 한 줄(2026-12-19 W-B · D13) ─────────
+
+/**
+ * 코드 → 사람에게 보여 줄 한 줄 — **여기 한 곳**(설계 2026-12-19-overhaul-fix-anywhere.md §3-2).
+ * 사람이 "분명 다른데 어느 칩에도 없다"로 멈추는 것이 이번 조사의 출발점이라, 그 자리에서 까닭을 알려 줍니다.
+ * `not_latest` 는 날짜를 끼워 넣으므로 아래 함수에서 따로 만듭니다.
+ */
+const ABSENCE_TEXT: Record<OverhaulAbsenceCode, string> = {
+  listed: '지금 오버홀 기기 목록에 떠 있어요.',
+  hidden: '목록에서 치워 둔 기기예요 — `숨긴 것` 칩에서 다시 보이게 할 수 있어요.',
+  nothing: '다른 것이 없어 목록에 안 떠요.',
+  old_window: '오버홀 기록이 60일보다 오래됐고 지금 임대중·판매·폐기라 목록에는 안 떠요 — 여기서 바로 고칠 수 있어요.',
+  not_in_stock: 'IT재고 노트북·데스크탑 탭에 이 번호가 없어요 — 번호가 바뀌었거나 재고에서 빠진 기기예요.',
+  not_pc: 'IT재고에서 노트북·데스크탑이 아니에요(모니터 등) — 사양은 안 넣어요.',
+  dup_asset: '자산번호가 겹쳐 어느 줄인지 몰라요 — 🔢 자산번호 바꾸기로 먼저 정리해 주세요.',
+  not_latest: '이 기기에 더 새 기록이 있어요 — 그 기록 줄에서 해 주세요.',
+  foreign: '남의 기기(업체명이 적힌 기록)는 IT재고와 대조하지 않아요.',
+};
+
+/** 보여 주기용 날짜 자르기 — `YYYY-MM-DD` → `MM-DD`(판정이 아니라 글자 모양만. 못 읽으면 '') */
+function monthDay(ymd: string | null | undefined): string {
+  const m = /^\d{4}-(\d{2}-\d{2})$/.exec(String(ymd ?? '').trim());
+  return m ? m[1] : '';
+}
+
+export type OverhaulAbsenceOptions = {
+  /** `not_latest` 일 때 더 새 기록의 오버홀 날짜('YYYY-MM-DD' — 없으면 날짜를 안 씀) */
+  date?: string | null;
+};
+
+/** 코드 → 한 줄. 화면(찾기 줄)과 서버 거절 글이 **같은 글자**를 쓰게 여기 한 곳에서 만듭니다. */
+export function boardAbsenceText(code: OverhaulAbsenceCode, opts: OverhaulAbsenceOptions = {}): string {
+  if (code === 'not_latest') {
+    const d = monthDay(opts.date);
+    return d ? `이 기기에 더 새 기록(${d})이 있어요 — 그 기록 줄에서 해 주세요.` : ABSENCE_TEXT.not_latest;
+  }
+  return ABSENCE_TEXT[code] ?? ABSENCE_TEXT.nothing;
 }
 
 /** 시리얼이 왜 다를까요 — 확인 창 안내 네 줄(§5-1) */

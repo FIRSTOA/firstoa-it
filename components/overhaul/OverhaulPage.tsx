@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getOverhaulSearchDiff,
   hideOverhaulDevices,
   importOverhaulSheet,
   loadOverhaulBoard,
@@ -36,7 +37,7 @@ import OverhaulHiddenList, { type HiddenRow } from './OverhaulHiddenList';
 import OverhaulInboxBox from './OverhaulInboxBox';
 import OverhaulPasteBox from './OverhaulPasteBox';
 import OverhaulPlaceList, { isStockShelf, type PlaceItem, type PlaceOutcome } from './OverhaulPlaceList';
-import OverhaulRecentList from './OverhaulRecentList';
+import OverhaulRecentList, { type RecentDiffResult, type RecentWriteInput } from './OverhaulRecentList';
 import OverhaulRowsTable, { OhBadge, blockSavable, specToStockDefault } from './OverhaulRowsTable';
 import {
   WORKER_KEY,
@@ -487,6 +488,49 @@ export default function OverhaulPage() {
   };
 
   /**
+   * 🔎 기록 찾기 줄 [왜 다른지 보기](2026-12-19 W-B) — 누를 때만 그 기록 하나를 읽음(IT재고 1회·쓰기 0).
+   * 서버로 보내는 것은 **기록 줄 id** 뿐입니다(자산번호가 아님 — ★ 불변식 F·D7).
+   */
+  const diffRecord = async (recordId: string): Promise<RecentDiffResult> => {
+    try {
+      const res = await getOverhaulSearchDiff({ recordId });
+      if (!res.ok) {
+        if (res.missingTable) setSqlMissing(res.error);
+        return { ok: false, error: res.error || '읽지 못했어요' };
+      }
+      return { ok: true, row: res.row, absent: res.absent };
+    } catch {
+      return { ok: false, error: '읽다가 끊겼어요 — 잠시 뒤 다시 눌러 주세요.' };
+    }
+  };
+
+  /**
+   * 그 확인 창에서 켠 것으로 IT재고에 쓰기 — **기존 placeOverhaulDevices 한 길**(새 쓰기 길 없음).
+   * 위치(J)는 안 보냄(`location: ''`) · 한 대씩 · `recordId` 를 같이 보내 서버가 "지금도 가장 새 기록인가"를 다시 봄(D11).
+   */
+  const writeFromRecord = async (i: RecentWriteInput): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const res = await placeOverhaulDevices({
+        by: worker.trim(),
+        devices: [
+          { assetId: i.assetId, location: '', spec: i.spec, overrides: i.overrides, seen: i.seen, fixSerial: i.fixSerial, recordId: i.recordId },
+        ],
+      });
+      if (!res.ok) {
+        if ('missingTable' in res && res.missingTable) setSqlMissing(res.error);
+        return { ok: false, message: res.error || '쓰지 못했어요' };
+      }
+      const r = res.results[0];
+      const ok = (i.spec ? stockOk(r?.spec) : false) || (i.fixSerial ? stockOk(r?.serial) : false);
+      const parts = [i.spec ? `IT재고 사양: ${stockInfo(r?.spec).text}` : '', i.fixSerial ? `IT재고 시리얼: ${stockInfo(r?.serial).text}` : ''].filter(Boolean);
+      const why = r?.spec?.text || r?.serial?.text || r?.location?.text || '';
+      return { ok, message: ok ? `${parts.join(' · ')} ✓` : [parts.join(' · '), why].filter(Boolean).join(' — ') || '쓰지 못했어요' };
+    } catch {
+      return { ok: false, message: '쓰다가 끊겼어요 — 🔄 다시 읽기로 들어갔는지 확인해 주세요.' };
+    }
+  };
+
+  /**
    * 치우기·되돌리기 결과를 화면 목록에 바로 반영(판을 다시 읽지 않음 — 전송량).
    * hide = 그 칩에서 빼고 쪽지 붙이기 / unhide = 쪽지 떼고 그 칩으로 되돌리기. updated_at 은 서버가 준 새 값으로.
    */
@@ -928,6 +972,8 @@ export default function OverhaulPage() {
             }}
             onRetry={(id) => retryMirror([id])}
             onChanged={() => setBoardKey((k) => k + 1)}
+            onDiff={diffRecord}
+            onWrite={writeFromRecord}
           />
         </section>
       ) : null}

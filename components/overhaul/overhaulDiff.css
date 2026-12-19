@@ -292,3 +292,21 @@
 @media (max-width: 640px) {
   .oh-df-fixlink { display: none; }
 }
+
+/* 🔎 기록 찾기 줄 아래 한 줄(2026-12-19 W-B) — [왜 다른지 보기] 결과·"왜 목록에 없나".
+   그 줄에만 보이고 저장하지 않습니다(🔄 다시 읽기를 하면 사라짐). */
+.oh-df-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #475569;
+  word-break: break-word;
+}
+.oh-df-note.is-good { color: #15803d; }
+.oh-df-note.is-warn { color: #92400e; }
+.oh-df-note.is-bad { color: #b91c1c; }
+/* 겹친 번호 링크는 한 줄 아래로(핸드폰은 위 규칙이 숨김) */
+.oh-df-note .oh-df-fixlink { display: block; }
+@media (max-width: 640px) {
+  .oh-df-note .oh-df-fixlink { display: none; }
+}

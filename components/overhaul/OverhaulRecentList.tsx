@@ -1,14 +1,25 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { OverhaulRecordView, OverhaulSearchResult, OverhaulVoidInput, OverhaulWorkTimeInput } from '@/lib/overhaulSpec/types';
+import type {
+  OverhaulAbsenceCode,
+  OverhaulOverrideCode,
+  OverhaulRecordView,
+  OverhaulSearchDiffView,
+  OverhaulSearchResult,
+  OverhaulSeenValues,
+  OverhaulVoidInput,
+  OverhaulWorkTimeInput,
+} from '@/lib/overhaulSpec/types';
 import { OVERHAUL_FIELD_MAX } from '@/lib/overhaulSpec/config';
 import { cleanOverhaulQuery, OVERHAUL_SEARCH_MAX, OVERHAUL_SEARCH_MIN } from '@/lib/overhaulSpec/search';
 import { parseWorkTime, workTimeText } from '@/lib/overhaulSpec/workTime';
 import { getOverhaulPartsAction } from '@/app/overhaul/actions';
+import OverhaulConfirmDialog from './OverhaulConfirmDialog';
 import { OhBadge, WorkTimeField } from './OverhaulRowsTable';
 import { shortDate, type BoardView, type Tone } from './ohTypes';
 import './overhaulParts.css';
+import './overhaulDiff.css';
 
 /** 📋 사양 표에 읽어 온 부품 칸(화면 전용 — 원문 없음) */
 type PartsRow = { os: string; cpu: string; board: string; memory: string; gpu: string; ssd: string; hdd: string; power: string; case_name: string; serial_raw: string; mac_address: string };
@@ -112,12 +123,43 @@ function summaryOf(r: OverhaulRecordView): string {
 type WorkTimeRes = { ok: true; minutes: number | null; updatedAt: string } | { ok: false; error: string; conflict?: boolean; noColumn?: boolean };
 
 /**
+ * ★ 되돌리기 한 줄(설계 2026-12-19 W-B) — **false 로 바꾸면 `왜 다른지 보기` 단추가 사라집니다**(액션·서버 길은 남아도 아무도 안 부름).
+ * 찾은 줄에서 바로 고치는 길을 급히 닫아야 할 때 이 줄만 고치면 예전 화면 그대로가 됩니다.
+ */
+const SEARCH_FIX_ENABLED = true;
+
+/** [왜 다른지 보기] 결과(위 OverhaulPage 가 서버 액션을 감싸 넘김) */
+export type RecentDiffResult =
+  | { ok: true; row: OverhaulSearchDiffView; absent: { code: OverhaulAbsenceCode; text: string } }
+  | { ok: false; error: string };
+
+/** 확인 창에서 켠 것으로 IT재고에 쓰기 — **한 대씩**(D11). 위치(J)는 어느 길로도 안 씀 */
+export type RecentWriteInput = {
+  recordId: string;
+  assetId: string;
+  /** IT재고 사양(B)을 바꿀 것인가(넣을 값이 지금 값과 다를 때만 true) */
+  spec: boolean;
+  fixSerial: boolean;
+  overrides: OverhaulOverrideCode[];
+  seen: OverhaulSeenValues;
+};
+
+/** 줄 아래 한 줄(결과·왜 목록에 없나) */
+type RowNote = { tone: 'muted' | 'good' | 'warn' | 'bad'; text: string; fixAssetId?: string };
+
+/**
  * 최근 기록(60일·100건) + 🔎 기록 찾기(전 기간) — 접힌 목록. 날짜·자산번호·요약·작업자·⏱ 소요시간 + [취소](이유·이름 필수, 진짜 삭제 없음) + 거울 못 적은 것 🔁.
  * 원문은 응답에 없음. 취소·🔁 뒤에는 위(OverhaulPage)가 판을 다시 읽음(onChanged).
  * 소요시간 적기·고치기는 판을 다시 읽지 않고(시트·IT재고 읽기 아낌) 이 목록에만 새 값·updated_at 을 덮어 둠 — 판을 다시 읽으면 비움.
  *
  * 찾기(2026-12-17): 자산번호·업체명(남의 기기)·시리얼로 **전 기간**. 글자를 **멈춘 뒤 0.45초에 한 번**만 부르고,
  * 같은 글자는 다시 안 부름. 찾는 칸이 비면 예전처럼 최근 기록을 그대로 보여 줌(폴링 없음).
+ *
+ * 줄에서 바로 고치기(2026-12-19 W-B — 설계 docs/tasks/2026-12-19-overhaul-fix-anywhere.md §2-4):
+ *   줄마다 `왜 다른지 보기` → 그때 한 번만 읽어(IT재고 1회) 기존 확인 창(OverhaulConfirmDialog)을 그대로 엽니다.
+ *   · **남의 기기(`owner === 'foreign'`) 줄에는 단추를 안 그립니다**(세 겹 막기 ⓐ — D8. 서버도 다시 거절합니다).
+ *   · 서버로 돌려보내는 것은 **기록 줄 id(recordId)** — 자산번호가 아닙니다(불변식 F·D7).
+ *   · 창의 `[번호가 틀렸어요]`는 안 넘깁니다(여기서는 번호를 못 고침) · 체크박스·묶음 없음(한 대씩 — D11) · 폴링 없음.
  */
 export default function OverhaulRecentList({
   records,
@@ -129,6 +171,8 @@ export default function OverhaulRecentList({
   onVoid,
   onRetry,
   onChanged,
+  onDiff,
+  onWrite,
 }: {
   records: OverhaulRecordView[];
   mirrorOn: boolean;
@@ -139,6 +183,10 @@ export default function OverhaulRecentList({
   onVoid: (input: OverhaulVoidInput) => Promise<{ ok: true; sheetRowLeft: boolean } | { ok: false; error: string; conflict?: boolean }>;
   onRetry: (id: string) => Promise<string>;
   onChanged: () => void;
+  /** [왜 다른지 보기] — 누를 때만 그 기록 한 줄을 읽음. 안 넘기면 단추를 안 그림 */
+  onDiff?: (recordId: string) => Promise<RecentDiffResult>;
+  /** 확인 창에서 켠 것으로 IT재고에 쓰기(사양 B · 시리얼). 안 넘기면 단추를 안 그림 */
+  onWrite?: (input: RecentWriteInput) => Promise<{ ok: boolean; message: string }>;
 }) {
   const [target, setTarget] = useState<OverhaulRecordView | null>(null);
   const [reason, setReason] = useState('');
@@ -167,6 +215,12 @@ export default function OverhaulRecentList({
   const [partsMsg, setPartsMsg] = useState('');
   const [partsTick, setPartsTick] = useState(0);
 
+  // 왜 다른지 보기 → 확인 창 → IT재고에 쓰기(2026-12-19 W-B) — 한 대씩, 누를 때만. 확인한 것은 저장하지 않음(창을 닫으면 사라짐)
+  const [diffBusy, setDiffBusy] = useState('');
+  const [diff, setDiff] = useState<{ row: OverhaulSearchDiffView; absent: { code: OverhaulAbsenceCode; text: string } } | null>(null);
+  const [writeBusy, setWriteBusy] = useState(false);
+  const [notes, setNotes] = useState<Record<string, RowNote>>({});
+
   // 소요시간 — 이 목록에서 고친 값(판을 다시 읽으면 비움)
   const [over, setOver] = useState<Record<string, { minutes: number | null; updatedAt: string }>>({});
   const [timeId, setTimeId] = useState('');
@@ -177,6 +231,9 @@ export default function OverhaulRecentList({
   useEffect(() => {
     setOver({});
     setTimeId('');
+    // 목록이 바뀌면 그 줄에 적어 둔 결과·열린 확인 창은 낡은 값이라 버림
+    setNotes({});
+    setDiff(null);
   }, [records, found]);
 
   // 위에서 내려준 찾기 함수는 ref 로 들고 씀 — 화면이 다시 그려져도(함수가 새로 만들어져도) 아래 효과가 다시 안 돌게
@@ -309,6 +366,63 @@ export default function OverhaulRecentList({
     }
   };
 
+  // ── 왜 다른지 보기 → 확인 창 → IT재고에 쓰기(2026-12-19 W-B) ──
+
+  const noteOf = (id: string, note: RowNote) => setNotes((p) => ({ ...p, [id]: note }));
+
+  /** 그 줄 하나를 **누를 때만** 읽음(IT재고 1회). 창이 열려 있는 동안은 다시 안 읽음 */
+  const openDiff = async (r: OverhaulRecordView) => {
+    if (!onDiff || diffBusy || writeBusy) return;
+    setDiffBusy(r.id);
+    setNotes((p) => {
+      const n = { ...p };
+      delete n[r.id];
+      return n;
+    });
+    try {
+      const res = await onDiff(r.id);
+      if (!res.ok) {
+        noteOf(r.id, { tone: 'bad', text: res.error });
+        return;
+      }
+      setDiff({ row: res.row, absent: res.absent });
+      // "왜 기기 목록에 안 떠요?" 한 줄은 줄에 남겨 둠(확인 창은 1차·2차 그대로 — 한 글자도 안 고침)
+      noteOf(r.id, {
+        tone: res.absent.code === 'listed' ? 'muted' : 'warn',
+        text: res.absent.text,
+        fixAssetId: res.absent.code === 'dup_asset' ? r.assetId : undefined,
+      });
+    } catch {
+      noteOf(r.id, { tone: 'bad', text: '읽다가 끊겼어요 — 잠시 뒤 다시 눌러 주세요.' });
+    } finally {
+      setDiffBusy('');
+    }
+  };
+
+  /** 확인 창 [맞아요, 넣어요] — 사양(B)·시리얼만(위치 J 는 안 보냄). 서버가 seen·recordId 로 다시 봄 */
+  const confirmWrite = async (overrides: OverhaulOverrideCode[], fixSerial: boolean) => {
+    if (!diff || !onWrite || writeBusy) return;
+    const row = diff.row;
+    const after = row.specAfter.trim();
+    const specWrites = after !== '' && after !== row.specBefore.trim();
+    if (!specWrites && !fixSerial) {
+      noteOf(row.recordId, { tone: 'muted', text: '넣을 것이 없어요 — IT재고 사양이 이미 같아요.' });
+      setDiff(null);
+      return;
+    }
+    setWriteBusy(true);
+    try {
+      const res = await onWrite({ recordId: row.recordId, assetId: row.assetId, spec: specWrites, fixSerial, overrides, seen: row.seen });
+      noteOf(row.recordId, { tone: res.ok ? 'good' : 'bad', text: res.message });
+      setDiff(null);
+    } catch {
+      noteOf(row.recordId, { tone: 'bad', text: '쓰다가 끊겼어요 — 🔄 다시 읽기로 들어갔는지 확인해 주세요.' });
+      setDiff(null);
+    } finally {
+      setWriteBusy(false);
+    }
+  };
+
   const open = (r: OverhaulRecordView) => {
     setTarget(r);
     setReason('');
@@ -350,11 +464,25 @@ export default function OverhaulRecentList({
   };
 
   const canSubmit = !!reason.trim() && !!by.trim() && !busy;
+  /** 줄에서 바로 고치기를 쓸 수 있나 — 위 SEARCH_FIX_ENABLED 한 줄로 끌 수 있음(되돌리기) */
+  const canFix = SEARCH_FIX_ENABLED && !!onDiff && !!onWrite;
   // 줄이 없을 때 보여 줄 말(찾기 안내는 띠가 따로 보여 주므로 그때는 빈 자리를 안 만듦)
   const emptyText = searchMode ? (finding ? '찾는 중…' : findMsg ? '' : '찾은 기록이 없어요.') : '최근 60일 안에 저장된 오버홀 기록이 없어요.';
 
   return (
     <>
+      {/* 왜 다른지 보기 — 1차·2차가 쓰는 **그 확인 창 그대로**(onFix 는 안 넘김: 여기서는 번호를 못 고침) */}
+      {diff ? (
+        <OverhaulConfirmDialog
+          row={diff.row}
+          busy={writeBusy}
+          onConfirm={(overrides, fixSerial) => void confirmWrite(overrides, fixSerial)}
+          onClose={() => {
+            if (!writeBusy) setDiff(null);
+          }}
+        />
+      ) : null}
+
       {/* 🔎 찾기 — 자산번호·업체명(남의 기기)·시리얼, 전 기간 */}
       <div className="oh-find">
         <label className="oh-find-label" htmlFor="oh-find-q">
@@ -450,8 +578,8 @@ export default function OverhaulRecentList({
                 <th data-m="inline" data-label="상태">
                   상태
                 </th>
-                <th data-m="actions" data-label="취소">
-                  취소
+                <th data-m="actions" data-label="고치기">
+                  {canFix ? '고치기 · 취소' : '취소'}
                 </th>
               </tr>
             </thead>
@@ -472,6 +600,22 @@ export default function OverhaulRecentList({
                         <div className="oh-mac" title={`MAC 주소 — ${r.macAddress}`}>
                           <span className="oh-mac-label">MAC</span>
                           {r.macAddress}
+                        </div>
+                      ) : null}
+                      {/* 왜 다른지 보기 결과·"왜 목록에 없나" 한 줄(2026-12-19 W-B) — 이 줄에만 보임 */}
+                      {notes[r.id] ? (
+                        <div className={`oh-df-note is-${notes[r.id].tone}`}>
+                          {notes[r.id].text}
+                          {notes[r.id].fixAssetId ? (
+                            <a
+                              className="oh-df-fixlink"
+                              href={`/?asset=${encodeURIComponent(notes[r.id].fixAssetId as string)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              🔢 자산번호 바꾸기 열기 ↗
+                            </a>
+                          ) : null}
                         </div>
                       ) : null}
                     </td>
@@ -523,6 +667,18 @@ export default function OverhaulRecentList({
                       {foreign ? <span className="oh-dim oh-foreign-note">남의 기기라 시트에는 안 적어요</span> : null}
                     </td>
                     <td>
+                      {/* 남의 기기 줄에는 안 그림(세 겹 막기 ⓐ — D8) · 자산번호가 없는 줄은 IT재고를 찾을 수 없어 숨김 */}
+                      {canFix && !foreign && r.assetId ? (
+                        <button
+                          type="button"
+                          className="btn oh-btn"
+                          disabled={!!diffBusy || writeBusy}
+                          title="IT재고와 무엇이 다른지 보고, 그 자리에서 사양·시리얼을 넣을 수 있어요"
+                          onClick={() => void openDiff(r)}
+                        >
+                          {diffBusy === r.id ? '읽는 중…' : '왜 다른지 보기'}
+                        </button>
+                      ) : null}
                       {mirrorOn && !foreign && RETRY_STATES.has(r.mirrorState) ? (
                         <button type="button" className="btn btn-ghost oh-btn" disabled={!!retrying} onClick={() => retry(r)}>
                           {retrying === r.id ? '적는 중…' : '🔁 시트에 다시'}
@@ -538,6 +694,11 @@ export default function OverhaulRecentList({
             </tbody>
           </table>
         )}
+        {canFix ? (
+          <p className="oh-hint">
+            줄마다 <b>왜 다른지 보기</b> 를 누르면 IT재고와 무엇이 다른지 보고 그 자리에서 사양·시리얼을 넣을 수 있어요(한 대씩). 남의 기기 줄은 IT재고와 대조하지 않아요.
+          </p>
+        ) : null}
         {!mirrorOn ? <p className="oh-hint">시트 거울이 꺼져 있어서 🔁 다시 적기는 숨겼어요.</p> : null}
         {workTimeColumn === 'no_column' ? <p className="oh-hint">⏱ 소요시간은 SQL(오버홀 블록 B)을 실행한 뒤에 적을 수 있어요.</p> : null}
         {workTimeColumn === 'read_failed' ? <p className="oh-hint">⏱ 소요시간을 이번엔 못 읽었어요 — 🔄 다시 읽기를 눌러 주세요.</p> : null}

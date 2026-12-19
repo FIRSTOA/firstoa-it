@@ -780,7 +780,20 @@ export type OverhaulImportResult =
  * `by` = 확인한 사람(자산 이력 메모 꼬리에만 — 본인 확인이 아님).
  */
 export type OverhaulPlaceInput = {
-  devices: { assetId: string; location: string; spec?: boolean; overrides?: string[]; seen?: OverhaulSeenValues; fixSerial?: boolean }[];
+  devices: {
+    assetId: string;
+    location: string;
+    spec?: boolean;
+    overrides?: string[];
+    seen?: OverhaulSeenValues;
+    fixSerial?: boolean;
+    /**
+     * 2026-12-19 W-B — `🔎 기록 찾기` 줄에서 왔을 때만 그 **기록 줄 id**.
+     * 서버가 "지금도 그 기기의 가장 새 활성 기록인가"를 다시 보고, 아니면 그 기기만 거절합니다(D11).
+     * **안 넘기면 예전과 글자까지 같음** — 판 세 목록·묶음은 안 넘깁니다.
+     */
+    recordId?: string;
+  }[];
   by?: string;
 };
 export type OverhaulPlaceRow = { assetId: string; location: StockResult; spec?: StockResult; serial?: StockResult };
@@ -1044,6 +1057,35 @@ export type OverhaulInboxDiffView = OverhaulConfirmView & { id: string };
 
 export type OverhaulInboxDiffResult =
   | { ok: true; row: OverhaulInboxDiffView }
+  | { ok: false; error: string; missingTable?: boolean };
+
+/**
+ * "왜 기기 목록(칩)에 안 떠요?" 한 줄의 코드(2026-12-19 W-B · 설계 docs/tasks/2026-12-19-overhaul-fix-anywhere.md §3-2 D13).
+ * 글자는 **순수 `diff.ts boardAbsenceText` 한 곳** — 사본을 만들지 말 것.
+ *  listed 목록에 떠 있음 · hidden 치워 둠 · nothing 다른 것이 없음 · old_window 60일 지났고 지금 임대중·판매·폐기
+ *  · not_in_stock IT재고 노트북·데스크탑 탭에 번호 없음 · not_pc 모니터 등 · dup_asset 번호 겹침 · not_latest 더 새 기록이 있음
+ *  · foreign 남의 기기(여기까지 못 옴 — 액션이 먼저 거절)
+ */
+export type OverhaulAbsenceCode =
+  | 'listed'
+  | 'hidden'
+  | 'nothing'
+  | 'old_window'
+  | 'not_in_stock'
+  | 'not_pc'
+  | 'dup_asset'
+  | 'not_latest'
+  | 'foreign';
+
+/**
+ * `🔎 기록 찾기` 줄 [왜 다른지 보기] 결과(2026-12-19 W-B) — 누를 때만 읽음(§2-1).
+ * ★ 돌려주는 열쇠는 **기록 줄 id(`recordId`)** 입니다 — 자산번호가 아닙니다(D7·불변식 F).
+ *   찾기 결과에는 남의 기기가 일부러 섞여 있어, 번호로 주고받으면 "남의 줄을 눌렀는데 우리 기기가 바뀌는" 사고가 납니다.
+ */
+export type OverhaulSearchDiffView = OverhaulConfirmView & { recordId: string };
+
+export type OverhaulSearchDiffResult =
+  | { ok: true; row: OverhaulSearchDiffView; absent: { code: OverhaulAbsenceCode; text: string } }
   | { ok: false; error: string; missingTable?: boolean };
 
 /** [담기] — 고른 줄의 원문을 붙여넣기 칸으로(원문이 브라우저로 가는 **유일한 길**) */
