@@ -12,6 +12,7 @@ import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { planSpecEdit } from '@/lib/inventory/specLabel';
 import { sameSerialKey, serialKey } from '@/lib/withdrawal/serialKey';
 import { isGenericSerial, OVERHAUL_FIELD_MAX, overhaulAssetKey } from './config';
+import { DUP_MIN_ROWS, isNoAssetIdText } from '@/lib/inventory/assetIdDup';
 import type {
   AssetIdCheck,
   BaseDate,
@@ -401,18 +402,24 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
   const st = placeCheck.locationStatus;
   const stockSide = PLACEABLE_STATUSES.has(st);
 
+  // 2026-12-19 — 같은 자산번호가 노트북·데스크탑 탭에 두 줄이면 앱이 **어느 줄인지 못 고릅니다**(pcByKey first-wins).
+  // 그 상태로 넣으면 사람이 보지도 않은 기기의 사양·위치가 바뀌므로 잠그고 '확인 필요' 한 줄로만 둡니다(D3).
+  // 번호가 원래 없는 글자(미부착·위탁·-)는 겹침으로 안 봅니다 — 규칙은 assetIdDup 한 곳(D5).
+  const dupAsset = isPc && (input.pcCount ?? 0) >= DUP_MIN_ROWS && !isNoAssetIdText(stock?.assetId ?? record.assetId);
+
   const recLabel = String(record.specLabel ?? '').trim();
   const stockLabel = String(stock?.specLabel ?? '').trim();
   const specDiffers = isPc && recLabel !== '' && recLabel !== stockLabel;
   let specToStockDefault = false;
   // 임대중은 빼지 않음(2026-12-17) — 임대 나간 기기도 **사양만** IT재고에 넣을 수 있어서(apply.ts 가 위치만 막음). 판매·폐기는 그대로 뺌
-  if (specDiffers && verdict.state === 'done' && !serial.blocksStock && st !== '판매' && st !== '폐기') {
+  if (specDiffers && !dupAsset && verdict.state === 'done' && !serial.blocksStock && st !== '판매' && st !== '폐기') {
     const plan = planSpecEdit(stock?.specLabel ?? '', recLabel);
     specToStockDefault = plan.ok && plan.mode === 'slots' && !plan.same;
   }
 
   const checkReasons: string[] = [];
   if (isPc) {
+    if (dupAsset) checkReasons.push('자산번호가 겹쳐 어느 줄인지 몰라요 — 🔢 자산번호 바꾸기로 먼저 정리해 주세요');
     if (serial.blocksStock) checkReasons.push('시리얼이 IT재고와 달라요');
     // IT재고 시리얼 칸만 비어 있는 기기(원문엔 쓸 만한 번호가 있음) — 막지는 않지만 사람이 채워 줘야 함.
     // 2026-12-18 사용자 신고 "재고에 시리얼이 없었는데 … 사양만 반영됬어" — 전에는 어느 목록에도 안 떠서 채울 길이 없었음.
@@ -430,11 +437,13 @@ export function judgeDevice(input: JudgeDeviceInput): DeviceJudgement {
     placeCheck,
     specDiffers,
     specToStockDefault,
+    dupAsset,
     lists: {
-      place: placeCheck.place,
+      // 겹친 번호는 넣기(위치·사양)를 잠그고 '확인 필요' 에만 남깁니다 — 서버 placeOverhaulDevices 도 따로 거절합니다
+      place: placeCheck.place && !dupAsset,
       // 2026-12-18 2차 — `&& !serial.blocksStock` 를 **뗐습니다**(D17). 시리얼이 달라도 목록에 보이고,
       // 넣는 것은 화면 확인 창 + 서버 apply.ts 가 막습니다(막이를 뚫어야 씀). 그래서 `사양 다름` 숫자가 늘어납니다(D14).
-      specDiff: specDiffers,
+      specDiff: specDiffers && !dupAsset,
       check: checkReasons.length > 0,
       waiting: placeCheck.reason === 'waiting',
       rentedLater: isPc && st === '임대중' && verdict.state === 'done',

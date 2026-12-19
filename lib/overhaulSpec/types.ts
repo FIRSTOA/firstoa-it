@@ -236,6 +236,13 @@ export type JudgeDeviceInput = {
   movements: readonly JudgeMovement[];
   /** 한국 날짜 오늘 'YYYY-MM-DD'(kstTodayOf) */
   today: string;
+  /**
+   * IT재고 **노트북·데스크탑 탭**에 같은 자산번호가 몇 줄인가(`OverhaulInventory.pcKeyCount`).
+   * 2 이상이면 `pcByKey` 가 **먼저 온 탭 줄만** 담아(first-wins) 엉뚱한 줄과 견주고 엉뚱한 줄에 쓰게 됩니다
+   * → 사양·위치를 잠그고 `확인 필요` 한 줄로만 둡니다(2026-12-19 설계 D3).
+   * **안 넘기면 예전과 글자까지 같음** — 붙여넣기 미리보기·CMD 길은 그대로(CMD 는 이미 `dup_asset` 보류).
+   */
+  pcCount?: number;
 };
 
 // ═════════════════════════ judge.ts — 결과 ═════════════════════════
@@ -346,6 +353,8 @@ export type DeviceJudgement = {
   placeCheck: PlaceCheck;
   /** 기록 사양이 6조각 다 있고 IT재고 B 와 다름 */
   specDiffers: boolean;
+  /** 자산번호가 노트북·데스크탑 탭에 두 줄 이상 — 앱이 어느 줄인지 못 골라 넣기를 잠금(2026-12-19 D3) */
+  dupAsset: boolean;
   /** `☑ IT재고 사양도 바꾸기` 기본값(V16·R10): done·사양 다름·IT재고 B 가 6조각(또는 빔)·시리얼 다름 아님 */
   specToStockDefault: boolean;
   lists: DeviceLists;
@@ -652,6 +661,8 @@ export type OverhaulDeviceView = {
   specToStockDefault: boolean;
   lists: DeviceLists;
   checkReasons: string[];
+  /** 자산번호가 노트북·데스크탑 탭에 두 줄 이상 — 넣기를 잠그고 '🔢 자산번호 바꾸기' 로 안내(2026-12-19 D3) */
+  dupAsset: boolean;
   /** 시트 거울 전환기 — IT재고 O~Y 가 다른(더 아래) 시트 줄을 봄(M12) */
   sheetBottomDiffers: boolean;
   /** 추천 선반(최대 3) */

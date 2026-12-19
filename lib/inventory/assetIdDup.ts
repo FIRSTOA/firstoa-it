@@ -13,6 +13,12 @@
  * "사람 눈에 같은 번호"를 모으려고만 씁니다 — 다른 곳의 자산번호 열쇠
  * (오버홀 `overhaulAssetKey` 등)와 **섞어 쓰지 말 것**(그쪽은 시트에서 똑같이 찾기용).
  */
+/**
+ * "같은 자산번호가 겹쳤다" 고 보는 줄 수(2026-12-19).
+ * 오버홀 판·쓰기 두 곳이 이 상수를 import 합니다 — 숫자를 두 곳에 따로 적지 마세요.
+ */
+export const DUP_MIN_ROWS = 2;
+
 export function dupAssetKey(v: unknown): string {
   return (typeof v === 'string' ? v : v == null ? '' : String(v)).normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 }

@@ -17,6 +17,7 @@
  *  - ★ 불변식 F — 같은 날 확인은 **우리 기기 = asset_key · 남의 기기 = foreign_key** 로 따로(readSameDay). 한 열쇠로 보면 가짜 "오늘 기록이 이미 있어요"가 남.
  */
 import { headers } from 'next/headers';
+import { DUP_MIN_ROWS, isNoAssetIdText } from '@/lib/inventory/assetIdDup';
 import type { Asset } from '@/lib/types';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isSameSiteRequest, parseWithdrawalId as parseUuid } from '@/lib/withdrawal/requestGuard';
@@ -212,6 +213,8 @@ function judge(ctx: JudgeCtx, record: JudgeRecord, stock: Asset | undefined): De
     withdrawals: ctx.withdrawals,
     movements: stock ? ctx.movements.get(overhaulAssetKey(stock.assetId)) ?? [] : [],
     today: ctx.today,
+    // 겹친 자산번호면 넣기를 잠급니다(2026-12-19 D3) — 판·쓰기 판정이 같은 이 함수를 지나갑니다
+    pcCount: stock ? ctx.inv.pcKeyCount.get(overhaulAssetKey(stock.assetId)) ?? 0 : 0,
   });
 }
 
@@ -986,6 +989,7 @@ export async function loadOverhaulBoard(): Promise<OverhaulBoardResult | Missing
         specToStockDefault: j.specToStockDefault,
         lists,
         checkReasons: j.checkReasons,
+        dupAsset: j.dupAsset,
         updatedAt: rec.updated_at,
         hidden: hide.hidden,
         hideKeys: hide.keys,
@@ -1164,10 +1168,16 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
       return true;
     });
     const over = devices.slice(OVERHAUL_STOCK_MAX_DEVICES);
-    const work = devices.slice(0, OVERHAUL_STOCK_MAX_DEVICES);
+    const asked = devices.slice(0, OVERHAUL_STOCK_MAX_DEVICES);
 
     const today = kstTodayOf(startedAt);
     const inv = await readOverhaulInventory();
+    // 2026-12-19 D3 — 같은 자산번호가 노트북·데스크탑 탭에 두 줄이면 **어느 줄에 쓸지 앱이 못 고릅니다**.
+    // 화면도 잠그지만(judge.dupAsset) 서버가 다시 거릅니다(화면 말을 안 믿는 관례).
+    const isDup = (id: string) =>
+      (inv.pcKeyCount.get(overhaulAssetKey(id)) ?? 0) >= DUP_MIN_ROWS && !isNoAssetIdText(id);
+    const dupped = asked.filter((d) => isDup(d.assetId));
+    const work = asked.filter((d) => !isDup(d.assetId));
     const found = work.map((d) => ({ d, f: findOverhaulDevice(inv, d.assetId) }));
     const latest = await readOverhaulLatestByKeys(work.map((d) => overhaulAssetKey(d.assetId)));
     const ctx = await loadJudgeCtx(inv, found.flatMap((x) => (x.f.asset ? [x.f.asset] : [])), today);
@@ -1191,12 +1201,19 @@ export async function placeOverhaulDevices(input: OverhaulPlaceInput): Promise<O
     });
     const applied = await applyOverhaulStock(tasks, { stopAtMs: startedAt + FUNCTION_MAX_MS - OVERHAUL_MIN_REMAINING_MS });
     const stoppedRes: StockResult = { state: 'stopped', text: `한 번에 ${OVERHAUL_STOCK_MAX_DEVICES}대까지예요 — 남은 기기는 다시 눌러 주세요.` };
+    const dupRes: StockResult = { state: 'skipped', text: '자산번호가 겹쳐 어느 줄인지 몰라요 — 🔢 자산번호 바꾸기로 먼저 정리해 주세요.' };
     const results = [
       ...applied.results.map((o) => ({
         assetId: o.key,
         location: o.location ?? { state: 'skipped' as const, text: '위치를 안 적었어요.' },
         ...(o.spec ? { spec: o.spec } : {}),
         ...(o.serial ? { serial: o.serial } : {}),
+      })),
+      ...dupped.map((d) => ({
+        assetId: d.assetId,
+        location: dupRes,
+        ...(d.spec ? { spec: dupRes } : {}),
+        ...(d.fixSerial ? { serial: dupRes } : {}),
       })),
       ...over.map((d) => ({
         assetId: d.assetId,

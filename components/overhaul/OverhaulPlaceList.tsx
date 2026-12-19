@@ -6,6 +6,7 @@ import { OVERHAUL_FIELD_MAX, OVERHAUL_SHELF_HINT_COUNT } from '@/lib/overhaulSpe
 import { OVERHAUL_HIDE_BATCH_MAX, OVERHAUL_HIDE_BUTTON } from '@/lib/overhaulSpec/hide';
 import type { OverhaulOverrideCode, OverhaulSeenValues } from '@/lib/overhaulSpec/types';
 import OverhaulConfirmDialog from './OverhaulConfirmDialog';
+import './overhaulDiff.css';
 import { OhBadge } from './OverhaulRowsTable';
 import { canHideMode, hidable, shortDate, verdictShort, type DeviceView, type ListMode, type Tone } from './ohTypes';
 
@@ -409,6 +410,12 @@ export default function OverhaulPlaceList({
                     ) : (
                       <span className="oh-dim">-</span>
                     )}
+                    {d.dupAsset ? (
+                      // 같은 자산번호가 두 줄 — 앱이 어느 줄인지 못 골라 넣기를 잠갔습니다(2026-12-19 D2)
+                      <a className="oh-df-fixlink" href={`/?asset=${encodeURIComponent(d.assetId)}`} target="_blank" rel="noopener noreferrer">
+                        🔢 자산번호 바꾸기 열기 ↗
+                      </a>
+                    ) : null}
                     {placed ? (
                       <div className="oh-hint is-good">IT재고 사양: {doneSpec[d.assetId]?.text ?? '안 바꿈'} ✓</div>
                     ) : (
