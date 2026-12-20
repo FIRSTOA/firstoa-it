@@ -27,7 +27,10 @@ export type AssetIdPreviewRow = {
    */
   rowId: string;
   category: string;
-  /** 시트 줄 번호. 앱이 만든 줄(W-F 뒤)은 0 */
+  /**
+   * 시트 줄 번호. **앱이 만든 줄**(W-F 뒤)은 0 — 화면이 "앱에서 만든 줄"로 보여 줍니다.
+   * 0 이어도 바꿀 수 있습니다(③ W-F2 M14 — 기록 표 줄 번호는 서버가 줄 id 로 만듭니다).
+   */
   sheetRow: number;
   assetId: string;
   model: string;
@@ -37,10 +40,9 @@ export type AssetIdPreviewRow = {
   status: string;
   /**
    * 지금 이 줄은 못 바꿈 —
-   *  `app_made` 앱이 만든 줄(시트 줄 번호가 없어 기록 표에 못 남김) ·
    *  `category_off` 그 품목은 아직 구글시트가 원본(그 품목을 앱 DB 로 켠 뒤에)
    */
-  blocked?: 'app_made' | 'category_off';
+  blocked?: 'category_off';
 };
 
 export type AssetIdUses = {
@@ -131,7 +133,8 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
         location: r.location,
         // 비고(history)는 **상태 계산에만** — 업체명이 섞여 있어 브라우저로 안 내보냅니다
         status: parseLocationStatus_(r.location, r.category, r.history).status,
-        blocked: r.sheetRow == null ? 'app_made' : inventoryAssetIdToDb(r.category) ? undefined : 'category_off',
+        // 앱이 만든 줄(`sheetRow` 없음)도 바꿀 수 있습니다(③ W-F2 M14) — 막는 것은 "그 품목이 아직 시트 원본"일 때뿐
+        blocked: inventoryAssetIdToDb(r.category) ? undefined : 'category_off',
       });
     }
   } else {
@@ -211,11 +214,15 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
   }
 
   // 3) 경고 — 고정 글자만(자산번호·모델·업체명 금지)
+  /** 앱이 만든 줄(③ W-F1·W-F2) — 구글시트에 그 줄 자체가 없습니다. 바꾸는 데는 지장 없음(M14) */
+  const appMadeOnly = rows.length > 0 && rows.every((r) => r.sheetRow === 0);
   const warnings: string[] =
     from === 'db'
       ? [
           // 시트 수식(업체명·종료일·오버홀 펼침) 이야기는 앱 DB 길에서는 해당 없음 — 대신 시트가 낡는다는 것을 알림
-          '구글시트에는 안 바뀌어요 — 그 줄은 옛 번호 그대로 남아요(이제 앱이 원본이에요).',
+          appMadeOnly
+            ? '앱에서 만든 기기예요 — 구글시트에는 줄이 없어요(이제 앱이 원본이라 바꾸는 데는 지장 없어요).'
+            : '구글시트에는 안 바뀌어요 — 그 줄은 옛 번호 그대로 남아요(이제 앱이 원본이에요).',
           '임대리스트(works)는 앱이 못 고쳐요 — works 에서 사람이 바꿔야 해요.',
         ]
       : [
@@ -228,8 +235,8 @@ export async function getAssetIdChangePreview(input: AssetIdPreviewInput): Promi
   if (rows.some((r) => r.blocked === 'category_off')) {
     warnings.push('그 품목은 아직 구글시트가 원본이라 지금은 못 바꿔요 — 그 품목을 앱 DB 로 켠 뒤에 해 주세요.');
   }
-  if (rows.some((r) => r.blocked === 'app_made')) {
-    warnings.push('앱에서 만든 줄은 아직 자산번호를 못 바꿔요(시트 줄 번호가 없어 기록을 못 남겨요).');
+  if (!appMadeOnly && rows.some((r) => r.sheetRow === 0)) {
+    warnings.push('앱에서 만든 줄이 섞여 있어요 — 그 줄은 구글시트에 없어요(바꾸는 데는 지장 없어요).');
   }
 
   console.info(`${logTag} code=ok from=${from} rows=${rows.length} ms=${Date.now() - started}`);

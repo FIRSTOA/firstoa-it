@@ -32,6 +32,13 @@ import 'server-only';
  *      `app_fields` 에 `asset_id`·`history` 를 **같이 claim**(안 하면 10분 뒤 담기가 시트 옛 번호로 되돌림).
  * 시트에는 **한 글자도 안 씁니다** — 그 줄은 옛 번호 그대로 남고, 담기가 `ownerConflict` 로 그 줄을 통째로 건너뜁니다(일부러).
  * 사라지는 것(시트에만 있던 것): 머리줄 글자 검사 · 수식 칸 검사 · 429 quota · 줄 밀림(row_moved 는 id 재확인으로 남음) · 6초 제한.
+ *
+ * ── ③ W-F2 M14(2026-12-20) — **앱이 만든 기기도 바꿀 수 있음** ──
+ * `'create'` 를 켠 2026-12-20 부터 새 기기는 앱 DB 에만 생기고(`sheet_row` 비어 있음), 그런 줄은 기록 표
+ * `it_asset_id_changes.row_number`(not null · 2~1000000)에 넣을 값이 없어 `app_made` 로 거절했습니다
+ * (= 그날 이후 등록한 기기는 자산번호를 영영 못 고침). 이제 **줄 id 로 만든 가짜 줄 번호 900000~999999**
+ * (`assetIdRules.lockRowNumberFor`, 순수)를 넣습니다 — **SQL 변경 0**. 실제 시트 줄 번호(수천 줄)와 안 겹칩니다.
+ * 잠금·쓰기 규칙은 그대로이고, **시트 줄이 있는 기기는 예전과 같은 값**이라 동작이 글자까지 같습니다.
  */
 
 import { DATA_SOURCE } from '@/lib/dataSource';
@@ -58,6 +65,7 @@ import {
   isAssetIdCategory,
   isAssetIdReason,
   isConfirmWord,
+  lockRowNumberFor,
   planHistoryWithOldId,
   type AssetIdCategory,
   type AssetIdReason,
@@ -239,9 +247,9 @@ export async function changeAssetIdOnce(input: ChangeAssetIdInput): Promise<Chan
   const db = createAdminClient();
 
   // ③ W-G ④' — 앱 DB 길은 **잠금보다 먼저** 그 줄 하나를 읽습니다.
-  //   까닭: 잠금 열쇠(줄 번호)를 화면 값이 아니라 **DB 에 적힌 값**으로 잡아야 하고, 앱이 만든 줄(줄 번호 없음)은
-  //   기록 표에 못 남기므로(`row_number integer not null check(2..)`) 잠그기 전에 걸러야 합니다.
+  //   까닭: 잠금 열쇠(줄 번호)를 화면 값이 아니라 **DB 에 적힌 값**으로 잡아야 하기 때문입니다.
   //   줄은 **id 로만** 찾습니다 — 번호로 찾으면 겹친 번호에서 남의 줄을 고칩니다.
+  //   앱이 만든 줄(줄 번호 없음)도 여기를 지나갑니다 — 잠금 번호는 아래 `lockRow` 가 줄 id 로 만듭니다(③ W-F2 M14).
   let dbRow: AssetIdDbRow | null = null;
   if (useDb) {
     const rowId = String(input?.rowId ?? '').trim();
@@ -276,13 +284,17 @@ export async function changeAssetIdOnce(input: ChangeAssetIdInput): Promise<Chan
         '그 사이 이 기기가 바뀐 것 같아요(품목·자산번호·시리얼·모델명이 화면과 달라요) — 아무것도 안 바꿨어요. 🔄 다시 읽은 뒤 해 주세요.',
       );
     }
-    if (dbRow.sheetRow == null || !Number.isInteger(dbRow.sheetRow) || dbRow.sheetRow < 2) {
-      log('app_made', category, 0);
-      return fail('app_made', '앱에서 만든 기기는 아직 자산번호를 못 바꿔요 — 바꾼 기록을 남길 줄 번호가 없어서예요.');
-    }
   }
-  /** 잠금·기록 표의 줄 번호 — 시트 길은 화면이 보낸 값, 앱 DB 길은 **DB 에 적힌 값** */
-  const lockRow = useDb && dbRow ? dbRow.sheetRow! : rowNumber;
+  /**
+   * 잠금·기록 표의 줄 번호 — 시트 길은 화면이 보낸 값, 앱 DB 길은 **DB 에 적힌 값**.
+   *
+   * ③ W-F2 M14(2026-12-20) — **앱이 만든 줄**(`sheet_row` 가 비어 있음)은 줄 id 로 만든 **가짜 줄 번호 900000~999999**
+   * (`lockRowNumberFor` — 순수, assetIdRules 한 곳). 그 전에는 넣을 값이 없어 `app_made` 로 거절했고,
+   * 그래서 2026-12-20 에 ③ `'create'` 를 켠 뒤 등록한 기기는 자산번호를 영영 못 고쳤습니다.
+   * 잠금(부분 유일 색인 `(category, row_number) where state='writing'`)은 그대로 돕니다 — 같은 줄 id 는 늘 같은 값이라서요.
+   * **시트 줄이 있는 기기는 예전과 같은 값**이라 동작이 글자까지 같습니다.
+   */
+  const lockRow = useDb && dbRow ? lockRowNumberFor(dbRow.sheetRow, dbRow.id) : rowNumber;
 
   // ② 잠금 — 그 시트 줄(품목 + 줄 번호)마다 진행 중 한 줄만
   const stale = await db

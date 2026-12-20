@@ -38,6 +38,49 @@ export const ASSET_ID_BY_MAX = 20;
 /** 비고 꼬리 머리말. **날짜로 시작하지 않는 글자여야 합니다**(위 ★) */
 export const OLD_ID_TAIL_HEAD = '구번호';
 
+// ───────── 잠금·기록 줄 번호 (③ W-F2 M14, 2026-12-20) ─────────
+//
+// 기록 표 `it_asset_id_changes.row_number` 는 **not null · 2~1000000**(DB 검사 it_asset_id_changes_row_range)이고,
+// 부분 유일 색인 `(category, row_number) where state='writing'` 이 **같은 줄 동시 바꾸기**를 막는 잠금입니다.
+// 그런데 ③ W-F1·W-F2 뒤로는 **앱이 만든 줄**(`it_stock_assets.sheet_row` 가 비어 있음)이 생겨 넣을 값이 없었고,
+// 그래서 그 기기는 자산번호를 영영 못 고쳤습니다. → **줄 id 로 만든 가짜 줄 번호**를 넣어 SQL 없이 풉니다.
+//
+// 지켜야 할 것:
+//  · 같은 줄 id 는 **늘 같은 값**(그래야 잠금이 됩니다) · 값은 반드시 2~1000000 안
+//  · 실제 시트 줄 번호와 **겹치지 않는 범위**(IT재고 탭이 가장 큰 것도 수천 줄이라 90만 위는 안 쓰입니다)
+//  · 다른 줄끼리 부딪혀도 **값이 섞이지는 않습니다** — 그 둘을 같은 순간에 바꿀 때만 한쪽이 '다른 분이 쓰는 중'으로
+//    잠시 막힐 뿐입니다(90초 뒤 저절로 풀림). 실제 쓰기는 늘 **줄 id** 로만 합니다.
+
+/** 앱이 만든 줄의 가짜 줄 번호 범위 — 900000 ~ 999999 */
+export const APP_LOCK_ROW_MIN = 900_000;
+export const APP_LOCK_ROW_SPAN = 100_000;
+/** 시트 줄 번호의 가장 작은 값(머리줄 1행 다음) — DB 검사 `it_asset_id_changes_row_range`(2~1000000)와 같음 */
+export const LOCK_ROW_MIN = 2;
+
+/**
+ * 줄 id(uuid 글자) → 가짜 줄 번호 900000~999999. FNV-1a 32비트(순수·외부 의존 없음).
+ * 같은 글자는 늘 같은 값이고, 값은 반드시 범위 안입니다.
+ */
+export function appLockRowNumber(rowId: string | null | undefined): number {
+  const v = String(rowId ?? '');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < v.length; i += 1) {
+    h ^= v.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return APP_LOCK_ROW_MIN + (h % APP_LOCK_ROW_SPAN);
+}
+
+/**
+ * 잠금·기록에 쓸 줄 번호 — 시트에서 온 줄이면 **그 줄 번호 그대로**(동작이 예전과 글자까지 같음),
+ * 앱이 만든 줄이면 위 가짜 번호. 시트 줄이 90만 위일 수는 없어 두 값이 섞이지 않습니다.
+ */
+export function lockRowNumberFor(sheetRow: number | null | undefined, rowId: string | null | undefined): number {
+  return typeof sheetRow === 'number' && Number.isInteger(sheetRow) && sheetRow >= LOCK_ROW_MIN && sheetRow < APP_LOCK_ROW_MIN
+    ? sheetRow
+    : appLockRowNumber(rowId);
+}
+
 // ───────── 열쇠·정리 ─────────
 
 /**

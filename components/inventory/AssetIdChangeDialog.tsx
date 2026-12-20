@@ -63,6 +63,8 @@ type Done = {
   movementWarning: boolean;
   followWarning: boolean;
   unsafeTail: boolean;
+  /** 앱에서 만든 줄이었나 — 구글시트에 그 줄이 아예 없어 "시트에 옛 번호가 남아요" 안내를 안 띄움 */
+  appMade: boolean;
 };
 
 /**
@@ -79,7 +81,6 @@ function rowWhere(r: AssetIdPreviewRow): string {
 }
 
 const BLOCKED_TEXT: Record<NonNullable<AssetIdPreviewRow['blocked']>, string> = {
-  app_made: '앱에서 만든 줄이라 아직 못 바꿔요',
   category_off: '이 품목은 아직 구글시트가 원본이라 지금은 못 바꿔요',
 };
 
@@ -221,6 +222,7 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
           movementWarning: r.movementWarning,
           followWarning: r.followWarning,
           unsafeTail: r.historyReason === 'unsafe',
+          appMade: picked.sheetRow === 0,
         });
         setCool(COOLDOWN_SEC);
       } else if (r.state === 'unknown') {
@@ -501,7 +503,12 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
             <div className="aid-todo">
               <div className="aid-label">사람이 할 일</div>
               <ul>
-                {toDb && <li>구글시트에는 <b>옛 번호가 그대로</b> 남아 있어요 — 이제 앱이 원본이라 고치지 않아도 돼요</li>}
+                {toDb &&
+                  (done.appMade ? (
+                    <li>이 기기는 <b>앱에서 만든 기기</b>라 구글시트에는 줄이 없어요 — 시트에서 할 일은 없어요</li>
+                  ) : (
+                    <li>구글시트에는 <b>옛 번호가 그대로</b> 남아 있어요 — 이제 앱이 원본이라 고치지 않아도 돼요</li>
+                  ))}
                 <li>임대리스트(works)는 앱이 못 고쳐요 — 임대 담당에게 알려 주세요</li>
                 <li>기기에 붙은 라벨도 새 번호로 바꿔 주세요</li>
                 <li>
