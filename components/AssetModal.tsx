@@ -6,6 +6,9 @@ import { upsertAssetPurchaseInfo } from '@/app/billing/actions';
 import type { DataSource } from '@/lib/dataSource';
 import { parseLocationStatus_ } from '@/lib/inventory/status';
 import { BRAND_MAX, BRANDS, CATEGORIES, SPECS, STATUSES, type Asset } from '@/lib/types';
+import { inventoryMoveToDb } from '@/lib/inventory/config';
+import CategoryMoveConfirm from './inventory/CategoryMoveConfirm';
+import './inventory/categoryMove.css';
 import { ScreenInchHint } from './inventory/ScreenInchFix';
 import SpecSlotsEditor, { type SpecEditorResult } from './inventory/SpecSlotsEditor';
 
@@ -68,6 +71,7 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
   const [rentalLookup, setRentalLookup] = useState<RentalLookupState>({ status: 'idle' });
   const [specEdit, setSpecEdit] = useState<SpecEditorResult | null>(null);
   const [specError, setSpecError] = useState('');
+  const [moveAsk, setMoveAsk] = useState<Asset | null>(null);
 
   // 사양 칸 편집기: 구글시트 모드의 노트북·데스크탑만(수정은 원래 품목이 그 둘일 때만 — 모니터 글을 노트북 사양 칸으로 옮기지 않게)
   const sheetsMode = dataSource === 'sheets';
@@ -82,6 +86,7 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
       setRentalLookup({ status: 'idle' });
       setSpecEdit(null);
       setSpecError('');
+      setMoveAsk(null);
     }
   }, [open, editing]);
 
@@ -137,12 +142,7 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
     // 저장됩니다 — 공유 스프레드시트에 금액을 쓰는 걸 피하고, 그 컬럼 자체가 없는
     // 품목(예: 노트북)도 동일하게 다루기 위함입니다. 본 저장(onSave)을 막지 않는
     // best-effort 호출입니다(실패해도 자산 저장 자체는 그대로 진행).
-    const vendor = (form.vendor ?? '').trim();
-    const purchasePrice = (form.purchasePrice ?? '').trim();
-    if (assetId && (vendor || purchasePrice)) {
-      void upsertAssetPurchaseInfo(assetId, vendor, purchasePrice);
-    }
-    onSave({
+    const payload: Asset = {
       ...form,
       specLabel,
       assetId,
@@ -154,7 +154,22 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
       location: form.location.trim(),
       history: form.history.trim(),
       serialNo: form.serialNo.trim(),
-    });
+    };
+    // 품목 바꾸기가 앱 DB 로 켜져 있을 때만, 저장 전에 확인(꺼져 있으면 예전 그대로 — 서버가 안내를 돌려줌)
+    if (editing && editing.category !== form.category && inventoryMoveToDb(editing.category, form.category)) {
+      setMoveAsk(payload);
+      return;
+    }
+    commitSave(payload);
+  }
+
+  function commitSave(payload: Asset) {
+    const vendor = (form.vendor ?? '').trim();
+    const purchasePrice = (form.purchasePrice ?? '').trim();
+    if (payload.assetId && (vendor || purchasePrice)) {
+      void upsertAssetPurchaseInfo(payload.assetId, vendor, purchasePrice);
+    }
+    onSave(payload);
   }
 
   return (
@@ -191,17 +206,23 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
               </div>
             )}
           </div>
-          <div className="form-field">
+          <div className={`form-field${editing ? ' cmv-lockable' : ''}`}>
             <label>
               품목 <span className="required">*</span>
             </label>
-            <select value={form.category} onChange={(e) => set('category', e.target.value)}>
+            <select className="cmv-select" value={form.category} onChange={(e) => set('category', e.target.value)}>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
             </select>
+            {editing && (
+              <div className="cmv-lock">
+                <div className="cmv-lock-value">{editing.category}</div>
+                <div className="cmv-lock-note">품목 바꾸기는 PC 에서 해 주세요.</div>
+              </div>
+            )}
           </div>
           <div className="form-field">
             <label>
@@ -398,6 +419,19 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
           </button>
         </div>
       </div>
+      {moveAsk && editing && (
+        <CategoryMoveConfirm
+          assetId={moveAsk.assetId}
+          from={editing.category}
+          to={moveAsk.category}
+          busy={pending}
+          onCancel={() => setMoveAsk(null)}
+          onConfirm={() => {
+            setMoveAsk(null);
+            commitSave(moveAsk);
+          }}
+        />
+      )}
     </div>
   );
 }

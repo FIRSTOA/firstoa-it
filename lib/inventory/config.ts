@@ -233,6 +233,9 @@ export function inventoryCreateToDb(category: string): boolean {
  *   다섯 품목이 전부 켜진 지금은 이 거절이 **한 번도 안 걸립니다**.
  *
  * ★ 갈래를 가르는 곳은 `lib/inventory/rowUpdate.ts updateInventoryAsset` **한 곳**입니다 — 화면·서버 액션에서 부르지 마세요.
+ *
+ * ★ 예외 하나 — **화면이 "확인 창을 띄울까"를 물을 때는 불러도 됩니다**(`components/AssetModal.tsx` — 꺼져 있으면 창을 안 띄우고
+ *   예전처럼 서버가 "지금 할 수 없어요"를 돌려줍니다). **쓰기 갈래**를 화면에서 가르지 말라는 뜻이고, 저장은 늘 `onSave` 한 길입니다.
  */
 export function inventoryMoveToDb(from: string, to: string): boolean {
   return inventoryWritesToDb('move') && inventoryRowUpdateToDb(from) && inventoryCreateToDb(to);

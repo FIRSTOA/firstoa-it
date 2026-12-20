@@ -3,6 +3,29 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "40c5617e64",
+    "date": "2026-12-20",
+    "time": "11:51",
+    "subject": "③ W-F2 — 품목 바꾸기를 앱 DB 로 (꺼진 채) + 시트 줄 지우기 구멍 막기",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "b811f39dfa",
+    "date": "2026-12-20",
+    "time": "11:51",
+    "subject": "앱이 만든 기기도 🔢 자산번호 바꾸기 (M14) — SQL 0",
+    "crew": [
+      "developer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "4860a434f6",
     "date": "2026-12-20",
     "time": "11:17",

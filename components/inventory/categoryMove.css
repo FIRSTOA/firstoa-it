@@ -1,0 +1,22 @@
+/* 품목 바꾸기 확인 창 (접두 .cmv-) — app/globals.css 는 안 건드림.
+   폭 가정: PC 창 520px(1920·1280 모두 들어감) · 핸드폰 390px 은 100%(그래도 핸드폰에선 품목 칸이 잠겨 안 뜸). */
+.cmv-overlay{z-index:90;}
+.cmv-modal{width:520px; max-width:100%; max-height:calc(100% - 32px); overflow-y:auto;}
+.cmv-route{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:10px 0 6px; padding:10px 12px; border-radius:9px; background:var(--ink-100); font-size:14px;}
+.cmv-id{font-weight:700; color:var(--ink-700); overflow-wrap:anywhere;}
+.cmv-arrow{font-weight:700; color:var(--indigo-600);}
+.cmv-list{margin:8px 0 0; padding-left:18px; font-size:13px; line-height:1.7; color:var(--ink-700); word-break:keep-all; overflow-wrap:anywhere;}
+.cmv-list li + li{margin-top:4px;}
+.cmv-list b{color:var(--red-600);}
+.cmv-agree{display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; font-weight:700; min-height:44px; cursor:pointer;}
+.cmv-agree input{width:20px; height:20px; flex:none;}
+
+/* 기기 수정 창의 품목 칸 — 핸드폰에선 잠그고 안내(고칠 때만 .cmv-lockable 가 붙음) */
+.cmv-lock{display:none;}
+@media (max-width:640px){
+  .cmv-modal{width:100%;}
+  .cmv-lockable .cmv-select{display:none;}
+  .cmv-lockable .cmv-lock{display:block;}
+  .cmv-lock-value{padding:9px 12px; border:1px solid var(--ink-200); border-radius:9px; background:var(--ink-100); font-size:16px; color:var(--ink-700);}
+  .cmv-lock-note{margin-top:4px; font-size:12px; color:var(--ink-500);}
+}
