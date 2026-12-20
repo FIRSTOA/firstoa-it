@@ -119,7 +119,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //   켜면 달라지는 것: 시트 수식 칸(품목·업체명·종료일·오버홀 펼침·VGA·용도구분)이 **새 줄에만 빕니다** —
   //      구분(A)·화면크기·모니터 사양(B)은 앱이 계산해 채웁니다(`lib/inventory/derive.ts`).
   //      기기 상세 창의 오버홀 칸(OS·CPU·메인보드 …)도 **앱이 만든 줄은 빕니다**(시트 IMPORTRANGE 가 없으므로).
-  // 'create',
+  'create',
 ];
 
 /**
