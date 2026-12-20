@@ -66,6 +66,12 @@ export type InventoryWriteScope =
   | 'row-update'
   /** ③ W-F — 새 줄 만들기·품목 바꾸기 */
   | 'create'
+  /**
+   * ③ W-F2 — **품목 바꾸기**(수정 창에서 품목 칸을 바꿔 저장). 판정은 `inventoryMoveToDb(옛 품목, 새 품목)` 한 곳 —
+   * 이 scope **와** 옛 품목의 `'row-update'` **와** 새 품목의 `'create'` 가 다 켜졌을 때만 앱 DB 길입니다.
+   * 꺼져 있으면 **지금과 글자까지 같은** 안내로 막힙니다(= 되돌리기가 공짜).
+   */
+  | 'move'
   /** ③ W-F — 줄 지우기 */
   | 'delete'
   /**
@@ -120,6 +126,21 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //      구분(A)·화면크기·모니터 사양(B)은 앱이 계산해 채웁니다(`lib/inventory/derive.ts`).
   //      기기 상세 창의 오버홀 칸(OS·CPU·메인보드 …)도 **앱이 만든 줄은 빕니다**(시트 IMPORTRANGE 가 없으므로).
   'create',
+  // ③ W-F2(2026-12-20) — **품목 바꾸기**를 앱 DB 로. **지금은 꺼져 있습니다**(설계 docs/tasks/2026-12-20-category-move-to-db.md M5).
+  //   켜는 한 줄 = 아래 주석을 풀기. 사용자 "켜" + **integration-rules 전·후 2회** 뒤에만(W20 — 켜면
+  //   `moveRowToCategory`(시트 append + 시트 줄 지우기)가 죽은 길이 됩니다 = "시트 쓰기가 사라지는 조각").
+  //   켜기 전에 꼭 볼 것:
+  //     ⓐ SQL 67번 ⓑ `/inventory-migration` 의 **겹친 자산번호**(두 줄이면 그 기기는 수정 자체가 거절됨)
+  //     ⓒ 위 'row-update' 와 'create' 가 **옮기는 두 품목 모두** 켜져 있을 것(`inventoryMoveToDb` 가 셋 다 봅니다)
+  //     ⓓ 켠 날 기기 **한 대**로 사용자와 같이 시험(목록·자산 이력·10분 뒤 담기까지).
+  //   켜면 달라지는 것:
+  //     · 구글시트에 **한 글자도 안 씁니다**(지금은 새 탭 append + 옛 탭 줄 지우기 = 쓰기 2·읽기 2 → **전부 0**).
+  //     · 🔴 **옮긴 기기는 "앱이 만든 줄"**(`sheet_row` 빈 값)이 됩니다 — 되돌려도 시트에는 새 품목 줄이 없습니다
+  //       (W-F1 새 줄 만들기와 **같은 외길** 위 — 새로 넘는 선은 아닙니다).
+  //     · 옛 품목 **시트 줄은 그대로 남습니다**(지우면 그 탭 아래 줄 번호가 전부 밀림 — ★1). 사람이 손으로 지우지 말 것.
+  //     · 지금 조용히 사라지던 값(구입처·매입가·담당자·예약·오버홀 펼침)이 **같이 따라갑니다**(설계 M11).
+  //   되돌리기 = 이 줄만 다시 주석(그다음부터 지금처럼 "막힘"). 이미 옮긴 기기는 새 품목 그대로입니다.
+  // 'move',
 ];
 
 /**
@@ -200,6 +221,21 @@ export function inventoryAssetIdToDbAny(): boolean {
  */
 export function inventoryCreateToDb(category: string): boolean {
   return inventoryWritesToDb('create') && inventoryRowUpdateToDb(category);
+}
+
+/**
+ * ③ W-F2 — **이 품목에서 저 품목으로 옮기기를 앱 DB 로 하나**. 세 겹이 **다** 켜졌을 때만:
+ * scope `'move'` · 옛 품목의 `'row-update'`(= 옛 줄에 묘비를 찍어도 되나) · 새 품목의 `'create'`(= 새 줄을 앱에 만들어도 되나).
+ *
+ * ★ 한쪽만 앱 DB 인 **섞인 상태는 일부러 거절**합니다(설계 M16):
+ *   옛쪽이 시트면 **시트 줄을 지워야** 하는데 그러면 그 탭 아래 줄 번호가 전부 밀리고(★1),
+ *   새쪽이 시트면 시트에 줄을 만들어 놓고 앱 DB 에 묘비를 찍는 **두 집 살림**이 되어 끊겼을 때 어느 쪽이 맞는지 알 수 없습니다.
+ *   다섯 품목이 전부 켜진 지금은 이 거절이 **한 번도 안 걸립니다**.
+ *
+ * ★ 갈래를 가르는 곳은 `lib/inventory/rowUpdate.ts updateInventoryAsset` **한 곳**입니다 — 화면·서버 액션에서 부르지 마세요.
+ */
+export function inventoryMoveToDb(from: string, to: string): boolean {
+  return inventoryWritesToDb('move') && inventoryRowUpdateToDb(from) && inventoryCreateToDb(to);
 }
 
 /**
@@ -343,6 +379,15 @@ export const STOCK_APP_CREATE_BY = '앱등록';
  * 사람이 지운 것이 아니라 앱이 스스로 거둔 줄이라 `STOCK_APP_DELETED_BY`('앱삭제') 와 글자를 나눕니다.
  */
 export const STOCK_APP_DUP_CANCEL_BY = '중복취소';
+
+/**
+ * ③ W-F2 — **품목 바꾸기**가 적는 글자(새 줄의 `updated_by` · 옛 줄의 `app_deleted_by`, 50자 한도).
+ * 사람이 지운 것도 앱이 새로 만든 것도 아니라 위 두 글자와 나눕니다(목록·점검에서 "왜 이 줄이 묘비인가"를 알 수 있게).
+ */
+export const STOCK_APP_MOVE_BY = '품목바꾸기';
+
+/** ③ W-F2 — 옛 줄에 묘비를 **못 찍어** 방금 만든 새 줄을 도로 거둘 때(`app_deleted_by`) */
+export const STOCK_APP_MOVE_UNDO_BY = '품목바꾸기취소';
 
 /** 로그 머리 — 로그에는 code·건수·ms 만 적습니다(자산번호·업체명·값 금지) */
 export const INVENTORY_LOG_TAG = '[inventory-import]';

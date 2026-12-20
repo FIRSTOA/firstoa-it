@@ -154,3 +154,71 @@ export function deriveMonitorSpec(brand: string, screen: string): string {
   const s = s0 === '-' ? '' : s0;
   return tidySpace(`${b} ${s}`);
 }
+
+// ───────── 품목 바꾸기 — 새 품목 기준으로 다시 계산하는 네 칸(③ W-F2) ─────────
+
+/** 품목을 바꿀 때 **새 품목 기준으로 다시 계산해야 하는** 네 칸(설계 2026-12-20-category-move-to-db §6-1 ③) */
+export type MovedDerivedCells = {
+  /** 사양(B) */
+  spec_label: string;
+  /** 화면크기 — 빈 칸은 `'-'`(담기·줄 수정과 같은 규칙) */
+  screen: string;
+  /** 구분(A) */
+  gubun_code: string;
+  /** 품목(G)에 해당하는 세부 이름 — 기타주변기기만 뜻이 있음 */
+  sub_item: string;
+};
+
+/**
+ * 품목 바꾸기의 ③ — **새 품목 기준 다시 계산**. 순수 함수라 Node(`--experimental-strip-types`)로 바로 시험할 수 있습니다.
+ * 부르는 곳은 `lib/inventory/moveCategory.ts` 한 곳 — **사본을 만들지 마세요**(안 다시 계산하면 모니터였던 기기에
+ * 옛 구분이 남아 재고 현황판·출고 예정·영업웹 `bucket` 이 갈라집니다).
+ *
+ * 돌려주는 값은 **앱 DB 에 그대로 넣을 글자**입니다(`rowCells.dbText` 를 또 거치지 않아도 되게 — 화면크기 빈 칸은 `'-'`).
+ *
+ * - `model`·`brand` 는 **이미 다듬은 DB 글자**(`dbText`)를 넘기세요.
+ * - `entries` 가 **null 이면 모델 사전을 못 읽은 것** — 화면크기를 비웁니다(옮기기를 막지는 않음, 부르는 쪽이 경고).
+ * - 사양(B)은 옛·새가 **둘 다 노트북·데스크탑일 때만** 사람이 적은 값을 가져갑니다(`carrySpec` — 시트 길과 같은 규칙).
+ *   새 품목이 모니터면 `제조사 + 화면크기`, 그 밖(빔프로젝트·기타주변기기 …)이면 **빈 칸**입니다.
+ */
+export function deriveMovedCells(input: {
+  from: string;
+  to: string;
+  assetId: string;
+  model: string;
+  brand: string;
+  /** 화면이 보낸 화면크기 — 앱이 계산하지 않는 품목에서만 씁니다(`'-'` 는 빈 칸) */
+  screenTyped: string;
+  /** 사람이 적은 사양(PC라벨) */
+  specTyped: string;
+  /** 옛 줄의 sub_item */
+  subItem: string;
+  /** 모델 사전(시트 줄 차례) — **null = 못 읽음** */
+  entries: readonly ModelScreenEntry[] | null;
+}): MovedDerivedCells {
+  const to = String(input.to ?? '');
+  const carrySpec = isPcCategory(String(input.from ?? '')) && isPcCategory(to);
+  const model = tidySpace(input.model);
+
+  let screen: string;
+  if (isScreenDerived(to)) {
+    screen = input.entries ? deriveScreenInch(model, input.entries) : '';
+  } else {
+    const raw = String(input.screenTyped ?? '').trim();
+    screen = raw === '-' ? '' : raw;
+  }
+  const screenCell = screen || '-';
+
+  const specLabel = isMonitorSpecDerived(to)
+    ? deriveMonitorSpec(input.brand, screenCell)
+    : carrySpec
+      ? tidySpace(input.specTyped)
+      : '';
+
+  return {
+    spec_label: specLabel,
+    screen: screenCell,
+    gubun_code: deriveGubun(to, specLabel, String(input.assetId ?? '')),
+    sub_item: deriveSubItem(to, String(input.subItem ?? '')),
+  };
+}

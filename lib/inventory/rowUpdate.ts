@@ -36,10 +36,9 @@ import {
   markStockAssetAppDeleted,
   ROW_UPDATE_VALUE_FIELDS,
   type RowUpdateDbRow,
-  type RowUpdateWriteResult,
   type StockValueField,
 } from './assetStore';
-import { inventoryRowUpdateToDb, inventoryRowUpdateToDbAny } from './config';
+import { inventoryMoveToDb, inventoryRowUpdateToDb, inventoryRowUpdateToDbAny, inventoryWritesToDb } from './config';
 import {
   deriveGubun,
   deriveMonitorSpec,
@@ -48,19 +47,27 @@ import {
   isMonitorSpecDerived,
   isPcCategory,
   isScreenDerived,
-  tidySpace,
   type ModelScreenEntry,
 } from './derive';
+import { moveCategoryInDb, moveMixedText } from './moveCategory';
 import { logAssetMovement } from './movements';
 import {
   ROLE_LABELS,
   assetRoleValues,
   compareText,
   planCellWrites,
-  type RoleCols,
-  type RowCell,
-  type WritableRole,
 } from './sheetCellPlan';
+import {
+  NO_TABLE_TEXT,
+  ROLE_COLUMN,
+  ROLE_SLOT,
+  cellsOf,
+  colsOf,
+  dbConflictError,
+  dbText,
+  storedText,
+  throwWriteFailure,
+} from './rowCells';
 import {
   SheetWriteRefused,
   deleteAssetFromSheet,
@@ -76,49 +83,11 @@ import { parseLocationStatus_ } from './status';
 import { whatOf } from './assetWhat';
 
 // ───────── 역할 ↔ 앱 DB 칸 ─────────
-
-/** 시트 역할 → 앱 DB 칸 이름. `lib/inventory/writeThrough.ts ROLE_COLUMN` 과 **같아야 합니다**(한쪽만 고치지 말 것). */
-const ROLE_COLUMN: Record<WritableRole, StockValueField> = {
-  spec: 'spec_label',
-  remark: 'history',
-  model: 'model',
-  brand: 'brand',
-  location: 'location',
-  serial: 'serial_no',
-  screen: 'screen',
-};
-
-/** planCellWrites 가 쓰는 '칸 번호' — 앱 DB 엔 칸이 없어 역할마다 자리만 하나씩 줍니다(겹치면 bad_column 이 됨) */
-const ROLE_SLOT: Record<WritableRole, number> = { spec: 0, remark: 1, model: 2, brand: 3, location: 4, serial: 5, screen: 6 };
-
-/**
- * 앱 DB 에 넣을 글자로 다듬기 — **담기(`importFromSheets.valuesOf`)와 같은 규칙**이어야 합니다.
- * ★ 비고(`history`)는 **앞뒤 공백만** 뗍니다. 가운데 겹친 공백·줄바꿈을 건드리면
- *   `history.stripNewTag`·`replaceTailInHistory`·`judge.historySegments`·`stockRules.SEG_DATE_RE` 가
- *   토막을 **글자 그대로** 잘라 붙이므로 회수·출고·새기기 판정이 통째로 깨집니다.
- */
-function dbText(field: StockValueField, raw: string): string {
-  const v = String(raw ?? '');
-  if (field === 'history') return v.trim();
-  if (field === 'model' || field === 'spec_label') return tidySpace(v);
-  // 화면크기는 빈 칸을 '-' 로 담습니다(Asset.screen 이 '-' 라 담기도 그렇게 넣음 — dbAsset 이 그대로 되읽음)
-  if (field === 'screen') return v.trim() || '-';
-  return v.trim();
-}
+// ROLE_COLUMN·ROLE_SLOT·dbText·storedText·cellsOf·colsOf·dbConflictError·throwWriteFailure 는
+// **`./rowCells` 한 곳**에 있습니다(③ W-F2 에서 품목 바꾸기 `./moveCategory` 와 나눠 쓰려고 옮김 — 사본 금지).
 
 // ───────── 오류 ─────────
 
-/** `sheets.ts conflictError` 와 같은 뜻·같은 모양(그 함수는 내보내지 않아 여기에 둠 — '시트' 만 'IT재고' 로) */
-function dbConflictError(role: WritableRole, current: string): SheetWriteRefused {
-  return new SheetWriteRefused(
-    'conflict',
-    `그 사이 IT재고에서 ${ROLE_LABELS[role]} 칸이 바뀌어 아무것도 안 썼어요 — 지금 값을 다시 읽고(다시 열기) 해 주세요.`,
-    { field: ROLE_LABELS[role], current },
-  );
-}
-
-const ROW_CHANGED_TEXT = '그 사이 IT재고가 바뀌어 아무것도 안 썼어요 — 지금 값을 다시 읽고(다시 열기) 해 주세요.';
-const NO_TABLE_TEXT = 'IT재고 표(앱 DB)가 아직 준비되지 않았어요 — SQL 67번을 먼저 해 주세요. 아무것도 안 바꿨어요.';
 const DUP_TEXT = '같은 자산번호가 두 줄이에요 — 어느 줄인지 몰라 아무것도 안 바꿨어요(재고 DB 옮기기 › 점검에서 먼저 정리해 주세요).';
 const MOVE_PAUSED_TEXT =
   '품목 바꾸기는 지금 잠시 막혀 있어요 — 새 품목으로 등록한 뒤 원래 줄을 지워 주세요(IT재고를 앱 DB 로 옮기는 중이라 줄을 옮기면 다른 줄이 밀립니다).';
@@ -130,18 +99,6 @@ const MOVE_PAUSED_TEXT =
  */
 const APP_DELETED_TEXT =
   '앱에서 이미 지운 기기예요 — 목록을 새로 고쳐 주세요. (구글시트에는 줄이 남아 있지만 앱은 그 줄을 안 써요.)';
-
-/** 앱 DB 쓰기 결과 → 시트 길과 같은 모양의 실패로. **성공이 아니면 반드시 던집니다**(값으로 돌려주면 '반영됨'으로 적힘). */
-function throwWriteFailure(res: Exclude<RowUpdateWriteResult, { kind: 'written' }>): never {
-  if (res.kind === 'conflict') throw new SheetWriteRefused('conflict', ROW_CHANGED_TEXT);
-  if (res.kind === 'no_table') throw new Error(NO_TABLE_TEXT);
-  if (res.kind === 'uncertain') {
-    // 문장을 보내 놓고 답을 못 받음 — 썼는지 모릅니다(다시 하면 updated_at 이 달라 충돌로 멈춤)
-    throw new Error('IT재고(앱 DB)에 썼는지 확인이 안 됐어요 — 새로 고쳐 지금 값을 보고 다시 해 주세요.');
-  }
-  if (res.code === 'too_long') throw new SheetWriteRefused('invalid', '적은 글자가 칸 길이를 넘었어요 — 아무것도 안 바꿨어요.');
-  throw new Error(`IT재고(앱 DB)에 못 썼어요(${res.code}) — 아무것도 안 바뀌었어요.`);
-}
 
 /** 읽기 결과 → 실패면 던짐, 성공이면 줄 */
 function rowOrThrow(
@@ -158,42 +115,27 @@ function rowOrThrow(
 
 // ───────── 줄 하나 값 수정 ─────────
 
-function storedText(row: RowUpdateDbRow, field: StockValueField): string {
-  return String((row.values as unknown as Record<string, unknown>)[field] ?? '');
-}
-
-/** 앱 DB 줄 → planCellWrites 가 보는 '칸' 배열(수식은 없음 — 앱 DB 엔 수식 칸이 없습니다) */
-function cellsOf(row: RowUpdateDbRow): RowCell[] {
-  const cells: RowCell[] = [];
-  for (const role of Object.keys(ROLE_SLOT) as WritableRole[]) {
-    cells[ROLE_SLOT[role]] = { text: storedText(row, ROLE_COLUMN[role]), formula: false };
-  }
-  return cells;
-}
-
-/** 이 품목에서 앱이 쓸 수 있는 칸(앱이 계산하는 칸은 -1 = 화면 값을 버림) */
-function colsOf(category: string): RoleCols {
-  const cols: RoleCols = {
-    remark: ROLE_SLOT.remark,
-    model: ROLE_SLOT.model,
-    brand: ROLE_SLOT.brand,
-    location: ROLE_SLOT.location,
-    serial: ROLE_SLOT.serial,
-  };
-  // 사양(B): 노트북·데스크탑만 사람이 적습니다(모니터는 제조사+화면크기에서 계산)
-  if (isPcCategory(category)) cols.spec = ROLE_SLOT.spec;
-  // 화면크기: 노트북·모니터는 모델 사전에서 계산 — 화면이 보낸 값을 안 씁니다(시트에서 수식 칸이던 자리)
-  if (!isScreenDerived(category)) cols.screen = ROLE_SLOT.screen;
-  return cols;
+/**
+ * ③ W-F2-b(2026-12-20) — **시트 길로 넘길 때 품목 바꾸기를 허락할지**.
+ *
+ * 한 품목이라도 앱 DB 로 켜져 있으면 `allowMove: false` → 시트 길 `moveRowToCategory`(= 옛 탭 **시트 줄을 진짜로 지움**)가
+ * 아예 안 돌아갑니다. 줄을 지우면 그 탭 아래 줄 번호가 전부 밀려 앱 DB 열쇠 (품목, 줄 번호)가 어긋나고,
+ * **앱이 고쳐 둔 값이 남의 기기에 붙습니다**(설계 ★1). 지금 남은 유일한 "시트 줄 지우기" 통로라 여기서 막습니다.
+ *
+ * 전부 시트인 상태(= 2026-12-19 이전으로 완전히 되돌린 상태)에서는 `true` 라 **예전과 글자까지 같습니다**.
+ */
+function sheetOpts(): { allowMove: boolean } {
+  return { allowMove: !inventoryRowUpdateToDbAny() };
 }
 
 /**
  * 자산 한 줄 수정 — 시트 `updateAssetInSheet` 의 입구.
  * DB 길에서도 돌려주는 모양(`SheetUpdateOutcome`)과 던지는 오류(`SheetWriteRefused`)는 **그대로**입니다
- * (DB 길에선 `row_moved`·`formula`·`partial` 이 안 납니다 — 앱 DB 엔 줄 밀림·수식 칸이 없어서).
+ * (DB 길에선 `row_moved`·`formula` 가 안 납니다 — 앱 DB 엔 줄 밀림·수식 칸이 없어서.
+ *  `partial` 은 **품목 바꾸기에서만** 납니다 — 새 줄은 만들었는데 옛 줄에 묘비를 못 찍은 경우).
  */
 export async function updateInventoryAsset(originalAssetId: string, asset: Asset, before?: Asset): Promise<SheetUpdateOutcome> {
-  if (!inventoryRowUpdateToDbAny()) return updateAssetInSheet(originalAssetId, asset, before);
+  if (!inventoryRowUpdateToDbAny()) return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
 
   const idKey = String(originalAssetId ?? '').trim();
   if (!idKey) throw new SheetWriteRefused('invalid', '자산번호가 비었어요.');
@@ -204,21 +146,29 @@ export async function updateInventoryAsset(originalAssetId: string, asset: Asset
   const read = await readRowUpdateRow(idKey);
   if (read.kind === 'app_deleted') throw new SheetWriteRefused('not_found', APP_DELETED_TEXT);
   // 앱 DB 에 줄이 없으면(아직 안 담긴 새 줄 등) 시트 길로 — 시트가 "어느 탭에도 없음"까지 판단합니다
-  if (read.kind === 'not_found') return updateAssetInSheet(originalAssetId, asset, before);
+  if (read.kind === 'not_found') return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
   // 겹친 번호인데 그 줄들이 **전부 아직 시트 길인 품목**이면 예전 그대로 시트로(앱 DB 로 옮긴 품목만 막습니다)
   if (read.kind === 'duplicate' && !read.categories.some((c) => inventoryRowUpdateToDb(c))) {
-    return updateAssetInSheet(originalAssetId, asset, before);
+    return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
   }
   const row = rowOrThrow(read, `자산번호 ${originalAssetId}를 IT재고에서 찾지 못했어요.`);
 
-  // 품목 바꾸기 — 둘 중 한쪽이라도 앱 DB 길이면 막습니다(★4: 시트 줄을 지우면 아래 줄 번호가 밀림)
+  // ── 품목 바꾸기(③ W-F2-c) ──
+  //   ⓐ 스위치 `'move'` + 두 품목 다 앱 DB 길  → 앱 DB 안에서(새 줄 + 옛 줄 묘비, 구글시트 호출 0)
+  //   ⓑ 한쪽만 앱 DB(섞인 상태)            → 거절(설계 M16 — 두 집 살림이 되면 끊겼을 때 어느 쪽이 맞는지 모름)
+  //   ⓒ 스위치 `'move'` 가 꺼짐             → **지금과 글자까지 같은** 안내(MOVE_PAUSED_TEXT)
+  //   ⓓ 전부 시트 품목                      → 예전 시트 길(그래도 sheetOpts 가 한 번 더 봅니다 — 설계 §7 넷째 줄)
   if (row.category !== asset.category) {
+    if (inventoryMoveToDb(row.category, asset.category)) return moveCategoryInDb(row, asset, before);
     if (inventoryRowUpdateToDb(row.category) || inventoryRowUpdateToDb(asset.category)) {
-      throw new SheetWriteRefused('invalid', MOVE_PAUSED_TEXT);
+      throw new SheetWriteRefused(
+        'invalid',
+        inventoryWritesToDb('move') ? moveMixedText(row.category, asset.category) : MOVE_PAUSED_TEXT,
+      );
     }
-    return updateAssetInSheet(originalAssetId, asset, before);
+    return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
   }
-  if (!inventoryRowUpdateToDb(row.category)) return updateAssetInSheet(originalAssetId, asset, before);
+  if (!inventoryRowUpdateToDb(row.category)) return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
 
   return updateRowInDb(row, asset, before);
 }

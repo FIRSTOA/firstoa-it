@@ -979,6 +979,20 @@ export type SheetUpdateOutcome = {
   moved?: true;
 };
 
+/** `updateAssetInSheet` 의 선택 칸 — **안 넘기면 예전과 글자까지 같습니다**(③ W-F2-b, 2026-12-20) */
+export type SheetUpdateOpts = {
+  /**
+   * 품목 바꾸기(다른 탭으로 옮기기)를 이 시트 길에서 해도 되나. **기본값은 `true`**(= 예전 그대로).
+   *
+   * ★ `false` 를 넘기면 `moveRowToCategory` 를 **아예 안 부르고** 거절합니다. 품목 바꾸기는 그 안에서
+   *   **옛 탭의 시트 줄을 진짜로 지우는데**(`deleteRowAt`), 그러면 그 탭 **아래 줄 번호가 전부 하나씩 밀립니다**.
+   *   앱 DB 의 열쇠는 (품목, 시트 줄 번호)라, 한 품목이라도 앱 DB 로 켜져 있으면 앱이 고쳐 둔 값이
+   *   **남의 기기에 붙습니다**(설계 ★1). 지금 남은 **유일한 "시트 줄 지우기" 통로**라서 여기서 막습니다.
+   *   넘기는 곳은 `lib/inventory/rowUpdate.ts` 한 곳(`allowMove: !inventoryRowUpdateToDbAny()`).
+   */
+  allowMove?: boolean;
+};
+
 /**
  * 자산번호가 일치하는 행을 찾아 업데이트합니다. 대상 카테고리 시트에 없으면 나머지
  * 4개 시트도 찾아봅니다 (수정하면서 카테고리를 바꾼 경우). 카테고리가 바뀐 경우,
@@ -994,8 +1008,16 @@ export type SheetUpdateOutcome = {
  * - 충돌·줄 못 찾음·줄 위치 바뀜·수식 칸은 SheetWriteRefused 로 **던짐**(값으로 돌려주지 않음 — A1).
  *   돌려주는 warnings 는 쓰기 성공 뒤의 것만(화면크기 수식이라 뺌·굳은 줄·이력 못 남김).
  * - 자산번호 칸은 안 씀 — 자산번호를 바꾸는 수정은 거절.
+ *
+ * 2026-12-20(③ W-F2-b): `opts.allowMove === false` 면 **품목 바꾸기를 안 합니다**(위 SheetUpdateOpts 주석).
+ *   안 넘기면 예전과 글자까지 같습니다 — 쓰기 규칙(허용 칸·수식 칸·바뀐 칸만·RAW)은 **한 글자도 안 바뀌었습니다**.
  */
-export async function updateAssetInSheet(originalAssetId: string, asset: Asset, before?: Asset): Promise<SheetUpdateOutcome> {
+export async function updateAssetInSheet(
+  originalAssetId: string,
+  asset: Asset,
+  before?: Asset,
+  opts?: SheetUpdateOpts,
+): Promise<SheetUpdateOutcome> {
   const idKey = originalAssetId.trim();
   if (!idKey) throw new SheetWriteRefused('invalid', '자산번호가 비었어요.');
   if (asset.assetId.trim().toUpperCase() !== idKey.toUpperCase()) {
@@ -1009,6 +1031,14 @@ export async function updateAssetInSheet(originalAssetId: string, asset: Asset, 
     );
   }
   if (found.category === asset.category) return updateRowInPlace(found, idKey, asset, before);
+  if (opts?.allowMove === false) {
+    throw new SheetWriteRefused(
+      'invalid',
+      `${found.category} → ${asset.category} 품목 바꾸기는 지금 할 수 없어요 — IT재고를 앱으로 옮기는 중이라 ` +
+        `구글시트에서 줄을 옮기면 그 아래 다른 기기 줄이 밀려요. ` +
+        `${asset.category}로 새로 등록한 뒤 원래 ${found.category} 줄을 지워 주세요.`,
+    );
+  }
   return moveRowToCategory(found, idKey, asset, before);
 }
 

@@ -1695,7 +1695,8 @@ export async function readAppDeletedStockRows(categories?: readonly string[]): P
  * `duplicate.rolledBack:false` = 겹침을 봤는데 **내 줄에 묘비를 못 찍었음**(같은 번호가 두 줄로 남음 — 사람이 정리).
  */
 export type AppStockCreateResult =
-  | { kind: 'created'; id: string; dupCheck: 'ok' | 'unknown' }
+  /** `updatedAt` = 방금 만든 줄의 `updated_at` 원문 — ③ W-F2 가 되돌릴 때 조건으로 씁니다(못 읽었으면 '') */
+  | { kind: 'created'; id: string; updatedAt: string; dupCheck: 'ok' | 'unknown' }
   | { kind: 'duplicate'; where: string; rolledBack: boolean }
   /** 표가 없음(SQL 57번 전) 또는 ③ 칸이 없음(SQL 67번 전) — 앱 DB 에 만들면 안 되는 상태 */
   | { kind: 'no_table' }
@@ -1726,6 +1727,14 @@ export async function insertAppStockAsset(input: {
   values: Partial<Record<StockValueField, string>>;
   /** updated_by 에 적을 글자(50자 한도) */
   by?: string;
+  /**
+   * ③ W-F2(2026-12-20) — **넣은 뒤 겹침 다시 세기에서 뺄 줄 id**. 기본 `[]`(= 안 넘기면 예전과 글자까지 같음).
+   *
+   * 품목 바꾸기만 씁니다: 옮기는 그 기기는 **자기 자신이 이미 같은 번호로 살아 있어서**(옛 품목 줄 — 묘비는 이 insert 뒤에 찍습니다)
+   * 빼 주지 않으면 다시 세기가 늘 걸려 **스스로 되돌리고 100% 실패**합니다(설계 M6).
+   * `ignoreIds` 를 뺐는데도 또 있으면 진짜 중복이므로 예전처럼 되돌리고 거절합니다.
+   */
+  ignoreIds?: readonly string[];
 }): Promise<AppStockCreateResult> {
   const category = String(input.category ?? '');
   if (!CATEGORIES.includes(category as (typeof CATEGORIES)[number])) return { kind: 'failed', code: 'bad_category' };
@@ -1787,11 +1796,13 @@ export async function insertAppStockAsset(input: {
   const live = await readLiveAssetIdRows([assetId]);
   if (live.kind !== 'ok') {
     console.warn(`${INVENTORY_LOG_TAG} code=create_dupcheck_failed step=insertAppStockAsset`);
-    return { kind: 'created', id, dupCheck: 'unknown' };
+    return { kind: 'created', id, updatedAt, dupCheck: 'unknown' };
   }
   const key = dupAssetKey(assetId);
-  const others = live.rows.filter((r) => r.id !== id && dupAssetKey(r.assetId) === key);
-  if (others.length === 0) return { kind: 'created', id, dupCheck: 'ok' };
+  // 품목 바꾸기(③ W-F2)가 넘긴 **옮기는 그 줄**은 셈에서 뺍니다 — 기본값은 빈 목록이라 다른 호출자는 영향 0
+  const ignore = new Set((input.ignoreIds ?? []).map((v) => String(v ?? '')).filter(Boolean));
+  const others = live.rows.filter((r) => r.id !== id && !ignore.has(r.id) && dupAssetKey(r.assetId) === key);
+  if (others.length === 0) return { kind: 'created', id, updatedAt, dupCheck: 'ok' };
 
   const undo = updatedAt
     ? await markStockAssetAppDeleted({ id, updatedAt, by: STOCK_APP_DUP_CANCEL_BY })
@@ -1800,6 +1811,74 @@ export async function insertAppStockAsset(input: {
     console.error(`${INVENTORY_LOG_TAG} code=create_dup_rollback_failed step=insertAppStockAsset`);
   }
   return { kind: 'duplicate', where: others[0].category, rolledBack: undo.kind === 'written' };
+}
+
+// ───────── ③ W-F2 — 품목 바꾸기가 **옮겨 담을 나머지 값 칸**(2026-12-20) ─────────
+//
+// 설계 docs/tasks/2026-12-20-category-move-to-db.md §6-1·M11.
+// 부르는 곳은 `lib/inventory/moveCategory.ts` 한 곳입니다. **읽기만** 하고 예외를 안 던집니다.
+//
+// 왜 따로 읽나: 줄 수정 길(`readRowUpdateRow`)은 목록에 쓰는 17칸만 읽습니다. 품목을 바꾸면 **새 줄을 만드는 것**이라
+// 나머지 칸(구입처·매입가·담당자·오버홀 펼침 …)도 같이 옮겨야 합니다 — 안 옮기면 지금 구글시트 길처럼 **조용히 사라집니다**.
+
+/**
+ * 줄 수정 길이 **안 읽는** 값 칸 = 품목 바꾸기가 따로 읽어 옮겨야 하는 칸.
+ * `STOCK_VALUE_FIELDS` 에서 `ROW_UPDATE_READ_COLS` 에 든 칸을 뺀 나머지라 **칸을 더해도 저절로 따라옵니다**(빠짐 없음).
+ */
+export const CARRY_VALUE_FIELDS: readonly StockValueField[] = STOCK_VALUE_FIELDS.filter(
+  (f) => !ROW_UPDATE_READ_COLS.includes(f),
+);
+
+export type CarryValuesResult =
+  | { kind: 'ok'; values: Partial<Record<StockValueField, string>>; updatedAt: string }
+  /** 살아 있는 줄이 없음(그 사이 지워짐·묘비) */
+  | { kind: 'not_found' }
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string };
+
+/**
+ * 줄 하나의 **나머지 값 칸**(`CARRY_VALUE_FIELDS`) + `updated_at` 을 읽습니다 — 줄은 **id 로만**.
+ * `updated_at` 을 같이 주는 까닭: 부르는 쪽이 앞서 읽은 값과 견줘 **그 사이 바뀌었으면 옮기지 않게**(옛 값을 베껴 담지 않게).
+ */
+export async function readStockAssetCarryValues(id: string): Promise<CarryValuesResult> {
+  const rowId = String(id ?? '');
+  if (!rowId) return { kind: 'not_found' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  const cols = [...CARRY_VALUE_FIELDS, 'updated_at'].join(',');
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .select(cols)
+      .eq('id', rowId)
+      .is('removed_at', null)
+      .is('app_deleted_at', null)
+      .limit(1);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    if (isMissingStockColumn(error, 'app_deleted_at')) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=readStockAssetCarryValues pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
+  if (rows.length === 0) return { kind: 'not_found' };
+  const r = rows[0];
+  // 칸 이름을 적어 옮겨 담음(펼치기 금지)
+  const values: Partial<Record<StockValueField, string>> = {};
+  for (const f of CARRY_VALUE_FIELDS) values[f] = String(r[f] ?? '');
+  return { kind: 'ok', values, updatedAt: String(r.updated_at ?? '') };
 }
 
 /**
