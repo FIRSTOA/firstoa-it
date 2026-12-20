@@ -53,7 +53,7 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
     return {
       ok: false,
       code: 'internal',
-      message: '등록하다 오류가 났어요 — IT재고 시트에 줄이 생겼는지 보고, 없는 것만 다시 골라 주세요.',
+      message: '등록하다 오류가 났어요 — IT재고 목록에 생겼는지 보고, 없는 것만 다시 골라 주세요.',
     };
   }
 }

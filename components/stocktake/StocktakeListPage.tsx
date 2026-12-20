@@ -478,7 +478,7 @@ function MissingAssetRow({
       result = await relocateMissingAsset(item.sessionId, item.assetId, newLocation);
     } catch (err) {
       console.error('[stocktake] 위치 수정 요청 실패:', err);
-      result = { ok: false, error: actionFailureMessage(err, '위치를 고치지 못했어요(시트에 반영됐을 수도 있으니 새로 고친 뒤 확인해 주세요)') };
+      result = { ok: false, error: actionFailureMessage(err, '위치를 고치지 못했어요(반영됐을 수도 있으니 새로 고친 뒤 확인해 주세요)') };
     }
     setSaving(false);
     if (!result.ok) {

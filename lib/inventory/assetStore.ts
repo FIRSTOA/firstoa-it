@@ -1671,6 +1671,7 @@ export async function readAppDeletedStockRows(categories?: readonly string[]): P
 }
 
 // ───────── ③ W-F1 — **앱이 만드는 새 줄**(2026-12-20) ─────────
+// (2026-12-20 켬 — 다섯 품목 전부 이 길로 만듭니다. 구글시트에는 줄이 안 생깁니다.)
 //
 // 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-F · 검사실(연동희) 사전 검사 ★2.
 // 부르는 곳은 `lib/inventory/createRow.ts` **한 곳**이고, 갈래(시트냐 앱 DB 냐)도 거기서만 집니다.
