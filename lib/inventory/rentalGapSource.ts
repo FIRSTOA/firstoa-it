@@ -11,7 +11,7 @@ import 'server-only';
  * 로그는 `[rental-gap]` + code·건수·ms 만(자산번호·거래처·연락처 금지).
  *
  * **②단계 M3(2026-12-18)**: IT재고를 `readInventoryAssets('rental-gap')` 으로 읽습니다.
- * **등록(②, rentalGapRegister.ts)은 그대로 구글시트**입니다 — 시트에 새 줄을 쓰기 전에 "정말 없는지"를 봐야 해서
+ * **등록(②, rentalGapRegister.ts)은 2026-12-20 ③ W-F1 부터 앱 DB**입니다(`createRow.ts` 가 가름) — 시트에 새 줄을 쓰기 전에 "정말 없는지"를 봐야 해서
  * 10분 전 사본으로 판단하면 **중복 줄**이 생길 수 있습니다(설계 R8). 점검은 보여 주기만 해서 옮겼습니다.
  */
 import { readInventoryAssets } from '@/lib/inventory/readSource';

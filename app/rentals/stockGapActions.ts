@@ -29,7 +29,7 @@ export async function checkRentalStockGap(): Promise<RentalGapRead> {
 }
 
 /**
- * 등록(②) — 고른 기기를 **IT재고 구글시트에 새 줄로** 만들고 위치를 `임대중` 으로.
+ * 등록(②) — 고른 기기를 **IT재고에 새 줄로** 만들고 위치를 `임대중` 으로(2026-12-20 ③ W-F1 부터 앱 DB — `lib/inventory/createRow.ts` 가 갈래를 가름).
  * 설계 docs/tasks/2026-12-16-rental-to-stock-register.md §6.
  *
  *  - **되돌리기가 없습니다.** 화면은 확인 창 + 확인 칸(`등록`)을 거친 뒤에만 부를 것.
