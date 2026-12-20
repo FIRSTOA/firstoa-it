@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { checkRentalStockGap, registerRentalGapAssets } from '@/app/rentals/stockGapActions';
+import { inventoryCreateToDb } from '@/lib/inventory/config';
 import type { RentalGapRead } from '@/lib/inventory/rentalGapSource';
 import {
   GAP_CATEGORIES,
@@ -160,6 +161,9 @@ function ReceivingTable({ rows }: { rows: GapReceivingRow[] }) {
   );
 }
 
+/** ③ W-F1 — 앱 DB 길일 때의 한도 글(시트가 아니라 앱) */
+const QUOTA_DB_TEXT = '사용량이 많아 멈췄어요 — 1분쯤 뒤 [🔁 못 한 것만 다시] 를 눌러 주세요.';
+
 const STOP_NOTE: Record<'batch' | 'quota' | 'time', { cls: string; text: string }> = {
   quota: {
     cls: 'rg-band-amber',
@@ -184,12 +188,15 @@ function statusClass(r: GapRegisterRow): string {
 
 function RegisterResult({
   res,
+  toDb,
   retryCount,
   canRetry,
   onRetry,
   retryHint,
 }: {
   res: RentalGapRegisterOk;
+  /** ③ W-F1 — 이번 등록을 **앱 DB 에** 했나(= 시트가 아님). 안내에서 어디를 보라고 할지가 달라짐 */
+  toDb: boolean;
   retryCount: number;
   canRetry: boolean;
   onRetry: () => void;
@@ -220,12 +227,23 @@ function RegisterResult({
         ⏭ 이미 있음 {n(c.exists)} · ⚠ 안 만들어짐 {n(c.failed)} · ❓ 모름 {n(c.unknown)} · 남음 {n(c.left)}
       </div>
       {res.stopped && (
-        <div className={`rg-band ${STOP_NOTE[res.stopped].cls}`}>{STOP_NOTE[res.stopped].text}</div>
+        <div className={`rg-band ${STOP_NOTE[res.stopped].cls}`}>
+          {res.stopped === 'quota' && toDb ? QUOTA_DB_TEXT : STOP_NOTE[res.stopped].text}
+        </div>
       )}
       {c.unknown > 0 && (
         <div className="rg-band rg-band-amber">
-          ❓ 모름은 시트에 줄이 만들어졌는지 확실하지 않다는 뜻이에요. <strong>IT재고 시트를 열어 그 번호가 있는지 봐 주세요.</strong>{' '}
-          있으면 그대로 두고, 없으면 그때 다시 만들어 주세요(바로 다시 누르면 두 줄이 될 수 있어요).
+          {toDb ? (
+            <>
+              ❓ 모름은 줄이 만들어졌는지 확실하지 않다는 뜻이에요. <strong>IT재고 목록에서 그 번호가 있는지 봐 주세요.</strong>{' '}
+              있으면 그대로 두고, 없으면 그때 다시 만들어 주세요(바로 다시 누르면 두 줄이 될 수 있어요).
+            </>
+          ) : (
+            <>
+              ❓ 모름은 시트에 줄이 만들어졌는지 확실하지 않다는 뜻이에요. <strong>IT재고 시트를 열어 그 번호가 있는지 봐 주세요.</strong>{' '}
+              있으면 그대로 두고, 없으면 그때 다시 만들어 주세요(바로 다시 누르면 두 줄이 될 수 있어요).
+            </>
+          )}
         </div>
       )}
       {res.warnings.length > 0 && (
@@ -340,7 +358,11 @@ export default function RentalStockGapBox() {
     } catch {
       setConfirmKeys(null);
       setConfirmText('');
-      setRegError('등록 결과를 못 받았어요. 시트에 줄이 만들어졌는지 IT재고 시트에서 먼저 확인해 주세요.');
+      setRegError(
+        inventoryCreateToDb(filter)
+          ? '등록 결과를 못 받았어요. 줄이 만들어졌는지 IT재고 목록에서 먼저 확인해 주세요.'
+          : '등록 결과를 못 받았어요. 시트에 줄이 만들어졌는지 IT재고 시트에서 먼저 확인해 주세요.',
+      );
       startCooldown();
     } finally {
       setRegistering(false);
@@ -393,7 +415,7 @@ export default function RentalStockGapBox() {
         <span className="rg-head-text">
           <strong>📦 IT재고에 없는 임대중 기기</strong>
           <small>
-            임대리스트에 임대 중인데 IT재고 시트에 줄이 없는 기기를 세어 봐요 — 점검은 보기만 하고 아무것도 바꾸지 않아요
+            임대리스트에 임대 중인데 IT재고에 줄이 없는 기기를 세어 봐요 — 점검은 보기만 하고 아무것도 바꾸지 않아요
           </small>
         </span>
       </button>
@@ -483,7 +505,7 @@ export default function RentalStockGapBox() {
               )}
               {canRegister && tooMany && <div className="rg-band rg-band-amber rg-pc-only">한 번에 {REGISTER_BATCH_MAX}대까지예요. 몇 대를 빼 주세요.</div>}
               {coolLeft > 0 && (
-                <div className="rg-note rg-pc-only">시트를 쉬게 하는 중이에요 — {coolLeft}초 뒤에 다시 등록할 수 있어요.</div>
+                <div className="rg-note rg-pc-only">{inventoryCreateToDb(filter) ? '잠깐 쉬는 중이에요' : '시트를 쉬게 하는 중이에요'} — {coolLeft}초 뒤에 다시 등록할 수 있어요.</div>
               )}
               {registering && (
                 <div className="rg-band rg-band-amber rg-pc-only">
@@ -503,6 +525,7 @@ export default function RentalStockGapBox() {
               {regRes && (
                 <RegisterResult
                   res={regRes}
+                  toDb={inventoryCreateToDb(filter)}
                   retryCount={retryKeys.length}
                   canRetry={!locked && coolLeft === 0}
                   retryHint={coolLeft > 0 ? `${coolLeft}초 뒤에 누를 수 있어요` : ''}

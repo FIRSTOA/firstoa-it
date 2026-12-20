@@ -110,6 +110,16 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //         그 줄은 담기에서 `ownerConflict`(시트 번호 ≠ 앱 번호)로 걸려 **시트에서 아무 칸도 안 가져옵니다** — 일부러 그렇습니다.
   //   되돌리기 = 이 줄만 다시 주석(그다음 바꾸기부터 시트 길). 이미 앱 DB 에만 바뀐 번호는 시트에 안 돌아갑니다.
   'asset-id',
+  // ③ W-F1(2026-12-20) — **새 줄 만들기**(새 기기 등록 · 입고완료 · 사진 일괄 · 실재고 신규등록 · 임대리스트 등록)를 앱 DB 로.
+  //   **코드만 넣고 꺼 둡니다.** 켜는 한 줄 = 아래 주석 풀기(품목은 `INVENTORY_DB_WRITE_CATEGORIES` 를 그대로 씀).
+  //   🔴 **여기부터가 외길입니다**(설계 §3-4) — 앱이 만든 기기는 **구글시트에 줄이 없습니다**. 스위치를 내리면
+  //      그다음 등록부터 다시 시트로 가지만, **이미 앱에만 만든 기기는 시트에 영영 없습니다**(시트를 다시 '원본'으로 삼을 수 없음).
+  //   켜기 전에 꼭 볼 것: ⓐ SQL 67번 ⓑ `/inventory-migration` 의 **겹친 자산번호 0** ⓒ 담기가 돌고 있는지
+  //      ⓓ `'row-update'`·`'asset-id'` 가 그 품목에 켜져 있을 것(`inventoryCreateToDb` 가 row-update 를 같이 봅니다 — 아래 ★).
+  //   켜면 달라지는 것: 시트 수식 칸(품목·업체명·종료일·오버홀 펼침·VGA·용도구분)이 **새 줄에만 빕니다** —
+  //      구분(A)·화면크기·모니터 사양(B)은 앱이 계산해 채웁니다(`lib/inventory/derive.ts`).
+  //      기기 상세 창의 오버홀 칸(OS·CPU·메인보드 …)도 **앱이 만든 줄은 빕니다**(시트 IMPORTRANGE 가 없으므로).
+  // 'create',
 ];
 
 /**
@@ -177,6 +187,19 @@ export function inventoryAssetIdToDb(category: string): boolean {
  */
 export function inventoryAssetIdToDbAny(): boolean {
   return inventoryWritesToDb('asset-id') && inventoryRowUpdateToDbAny();
+}
+
+/**
+ * ③ W-F1 — **이 품목의 새 줄 만들기를 앱 DB 로 하나**. scope `'create'` **와** 그 품목의 `'row-update'` 가 둘 다 켜졌을 때만.
+ *
+ * ★ 왜 `'row-update'` 까지 보나(`inventoryAssetIdToDb` 와 같은 까닭): 앱이 만든 줄은 `sheet_row` 가 **비어 있습니다**.
+ *   그 품목의 줄 수정이 아직 구글시트 길이면, 그 기기를 고치려 할 때 `updateAssetInSheet` 가 시트에서 그 번호를
+ *   **영영 못 찾아** 저장이 통째로 막힙니다(만들 수만 있고 고칠 수 없는 기기가 생김). 그래서 켜지 않은 품목은 아예 거절합니다.
+ *
+ * ★ 갈래를 가르는 곳은 `lib/inventory/createRow.ts` **한 곳**입니다 — 화면·서버 액션에서 부르지 마세요.
+ */
+export function inventoryCreateToDb(category: string): boolean {
+  return inventoryWritesToDb('create') && inventoryRowUpdateToDb(category);
 }
 
 /**
@@ -311,6 +334,15 @@ export const STOCK_WRITE_THROUGH_BY = '앱쓰기';
  * 이름을 받게 되면(W-F·W-G) 그 이름으로 바꾸세요. 사람 이름은 **DB·화면에만**(로그·창구 응답 금지).
  */
 export const STOCK_APP_DELETED_BY = '앱삭제';
+
+/** it_stock_assets.updated_by — ③ W-F1 에서 **앱이 만든 줄**에 적는 글자(50자 한도) */
+export const STOCK_APP_CREATE_BY = '앱등록';
+
+/**
+ * it_stock_assets.app_deleted_by — ③ W-F1 에서 **방금 만들었는데 같은 번호가 이미 있어 되돌린 줄**(묘비).
+ * 사람이 지운 것이 아니라 앱이 스스로 거둔 줄이라 `STOCK_APP_DELETED_BY`('앱삭제') 와 글자를 나눕니다.
+ */
+export const STOCK_APP_DUP_CANCEL_BY = '중복취소';
 
 /** 로그 머리 — 로그에는 code·건수·ms 만 적습니다(자산번호·업체명·값 금지) */
 export const INVENTORY_LOG_TAG = '[inventory-import]';

@@ -16,7 +16,9 @@ import 'server-only';
  *  - 상태(상품화완료·임대중 …)는 **저장하지 않습니다** — 위치 글자로 매번 계산(lib/inventory/status.ts).
  *  - 기기 줄에 쓰는 함수는 **다섯뿐**입니다 — 담기 `upsertStockAssets`·`updateOwnedStockAssets`(칸 주인 있는 줄)·`markRemovedStockAssets`,
  *    write-through `applyWrittenCells`(앱이 구글시트에 쓴 줄을 바로 옮겨 적기, 2026-12-18 M3-A),
- *    그리고 **앱 DB 가 원본인 예약 칸** `writeReserveRow`(③ W-C, 2026-12-19 — 부르는 곳은 lib/stockReserve/apply.ts 한 곳).
+ *    **앱 DB 가 원본인 예약 칸** `writeReserveRow`(③ W-C, 2026-12-19 — 부르는 곳은 lib/stockReserve/apply.ts 한 곳),
+ *    줄 수정·지우기 `writeRowUpdateCells`·`markStockAssetAppDeleted`(③ W-E2 — lib/inventory/rowUpdate.ts 한 곳),
+ *    그리고 **앱이 만드는 새 줄** `insertAppStockAsset`(③ W-F1, 2026-12-20 — lib/inventory/createRow.ts 한 곳).
  *
  * 이 파일은 바깥(구글시트·네이버·카톡·works·영업웹)을 **부르지 않습니다**. Supabase 만 씁니다.
  */
@@ -31,7 +33,9 @@ import {
   INVENTORY_MISSING_TABLE_MESSAGE,
   INVENTORY_READ_PAGE,
   STOCK_ASSETS_TABLE,
+  STOCK_APP_CREATE_BY,
   STOCK_APP_DELETED_BY,
+  STOCK_APP_DUP_CANCEL_BY,
   STOCK_ASSET_ID_MIN,
   STOCK_FIELD_MAX,
   STOCK_IMPORT_BY,
@@ -41,6 +45,7 @@ import {
   STOCK_READ_SETS,
   STOCK_ROW_MAX,
   STOCK_ROW_MIN,
+  STOCK_SOURCE_APP,
   STOCK_SOURCE_SHEET,
   STOCK_SYNC_STATE_ID,
   STOCK_SYNC_STATE_TABLE,
@@ -1663,6 +1668,137 @@ export async function readAppDeletedStockRows(categories?: readonly string[]): P
     }
     if (rows.length < INVENTORY_READ_PAGE) return out;
   }
+}
+
+// ───────── ③ W-F1 — **앱이 만드는 새 줄**(2026-12-20) ─────────
+//
+// 설계 docs/tasks/2026-12-19-inventory-write-to-db.md §4 W-F · 검사실(연동희) 사전 검사 ★2.
+// 부르는 곳은 `lib/inventory/createRow.ts` **한 곳**이고, 갈래(시트냐 앱 DB 냐)도 거기서만 집니다.
+//
+// ★ 꼭 지킬 것
+//  1) `sheet_row` 는 **비웁니다(null)** — 시트에 줄이 없습니다. 그때 DB 검사 `it_stock_assets_app_row_source` 가
+//     `source = 'app'` 을 요구합니다(둘은 **같은 문장**에서 같이 보냅니다).
+//  2) `app_fields` 는 **값 칸 29개 전부**(`STOCK_VALUE_FIELDS`) — 줄 수정 길의 여덟 칸이 아닙니다.
+//     담기는 `(category, sheet_row)` 열쇠라 이 줄을 **애초에 못 찾지만**, 나중에 스위치 조합이 바뀌어
+//     같은 번호의 시트 줄이 생겨도 앱 값이 조용히 안 덮이게 처음부터 전부 잡아 둡니다.
+//  3) **`applyWrittenCells`(write-through)를 쓰지 않습니다** — 그 함수는 (품목, 시트 줄 번호)로 찾아
+//     `sheet_row` 가 빈 줄은 영영 `no_row` 입니다. 여기서는 **insert 가 곧 원본**입니다.
+//  4) **넣은 바로 뒤 같은 번호의 살아 있는 줄을 다시 셉니다** — 나 말고 또 있으면 **내가 만든 줄에 묘비**(`app_deleted_at`)를
+//     찍고 거절합니다. `asset_id` 에는 DB 유일 색인이 없어서(겹침을 찾아내려고 일부러 — W13, 유일 색인은 ④)
+//     동시 등록을 DB 가 막아 주지 않습니다.
+//  5) 값이 칸 길이를 넘으면 **보내기 전에** 거절합니다(자르지 않음 — 비고 꼬리가 잘리면 회수·출고 판정이 깨집니다).
+
+/**
+ * 앱이 만든 줄의 결과.
+ * `dupCheck:'unknown'` = 줄은 만들었는데 **겹침을 다시 못 세어 봤음**(읽기 실패) — 부르는 쪽이 경고만 답니다.
+ * `duplicate.rolledBack:false` = 겹침을 봤는데 **내 줄에 묘비를 못 찍었음**(같은 번호가 두 줄로 남음 — 사람이 정리).
+ */
+export type AppStockCreateResult =
+  | { kind: 'created'; id: string; dupCheck: 'ok' | 'unknown' }
+  | { kind: 'duplicate'; where: string; rolledBack: boolean }
+  /** 표가 없음(SQL 57번 전) 또는 ③ 칸이 없음(SQL 67번 전) — 앱 DB 에 만들면 안 되는 상태 */
+  | { kind: 'no_table' }
+  /** DB 가 문장을 거절 — **확실히 안 만들어짐** */
+  | { kind: 'failed'; code: string }
+  /** 응답을 못 받음(끊김·시간 초과) — 만들어졌는지 **모름** */
+  | { kind: 'uncertain' };
+
+/** SQL 67번(블록 A) 전이라 앱 줄을 만들 수 없는 오류인가 — 칸 없음 · sheet_row not null · 줄 번호 범위 검사 */
+function isPre67CreateError(err: PgErr): boolean {
+  if (isMissingStockTable(err)) return true;
+  for (const col of ['app_fields', 'app_deleted_at', 'app_deleted_by']) {
+    if (isMissingStockColumn(err, col)) return true;
+  }
+  const code = String(err?.code ?? '');
+  const message = String(err?.message ?? '');
+  if (code === '23502' && /\bsheet_row\b/.test(message)) return true;
+  if (code === '23514' && /it_stock_assets_(row_range|app_row_source|app_fields_shape|app_deleted_shape)/.test(message)) return true;
+  return false;
+}
+
+/**
+ * **앱이 새 기기 한 줄을 만듦**(③ W-F1). 구글시트는 한 글자도 안 건드립니다.
+ * 값 칸은 **적어 보낸 것만** 채우고 나머지는 빈 글자입니다(시트 수식 칸 = 품목·업체명·종료일·오버홀 펼침·VGA·용도구분).
+ */
+export async function insertAppStockAsset(input: {
+  category: string;
+  values: Partial<Record<StockValueField, string>>;
+  /** updated_by 에 적을 글자(50자 한도) */
+  by?: string;
+}): Promise<AppStockCreateResult> {
+  const category = String(input.category ?? '');
+  if (!CATEGORIES.includes(category as (typeof CATEGORIES)[number])) return { kind: 'failed', code: 'bad_category' };
+
+  // 값 고르기 — 아는 칸만, 길이가 넘으면 **아무것도 안 만듦**
+  const full: Record<string, string> = {};
+  for (const f of STOCK_VALUE_FIELDS) {
+    const text = String(input.values[f] ?? '');
+    if (text.length > STOCK_FIELD_MAX[f]) return { kind: 'failed', code: 'too_long' };
+    full[f] = text;
+  }
+  const assetId = full.asset_id;
+  if (assetId.length < STOCK_ASSET_ID_MIN) return { kind: 'failed', code: 'no_asset_id' };
+
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(STOCK_ASSETS_TABLE)
+      .insert({
+        ...full,
+        category,
+        // ★ 둘은 같은 문장에서(DB 검사 it_stock_assets_app_row_source)
+        sheet_row: null,
+        source: STOCK_SOURCE_APP,
+        app_fields: [...STOCK_VALUE_FIELDS],
+        sheet_fingerprint: '',
+        updated_by: String(input.by ?? STOCK_APP_CREATE_BY).slice(0, 50),
+        removed_at: null,
+        app_deleted_at: null,
+        app_deleted_by: '',
+      })
+      .select('id,updated_at')
+      .single();
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'uncertain' };
+  }
+  if (error) {
+    if (isPre67CreateError(error)) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${INVENTORY_LOG_TAG} code=db_error step=insertAppStockAsset pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  const row = (data ?? {}) as { id?: string | null; updated_at?: string | null };
+  const id = String(row.id ?? '');
+  const updatedAt = String(row.updated_at ?? '');
+  if (!id) return { kind: 'uncertain' };
+
+  // ★ 넣은 뒤 겹침 다시 세기 — 나 말고 살아 있는 줄이 또 있으면 내 줄을 거둠(동시 등록 막기)
+  const live = await readLiveAssetIdRows([assetId]);
+  if (live.kind !== 'ok') {
+    console.warn(`${INVENTORY_LOG_TAG} code=create_dupcheck_failed step=insertAppStockAsset`);
+    return { kind: 'created', id, dupCheck: 'unknown' };
+  }
+  const key = dupAssetKey(assetId);
+  const others = live.rows.filter((r) => r.id !== id && dupAssetKey(r.assetId) === key);
+  if (others.length === 0) return { kind: 'created', id, dupCheck: 'ok' };
+
+  const undo = updatedAt
+    ? await markStockAssetAppDeleted({ id, updatedAt, by: STOCK_APP_DUP_CANCEL_BY })
+    : ({ kind: 'failed', code: 'no_version' } as RowUpdateWriteResult);
+  if (undo.kind !== 'written') {
+    console.error(`${INVENTORY_LOG_TAG} code=create_dup_rollback_failed step=insertAppStockAsset`);
+  }
+  return { kind: 'duplicate', where: others[0].category, rolledBack: undo.kind === 'written' };
 }
 
 /**

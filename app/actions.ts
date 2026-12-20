@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { forgetAssetBriefs } from '@/lib/inventory/assetIndex';
 import { newAssetIdProblem } from '@/lib/inventory/createGuard';
+import { createInventoryAsset } from '@/lib/inventory/createRow';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { findInventoryAssets } from '@/lib/inventory/readSource';
 import { whatOf } from '@/lib/inventory/assetWhat';
@@ -15,7 +16,6 @@ import {
   updateInventoryAssetSpec,
 } from '@/lib/inventory/rowUpdate';
 import {
-  createAssetInSheet,
   isSheetWriteRefused,
   type SheetUpdateOutcome,
 } from '@/lib/inventory/sheets';
@@ -37,7 +37,9 @@ import { assetToRow, type Asset } from '@/lib/types';
 /**
  * warnings = 저장은 됐고 사람이 알면 좋은 것(화면 주황 — 저절로 안 닫힘), conflict = 그 사이 시트에서 그 칸이 바뀌어 아무것도 안 씀
  * (field = 칸 이름, current = 그 칸의 지금 시트 값 — 화면에만 보여 줌). conflict 는 updateAsset 만 채움(설계 pc-spec-edit §3-3).
- * created = createAsset 이 IT재고 시트에 새 줄을 만들었을 때 탭(품목)·줄 번호(설계 receiving-gubun-stats F8 — defer 로 미룬 수식 채우기 힌트).
+ * created = createAsset 이 **구글시트에** 새 줄을 만들었을 때 탭(품목)·줄 번호(설계 receiving-gubun-stats F8 — defer 로 미룬 수식 채우기 힌트).
+ *   ★ ③ W-F1 부터 **앱 DB 에 만든 줄에는 이 칸이 없습니다** — 시트에 그 줄이 없어 수식을 붙일 수도, 붙일 까닭도 없습니다
+ *     (시트가 계산하던 칸은 앱이 계산 — lib/inventory/derive.ts). 이 칸이 있는지로 "시트에 만들었나"를 가립니다.
  */
 export type ActionResult =
   | { ok: true; warnings?: string[]; created?: { category: string; rowNumber: number | null } }
@@ -102,9 +104,9 @@ export async function createAsset(
     const dup = await newAssetIdProblem(asset.assetId);
     if (dup) return { ok: false, error: dup };
 
-    let out: Awaited<ReturnType<typeof createAssetInSheet>>;
+    let out: Awaited<ReturnType<typeof createInventoryAsset>>;
     try {
-      out = await createAssetInSheet(
+      out = await createInventoryAsset(
         asset,
         movementMemo ? { fromLocation: null, fromStatus: null, memo: movementMemo } : undefined,
         { formulaFill: opts?.formulaFill === 'defer' ? 'defer' : 'inline' },
@@ -113,8 +115,12 @@ export async function createAsset(
       return { ok: false, error: toSheetMessage(err) };
     }
     revalidatePath('/');
-    const created = { category: asset.category, rowNumber: out.rowNumber };
-    return out.warnings.length > 0 ? { ok: true, warnings: out.warnings, created } : { ok: true, created };
+    // ★ ③ W-F1 — **앱 DB 에 만든 줄은 `created` 를 안 줍니다**(설계 ★1). `created` 는 "시트 새 줄에 수식을 붙여야 한다"는
+    //   뜻이라, 앱 DB 줄에 주면 부르는 쪽이 `fillAutoFormulas` 를 불러 시트에서 그 번호를 못 찾고 경고만 냅니다.
+    const created = out.where === 'sheet' ? { category: asset.category, rowNumber: out.rowNumber } : undefined;
+    return out.warnings.length > 0
+      ? { ok: true, warnings: out.warnings, ...(created ? { created } : {}) }
+      : { ok: true, ...(created ? { created } : {}) };
   }
 
   const supabase = createAdminClient();
