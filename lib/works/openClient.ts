@@ -394,6 +394,8 @@ export async function readWorksOpenBillings(opts: {
   assetId?: number;
   since?: string;
   deadlineAt?: number;
+  /** 한 쪽 줄 수(기본 WORKS_OPEN_PAGE_LIMIT, 최대 2000) — 청구는 다섯 칸뿐이라 전체를 읽을 때는 2000 으로 쪽 수를 줄임 */
+  limit?: number;
 }): Promise<WorksOpenBillingRead> {
   const t0 = Date.now();
   try {
@@ -402,6 +404,7 @@ export async function readWorksOpenBillings(opts: {
     const params: Params = { month: opts.month, assetId: opts.assetId, since: checkSince(opts.since) };
     const r = await fetchPaged('billings', params, (items) => mapOrThrow(items, BILLING_OPEN_FIELDS, opts.scopes), {
       deadlineAt: opts.deadlineAt,
+      limit: opts.limit,
     });
     const ms = Date.now() - t0;
     logOk(opts.month !== undefined ? 'billings(month)' : opts.since !== undefined ? 'billings(since)' : 'billings', r.rows.length, r.pages, ms);

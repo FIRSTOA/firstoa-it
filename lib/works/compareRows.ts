@@ -336,3 +336,30 @@ export type LookupCompareResult = {
 };
 
 export type LookupCompareOutcome = { ok: true; result: LookupCompareResult } | { ok: false; code: string; message: string };
+
+/* ── 청구 전체 비교(복합기 등 IT 아닌 청구 포함) — lib/rentals/billingCompare.ts ── */
+
+export type BillingFullCompareResult = {
+  at: string;
+  ms: number;
+  /** 지금 대조·반영이 청구를 읽는 길(lib/works/config.ts WORKS_SOURCE.billing) */
+  live: 'db' | 'open';
+  /** 창구 청구 권한이 전체 청구(billing)인가 — false 면 새 길을 안 읽음, null 이면 열쇠 확인 실패 */
+  fullScope: boolean | null;
+  old: CompareRead;
+  new: CompareRead;
+  /** /billings/ids — sameAsNew = 새 길로 받은 줄 수와 같은지(새 길을 못 읽었으면 null) */
+  ids: CompareRead & { sameAsNew: boolean | null };
+  compared: boolean;
+  /** 두 길에 다 있고 견준 칸이 모두 같은 줄 */
+  same: number;
+  onlyOld: number;
+  onlyNew: number;
+  valueRows: number;
+  formRows: number;
+  columns: CompareColumn[];
+};
+
+export type BillingFullCompareOutcome =
+  | { ok: true; result: BillingFullCompareResult }
+  | { ok: false; code: string; message: string };

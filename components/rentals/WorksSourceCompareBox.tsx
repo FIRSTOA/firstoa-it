@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { runWorksLookupCompare, runWorksSourceCompare } from '@/app/rentals/worksCompareActions';
+import { runWorksBillingCompare, runWorksLookupCompare, runWorksSourceCompare } from '@/app/rentals/worksCompareActions';
 import type {
+  BillingFullCompareOutcome,
+  BillingFullCompareResult,
   CompareColumn,
   CompareRead,
   LookupCompareOutcome,
@@ -38,6 +40,7 @@ const CODE_TEXT: Record<string, string> = {
   old_shape: '옛 길 답의 모양이 달라요',
   skipped: '열쇠 확인(/me)이 안 돼 건너뛰었어요',
   no_it_filter: '임대리스트를 못 읽어 IT 품목을 못 가렸어요',
+  it_only: '청구 권한이 "IT 청구만"이라 안 읽었어요',
 };
 
 function codeText(code: string): string {
@@ -327,12 +330,67 @@ function LookupSection({ r }: { r: LookupCompareResult }) {
   );
 }
 
+function BillingFullSection({ r }: { r: BillingFullCompareResult }) {
+  const bad = r.onlyOld + r.onlyNew + r.valueRows;
+  const idsOff = r.ids.ok && r.ids.sameAsNew === false;
+  return (
+    <section className="wc-sec">
+      <h4 className="wc-h">청구 전체(복합기 등 포함) — 번호마다 두 길</h4>
+      <div className="wc-sub">
+        지금 대조·반영은 청구를 {r.live === 'open' ? '새 길' : '옛 길'}로 읽어요 · {readAtText(r.at)} · 전체 {sec(r.ms)}
+      </div>
+      {r.fullScope === false ? (
+        <div className="wc-band wc-band-red">
+          새 창구의 청구 권한이 &quot;IT 청구만&quot;이에요 — 이대로 옮기면 복합기 등 IT 아닌 청구가 지워져서 옮기면 안 돼요.
+        </div>
+      ) : r.compared && bad === 0 && !idsOff ? (
+        <div className="wc-band wc-band-green">
+          두 길이 준 청구 {n(r.same + r.formRows)}줄이 번호까지 모두 같아요{r.formRows > 0 ? '(글자 모양만 다른 줄은 반영 때 같은 값이 돼요)' : ''} — 새 길로 옮겨도 돼요.
+        </div>
+      ) : r.compared ? (
+        <div className="wc-band wc-band-amber">
+          다른 줄이 {n(bad)}줄{idsOff ? ' · 번호 목록 수가 받은 줄 수와 달라요' : ''} 있어요 — 청구를 만드는 중이었을 수 있어 잠시 뒤 다시 눌러 보고, 그래도 다르면 옮기지 않아요.
+        </div>
+      ) : null}
+      <div className="wc-cards">
+        <Card label="옛 길 청구 전체" read={r.old} />
+        <Card label="새 길 청구 전체" read={r.new} />
+        <Card label="번호 목록(/billings/ids)" read={r.ids} warn={idsOff} />
+        {r.compared && <NumCard label="같은 줄" value={r.same} />}
+        {r.compared && <NumCard label="옛 길에만 있는 번호" value={r.onlyOld} warn />}
+        {r.compared && <NumCard label="새 길에만 있는 번호" value={r.onlyNew} warn />}
+        {r.compared && <NumCard label="값이 다른 줄" value={r.valueRows} warn />}
+        {r.compared && <NumCard label="모양만 다른 줄" value={r.formRows} />}
+      </div>
+      <div className="wc-sub">
+        걸린 시간 — 옛 길 {sec(r.old.ms)} · 새 길 {sec(r.new.ms)}
+        {r.new.ok && r.new.pages ? `(${n(r.new.pages)}쪽)` : ''} · 번호 목록 {sec(r.ids.ms)} · 금액·번호·거래처 값은 화면에 안 나오고 아무 데도 안 써요.
+      </div>
+      {r.compared && <ColumnTable columns={r.columns} compared={r.compared} />}
+    </section>
+  );
+}
+
 export default function WorksSourceCompareBox() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<WorksCompareOutcome | null>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupOutcome, setLookupOutcome] = useState<LookupCompareOutcome | null>(null);
+  const [billBusy, setBillBusy] = useState(false);
+  const [billOutcome, setBillOutcome] = useState<BillingFullCompareOutcome | null>(null);
+
+  async function runBilling() {
+    if (billBusy) return;
+    setBillBusy(true);
+    try {
+      setBillOutcome(await runWorksBillingCompare());
+    } catch {
+      setBillOutcome({ ok: false, code: 'client', message: '청구 비교 결과를 못 받았어요. 잠시 뒤 다시 눌러 주세요.' });
+    } finally {
+      setBillBusy(false);
+    }
+  }
 
   async function runLookup() {
     if (lookupBusy) return;
@@ -388,7 +446,18 @@ export default function WorksSourceCompareBox() {
               {lookupOutcome ? '🔄 찾기 다시 비교' : '찾기 비교'}
             </button>
             {lookupBusy && <span className="wc-busy">반출·외부AS 찾기를 두 길로 해 보고 있어요 — 1분쯤 걸려요</span>}
+            <button type="button" className="btn" disabled={billBusy} onClick={runBilling}>
+              {billOutcome ? '🔄 청구 전체 다시 비교' : '청구 전체 비교'}
+            </button>
+            {billBusy && <span className="wc-busy">청구 전체를 두 길로 읽고 있어요 — 1~3분쯤 걸려요</span>}
           </div>
+
+          {billOutcome && !billOutcome.ok && !billBusy && (
+            <div className={`wc-band ${billOutcome.code === 'busy' || billOutcome.code === 'works_no_key' ? 'wc-band-amber' : 'wc-band-red'}`}>
+              {billOutcome.message}
+            </div>
+          )}
+          {billOutcome && billOutcome.ok && <BillingFullSection r={billOutcome.result} />}
 
           {lookupOutcome && !lookupOutcome.ok && !lookupBusy && (
             <div className={`wc-band ${lookupOutcome.code === 'busy' || lookupOutcome.code === 'works_no_key' ? 'wc-band-amber' : 'wc-band-red'}`}>

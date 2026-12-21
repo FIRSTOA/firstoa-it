@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { readWorksAssetRows, type WorksAssetRow } from '@/lib/rentals/worksSync';
 import { readWorksBillingLines, WORKS_BILLING_SOURCE_ID } from '@/lib/rentals/worksBilling';
+import { WORKS_SOURCE } from '@/lib/works/config';
 import { decideAllocation } from '@/lib/rentals/allocationRule';
 import { billingLineInputToRow } from '@/lib/billing';
 import {
@@ -158,6 +159,10 @@ async function readAssignments(supabase: Supabase): Promise<{ map: Map<number, s
   }
 }
 
+/** 새 길에서 한 번에 지울 청구 줄 상한 — 우리 청구 줄의 2%(적어도 200줄). 넘으면 멈춤(설계 §5-3, 값은 추측 — 실제 숫자를 보고 고침) */
+const BILLING_DELETE_GUARD_MIN = 200;
+const BILLING_DELETE_GUARD_RATIO = 0.02;
+
 type SyncPlan = {
   assetRows: WorksAssetRow[];
   rentalNew: number;
@@ -259,6 +264,19 @@ async function buildSyncPlan(supabase: Supabase): Promise<SyncPlan> {
     else billingUpdates.push({ id: prev.id, ...billingLineInputToRow(input) });
   }
   const billingStaleIds = existingBilling.filter((b) => !seenLineIds.has(b.source_line_id)).map((b) => b.id);
+
+  // ★ 새 길(읽기 전용 창구) 둘째 안전장치 — 설계 docs/tasks/2026-12-17-works-open-api.md §5-3.
+  //   창구가 거르는 범위가 바뀌면(권한이 IT 청구만으로 줄어듦 등) "안 온 줄"이 한꺼번에 지울 줄로 잡힘 →
+  //   평소보다 훨씬 많으면 아무것도 계산·반영하지 않고 멈춤(첫째 장치 = lib/rentals/worksBilling.ts 권한 확인).
+  if (WORKS_SOURCE.billing === 'open') {
+    const limit = Math.max(BILLING_DELETE_GUARD_MIN, Math.ceil(existingBilling.length * BILLING_DELETE_GUARD_RATIO));
+    if (billingStaleIds.length > limit) {
+      console.warn(`[rentals] billing delete guard stale=${billingStaleIds.length} limit=${limit}`);
+      throw new Error(
+        `ERP 에서 지워진 것으로 보이는 청구가 ${billingStaleIds.length.toLocaleString()}줄로 평소보다 훨씬 많아 대조·반영을 멈췄어요(읽기 열쇠 권한이 바뀌었을 수 있어요) — 아무것도 바꾸지 않았어요. 알려 주세요.`,
+      );
+    }
+  }
 
   return {
     assetRows,

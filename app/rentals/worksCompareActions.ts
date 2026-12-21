@@ -2,9 +2,10 @@
 
 import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
-import type { LookupCompareOutcome, WorksCompareOutcome } from '@/lib/works/compareRows';
+import type { BillingFullCompareOutcome, LookupCompareOutcome, WorksCompareOutcome } from '@/lib/works/compareRows';
 import { compareWorksSources } from '@/lib/works/compareSources';
 import { compareLookupPaths } from '@/lib/withdrawal/lookupCompare';
+import { compareBillingFull } from '@/lib/rentals/billingCompare';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 
 /**
@@ -40,5 +41,21 @@ export async function runWorksLookupCompare(): Promise<LookupCompareOutcome> {
   } catch {
     console.warn('[works-compare] lookup 액션 예외');
     return { ok: false, code: 'internal', message: '찾기 비교 중 오류가 났어요 — 잠시 뒤 다시 눌러 주세요.' };
+  }
+}
+
+/**
+ * 🔎 청구 전체 비교 — ERP 청구 표 전체(복합기 등 포함)를 옛 길·새 길로 읽어 번호마다 견줌(숫자만). **읽기만**.
+ * 설계 §7 4단계(청구 대조를 새 길로 옮기기 전 확인). 같은 규칙: requireUser + 같은 사이트 확인, revalidatePath 없음, 쓰기 0.
+ */
+export async function runWorksBillingCompare(): Promise<BillingFullCompareOutcome> {
+  await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return { ok: false, code: 'not_same_site', message: '이 앱 화면에서만 할 수 있어요.' };
+  try {
+    return await compareBillingFull();
+  } catch {
+    console.warn('[works-compare] billing-full 액션 예외');
+    return { ok: false, code: 'internal', message: '청구 비교 중 오류가 났어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
 }
