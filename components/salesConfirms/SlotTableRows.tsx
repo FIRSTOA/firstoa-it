@@ -312,7 +312,7 @@ export function DeviceRow({
     setDraft(draftRef.current);
   }
 
-  /** 저장 — 바뀐 칸만. direct = 화면 칸이 아닌 값(IT재고에서 채운 칸별 사양·제조사) */
+  /** 저장 — 바뀐 칸만. direct = 화면 칸이 아닌 값(IT재고에서 채운 칸별 사양·제조사, 줄 지우기의 제조사 '') */
   async function commit(over?: Partial<DeviceDraft>, direct?: { specOverride?: SalesSpec; actualMaker?: string }) {
     const d = { ...draftRef.current, ...over };
     const b = base.current;
@@ -321,7 +321,8 @@ export function DeviceRow({
     if (d.asset.trim() !== b.asset.trim()) patch.assetId = d.asset.trim();
     if (d.serial.trim() !== b.serial.trim()) patch.serial = d.serial.trim();
     if (hasModel && d.model.trim() !== b.model.trim()) patch.actualModel = d.model.trim();
-    if (direct?.actualMaker) patch.actualMaker = direct.actualMaker;
+    // 제조사는 화면 칸이 아님(품목에 한 칸) — IT재고에서 채운 값, 그리고 × 로 지울 때의 빈 글자('')도 보냄
+    if (direct && direct.actualMaker !== undefined) patch.actualMaker = direct.actualMaker;
     if (direct?.specOverride) {
       patch.specOverride = direct.specOverride;
       patch.extra = { specText: '' };
@@ -467,7 +468,7 @@ export function DeviceRow({
   const u = unit;
   const hasValues = !!(
     u &&
-    (u.assetId || u.serial || u.actualModel || hasSpecValues(u.specOverride) || (u.extra?.specText ?? '').trim())
+    (u.assetId || u.serial || (!isMaint && u.actualMaker) || u.actualModel || hasSpecValues(u.specOverride) || (u.extra?.specText ?? '').trim())
   ) || !!(draft.asset.trim() || draft.serial.trim() || draft.model.trim() || (draft.spec.trim() && draft.spec !== prefill.current));
 
   function onX() {
@@ -476,7 +477,7 @@ export function DeviceRow({
       return;
     }
     if (!hasValues) return;
-    const what = isMaint ? '자산번호·S/N' : '자산번호·S/N·모델명·사양';
+    const what = isMaint ? '자산번호·S/N' : '자산번호·S/N·모델명·사양·제조사';
     if (!window.confirm(`${slot.unitNo}번 줄의 ${what}을 지울까요? (메모·출고 체크는 그대로예요)`)) return;
     setHint(null);
     setLooked(null);
@@ -484,7 +485,9 @@ export function DeviceRow({
     prefill.current = '';
     const over: Partial<DeviceDraft> = { asset: '', serial: '', model: '', spec: '', specMap: {} };
     set(over);
-    void commit(over);
+    // 제조사는 화면 칸이 아니라 ④ 값이라 direct 로 — 안 지우면 잘못 들어간 제조사가 남고,
+    // IT재고는 "빈 칸만" 채우므로 자산번호를 다시 넣어도 영영 안 바뀜(2026-12-21)
+    void commit(over, !isMaint && (u?.actualMaker ?? '').trim() ? { actualMaker: '' } : undefined);
   }
 
   const checkCount = Object.keys(u?.checks ?? {}).filter((k) => checkItems.some((c) => c.label === k)).length;
@@ -670,7 +673,7 @@ export function DeviceRow({
                     type="button"
                     className="sc-link"
                     onClick={() => void fillFromStock(draft.asset.trim())}
-                    title="이 자산번호로 IT재고를 다시 찾아 비어 있는 칸(S/N·모델명·사양)만 채워요. 적어 둔 값은 그대로예요."
+                    title="이 자산번호로 IT재고를 다시 찾아 비어 있는 칸(S/N·모델명·사양·제조사)만 채워요. 적어 둔 값은 그대로예요 — 바꾸려면 × 로 이 줄을 지우고 다시 넣어 주세요."
                   >
                     ↻ IT재고에서 빈 칸 채우기
                   </button>

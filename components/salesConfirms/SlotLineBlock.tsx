@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ITEM_KIND_LABEL } from '@/lib/salesConfirms/itemKind';
 import { hasSpec, specKeys } from '@/lib/salesConfirms/salesForm/confirm';
 import { ADDED_LINE_MAX, addedSlotCount } from '@/lib/salesConfirms/slots';
@@ -239,6 +239,7 @@ export default function SlotLineBlock(p: SlotLineBlockProps) {
 /**
  * 품목 한 칸 '제조사' — 그 품목 모든 줄의 출고 제조사(④ actual_maker)를 한 번에.
  *   줄마다 같으면 그 값, 다르면 비워 두고 "여러 개" — 고치면 모든 줄이 같은 값. 일부 줄만 적혀 있으면 [빈 줄에도].
+ *   "여러 개"일 때 값마다 단추 — 누르면 그 값으로 모든 줄(제조사를 고칠 길은 이 칸 하나뿐이라, 보여 주기만 하면 막다른 길).
  *   비워 두면 영업 요청 제조사 그대로(흐린 글씨). 영업 요청과 다르면 노란 칸(줄들의 차이 표시를 모아서).
  */
 function LineMakerField({
@@ -329,7 +330,25 @@ function LineMakerField({
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
         }}
       />
-      {mixed && <span className="sc-blk-maker-note">여러 개: {st.values.join(', ')}</span>}
+      {mixed && (
+        <span className="sc-blk-maker-note">
+          여러 개:{' '}
+          {st.values.map((v, i) => (
+            <Fragment key={v}>
+              {i > 0 && ', '}
+              <button
+                type="button"
+                className="sc-link sc-blk-maker-note"
+                disabled={disabled || busy}
+                title={`눌러서 이 품목 ${st.total}줄 모두에 '${v}'`}
+                onClick={() => void apply(v)}
+              >
+                {v}
+              </button>
+            </Fragment>
+          ))}
+        </span>
+      )}
       {partial && (
         <button
           type="button"
