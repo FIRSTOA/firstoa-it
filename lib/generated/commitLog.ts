@@ -3,6 +3,25 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "c9034c1faa",
+    "date": "2026-12-21",
+    "time": "13:11",
+    "subject": "IT 운영 보고서 — 통합 보고서(여러 지점을 대표 계약 업체 1개로) 추가",
+    "crew": [
+      "sql-review",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "eaac8ed962",
+    "date": "2026-12-20",
+    "time": "12:00",
+    "subject": "품목 바꾸기 확인 창 · 핸드폰에서는 품목 칸 잠금 (꺼진 채)",
+    "crew": [
+      "ui-designer"
+    ]
+  },
+  {
     "hash": "40c5617e64",
     "date": "2026-12-20",
     "time": "11:51",
@@ -842,6 +861,13 @@ export const COMMIT_LOG: CommitEntry[] = [
       "qa-checker",
       "deploy-check"
     ]
+  },
+  {
+    "hash": "a9fe070bcd",
+    "date": "2026-12-17",
+    "time": "18:02",
+    "subject": "IT 운영 보고서 — 저장된 보고서도 새 부록으로(미반영 수정) · 기기 S/N · 운영 성과 집계",
+    "crew": []
   },
   {
     "hash": "273217442e",
