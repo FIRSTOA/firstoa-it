@@ -8,6 +8,7 @@
 import { useMemo, useState } from 'react';
 import MobileFilterRows from '@/components/MobileFilterRows';
 import type { ClientSummary, ContractsOverview } from '@/lib/contracts/types';
+import './pcm.css';
 
 type Filter = 'active' | 'ended' | 'all';
 
@@ -15,7 +16,21 @@ type Props = {
   overview: ContractsOverview;
   /** 목록을 다시 읽는 중(옛 목록을 그대로 보여 줌) */
   refreshing: boolean;
+  /** 거래처 이름을 눌렀을 때(창 열기) */
+  onOpen: (key: string) => void;
 };
+
+function kstToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+/** "마지막 점검 12-03 (18일 전)" / "점검 기록 없음" — 60일 넘으면 주황 */
+function visitText(on: string | null, today: string): { text: string; cls: string } {
+  if (!on) return { text: '점검 기록 없음', cls: ' none' };
+  const ms = Date.parse(`${today}T00:00:00Z`) - Date.parse(`${on}T00:00:00Z`);
+  const days = Math.max(0, Math.round(ms / 86400000));
+  return { text: `마지막 점검 ${on.slice(5)} (${days === 0 ? '오늘' : `${days}일 전`})`, cls: days > 60 ? ' late' : '' };
+}
 
 const SITE_SHOW = 3;
 
@@ -37,7 +52,8 @@ function dateLine(c: ClientSummary): string {
   return `${c.firstContract} ~ ${c.lastContract}`;
 }
 
-export default function PcmClientList({ overview, refreshing }: Props) {
+export default function PcmClientList({ overview, refreshing, onOpen }: Props) {
+  const today = useMemo(() => kstToday(), []);
   const [filter, setFilter] = useState<Filter>('active');
   const [search, setSearch] = useState('');
   const clients = overview.clients;
@@ -73,6 +89,21 @@ export default function PcmClientList({ overview, refreshing }: Props) {
 
   return (
     <>
+      {overview.source !== 'works' && (
+        <div className="ct-band warn">
+          <span>주소는 임대리스트(works)를 읽을 때만 보여요.</span>
+        </div>
+      )}
+      {overview.visitsMissing && (
+        <div className="ct-band warn">
+          <span>점검 기록은 SQL 70번을 실행한 뒤에 쓸 수 있어요.</span>
+        </div>
+      )}
+      {overview.visitsError && (
+        <div className="ct-band bad">
+          <span>점검 기록을 못 읽었어요 — 아래 "점검 기록 없음"은 틀릴 수 있어요. 🔄 다시 읽어 주세요.</span>
+        </div>
+      )}
       <div className="panel ct-listbar">
         <MobileFilterRows>
           <div className="filter-row">
@@ -93,7 +124,7 @@ export default function PcmClientList({ overview, refreshing }: Props) {
           </div>
         </MobileFilterRows>
         <div className="search-row ct-search">
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="거래처 · 현장 · 자산번호 검색" />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="거래처 · 주소 · 현장 · 자산번호 검색" />
         </div>
         <div className="ct-count">
           {visible.length}곳 · 유지보수 {visibleUnits}대 보임
@@ -117,6 +148,9 @@ export default function PcmClientList({ overview, refreshing }: Props) {
             <th data-m="sub" data-label="계약일">
               계약일(처음 ~ 마지막)
             </th>
+            <th data-m="sub" data-label="점검">
+              점검
+            </th>
             <th data-m="hide">담당</th>
           </tr>
         </thead>
@@ -127,9 +161,15 @@ export default function PcmClientList({ overview, refreshing }: Props) {
             return (
               <tr key={c.key}>
                 <td>
-                  <span className="ct-name-btn" style={{ cursor: 'default' }}>
+                  <button type="button" className="pcm-name-btn" onClick={() => onOpen(c.key)}>
                     {c.name}
-                  </span>
+                  </button>
+                  {c.addresses.length > 0 && (
+                    <div className="pcm-addr" title={c.addresses.join('\n')}>
+                      📍 {c.addresses[0]}
+                      {c.addressCount > 1 ? ` 외 ${c.addressCount - 1}곳` : ''}
+                    </div>
+                  )}
                   {sites && <div className="ct-muted">{sites}</div>}
                   {c.notice && <div className="ct-warn">⚠ {c.notice}</div>}
                 </td>
@@ -141,13 +181,19 @@ export default function PcmClientList({ overview, refreshing }: Props) {
                   {c.endedLines > 0 && <span className="ct-muted"> · 끝난 {c.endedLines}대</span>}
                 </td>
                 <td>{dateLine(c)}</td>
+                <td>
+                  {(() => {
+                    const v = visitText(c.lastVisitOn, today);
+                    return <span className={`pcm-visit-line${v.cls}`}>{v.text}</span>;
+                  })()}
+                </td>
                 <td>{[c.salesOwner && `영업 ${c.salesOwner}`, c.itOwner && `전산 ${c.itOwner}`].filter(Boolean).join(' · ') || '-'}</td>
               </tr>
             );
           })}
           {visible.length === 0 && (
             <tr>
-              <td colSpan={5} className="empty-state">
+              <td colSpan={6}className="empty-state">
                 {clients.length === 0 ? (
                   <>
                     <div>🛠️</div>
@@ -166,7 +212,7 @@ export default function PcmClientList({ overview, refreshing }: Props) {
         </tbody>
       </table>
       <div className="ct-muted" style={{ margin: '10px 2px 0' }}>
-        works 임대리스트에서 품목이 <b>PC유지보수</b>인 줄을 거래처별로 묶었어요. 거래처마다 방문 기록·방문 주기는 다음 단계에서 붙여요.
+        works 임대리스트에서 품목이 <b>PC유지보수</b>인 줄을 거래처별로 묶었어요. 거래처 이름을 누르면 기기·주소를 보고 점검 날짜를 기록할 수 있어요.
       </div>
     </>
   );

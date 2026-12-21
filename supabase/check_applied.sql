@@ -100,7 +100,8 @@ steps (no, label) as (
     (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)'),
     (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)'),
     (68, 'consumables_schema.sql (소모품 가격표를 앱 DB 로 — 가격표 줄·머리 안내 글)'),
-    (69, 'ops_report_schema.sql 블록 F (IT 운영 보고서 통합 보고서 — 묶은 지점·변경 이력 칸)')
+    (69, 'ops_report_schema.sql 블록 F (IT 운영 보고서 통합 보고서 — 묶은 지점·변경 이력 칸)'),
+    (70, 'pcm_visits_schema.sql (PC 유지보수 점검 기록)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -939,7 +940,20 @@ want (no, kind, tbl, item, needle) as (
     (69, 'col',   'it_ops_companies',        'branches',                                  null),
     (69, 'col',   'it_ops_companies',        'branch_log',                                null),
     (69, 'con',   'it_ops_companies',        'it_ops_companies_branches_shape',           null),
-    (69, 'con',   'it_ops_companies',        'it_ops_companies_branch_log_shape',         null)
+    (69, 'con',   'it_ops_companies',        'it_ops_companies_branch_log_shape',         null),
+    -- 70 pcm_visits_schema.sql (PC 유지보수 점검 기록 — 새 표 하나. 검사는 DO 블록으로 더해서 하나씩,
+    --    거래처 연결(fkey)은 create table 안이지만 "지우기 막음"이 중요해 66번처럼 같이 봄. 22번 표를 가리킴)
+    (70, 'table', 'it_pcm_visits',           null,                                        null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_client_id_fkey',              null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_client_name_len',             null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_visited_on_range',            null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_checker_len',                 null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_unit_count_range',            null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_lengths',                     null),
+    (70, 'con',   'it_pcm_visits',           'it_pcm_visits_void_shape',                  null),
+    (70, 'idx',   'it_pcm_visits',           'it_pcm_visits_client_visited_idx',          null),
+    (70, 'idx',   'it_pcm_visits',           'it_pcm_visits_visited_idx',                 null),
+    (70, 'trg',   'it_pcm_visits',           'it_pcm_visits_set_updated_at',              null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

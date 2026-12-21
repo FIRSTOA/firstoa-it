@@ -5,10 +5,12 @@ import 'server-only';
  * works 가 안 읽히면 it_rental_list 사본(읽기만)으로 대신, 둘 다 안 되면 none.
  * 읽기 실패가 우리 표에 쓰기를 일으키지 않음 — 이 파일은 읽기만 한다.
  * 거래처 코드(ecount_code)는 vendorCodeKey 로 정리한 값만 서버 안에서 쓰고 브라우저로 안 보냄(주민번호 꼴은 '').
+ * 주소·제조사(2026-12-21)는 PC 유지보수 화면만 브라우저로 보냄 — 소프트웨어 탭 응답엔 싣지 않음(clients.ts summarize·buildClientDetail).
  */
 import { fetchWorksAssetsByItems, isWorksConfigured } from '@/lib/works/client';
 import { RENTAL_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { vendorCodeKey } from './nameKey';
+import { cleanPcmLine, pcmAddressOf } from './pcmRules';
 import { PCM_ITEMS, SW_ITEMS, type ListSource, type WorksLine } from './types';
 
 export type ContractAssetLine = WorksLine & { vendorCodeKey: string };
@@ -22,8 +24,9 @@ export type ContractAssets = {
 
 const ITEMS = [...SW_ITEMS, ...PCM_ITEMS];
 
+/** 주소(address_raw → 비면 delivery_address_basic — 외부AS gapSource 와 같은 차례)·제조사는 2026-12-21 PC 유지보수 거래처 창 때 더함 */
 const WORKS_COLS =
-  'id,classification_number,ecount_code,name,sales_location,asset_code,model_name,device_sn,item_category,rental_status,contract_date,end_date';
+  'id,classification_number,ecount_code,name,sales_location,asset_code,model_name,device_sn,item_category,rental_status,contract_date,end_date,address_raw,delivery_address_basic,manufacturer';
 
 type WorksRow = {
   id: number;
@@ -38,6 +41,9 @@ type WorksRow = {
   rental_status: string | null;
   contract_date: string | null;
   end_date: string | null;
+  address_raw: unknown;
+  delivery_address_basic: unknown;
+  manufacturer: unknown;
 };
 
 const str = (v: string | number | null | undefined) => String(v ?? '').trim();
@@ -70,6 +76,8 @@ async function readWorks(): Promise<ContractAssetLine[]> {
     status: str(r.rental_status),
     contractDate: normalizeDate(r.contract_date),
     endDate: normalizeDate(r.end_date),
+    address: pcmAddressOf(r.address_raw, r.delivery_address_basic),
+    maker: cleanPcmLine(r.manufacturer, 60),
     vendorCodeKey: vendorCodeKey(r.ecount_code),
   }));
 }
@@ -115,6 +123,9 @@ async function readRentalCopy(): Promise<ContractAssetLine[]> {
         status: str(r.status),
         contractDate: normalizeDate(r.contract_date),
         endDate: normalizeDate(r.end_date),
+        // 사본(it_rental_list)엔 주소·제조사 칸이 없음 — 화면은 "주소는 works 를 읽을 때만" 띠
+        address: '',
+        maker: '',
         vendorCodeKey: '',
       });
     }

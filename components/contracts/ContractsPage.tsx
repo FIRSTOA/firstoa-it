@@ -7,6 +7,7 @@ import { getContractsOverview } from '@/app/contracts/actions';
 import type { ContractTab, ContractsOverview } from '@/lib/contracts/types';
 import SecretLogView, { formatKst } from './SecretLogView';
 import PcmClientList from './PcmClientList';
+import PcmClientModal from './PcmClientModal';
 import SheetImportModal from './SheetImportModal';
 import SwClientList from './SwClientList';
 import SwClientModal from './SwClientModal';
@@ -29,6 +30,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [clientKey, setClientKey] = useState<string | null>(null);
+  const [pcmKey, setPcmKey] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [toast, setToast] = useState({ msg: '', show: false });
@@ -177,7 +179,7 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
               </div>
             )}
             {tab === 'pcm' ? (
-              <PcmClientList overview={overview} refreshing={refreshing} />
+              <PcmClientList overview={overview} refreshing={refreshing} onOpen={setPcmKey} />
             ) : (
             <SwClientList
               overview={overview}
@@ -198,6 +200,15 @@ export default function ContractsPage({ initialTab, overview: initialOverview, o
             clients={overview?.clients ?? []}
             onClose={() => setClientKey(null)}
             onChanged={() => void load('sw', true)}
+          />
+        )}
+        {tab === 'pcm' && pcmKey !== null && (
+          <PcmClientModal
+            key={pcmKey}
+            clientKey={pcmKey}
+            name={overview?.clients.find((x) => x.key === pcmKey)?.name ?? '거래처'}
+            onClose={() => setPcmKey(null)}
+            onChanged={() => void load('pcm', true)}
           />
         )}
         {importOpen && (

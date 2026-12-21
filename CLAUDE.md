@@ -146,6 +146,12 @@
   뺀 줄은 결과의 skippedRows/skippedGroups 로만 셈("빠진 것"과 별개). 이미 옮긴 줄은 미리보기에서 못 고침(서버가 건너뜀) — 화면에서 고침.
 - **옮긴 뒤 지우기**: 좌석 여러 개 `deleteSwSeats`(열람 중, 최대 500, 200개씩, 비밀 칸 cascade), "이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract.
 - **PC 유지보수 = 거래처 목록부터**(2026-12-17 사용자 "PC유지보수 메뉴클릭시 2단계에서 열리지마 / 우선 PC유지보수 거래처를 나열해야지"): `/contracts?tab=pcm` 은 `components/contracts/PcmClientList.tsx`(**읽기만** — 쓰기 단추 0) — 값은 서버 `buildContractsOverview('pcm')`(works 품목 'PC유지보수' 줄을 거래처별로 — 예전부터 서버는 읽고 있었고 화면만 안내문이었음). 칩 유지보수 중(처음)·계약 종료·전체, 대수 = works 줄 수. 방문 기록·주기·거래처 상세는 아직(만들 때 SwClientModal 을 쓰지 말 것 — 비밀 칸 기록이 남음).
+- **PC 유지보수 — 주소 · 거래처 창(몇 대·자산번호·사양) · 점검일자**(2026-12-21, 설계 `docs/tasks/2026-12-21-pcm-client-detail.md` — 사용자 "추천대로": 점검 = 거래처에 한 번 다녀온 것 한 줄 · 오버홀 업체명 달라도 "⚠ 업체명 다름" 달고 보여 줌, S/N 다르면 사양 비움 · 이번엔 날짜 기록만, 주기·밀린 곳 알림은 다음):
+  - 목록 = works `address_raw` → 비면 `delivery_address_basic`(외부AS 와 같은 차례, `worksSource.ts` 칸 셋 더함 — 사본으로 읽으면 주소·제조사 '' + 띠) · 마지막 점검일. **소프트웨어 탭 응답엔 주소를 안 실음**(pcm 일 때만 채움).
+  - 거래처를 누르면 `PcmClientModal`(`SwClientModal` 안 씀 — 비밀 칸 기록 길) → 액션 `app/contracts/pcmActions.ts`(셋 다 첫 줄 requireUser + 같은 사이트, revalidatePath·폴링 0) → 조립 `lib/contracts/pcmDetail.ts` · 순수 `pcmRules.ts`.
+  - **고객 PC 자산번호(M+4자리)는 IT재고와 0개 겹침**(12-21 실측 220대) → 사양은 IT재고가 아니라 **오버홀 기록(현장 CMD)** `store.readOverhaulForPcmView` — **★ 불변식 F 의 일부러 안 좁히는 읽기**(고객 PC 는 대부분 foreign 으로 저장). 새 타입 `OverhaulPcmViewRow` · import 는 `pcmDetail.ts` **한 곳** · 요약 칸만 · **이 창에 보여 주기 전용**(판·시트·영업웹에 넘기지 말 것). S/N 비교는 저장된 첫 S/N(`serial_raw`)만 — MSI 류는 "S/N 다름"으로 사양이 비어 보일 수 있음.
+  - 점검 기록 = 표 `it_pcm_visits`(SQL 순서표 **70**, 12-21 실행함) — 읽고 쓰기 `lib/contracts/pcmVisits.ts` **한 곳**. id = 창이 만든 uuid(두 번 눌러도 한 줄), 진짜 삭제 없음(지움 표시 — service_role 에 delete 없음), 고치기 없음(지우고 다시), 거래처 FK restrict(점검 기록 있는 거래처는 못 지움). **표 없음 판정은 `isMissingContractTable` 에 맡기지 말 것**(아무 42P01 이나 계약 표 없음으로 봐서 목록 거래처가 통째로 사라짐) — `pcmVisits` 의 좁은 판정(표 이름까지)만. 목록의 점검 요약을 못 읽으면 `visitsError` 빨간 띠("점검 기록 없음"이 틀릴 수 있음).
+  - 로그인 붙일 때 같이 막을 곳: `app/contracts/pcmActions.ts` 전부(주소·자산번호·S/N·점검 메모가 나감).
 - 표 SQL `supabase/contracts_schema.sql`(6개 표, RLS·revoke — 예전 판(sealed 암호문)을 실행한 DB 는 다시 실행하면 value_text 로 바뀜). 화면 `components/contracts/*`, 액션 `app/contracts/{actions,secretActions,importActions}.ts`.
 
 ## 반출(회수) 기기 보고 (/withdrawal) — 2026-11-30, ①단계(시험 모드)

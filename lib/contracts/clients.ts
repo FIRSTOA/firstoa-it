@@ -36,6 +36,8 @@ import {
   type WorksLine,
 } from './types';
 import { loadContractAssets, type ContractAssetLine } from './worksSource';
+import { PCM_LOG_TAG, summarizePcmAddresses } from './pcmRules';
+import { isPcmVisitStoreError, readPcmVisitSummaries, type PcmVisitSummary } from './pcmVisits';
 
 type Supabase = ReturnType<typeof createAdminClient>;
 
@@ -128,6 +130,9 @@ export async function loadSavedClients(supabase: Supabase): Promise<SavedClient[
 type Row = ContractAssetLine & GroupRow;
 type Group = WorksGroup<Row>;
 
+/** works 줄 묶음 ↔ 우리 거래처 한 곳(PC 유지보수 거래처 창 lib/contracts/pcmDetail.ts 가 같은 맞추기를 쓰려고 export) */
+export type ContractEntry = Entry;
+
 type Entry = {
   key: string; // 저장됨 = id, 아직 없음 = 'new:<묶음 열쇠>'
   saved: SavedClient | null;
@@ -142,10 +147,10 @@ function toRows(lines: ContractAssetLine[]): Row[] {
   return lines.map((l) => ({ ...l, nameKey: nameKey(l.vendorName), codeKey: l.vendorCodeKey }));
 }
 
-const entryLines = (e: Entry): Row[] => e.groups.flatMap((g) => g.rows);
+export const entryLines = (e: Entry): Row[] => e.groups.flatMap((g) => g.rows);
 
 /** works 줄들을 묶고 우리 거래처와 맞춤. 같은 우리 거래처에 맞은 묶음은 하나로 합침 */
-function resolveEntries(lines: ContractAssetLine[], saved: SavedClient[]): Entry[] {
+export function resolveEntries(lines: ContractAssetLine[], saved: SavedClient[]): Entry[] {
   const groups = groupWorksRows(toRows(lines));
   const matches = matchClients(groups, saved);
   const entries: Entry[] = [];
@@ -173,7 +178,7 @@ function resolveEntries(lines: ContractAssetLine[], saved: SavedClient[]): Entry
 }
 
 /** 'new:code:123' / 'new:name:abc' 열쇠가 이 묶음 중 하나를 가리키는가(탭마다 묶음이 달라질 수 있어 코드·이름 키로도 맞춤) */
-function matchesNewKey(e: Entry, key: string): boolean {
+export function matchesNewKey(e: Entry, key: string): boolean {
   if (e.saved) return false;
   const k = key.replace(/^new:/, '');
   return e.groups.some((g) => {
@@ -242,7 +247,8 @@ function group<T>(list: T[], key: (t: T) => string): Map<string, T[]> {
   return m;
 }
 
-const isActiveLine = (l: { status: string }) => l.status !== '임대종료';
+/** 임대 중 줄(끝나지 않음) — PC 유지보수 거래처 창도 같은 판정을 쓰려고 export */
+export const isActiveLine = (l: { status: string }) => l.status !== '임대종료';
 const LICENSE_TYPES = new Set(['perpetual', 'subscription', 'free', 'unknown']);
 
 function toRenewalContract(c: ContractLight, seats: SeatLight[]): RenewalContract {
@@ -261,6 +267,8 @@ type SummaryCtx = {
   source: ContractsOverview['source'];
   contractsByClient: Map<string, ContractLight[]>;
   seatsByContract: Map<string, SeatLight[]>;
+  /** PC 유지보수만 — 거래처 id → 마지막 점검일·건수(못 읽었거나 소프트웨어 탭이면 비어 있음) */
+  visits?: Map<string, PcmVisitSummary>;
 };
 
 function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
@@ -310,12 +318,17 @@ function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
   const worksName = hasGroup ? e.groups[0].name : '';
   const name = saved?.name ?? worksName;
   const siteSource = activeLines.length ? activeLines : lines;
+  // PC 유지보수만 주소·점검 — 소프트웨어 탭 응답엔 고객 주소를 싣지 않음(설계 §3-1)
+  const pcm = ctx.tab === 'pcm';
+  const addr = pcm ? summarizePcmAddresses(activeLines) : { addresses: [], addressCount: 0 };
+  const visit = pcm && saved ? ctx.visits?.get(saved.id) : undefined;
   const searchParts = [
     name,
     worksName,
     ...products.map((p) => p.name),
     ...contracts.flatMap((c) => seatsOf(c).flatMap((s) => [s.user_name, s.pc_asset_code])),
     ...lines.map((l) => l.assetCode),
+    ...(pcm ? lines.map((l) => l.address) : []),
   ];
 
   return {
@@ -340,7 +353,36 @@ function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
     salesOwner: saved?.row.sales_owner ?? '',
     itOwner: saved?.row.it_owner ?? '',
     searchText: searchParts.filter(Boolean).join(' ').toLowerCase(),
+    addresses: addr.addresses,
+    addressCount: addr.addressCount,
+    lastVisitOn: visit?.last || null,
+    visitCount: visit?.count ?? 0,
   };
+}
+
+/**
+ * PC 유지보수 거래처 창(lib/contracts/pcmDetail.ts)용 — 목록 줄과 **같은 계산**으로 거래처 요약 하나(상태·대수·이름).
+ * 계약·좌석은 PC 유지보수와 상관없어 빈 채로. visits 를 넘기면 마지막 점검일도.
+ */
+export function summarizePcmEntry(e: Entry, source: ContractsOverview['source'], visits?: Map<string, PcmVisitSummary>): ClientSummary {
+  return summarize(e, { tab: 'pcm', today: kstTodayYmd(), source, contractsByClient: new Map(), seatsByContract: new Map(), visits });
+}
+
+type VisitSummaryRead = { map: Map<string, PcmVisitSummary>; missing: boolean; error: boolean };
+
+/**
+ * 목록용 점검 요약 — **따로 try/catch**(설계 F11·위험 3). 표가 없으면(SQL 70번 전) missing, 그 밖 실패는 로그(code 만) 뒤 빈 요약.
+ * isMissingContractTable 에 맡기지 말 것 — 그 함수는 아무 42P01 이나 "계약 표 없음"으로 봐서 목록의 저장 거래처가 통째로 사라짐.
+ */
+async function readVisitSummariesSafe(): Promise<VisitSummaryRead> {
+  try {
+    return { map: await readPcmVisitSummaries(null), missing: false, error: false };
+  } catch (err) {
+    if (isPcmVisitStoreError(err) && err.missingTable) return { map: new Map(), missing: true, error: false };
+    const code = isPcmVisitStoreError(err) ? err.code : 'unknown';
+    console.warn(`${PCM_LOG_TAG} 목록 점검 요약 못 읽음 code=${code}`);
+    return { map: new Map(), missing: false, error: true };
+  }
 }
 
 /** 정렬: 날짜 지남 → 30일 안 → 상세 미입력 → 이름순, 계약 종료는 맨 아래 */
@@ -358,7 +400,11 @@ function sortRank(c: ClientSummary): number {
 export async function buildContractsOverview(tab: ContractTab): Promise<ContractsOverview> {
   const supabase = admin();
   const today = kstTodayYmd();
-  const [assets, db] = await Promise.all([loadContractAssets(), loadOverviewDb(supabase, tab)]);
+  const [assets, db, visitRead] = await Promise.all([
+    loadContractAssets(),
+    loadOverviewDb(supabase, tab),
+    tab === 'pcm' ? readVisitSummariesSafe() : Promise.resolve<VisitSummaryRead | null>(null),
+  ]);
 
   const tabItems: readonly string[] = tab === 'sw' ? SW_ITEMS : PCM_ITEMS;
   const entries = resolveEntries(assets.lines.filter((l) => tabItems.includes(l.item)), db.saved);
@@ -379,6 +425,7 @@ export async function buildContractsOverview(tab: ContractTab): Promise<Contract
     source: assets.source,
     contractsByClient: group(db.contracts, (c) => c.client_id),
     seatsByContract: group(db.seats, (s) => s.contract_id),
+    visits: visitRead?.map,
   };
   const clients = entries.map((e) => summarize(e, ctx));
   clients.sort((a, b) => sortRank(a) - sortRank(b) || a.name.localeCompare(b.name, 'ko'));
@@ -391,6 +438,7 @@ export async function buildContractsOverview(tab: ContractTab): Promise<Contract
     sourceError: assets.error,
     readAt: new Date().toISOString(),
     tablesMissing: db.missing,
+    ...(visitRead ? { visitsMissing: visitRead.missing, visitsError: visitRead.error } : {}),
   };
 }
 
@@ -551,6 +599,9 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
     status: l.status,
     contractDate: l.contractDate,
     endDate: l.endDate,
+    // 소프트웨어 창 — 고객 주소는 싣지 않음(설계 §3-1)
+    address: '',
+    maker: l.maker,
   }));
   return {
     client: {

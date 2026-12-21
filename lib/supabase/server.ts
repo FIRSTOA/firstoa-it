@@ -60,6 +60,8 @@ export const CONTRACT_SECRETS_TABLE = 'it_contract_secrets';
 export const CONTRACT_SECRET_LOG_TABLE = 'it_contract_secret_log';
 /** 기록 IP 지문용 서명 값('cookie_secret') — lib/contracts/secrets.ts 만 읽고 씀(옛 비밀번호 해시 'sw_password_hash' 는 2026-12-15 부터 안 씀) */
 export const CONTRACT_SETTINGS_TABLE = 'it_contract_settings';
+/** PC 유지보수 점검 기록(supabase/pcm_visits_schema.sql — 순서표 70) — lib/contracts/pcmVisits.ts 한 파일만 읽고 씀 */
+export const PCM_VISITS_TABLE = 'it_pcm_visits';
 /**
  * 영업 확인서 가져오기(supabase/sales_confirms_schema.sql, 설계 docs/tasks/2026-11-26-sales-confirm-import.md)
  * ①② = 영업 원본 — lib/salesConfirms/importer.ts 만 씀. ③④ = IT 값 — 화면 액션만 씀(가져오기 코드는 import 도 안 함, D3).

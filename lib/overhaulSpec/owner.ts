@@ -21,7 +21,9 @@
  *     searchOverhaulRecords(2026-12-17 기록 찾기 — 업체명으로 찾는 일 자체가 남의 기기를 보려는 것.
  *       **화면에 보여 주기 전용**: 판·IT재고 반영·시트 거울·영업웹 창구에 그 결과를 먹이지 말 것) ·
  *     readOverhaulByIds·readOverhaulWorkMinutes·voidOverhaulRecordRow(전부 **id 로** 읽어 섞일 수 없음) ·
- *     readOverhaulActiveByForeignKeys(남의 기기 전용).
+ *     readOverhaulActiveByForeignKeys(남의 기기 전용) ·
+ *     readOverhaulForPcmView(2026-12-21 PC 유지보수 거래처 창 — 고객 PC 는 대부분 남의 기기라 자산번호로 읽되 일부러 안 좁힘.
+ *       새 타입 OverhaulPcmViewRow(OverhaulSpecRow 아님) · import 는 lib/contracts/pcmDetail.ts 하나 · 요약 칸만 · **화면에 보여 주기 전용**).
  *   → **새 읽기를 만들 때 `asset_key` 로 좁히면 반드시 `oursOnly` 를 거칠 것.**
  *
  * 예시 값은 전부 가짜(A0001 · OO상사).

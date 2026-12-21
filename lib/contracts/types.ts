@@ -41,6 +41,10 @@ export type WorksLine = {
   status: string;
   contractDate: string;
   endDate: string;
+  /** works address_raw → 비면 delivery_address_basic(정리한 글자, 300자). 사본(it_rental_list)으로 읽으면 '' */
+  address: string;
+  /** works manufacturer. 사본이면 '' */
+  maker: string;
 };
 
 export type ClientSummary = {
@@ -65,6 +69,14 @@ export type ClientSummary = {
   salesOwner: string;
   itOwner: string;
   searchText: string; // 상품·사용자·PC 자산번호(소문자) — 비밀 없음
+  /** PC 유지보수만 — 임대 중 줄의 주소(많은 차례, 최대 8). 소프트웨어 탭은 [] */
+  addresses: string[];
+  /** PC 유지보수만 — 서로 다른 주소 수(8 넘을 수 있음). 소프트웨어 탭은 0 */
+  addressCount: number;
+  /** PC 유지보수만 — 마지막 점검일(YYYY-MM-DD, 지운 기록 뺌). 없거나 소프트웨어 탭이면 null */
+  lastVisitOn: string | null;
+  /** PC 유지보수만 — 점검 기록 수(지운 것 뺌) */
+  visitCount: number;
 };
 
 export type ContractsOverview = {
@@ -75,6 +87,78 @@ export type ContractsOverview = {
   sourceError: string | null;
   readAt: string;
   tablesMissing: boolean;
+  /** PC 유지보수만 — 점검 기록 표(it_pcm_visits — SQL 70번)가 아직 없음. 목록·기기 보기는 그대로 */
+  visitsMissing?: boolean;
+  /** PC 유지보수만 — 점검 기록 요약을 못 읽음(표 없음 말고). 이때 목록의 "점검 기록 없음"은 믿으면 안 됨 */
+  visitsError?: boolean;
+};
+
+/* ───────── PC 유지보수 거래처 창 — 설계 docs/tasks/2026-12-21-pcm-client-detail.md §3-5 ───────── */
+
+/** works 'PC유지보수' 한 줄(칸 이름을 적어 옮겨 담음 — 펼치기 금지, 거래처 코드 없음) */
+export type PcmLine = {
+  assetId: number; // works assets.id
+  seq: string;
+  assetCode: string; // works 자산번호 칸 그대로(글자뿐일 수 있음)
+  maker: string;
+  modelName: string;
+  serial: string;
+  siteName: string;
+  address: string;
+  status: string;
+  contractDate: string;
+  endDate: string;
+  active: boolean; // 임대 중(끝나지 않음)
+};
+
+/** 오버홀 기록의 업체 꼬리표: same 거래처와 같음 · other ⚠ 업체명 다름 · none 업체명 없이 올린 기록(우리 기기로 저장) */
+export type PcmVendorTag = 'same' | 'other' | 'none';
+/** S/N 꼬리표: same 같음 · diff 다름(사양 칸을 비움) · unknown 한쪽이 비어 확인 못 함 */
+export type PcmSerialTag = 'same' | 'diff' | 'unknown';
+
+/** 기기 한 대의 사양 — 오버홀 기록(현장 CMD) 가장 새 것 하나 */
+export type PcmSpec = {
+  gubun: string;
+  specLabel: string; // serialTag 'diff' 면 ''
+  overhaulDate: string; // YYYY-MM-DD
+  vendorTag: PcmVendorTag;
+  vendorWritten: string; // vendorTag 'other' 일 때만 — 기록에 적힌 업체명(60자)
+  serialTag: PcmSerialTag;
+};
+
+/** 점검 기록 한 줄(지운 것은 안 옴) */
+export type PcmVisit = {
+  id: string;
+  visitedOn: string; // YYYY-MM-DD
+  checker: string;
+  memo: string;
+  unitCount: number | null; // 그때 임대 중 유지보수 대수(works 못 읽었으면 null)
+  createdAt: string;
+};
+
+export type PcmAddressGroup = { address: string; sites: string[]; count: number };
+
+export type PcmClientDetail = {
+  key: string; // ClientSummary.key 그대로
+  id: string | null; // 저장된 거래처 id(점검 기록을 처음 저장하면 생김)
+  name: string;
+  worksName: string;
+  state: ClientState;
+  activeCount: number;
+  endedCount: number;
+  /** 임대 중 줄을 주소별로(많은 차례). 주소가 빈 줄은 address '' 한 묶음 */
+  addresses: PcmAddressGroup[];
+  /** 임대 중 먼저(순번 차례), 끝난 줄 뒤 */
+  lines: PcmLine[];
+  /** 열쇠 = String(PcmLine.assetId). null = 사양을 못 읽음("기록 없음"과 다름) */
+  specs: Record<string, PcmSpec> | null;
+  specError: string | null;
+  visits: PcmVisit[]; // 최근 50, 날짜 늦은 차례
+  voidedVisits: number;
+  visitsMissing: boolean; // SQL 70번 전
+  source: ListSource;
+  sourceError: string | null;
+  readAt: string;
 };
 
 export type SwSeat = {
@@ -329,3 +413,17 @@ export type SwSeatInput = {
  *   applySheetImport(plan: ImportPlan): ActionResult<{ result: ImportResult }>   // 'skip' 묶음·excludeRows 줄은 안 옮김, rowEdits 반영
  * (모두 Promise 로 감싸서 반환)
  */
+
+/**
+ * PC 유지보수 액션(app/contracts/pcmActions.ts) 결과 — 화면·서버가 같이 씀.
+ *   getPcmClientDetail(key)                          → PcmDetailResult
+ *   addPcmVisit({ key, visitId, visitedOn, checker, memo }) → PcmAddVisitResult   (visitId = 창을 열 때 브라우저가 만든 uuid — 두 번 눌러도 한 줄)
+ *   voidPcmVisit({ visitId, by, reason })            → PcmVoidVisitResult
+ * code: input 입력이 틀림 · no_table SQL 70번 전 · not_found 거래처/기록 없음 · already 이미 지운 기록 · works 임대리스트를 못 읽음 · db 저장 실패 · origin 다른 사이트 요청
+ */
+export type PcmFailCode = 'input' | 'no_table' | 'not_found' | 'already' | 'works' | 'db' | 'origin';
+export type PcmActionFail = { ok: false; code: PcmFailCode; error: string };
+export type PcmDetailResult = { ok: true; detail: PcmClientDetail } | PcmActionFail;
+/** duplicate = 같은 visitId 가 이미 있었음(두 번 누름) — 그 줄을 그대로 돌려줌 */
+export type PcmAddVisitResult = { ok: true; visit: PcmVisit; clientId: string; duplicate: boolean } | PcmActionFail;
+export type PcmVoidVisitResult = { ok: true } | PcmActionFail;

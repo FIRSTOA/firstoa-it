@@ -51,7 +51,8 @@ function friendly(e: unknown): string {
   if (e instanceof UserError) return e.message;
   if (isMissingContractTable(e)) return SQL_FIRST;
   const code = e && typeof e === 'object' ? (e as { code?: string }).code : undefined;
-  if (code === '23001' || code === '23503') return '아직 연결된 항목이 있어요. 연결된 계약·좌석을 먼저 지워 주세요.';
+  if (code === '23001' || code === '23503')
+    return '아직 연결된 항목이 있어요. 연결된 계약·좌석을 먼저 지워 주세요. PC 유지보수 점검 기록이 있는 거래처는 지울 수 없어요(점검 기록은 지워도 남아요).';
   return `처리하지 못했어요 — ${errText(e)}`;
 }
 

@@ -18,7 +18,9 @@ import 'server-only';
  *   readOverhaulActiveByKeys · readOverhaulLatestForExport · readOverhaulMirrorTodo · readOverhaulIndex · countOverhaulMirrorPending.
  *   **일부러 안 좁히는 읽기** = readOverhaulRecent(최근 기록에 남의 기기도 보여야 함) · searchOverhaulRecords(2026-12-17 기록 찾기 —
  *     업체명으로 찾는 일 자체가 남의 기기를 보려는 것. **화면에 보여 주기 전용**으로만 쓸 것) · id 로 읽는 것들(readOverhaulPartsByIds 포함 —
- *     2026-12-19 `📋 사양 표` 보기 전용 부품 칸, 원문 안 읽음, 판정·apply·시트·영업웹에 먹이지 말 것) · readOverhaulActiveByForeignKeys.
+ *     2026-12-19 `📋 사양 표` 보기 전용 부품 칸, 원문 안 읽음, 판정·apply·시트·영업웹에 먹이지 말 것) · readOverhaulActiveByForeignKeys ·
+ *     readOverhaulForPcmView(2026-12-21 PC 유지보수 거래처 창 — 고객 PC 는 남의 기기라 일부러 안 좁힘. 새 타입 OverhaulPcmViewRow,
+ *     import 는 lib/contracts/pcmDetail.ts 하나, 요약 칸만 — **화면에 보여 주기 전용**).
  *   → 새 읽기를 만들 때 `asset_key` 로 좁히면 **반드시** `oursOnly`. 자세한 까닭은 lib/overhaulSpec/owner.ts 머리 주석.
  */
 import { createAdminClient, isSupabaseConfigured, OVERHAUL_SPECS_TABLE } from '@/lib/supabase/server';
@@ -768,6 +770,79 @@ export async function searchOverhaulRecords(input: { q: string; limit?: number }
     const rows = ((data ?? []) as unknown as OverhaulSearchRow[]).map(searchRowSafe);
     const capped = rows.length > limit;
     return { rows: capped ? rows.slice(0, limit) : rows, capped };
+  });
+}
+
+/** PC 유지보수 거래처 창용 칸(원문·MAC·작업자·부품 긴 글 안 읽음). 이 목록에 raw_text·mac_address·worker 를 넣지 말 것 */
+const PCM_VIEW_COL_NAMES = [
+  'id',
+  'asset_key',
+  OVERHAUL_OWNER_COL,
+  OVERHAUL_VENDOR_NAME_COL,
+  'overhaul_date',
+  'gubun',
+  'spec_label',
+  'serial_raw',
+  'created_at',
+];
+
+/**
+ * PC 유지보수 거래처 창 전용 줄 — **OverhaulSpecRow 와 일부러 다른 타입**(판·IT재고 반영·시트 거울·영업웹 창구 함수에 못 넘기게).
+ */
+export type OverhaulPcmViewRow = {
+  id: string;
+  asset_key: string;
+  device_owner: OverhaulOwner;
+  vendor_name: string;
+  overhaul_date: string | null;
+  gubun: string;
+  spec_label: string;
+  serial_raw: string;
+  created_at: string;
+};
+
+/**
+ * PC 유지보수 거래처 창(2026-12-21 — 설계 docs/tasks/2026-12-21-pcm-client-detail.md §3-3) — 그 거래처 works 자산번호의 오버홀 기록(취소한 것 빼고).
+ *
+ * ★ **불변식 F — 일부러 안 좁힘**(oursOnly 없음): 고객 PC 는 대부분 남의 기기(foreign)로 저장되므로 `device_owner` 를 안 건다.
+ *   대신 ① 돌려주는 타입이 새 타입 `OverhaulPcmViewRow`(OverhaulSpecRow 아님) ② **import 하는 파일은 lib/contracts/pcmDetail.ts 하나**
+ *   ③ 칸은 요약 사양·구분·날짜·S/N·주인·업체명만(원문·MAC·작업자 안 읽음) — **화면에 보여 주기 전용**. 판·apply·시트 거울·영업웹 창구에 먹이지 말 것.
+ * 100개씩 `.in('asset_key')` + 페이지로 끝까지. 블록 E 전 DB 면 주인·업체명 칸만 빼고 한 번 다시('ours'·'' 로 채움).
+ */
+export async function readOverhaulForPcmView(assetKeys: readonly string[]): Promise<OverhaulPcmViewRow[]> {
+  const keys = uniq(assetKeys);
+  if (!keys.length) return [];
+  const supabase = admin();
+  return withMissingColumnRetry(async (cols) => {
+    const out: OverhaulPcmViewRow[] = [];
+    for (const part of chunks(keys, KEY_CHUNK)) {
+      const rows = await readPages<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from(T)
+            .select(colsOf(PCM_VIEW_COL_NAMES, cols))
+            .in('asset_key', part)
+            .is('voided_at', null)
+            .order('id', { ascending: true })
+            .range(from, to),
+        'read_pcm_view',
+      );
+      for (const r of rows) {
+        const t = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
+        out.push({
+          id: t('id'),
+          asset_key: t('asset_key'),
+          device_owner: toOverhaulOwner(r[OVERHAUL_OWNER_COL]),
+          vendor_name: t(OVERHAUL_VENDOR_NAME_COL),
+          overhaul_date: typeof r.overhaul_date === 'string' ? r.overhaul_date : null,
+          gubun: t('gubun'),
+          spec_label: t('spec_label'),
+          serial_raw: t('serial_raw'),
+          created_at: t('created_at'),
+        });
+      }
+    }
+    return out;
   });
 }
 
