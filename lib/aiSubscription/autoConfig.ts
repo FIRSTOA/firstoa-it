@@ -7,7 +7,7 @@
  * **'on' 으로 올리는 커밋은 사용자 "켜" 뒤에만**. 비상 끄기 = 'off' 한 줄(이미 들어온 줄은 그대로 — 목록에서 '자동(어사이드)' 만 골라 숫자에서 빼기).
  */
 export type AiAutoMode = 'off' | 'test' | 'on';
-export const AI_AUTO_MODE: AiAutoMode = 'test';
+export const AI_AUTO_MODE: AiAutoMode = 'on'; // 2026-12-21 켬(사용자 "저장도 해야지")
 
 /** 매일용 지시문 판 — prompt.dailyPrompt 의 글을 고치면 하나 올림(옛 판으로 돌면 화면이 "다시 복사해 주세요") */
 export const AI_DAILY_PROMPT_VERSION = 2;

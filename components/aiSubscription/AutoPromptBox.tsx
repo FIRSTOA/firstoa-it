@@ -63,7 +63,7 @@ export default function AutoPromptBox() {
       <p className="ais-only-m ais-phonehint">💻 매일 자동 받기 설정은 PC 에서 하세요 — 어사이드 루틴을 PC 에서 만들어야 해요.</p>
       <div className="ais-only-pc">
         <p className="ais-help">
-          어사이드가 <b>매일 한 번</b> 지메일·다음메일·ChatGPT 결제 화면을 보고 새 결제를 저절로 넣어요(지금은 시험 중이면 저장 없이 맞춰 보기만 해요). 지시문 <b>{AI_DAILY_PROMPT_VERSION}판</b>.
+          어사이드가 <b>매일 한 번</b> 지메일·다음메일·ChatGPT 결제 화면을 보고 새 결제를 저절로 넣어요. 지시문 <b>{AI_DAILY_PROMPT_VERSION}판</b>.
         </p>
 
         <h3 className="ais-h3">
