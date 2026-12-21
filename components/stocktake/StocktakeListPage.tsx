@@ -3,6 +3,8 @@
 import { useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  STOCKTAKE_HISTORY_MAX,
+  STOCKTAKE_LOCATION_MAX,
   formatDateTabLabel,
   formatKstDateTime,
   remainingShelves,
@@ -11,7 +13,7 @@ import {
   type StocktakeListRow,
 } from '@/lib/stocktake';
 import { addStaffNameIfNew } from '@/app/actions';
-import { deleteStocktakeSession, relocateMissingAsset, startStocktake } from '@/app/stocktake/actions';
+import { deleteStocktakeSession, readMissingAssetForEdit, relocateMissingAsset, startStocktake } from '@/app/stocktake/actions';
 import { LocationsNotice } from './LocationsNotice';
 import { actionFailureMessage, useStocktakeLocations } from './useStocktakeLocations';
 
@@ -41,6 +43,8 @@ export default function StocktakeListPage({
   const [location, setLocation] = useState('');
   const [startedBy, setStartedBy] = useState('');
   const [customMode, setCustomMode] = useState(false);
+  /** 위치를 목록에서 안 고르고 직접 치는 중 — K·I 로 시작하는 자리는 목록에 아예 안 나옵니다(2026-12-21) */
+  const [locCustom, setLocCustom] = useState(false);
   const [error, setError] = useState('');
   const todayKey = toKstDateKey(new Date().toISOString());
   const [dateFilter, setDateFilter] = useState<string | null>(() =>
@@ -107,6 +111,7 @@ export default function StocktakeListPage({
   function openModal(shelf?: string) {
     if (shelf) {
       setLocation(shelf);
+      setLocCustom(false);
       setError('');
     }
     if (!rememberedOnOpen.current) {
@@ -345,14 +350,53 @@ export default function StocktakeListPage({
           <div className="form-grid">
             <div className="form-field full">
               <label>위치 *</label>
-              <select value={location} onChange={(e) => setLocation(e.target.value)}>
-                <option value="">위치 선택</option>
-                {availableLocations.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
+              {locCustom ? (
+                <input
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="예: K1"
+                  maxLength={STOCKTAKE_LOCATION_MAX}
+                  autoFocus
+                />
+              ) : (
+                <select
+                  value={availableLocations.includes(location) ? location : ''}
+                  onChange={(e) => {
+                    if (e.target.value === CUSTOM_OPTION) {
+                      setLocCustom(true);
+                      setLocation('');
+                    } else {
+                      setLocation(e.target.value);
+                    }
+                  }}
+                >
+                  <option value="">위치 선택</option>
+                  {availableLocations.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_OPTION}>➕ 직접 입력(K1 같은 자리)</option>
+                </select>
+              )}
+              {locCustom && (
+                <>
+                  <div style={{ fontSize: '11px', color: 'var(--ink-400)', marginTop: '4px' }}>
+                    목록에 없는 자리도 적을 수 있어요(K·I 로 시작하는 자리는 목록에 안 나와요).
+                  </div>
+                  <button
+                    type="button"
+                    className="chip"
+                    style={{ marginTop: '4px', alignSelf: 'flex-start' }}
+                    onClick={() => {
+                      setLocCustom(false);
+                      setLocation('');
+                    }}
+                  >
+                    목록에서 선택
+                  </button>
+                </>
+              )}
               {completedTodayShelfCount > 0 && (
                 <div style={{ fontSize: '11px', color: 'var(--ink-400)', marginTop: '4px' }}>
                   오늘 완료된 위치 {completedTodayShelfCount}곳은 목록에서 뺐어요.
@@ -465,30 +509,62 @@ function MissingAssetRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [newLocation, setNewLocation] = useState('');
+  /** 위치를 목록에서 안 고르고 직접 치는 중 — K·I 로 시작하는 자리는 목록에 아예 안 나옵니다(2026-12-21) */
+  const [locCustom, setLocCustom] = useState(false);
+  /** 기기 비고 — 창을 열 때 지금 값을 한 번 읽어 채웁니다. null 이면 아직 못 읽음(그땐 비고를 안 건드립니다) */
+  const [history, setHistory] = useState<string | null>(null);
+  const [historyBase, setHistoryBase] = useState('');
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  /** ✎ 를 누를 때만 그 기기의 지금 위치·비고를 한 번 읽습니다(목록을 그릴 때는 안 읽음). */
+  async function handleOpen() {
+    setEditing(true);
+    setNewLocation('');
+    setLocCustom(false);
+    setHistory(null);
+    setHistoryBase('');
+    setLoading(true);
+    try {
+      const got = await readMissingAssetForEdit(item.assetId);
+      if (got.ok) {
+        setHistory(got.history);
+        setHistoryBase(got.history);
+      } else {
+        onToast(got.error);
+      }
+    } catch (err) {
+      console.error('[stocktake] 기기 정보 읽기 실패:', err);
+      onToast(actionFailureMessage(err, '그 기기의 지금 값을 못 읽었어요 — 위치만 고칠 수 있어요'));
+    }
+    setLoading(false);
+  }
 
   async function handleSave() {
     if (!newLocation.trim()) {
-      onToast('위치를 선택해주세요.');
+      onToast('위치를 적어 주세요.');
       return;
     }
     setSaving(true);
+    // 비고는 읽어 온 뒤 사람이 바꿨을 때만 보냅니다 — 못 읽었으면(null) 아예 안 건드립니다.
+    const sendHistory = history !== null && history !== historyBase ? history : undefined;
     let result: Awaited<ReturnType<typeof relocateMissingAsset>>;
     try {
-      result = await relocateMissingAsset(item.sessionId, item.assetId, newLocation);
+      result = await relocateMissingAsset(item.sessionId, item.assetId, newLocation, sendHistory);
     } catch (err) {
       console.error('[stocktake] 위치 수정 요청 실패:', err);
-      result = { ok: false, error: actionFailureMessage(err, '위치를 고치지 못했어요(반영됐을 수도 있으니 새로 고친 뒤 확인해 주세요)') };
+      result = { ok: false, error: actionFailureMessage(err, '고치지 못했어요(반영됐을 수도 있으니 새로 고친 뒤 확인해 주세요)') };
     }
     setSaving(false);
     if (!result.ok) {
       onToast(result.error);
       return;
     }
+    const noteTail = result.historyChanged ? ' · 비고도 고쳤어요' : '';
     onToast(
-      result.moved === false
-        ? `${item.assetId} — 제자리에서 찾은 것으로 기록했어요(위치 "${newLocation}" 그대로, 시트는 안 바꿈).`
-        : `${item.assetId} 위치를 "${newLocation}"(으)로 수정했어요.`,
+      (result.moved === false
+        ? `${item.assetId} — 제자리에서 찾은 것으로 기록했어요(위치 "${newLocation}" 그대로).`
+        : `${item.assetId} 위치를 "${newLocation}"(으)로 수정했어요.`) + noteTail,
     );
     setEditing(false);
   }
@@ -497,8 +573,9 @@ function MissingAssetRow({
     <div
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         justifyContent: 'space-between',
-        alignItems: 'center',
+        alignItems: editing ? 'flex-start' : 'center',
         gap: '8px',
         padding: '6px 8px',
         borderBottom: '1px solid var(--ink-100)',
@@ -517,26 +594,80 @@ function MissingAssetRow({
         · <span className="asset-id">{item.assetId}</span> · {item.category} {item.brand} {item.model}
       </button>
       {editing ? (
-        <>
-          <select value={newLocation} onChange={(e) => setNewLocation(e.target.value)} style={{ fontSize: '12px' }}>
-            <option value="">새 위치 선택</option>
-            {locations.map((l) => (
-              <option key={l} value={l}>
-                {l}
-                {l === item.originalLocation ? ' (조사 때 위치)' : ''}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="chip" disabled={saving} onClick={handleSave}>
-            {saving ? '저장 중…' : '저장'}
-          </button>
-          <button type="button" className="chip" disabled={saving} onClick={() => setEditing(false)}>
-            취소
-          </button>
-        </>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: '1 1 260px', minWidth: 0 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+            {locCustom ? (
+              <input
+                value={newLocation}
+                onChange={(e) => setNewLocation(e.target.value)}
+                placeholder="예: K1"
+                maxLength={STOCKTAKE_LOCATION_MAX}
+                autoFocus
+                style={{ fontSize: '12px', flex: '1 1 120px', minWidth: 0 }}
+              />
+            ) : (
+              <select
+                value={locations.includes(newLocation) ? newLocation : ''}
+                onChange={(e) => {
+                  if (e.target.value === CUSTOM_OPTION) {
+                    setLocCustom(true);
+                    setNewLocation('');
+                  } else {
+                    setNewLocation(e.target.value);
+                  }
+                }}
+                style={{ fontSize: '12px', flex: '1 1 120px', minWidth: 0 }}
+              >
+                <option value="">새 위치 선택</option>
+                {locations.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                    {l === item.originalLocation ? ' (조사 때 위치)' : ''}
+                  </option>
+                ))}
+                <option value={CUSTOM_OPTION}>➕ 직접 입력(K1 같은 자리)</option>
+              </select>
+            )}
+            {locCustom && (
+              <button
+                type="button"
+                className="chip"
+                disabled={saving}
+                onClick={() => {
+                  setLocCustom(false);
+                  setNewLocation('');
+                }}
+              >
+                목록에서
+              </button>
+            )}
+            <button type="button" className="chip" disabled={saving} onClick={handleSave}>
+              {saving ? '저장 중…' : '저장'}
+            </button>
+            <button type="button" className="chip" disabled={saving} onClick={() => setEditing(false)}>
+              취소
+            </button>
+          </div>
+          <label style={{ fontSize: '11px', color: 'var(--ink-400)' }}>
+            비고(기기에 적히는 글) — 날짜로 시작하는 토막(25.12.21 …)은 출고 기록으로 읽혀요
+            {loading ? (
+              <div style={{ marginTop: '2px' }}>지금 값을 읽는 중…</div>
+            ) : history === null ? (
+              <div style={{ marginTop: '2px' }}>지금 값을 못 읽어서 비고는 그대로 둬요(위치만 고칠 수 있어요).</div>
+            ) : (
+              <textarea
+                value={history}
+                onChange={(e) => setHistory(e.target.value)}
+                rows={2}
+                maxLength={STOCKTAKE_HISTORY_MAX}
+                style={{ width: '100%', fontSize: '12px', marginTop: '2px' }}
+              />
+            )}
+          </label>
+        </div>
       ) : (
-        <button type="button" className="chip" onClick={() => setEditing(true)}>
-          ✎ 위치 수정
+        <button type="button" className="chip" onClick={handleOpen}>
+          ✎ 고치기
         </button>
       )}
     </div>

@@ -360,3 +360,50 @@ export async function readAllStocktakePages<T>(
   }
   return { rows, error: { message: `조사 기록이 ${maxPages * pageSize}줄을 넘어 끝까지 못 읽었어요.` } };
 }
+
+// ───────── 사람이 직접 적는 위치·비고 (2026-12-21) ─────────
+//
+// 사용자 요청: "실재고 조사할때 새위치 선택하는 화면에 새위치를 임의의 위치도 넣을수 있게 해야해 K열 같은거
+// 그리고 비고란에도 수정할수있어야해". 위치 목록(`loadStocktakeLocations`)은 `zoneStatus.looksLikeShelfLocation`
+// 이 걸러서 **K·I 로 시작하는 자리는 아예 안 나옵니다**(2026-12-16 "재고 조사할때 I열은 아예 빼줘").
+// 그래서 목록에 없는 자리로 옮기려면 사람이 직접 쳐야 합니다.
+//
+// ★ 막는 것은 `임대중` 하나뿐입니다 — 그 글자가 위치에 들어가면 그 기기가 재고에서 빠지고
+//   `lib/assetOutbound.ts` 나간 기기 집계가 "오늘 나감"으로 셉니다(실재고 조사로 만들 일이 아님).
+//   그 밖의 자리(K1·I3·폐기대기 …)는 **일부러 안 막습니다** — 임의로 적게 해 달라는 요청이라서요.
+
+/** 사람이 직접 적는 위치의 최대 길이 */
+export const STOCKTAKE_LOCATION_MAX = 30;
+/** 기기 비고의 최대 길이 — 앱 DB `history` 칸(STOCK_FIELD_MAX.history) 과 **같은 값**. 더 작게 잡으면 이미 그보다 긴 비고를 가진 기기는 한 글자도 못 고칩니다. */
+export const STOCKTAKE_HISTORY_MAX = 8000;
+
+const STOCKTAKE_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * 사람이 직접 적은 위치 검사 — 순수(화면·서버가 같이 씁니다. **사본을 만들지 말 것**).
+ * 앞뒤 공백만 떼고 가운데는 그대로 둡니다(`tidySpace` 금지 — 시트에 그 이름이 그대로 쓰여 왔습니다).
+ */
+export function checkStocktakeLocation(raw: unknown): { ok: true; location: string } | { ok: false; error: string } {
+  if (raw !== undefined && raw !== null && typeof raw !== 'string') return { ok: false, error: '위치가 이상해요 — 다시 적어 주세요.' };
+  const s = String(raw ?? '').trim();
+  if (!s) return { ok: false, error: '위치를 적어 주세요.' };
+  if (STOCKTAKE_CONTROL_RE.test(s)) return { ok: false, error: '위치에 줄바꿈·특수 문자는 넣을 수 없어요.' };
+  if (s.length > STOCKTAKE_LOCATION_MAX) return { ok: false, error: `위치는 ${STOCKTAKE_LOCATION_MAX}자까지예요.` };
+  if (s.replace(/\s+/g, '').includes('임대중')) {
+    return { ok: false, error: "위치를 '임대중'으로 적을 수 없어요 — 그러면 그 기기가 재고에서 빠지고 나간 기기로 세어져요." };
+  }
+  return { ok: true, location: s };
+}
+
+/**
+ * 사람이 고친 기기 비고 검사 — 순수. **`.trim()` 만** 하고 가운데 공백·줄 모양은 그대로 둡니다.
+ * (비고는 `stripNewTag`·`replaceTailInHistory`·`judge.historySegments`·`stockRules.SEG_DATE_RE` 가
+ *  글자를 그대로 잘라 읽으므로 `tidySpace` 같은 정리를 넣으면 안 됩니다.)
+ */
+export function checkStocktakeHistory(raw: unknown): { ok: true; history: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, history: '' };
+  if (typeof raw !== 'string') return { ok: false, error: '비고가 이상해요 — 다시 적어 주세요.' };
+  const s = raw.trim();
+  if (s.length > STOCKTAKE_HISTORY_MAX) return { ok: false, error: `비고는 ${STOCKTAKE_HISTORY_MAX}자까지예요.` };
+  return { ok: true, history: s };
+}

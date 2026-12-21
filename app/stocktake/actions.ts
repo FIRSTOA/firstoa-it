@@ -10,6 +10,8 @@ import { listAllAssets } from '@/lib/inventory/sheets';
 import { isQuotaFailure, type InventoryRead } from '@/lib/inventory/tabRead';
 import {
   buildInitialResults,
+  checkStocktakeHistory,
+  checkStocktakeLocation,
   describeSheetReadError,
   isSameShelf,
   readAllStocktakePages,
@@ -275,8 +277,10 @@ export async function startStocktake(
   location: string,
   startedBy: string,
 ): Promise<ActionResult & { id?: string }> {
-  const loc = location.trim();
-  if (!loc) return { ok: false, error: '위치를 입력해주세요.' };
+  // 사람이 직접 친 위치도 받습니다(2026-12-21 — 목록에 K·I 자리가 안 나와서). 검사는 lib/stocktake 한 곳.
+  const checked = checkStocktakeLocation(location);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  const loc = checked.location;
 
   let read: Awaited<ReturnType<typeof readInventoryForStocktake>>;
   try {
@@ -745,15 +749,47 @@ export async function applyStocktakeReviewBatch(
  * 잘못 기재돼 있었을 때) 바로 위치를 고쳐 반영합니다 — 전산 재고(구글시트) 위치를 실제로
  * 바꾸고, 그 자산이 미확인으로 남아있던 세션의 기록도 "확인됨"으로 정리합니다.
  */
+/**
+ * 「미확인 자산」 줄에서 `✎ 고치기` 를 **누를 때만** 그 기기의 지금 위치·비고를 한 번 읽습니다(2026-12-21).
+ * 비고를 "고치려면" 지금 값을 보여 줘야 해서요 — 목록에는 비고가 없습니다. **읽기만 하고 아무것도 안 씁니다.**
+ * 목록을 그릴 때 부르지 말 것(줄마다 한 번씩 읽게 됩니다).
+ */
+export async function readMissingAssetForEdit(
+  assetId: string,
+): Promise<{ ok: true; location: string; history: string } | { ok: false; error: string }> {
+  const trimmed = assetId.trim();
+  if (!trimmed) return { ok: false, error: '자산번호가 비어있어요.' };
+  const look = await lookupInventory(trimmed);
+  if (look.kind === 'error') return { ok: false, error: look.message };
+  if (look.kind === 'missing') return { ok: false, error: `자산번호 ${trimmed}를 전산 재고에서 찾지 못했어요.` };
+  return { ok: true, location: look.asset.location ?? '', history: look.asset.history ?? '' };
+}
+
+/**
+ * 미확인 자산 한 대의 위치(와 비고)를 고칩니다 — 실재고 조사 목록 아래 「미확인 자산」 줄의 `✎ 고치기`.
+ *
+ * 2026-12-21 사용자 요청으로 둘이 늘었습니다: **목록에 없는 자리도 직접 쳐서** 넣을 수 있고(K·I 로 시작하는
+ * 자리는 위치 목록에 아예 안 나옵니다), **기기 비고도 같이** 고칩니다. 검사는 순수 `lib/stocktake` 한 곳.
+ * `history` 를 안 넘기면(undefined·null) 비고는 **한 글자도 안 건드립니다**.
+ */
 export async function relocateMissingAsset(
   sessionId: string,
   assetId: string,
   newLocation: string,
-): Promise<ActionResult & { moved?: boolean }> {
+  history?: string | null,
+): Promise<ActionResult & { moved?: boolean; historyChanged?: boolean }> {
   const trimmed = assetId.trim();
   if (!trimmed) return { ok: false, error: '자산번호가 비어있어요.' };
-  const trimmedLocation = newLocation.trim();
-  if (!trimmedLocation) return { ok: false, error: '위치를 입력해주세요.' };
+  const checkedLoc = checkStocktakeLocation(newLocation);
+  if (!checkedLoc.ok) return { ok: false, error: checkedLoc.error };
+  const trimmedLocation = checkedLoc.location;
+  // 비고는 넘겼을 때만 봅니다 — 안 넘기면 null 이라 아래에서 건너뜁니다.
+  let wantHistory: string | null = null;
+  if (history !== undefined && history !== null) {
+    const checkedHistory = checkStocktakeHistory(history);
+    if (!checkedHistory.ok) return { ok: false, error: checkedHistory.error };
+    wantHistory = checkedHistory.history;
+  }
 
   const look = await lookupInventory(trimmed);
   if (look.kind === 'error') return { ok: false, error: look.message };
@@ -765,10 +801,18 @@ export async function relocateMissingAsset(
   // 고르면 "제자리에서 찾음" = 시트 안 씀(화면이 조사 때 위치 이름에 "(조사 때 위치)"를 붙여 보여 줌).
   const originalLocation = found.location || '-';
   const moved = trimmedLocation !== found.location.trim();
-  if (moved) {
-    const relocateResult = await updateAsset(found.assetId, { ...found, location: trimmedLocation }, found);
+  // 비고도 같이(2026-12-21) — `.trim()` 끼리 견주고, 바뀐 것만 씁니다. 기기 수정 창과 같은 길(updateAsset)입니다.
+  const historyChanged = wantHistory !== null && wantHistory !== (found.history ?? '').trim();
+  if (moved || historyChanged) {
+    const next: Asset = {
+      ...found,
+      ...(moved ? { location: trimmedLocation } : {}),
+      ...(historyChanged ? { history: wantHistory as string } : {}),
+    };
+    const relocateResult = await updateAsset(found.assetId, next, found);
     if (!relocateResult.ok) {
-      return { ok: false, error: `위치 변경에 실패했어요: ${relocateResult.error}` };
+      const what = moved ? (historyChanged ? '위치·비고' : '위치') : '비고';
+      return { ok: false, error: `${what} 수정에 실패했어요: ${relocateResult.error}` };
     }
   }
 
@@ -782,9 +826,9 @@ export async function relocateMissingAsset(
           ...r,
           status: '확인됨' as const,
           scannedAt: now,
-          note: moved
-            ? `위치 수정: ${originalLocation} → ${trimmedLocation}`
-            : `제자리에서 찾음(위치 그대로: ${originalLocation})`,
+          note:
+            (moved ? `위치 수정: ${originalLocation} → ${trimmedLocation}` : `제자리에서 찾음(위치 그대로: ${originalLocation})`) +
+            (historyChanged ? ' · 비고 수정' : ''),
         }
       : r,
   );
@@ -797,7 +841,7 @@ export async function relocateMissingAsset(
 
   revalidatePath(`/stocktake/${sessionId}`);
   revalidatePath('/stocktake');
-  return { ok: true, moved };
+  return { ok: true, moved, historyChanged };
 }
 
 export async function deleteStocktakeSession(id: string): Promise<ActionResult> {
