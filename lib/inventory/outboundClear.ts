@@ -75,7 +75,9 @@ export function showNewTag(x: { isNew?: boolean | null; location?: string | null
  * ⓑ 이 기기의 예약을 풀어 볼지(시트 호출을 괜히 늘리지 않게 — §7 분당 60회).
  *  - 스위치가 꺼져 있으면 false(= 시트 호출 0)
  *  - 예약자(또는 끊긴 쓰기로 남은 예약일)가 있을 때만
- *  - 예약 칸이 있는 품목만(기타주변기기는 칸 자체가 없음 — 부르기 전에 우리가 거름)
+ *  - 예약 칸이 있는 품목만(기타주변기기는 **구글시트에** 칸이 없음 — 부르기 전에 우리가 거름).
+ *    ★ OUTBOUND_CLEAR_RESERVATION 을 켤 때 다시 볼 것: 예약 쓰기가 앱 DB 면(③ W-C) 기타주변기기 예약도 풀 수 있음
+ *    (2026-12-21 apply.ts ③ 을 그렇게 고침). 지금은 스위치가 꺼져 있어 이 함수가 아예 안 돌아 그대로 둠.
  */
 export function shouldReleaseReservation(x: { category?: string | null; reservedBy?: string | null; reservedAt?: string | null }): boolean {
   if (!OUTBOUND_CLEAR_RESERVATION) return false;

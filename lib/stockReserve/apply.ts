@@ -679,7 +679,10 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
     }
 
     // ③ 예약 칸 없는 품목(C3)
-    if (RESERVE_NO_COLUMN_CATEGORIES.includes(req.category)) {
+    //    **구글시트에 쓸 때만** — 앱 DB 로 쓰면(③ W-C, 2026-12-19) it_stock_assets 에 reserved_by·reserved_at 칸이
+    //    품목과 상관없이 있어 막을 까닭이 없음(2026-12-21 사용자 "기타주변기기 그리고 영업에서도 예약 되어야해" —
+    //    설명서도 다섯 품목 전부 예약한다고 적고 있었음). 되돌려 시트로 가면 이 거절이 저절로 돌아옴.
+    if (!toDb && RESERVE_NO_COLUMN_CATEGORIES.includes(req.category)) {
       return await refuse(ctx, failOf(action, 'not_available', 'category'), null);
     }
 

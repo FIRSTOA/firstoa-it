@@ -249,13 +249,18 @@
 
 설계 `docs/tasks/2026-12-10-it-stock-reserve.md`(**§12 검사실 조건 C1~C16** → RS1~RS22). 사용자 답: Q1 영업웹이 **IT 가 건 예약도 풂**(`SALES_CAN_RELEASE='all'`, 영업웹에 "it 이면 확인 창·자동/일괄 풀기 금지" 요청) · Q2 걸 수 있는 기기 = 상품화완료+상품화준비중 · Q3 읽기 창구에 `reservedAt`·`reservedVia` 보냄 · Q4 기한 없음.
 - **예약 쓰기는 `lib/stockReserve/apply.ts applyReservation` 한 길** — 영업웹 라우트·IT 화면(`app/inventoryReserveActions.ts`) 둘 다. `writeReservation` 을 다른 곳에서 부르지 말 것(옛 `reserveAssetInSheet`·`cancelReservationInSheet`·`writeReservationCells` 지움).
-  순서: 잠금(`it_stock_reserve_log` pending 줄 — 시트 읽기 **전**, 90초 지나면 abandoned) → (영업웹) 자기 줄 넣고 1분 10건 셈 → 기타주변기기 409 category → (영업웹 걸기) 확인서 배정 → 표식 → `readReservationRow`(스냅샷 하나) → `planReservation`(동기) → `writeReservation`. **읽기~쓰기 사이 await 금지**(C1).
+  순서: 잠금(`it_stock_reserve_log` pending 줄 — 시트 읽기 **전**, 90초 지나면 abandoned) → (영업웹) 자기 줄 넣고 1분 10건 셈 → 기타주변기기 409 category(**구글시트에 쓸 때만** — 아래 줄) → (영업웹 걸기) 확인서 배정 → 표식 → `readReservationRow`(스냅샷 하나) → `planReservation`(동기) → `writeReservation`. **읽기~쓰기 사이 await 금지**(C1).
 - 시트 칸 = 머리줄 글자가 **정확히** `예약자`·`예약일`(includes 아님, 한 칸씩, 금지·허용 칸과 안 겹침). 걸기 = 예약일 USER_ENTERED(`kstTodayYmd` 만) → 예약자 RAW / 풀기 = 예약자 '' → 예약일 ''(RAW). 한 칸씩, 429 다시 안 함(= 확실히 안 씀 → quota), 응답 없음 = uncertain.
   걸기인데 예약자가 이미 있으면 **안 씀**(IT 도 덮어쓰지 않음), 풀기는 `expectBy`(화면·영업웹이 본 이름)가 방금 읽은 값과 같을 때만. 같은 사람 판정 `rules.sameReserver`(조각 일치는 영업웹↔IT 교차만). 예약일만 남은 줄은 풀기가 날짜만 정리.
 - 표식 `it_stock_reserve_marks`(누가 어디서 걸었나 — reservedVia 근거), 기록 `it_stock_reserve_log`(SQL `supabase/stock_reserve_schema.sql`). SQL 전(42P01/PGRST205)이면 영업웹 503 no_table, IT 화면만 잠금 없이 줄 확인 쓰기. 그 밖 Supabase 오류는 쓰지 않음.
   자산 이력 메모 = `rules.reserveHistoryMemo`(영업웹이 IT 예약을 풀면 `IT 예약 풂 · 영업웹 …`, log code `released_it`).
 - 키 = 헤더 `x-export-key` = Vercel `IT_STOCK_RESERVE_KEY`(≥32자, 읽기 키·`SALES_EXPORT_KEY` 와 **다른 값** — 같으면 503). 비교 `lib/stockExport/keyCheck.ts`(serve.ts 도 이것). 끄기 = 환경값 지우고 재배포 → 503 not_configured. 응답 `it-reserve/1`, no-store·CORS 없음·POST 만(나머지 405), 본문 4KB(실제 바이트).
   device 칸 = 읽기 창구 `deviceOf` 그대로(C15 — reservedAt·reservedVia 같은 함수). 로그 `[it-stock-reserve]` 에 자산번호·이름·메모·키 없음.
+- **기타주변기기도 예약됨**(2026-12-21 사용자 "기타주변기기 그리고 영업에서도 예약 되어야해"): 막아 둔 까닭은 **구글시트 기타주변기기 탭에 `예약자`·`예약일` 칸이 없어서**였는데(C3, 2026-12-10),
+  2026-12-19 W-C 로 예약 쓰기가 앱 DB(`it_stock_assets.reserved_by`·`reserved_at` — 품목을 안 가림)로 옮겨져 그 까닭이 사라짐. 거르는 곳은 `apply.ts` ③ **한 곳**에 `!toDb &&` 를 붙임 —
+  `INVENTORY_DB_WRITE_SCOPES` 에서 `'reserve'` 를 빼 시트로 되돌리면 **이 거절이 저절로 돌아옴**(상수 `RESERVE_NO_COLUMN_CATEGORIES` 는 "시트에 칸이 없는 품목"이라는 뜻 그대로 둠, `rules.ts:380` 글자도 그대로).
+  `outboundClear.shouldReleaseReservation` 의 같은 제한은 **안 고침** — `OUTBOUND_CLEAR_RESERVATION` 이 false 라 그 함수가 아예 안 돎. **그 스위치를 켤 때 같이 볼 것.**
+  설명서 `docs/inventory.ts` 는 원래 "다섯 품목"이라고 적고 있었음 — **코드가 설명서와 어긋나 있던 것**이라 고칠 글 없음. 영업웹에는 알릴 것(형식은 그대로, 전에 409 이던 요청이 이제 성공).
 - IT 화면 일괄 예약 = 서버 액션 한 번 **최대 10대**(`RESERVE_IT_BATCH_MAX` — 쓰기 분당 한도), 차례로, quota 면 남은 건 멈춤. `app/page.tsx maxDuration 60`.
 - 읽기 창구 serve.ts 는 표식(`readMarks`)을 같이 읽고, 60초 재사용 전에 `lastChangedAt()` 이 읽기 시작보다 새로우면(10초 바닥) 다시 읽음.
 

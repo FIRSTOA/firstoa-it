@@ -20,7 +20,10 @@ export const RESERVE_BODY_MAX_BYTES = 4096;
 /** 요청 category — 읽기 창구 devices[].category 그대로(5품목) */
 export const RESERVE_CATEGORIES = ['노트북', '데스크탑', '모니터', '빔프로젝트', '기타주변기기'] as const;
 export type ReserveCategory = (typeof RESERVE_CATEGORIES)[number];
-/** 예약 칸이 없는 품목(2026-12-10 '전' 검사 실측) — 쓰기 전에 409 not_available(reason 'category')(C3) */
+/**
+ * **구글시트에** 예약 칸이 없는 품목(2026-12-10 '전' 검사 실측) — 시트에 쓸 때만 409 not_available(reason 'category')(C3).
+ * 앱 DB 로 쓰면(③ W-C) 품목을 안 가림 — 거르는 곳은 apply.ts ③ 한 곳(2026-12-21).
+ */
 export const RESERVE_NO_COLUMN_CATEGORIES: readonly string[] = ['기타주변기기'];
 
 /** 글자 수 한도(JS .length — 한글·영문은 DB char_length 와 같음) */
