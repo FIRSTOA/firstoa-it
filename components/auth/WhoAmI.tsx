@@ -60,7 +60,7 @@ export default function WhoAmI() {
           <div className="modal-overlay open who-overlay" onClick={() => setConfirmOpen(false)}>
             <div className="modal who-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
               <h2>{who.name} 님, 로그아웃할까요?</h2>
-              <div className="sub">다시 들어올 때는 그룹웨어 계정으로 로그인해요.</div>
+              <div className="sub">다시 들어올 때는 WORK(ERP) 사번·이름·비밀번호로 로그인해요.</div>
               <form method="post" action="/auth/logout" className="modal-footer who-footer">
                 <button type="button" className="btn btn-ghost" onClick={() => setConfirmOpen(false)}>
                   취소

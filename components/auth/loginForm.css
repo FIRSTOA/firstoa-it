@@ -1,0 +1,16 @@
+/* 로그인 칸(components/auth/LoginForm.tsx) — 접두 .lf-. 카드·글·단추 틀은 app/globals.css 의 .login-* 그대로 */
+.lf-form{display:flex; flex-direction:column; gap:12px; text-align:left;}
+.lf-label{display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600; color:var(--ink-700);}
+.lf-input{
+  height:46px; box-sizing:border-box; width:100%; padding:0 12px;
+  border:1px solid var(--ink-200); border-radius:10px; background:#fff;
+  font-size:16px; /* 16px 미만이면 아이폰이 눌렀을 때 화면을 확대함 */
+  color:var(--ink-900); font-weight:500;
+}
+.lf-input:focus{outline:none; border-color:var(--indigo-500, #6366f1); box-shadow:0 0 0 3px rgba(99,102,241,.18);}
+.lf-input:disabled{background:var(--slate-50); color:var(--ink-500);}
+.lf-form .login-btn{margin-top:4px;}
+.lf-form .login-btn:disabled{opacity:.6; cursor:default;}
+@media (max-width:640px){
+  .lf-input{height:50px;}
+}

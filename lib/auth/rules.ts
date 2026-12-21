@@ -1,6 +1,8 @@
 /**
- * 그룹웨어 로그인(SSO) 규칙 — **import 없는 순수 함수**(문지기 edge · 서버 · 'use client' 화면이 같이 씀).
+ * 로그인 규칙 — **import 없는 순수 함수**(문지기 edge · 서버 · 'use client' 화면이 같이 씀).
  * 설계 docs/tasks/2026-12-11-groupware-login.md — §4 예외 표(isPublicRequest) · G7·G8(gateDecision) · G18(safeNext) · §6-2(loginMessage) · G14(canEnter).
+ * 2026-12-21 부터 입구는 **WORK(ERP) 로그인 방식**(사번·이름·비밀번호 → POST /auth/work → WORK 로그인 주소에 확인 — lib/auth/work.ts).
+ * 예전 그룹웨어로 보냈다 돌려받는 길(/auth/callback)은 없앰 — /auth/login GET 은 /login 으로 돌려보내기만.
  *
  * **새 공개 주소를 만들면 isPublicRequest 와 설계 §4 표·§15 시험 줄을 같이 고칠 것.** 기본은 전부 로그인 필요(빠뜨리면 막히는 쪽으로 틀림).
  * 주소는 정확히 같거나 '접두/' 로 시작할 때만 — 대소문자·%인코딩이 다르면 잠금 쪽(G6).
@@ -180,7 +182,23 @@ export function loginMessage(code: string | null | undefined): LoginMessage | nu
     case 'gw_shape':
       return { text: '그룹웨어 응답이 예상과 달라요. IT 담당에게 알려 주세요(코드 gw_shape).', tone: 'bad' };
     case 'must_change':
-      return { text: '그룹웨어에서 비밀번호를 먼저 설정해 주세요.', tone: 'warn' };
+      return { text: '임시 비밀번호예요. WORK 로그인 화면에서 새 비밀번호를 정한 뒤 다시 로그인해 주세요.', tone: 'warn' };
+    case 'input':
+      return { text: '사번·이름·비밀번호를 모두 넣어 주세요.', tone: 'warn' };
+    case 'bad':
+      return { text: '사번·이름·비밀번호가 맞지 않아요. WORK 에 로그인할 때와 같은 값으로 넣어 주세요.', tone: 'bad' };
+    case 'no_erp':
+      return { text: 'WORK 「ERP 접속」 권한이 없어 들어올 수 없어요. 필요하면 경영지원에 권한을 부탁해 주세요.', tone: 'bad' };
+    case 'locked':
+      return { text: '비밀번호를 여러 번 틀려 WORK 가 15분 동안 막았어요. 잠시 뒤 다시 해 주세요.', tone: 'warn' };
+    case 'too_many':
+      return { text: '여러 번 틀려 10분 동안 막았어요. 잠시 뒤 다시 해 주세요.', tone: 'warn' };
+    case 'work_down':
+      return { text: 'WORK 로그인 서버가 응답하지 않아요. 잠시 뒤 다시 해 주세요.', tone: 'bad' };
+    case 'work_shape':
+      return { text: 'WORK 응답이 예상과 달라요. IT 담당에게 알려 주세요(코드 work_shape).', tone: 'bad' };
+    case 'origin':
+      return { text: '이 화면에서만 로그인할 수 있어요. 새로 고친 뒤 다시 해 주세요.', tone: 'warn' };
     case 'not_allowed':
       return { text: '이 앱은 IT팀이 쓰는 앱이에요. 필요하면 IT팀에 말해 주세요.', tone: 'bad' };
     case 'config':
@@ -274,7 +292,8 @@ export function isPublicRequest(method: string, path: string): boolean {
   // 업무일지 확인증 창구(그룹웨어가 이 주소를 고정으로 부름) — 문지기는 통과, **라우트가 스스로 진짜 사람 확인**(시험 모드에서도 — WL4·WL6).
   // 로그인 안 된 사람에게 401 JSON 대신 iframe 안 안내 글을 보여 주려고 여기 둠. 정확히 이 주소·GET 만
   if (path === '/api/gw-handoff') return m === 'GET';
-  if (path === '/auth/login' || path === '/auth/callback') return m === 'GET';
+  if (path === '/auth/login') return m === 'GET'; // 예전 링크 — /login 으로 돌려보내기만
+  if (path === '/auth/work') return m === 'POST'; // 로그인 단추(사번·이름·비밀번호 → WORK 에 확인). 라우트가 같은 사이트·틀림 제한을 스스로 봄
   if (path === '/auth/logout') return m === 'POST'; // 만료된 사람도 누를 수 있게(쿠키 지우기만, 같은 사이트 요청만)
   if (!read) return false; // 공개 화면은 GET·HEAD 만(POST = 서버 액션 길 — G7, 폼 제출형 액션도)
   return path === '/login' || under(path, '/album') || under(path, '/checklist') || under(path, '/manual');

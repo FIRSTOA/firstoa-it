@@ -33,7 +33,7 @@ export function canUnlock(input: { by: string; role: string; finalizedBy: string
   return !!by && (by === nameOf(input.finalizedBy) || by === nameOf(input.manager));
 }
 
-/** 등록 업체를 지울 수 있는 사람 — 그룹웨어로 로그인한 관리자(ADMIN)만. 화면에 적은 이름으로는 안 됨(로그인이 시험 모드여도 같음) */
+/** 등록 업체를 지울 수 있는 사람 — 로그인한 관리자(ADMIN — 2026-12-21 부터 WORK 관리자 계정)만. 화면에 적은 이름으로는 안 됨(로그인이 시험 모드여도 같음) */
 export function canDeleteCompany(role: string): boolean {
   return role === 'ADMIN';
 }
