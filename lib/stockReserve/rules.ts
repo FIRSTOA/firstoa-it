@@ -6,19 +6,21 @@
  */
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import { kstTodayOf } from '@/lib/overhaulSpec/judge';
-import { cleanClientName, parseDueDate } from './due';
+import { cleanClientName, isValidYmd, parseDueDate } from './due';
 import {
   RESERVE_ASSET_ID_MAX_IT,
   RESERVE_ASSET_ID_MAX_SALES,
   RESERVE_BY_MAX_IT,
   RESERVE_BY_MAX_SALES,
   RESERVE_CATEGORIES,
+  RESERVE_CLIENT_MAX,
   RESERVE_EXPECT_BY_MAX,
   RESERVE_HISTORY_NOTE_MAX,
   RESERVE_NOTE_MAX,
   RESERVE_REPLY_NAME_MAX,
   RESERVE_REQUEST_ID_MAX,
   RESERVE_SALES_ID_MAX,
+  SALES_RESERVE_FIELDS,
   type ReserveAction,
   type ReserveAssignmentRef,
   type ReserveCategory,
@@ -190,13 +192,43 @@ export function expectMatches(expectBy: string, reservedBy: string): boolean {
 export function reservedViaOf(reservedBy: string, mark: ReserveMarkView | null | undefined): ReserveVia | null {
   if (!String(reservedBy ?? '').trim()) return null;
   if (mark === undefined) return 'unknown';
-  if (mark && mark.source === 'sales' && nameKey(mark.byName) === nameKey(reservedBy)) return 'sales';
+  if (mark && mark.source === 'sales' && markNameMatches(reservedBy, mark.byName)) return 'sales';
   return 'it';
+}
+
+/**
+ * 표식 줄의 이름 = 지금 예약자인가(nameKey 비교 — 공백 다 떼고 소문자). **이 비교는 여기 한 곳**:
+ * reservedViaOf · reserveDueFromMarks · dueAttach.reserveExtraOf 가 같이 씀(정규식·글자 사본 금지).
+ * 비어 있는지는 보지 않음 — 부르는 쪽이 먼저 걸러 둠.
+ */
+export function markNameMatches(reservedBy: string, byName: string): boolean {
+  return nameKey(byName) === nameKey(reservedBy);
 }
 
 /** 표식 지도로 — marks null = 표식을 못 읽음 */
 export function reservedViaFromMarks(assetId: string, reservedBy: string, marks: ReserveMarkMap | null): ReserveVia | null {
   return reservedViaOf(reservedBy, marks ? (marks.get(assetKeyOf(assetId)) ?? null) : undefined);
+}
+
+/**
+ * ★ 영업웹 창구로 내보낼 예약 업체명·출고예상일(설계 2026-12-21 S6·S9) — **거짓말 방지**:
+ * 지금 예약자가 비었거나 · 표식을 못 읽었거나(marks null) · 표식 줄이 없거나 · 표식 이름이 지금 예약자와 다르면
+ * 남의 예약 업체명이 샐 수 있으므로 ''·null. 스위치가 'off' 면 늘 ''·null.
+ * 날짜는 'YYYY-MM-DD' 로 읽히는 것만(그 밖은 null — 거짓 날짜를 만들지 않음).
+ */
+export function reserveDueFromMarks(
+  assetId: string,
+  reservedBy: string,
+  marks: ReserveMarkMap | null,
+): { client: string; due: string | null } {
+  const none = { client: '', due: null } as const;
+  if (SALES_RESERVE_FIELDS === 'off') return { ...none };
+  if (!String(reservedBy ?? '').trim() || !marks) return { ...none };
+  const row = marks.get(assetKeyOf(assetId));
+  if (!row || !markNameMatches(reservedBy, row.byName)) return { ...none };
+  const client = String(row.client ?? '').trim().slice(0, RESERVE_CLIENT_MAX);
+  const due = String(row.due ?? '').trim();
+  return { client, due: isValidYmd(due) ? due : null };
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');

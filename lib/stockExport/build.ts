@@ -6,13 +6,15 @@
  * 그래야 Asset·ForecastConfirmRef 에 칸이 늘어도(업체명·비고·시리얼 등) 저절로 밖으로 안 나감.
  * 안 보내는 칸(§3-3): history·clientName·endDate·serialNo·location·vendor·purchasePrice·오버홀 상세.
  * 예약일은 reservedAt(날짜 꼴만 'YYYY-MM-DD'), 예약 출처는 reservedVia 로만(2026-12-10).
+ * **임대 업체명(clientName — 그 기기를 지금 쓰는 고객, 시트 K칸)은 계속 안 보냄 / 예약 업체명(reservedClient — 예약 창에 적은
+ * "어디로 나갈 기기인가")만 보냄**(2026-12-21 설계 S6·G-6 — 두 값을 섞지 말 것).
  */
 import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import { bucketOf, whatOf } from '@/lib/inventory/assetWhat';
 import { splitSpecLabel } from '@/lib/inventory/specLabel';
 import { failedEveryTab, isQuotaFailure } from '@/lib/inventory/tabRead';
 import type { TabReadFailure } from '@/lib/stocktake';
-import { reservedAtOf, reservedViaFromMarks } from '@/lib/stockReserve/rules';
+import { reserveDueFromMarks, reservedAtOf, reservedViaFromMarks } from '@/lib/stockReserve/rules';
 import type { ReserveMarkMap } from '@/lib/stockReserve/types';
 import { buildStockForecast, countConfirmBands } from '@/lib/stockForecast/forecast';
 import { buildIncoming, mergeIncoming, type IncomingConfirmRef } from '@/lib/stockForecast/incoming';
@@ -55,6 +57,8 @@ export function deviceOf(a: Asset, marks: ReserveMarkMap | null): StockExportDev
   const screen = t(a.screen);
   const reservedFull = t(a.reservedBy); // 표식 비교는 50자로 자르기 전 이름으로
   const reservedBy = reservedFull.slice(0, 50);
+  // 예약 업체명·출고예상일 — 거짓말 방지(지금 예약자 ↔ 표식 이름)는 rules.reserveDueFromMarks 한 곳(2026-12-21 S9)
+  const dueMark = reserveDueFromMarks(a.assetId, reservedFull, marks);
   return {
     assetId: t(a.assetId),
     category: a.category,
@@ -75,6 +79,8 @@ export function deviceOf(a: Asset, marks: ReserveMarkMap | null): StockExportDev
     reservedBy,
     reservedAt: reservedAtOf(reservedFull, a.reservedAt),
     reservedVia: reservedViaFromMarks(a.assetId, reservedFull, marks),
+    reservedClient: dueMark.client,
+    reservedDue: dueMark.due,
   };
 }
 

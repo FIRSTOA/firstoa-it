@@ -15,7 +15,7 @@ import {
   RESERVE_RATE_WINDOW_MS,
   type ReserveAction,
   type ReserveLogCode,
-  type ReserveMarkView,
+  type ReserveMarkRow,
   type ReserveReason,
   type ReserveSource,
 } from './types';
@@ -180,7 +180,7 @@ export async function finishLog(id: string, f: ReserveLogFinish): Promise<boolea
 
 /** 풀 때 자산 이력 메모 꼬리용(D13) — 표식에 업체명·출고예상일이 있으면 */
 export type MarkDue = { client: string; date: string };
-export type ReadMarkResult = { kind: 'ok'; mark: ReserveMarkView | null; due: MarkDue | null } | StoreFail;
+export type ReadMarkResult = { kind: 'ok'; mark: ReserveMarkRow | null; due: MarkDue | null } | StoreFail;
 
 /** 한 기기 표식(잠금 안에서 — 영업웹 풀기 권한·released_it 판단) */
 export async function readMark(assetKey: string): Promise<ReadMarkResult> {
@@ -197,12 +197,22 @@ export async function readMark(assetKey: string): Promise<ReadMarkResult> {
   return { kind: 'ok', mark: markOf(res.data), due: client || date ? { client, date } : null };
 }
 
-function markOf(row: unknown): ReserveMarkView | null {
+/**
+ * 표식 한 줄 → ReserveMarkRow. 업체명·출고예상일은 **select 에 그 칸이 있을 때만** 들어옴(없으면 '' — 칸 없음 갈래와 같은 값).
+ * 사람 이름(due_by)·고친 때(due_at)·updated_at 은 **담지 않음** — 이 값이 영업웹 창구로 나감(설계 2026-12-21 S7).
+ */
+function markOf(row: unknown): ReserveMarkRow | null {
   if (!row || typeof row !== 'object') return null;
-  const r = row as { source?: unknown; by_name?: unknown };
+  const r = row as { source?: unknown; by_name?: unknown; client_name?: unknown; due_date?: unknown };
   const source = r.source === 'sales' || r.source === 'it' ? r.source : null;
   const byName = typeof r.by_name === 'string' ? r.by_name : '';
-  return source && byName ? { source, byName } : null;
+  if (!source || !byName) return null;
+  return {
+    source,
+    byName,
+    client: typeof r.client_name === 'string' ? r.client_name : '',
+    due: typeof r.due_date === 'string' ? r.due_date : '',
+  };
 }
 
 export type ReserveMarkWrite = {
@@ -271,23 +281,36 @@ export async function deleteMark(assetKey: string): Promise<boolean> {
   return true;
 }
 
-export type ReadMarksResult = { ok: true; marks: Map<string, ReserveMarkView> } | { ok: false; missingTable: boolean };
+export type ReadMarksResult = { ok: true; marks: Map<string, ReserveMarkRow> } | { ok: false; missingTable: boolean };
 
-/** 표식 전부(읽기 창구 reservedVia — developer B 가 serve.ts 에서). 칸 4개, 1000줄씩 끝까지 */
+/** 읽기 창구용 칸(2026-12-21 업체명·출고예상일 두 칸 더함 — **질의 수는 그대로 1번**). due_by·due_at·updated_at 은 일부러 안 읽음(S4·S7) */
+const MARK_SELECT = 'asset_key,source,by_name,reserved_on,client_name,due_date';
+const MARK_SELECT_OLD = 'asset_key,source,by_name,reserved_on';
+
+/**
+ * 표식 전부(읽기 창구 reservedVia·reservedClient·reservedDue). 1000줄씩 끝까지.
+ * SQL 블록 A(순서표 64번) 전이면 옛 4칸으로 **한 번 다시** 읽어 창구가 200 으로 정상 응답(두 칸만 ''·null — 503 이 되면 안 됨).
+ */
 export async function readMarks(): Promise<ReadMarksResult> {
   const sb = createAdminClient();
-  const marks = new Map<string, ReserveMarkView>();
+  let cols = MARK_SELECT;
+  let hasDueColumns = true;
+  const marks = new Map<string, ReserveMarkRow>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb
-      .from(STOCK_RESERVE_MARKS_TABLE)
-      .select('asset_key,source,by_name,reserved_on')
-      .order('asset_key')
-      .range(from, from + 999);
-    if (error) {
-      logStore('marks_read', error);
-      return { ok: false, missingTable: isMissingReserveTable(error) };
+    let res = await sb.from(STOCK_RESERVE_MARKS_TABLE).select(cols).order('asset_key').range(from, from + 999);
+    if (res.error && hasDueColumns && isMissingDueColumns(res.error)) {
+      logStore('marks_read_no_due', res.error);
+      hasDueColumns = false;
+      cols = MARK_SELECT_OLD;
+      marks.clear();
+      from = 0;
+      res = await sb.from(STOCK_RESERVE_MARKS_TABLE).select(cols).order('asset_key').range(0, 999);
     }
-    const rows = (data ?? []) as { asset_key?: unknown }[];
+    if (res.error) {
+      logStore('marks_read', res.error);
+      return { ok: false, missingTable: isMissingReserveTable(res.error) };
+    }
+    const rows = (res.data ?? []) as unknown as { asset_key?: unknown }[];
     for (const r of rows) {
       const m = markOf(r);
       if (m && typeof r.asset_key === 'string' && r.asset_key) marks.set(r.asset_key, m);

@@ -289,7 +289,13 @@ ui-designer·db-schema·sql-review **없음**(화면·SQL 없음). integration-r
 | `CLAUDE.md` | 새 절 "영업웹 IT 재고 창구 (/api/export/it-stock)" — S1~S11 요약, 안 보내는 칸, "serve.ts 는 이 라우트만", "forecast 결과를 옮길 때 펼치기 금지", "응답 칸을 빼거나 뜻을 바꾸면 schema 2 + 영업에 먼저", 키 바꾸는 법(§6-3) |
 
 **검사(개발 중, 저장소 밖 스크래치)** — 예전처럼 tsc 로 옮겨 적어 Node 로:
-1. 가짜 자산(내부재고·임대중·수리중 섞어, 비고 `25.12.01 OO상사 회수`, 시리얼 `SN-TEST-1`, 예약자 `홍길동`(→ `홍길동`은 `reservedBy` 칸에만 있고 다른 칸엔 없어야), 업체명 `OO상사`, 구매단가 `123456`) + 가짜 ForecastData(company `OO상사`, docNo `DOC-1`)로 `buildStockExport` → `JSON.stringify` 에 `OO상사`·`SN-TEST-1`·`123456`·`DOC-1` 이 **하나도 없음**, 키 이름 `history`·`serialNo`·`clientName`·`location`·`reservedAt`·`purchasePrice`·`company`·`docNo`·`details` 없음.
+1. **(2026-12-21 고침 — 예약 업체명이 창구로 나가게 되어 두 갈래로 나눔. 설계 `2026-12-21-reserve-fields-to-sales.md` SR9)**
+   가짜 자산(내부재고·임대중·수리중 섞어, 비고 `25.12.01 OO상사 회수`, 시리얼 `SN-TEST-1`, 예약자 `홍길동`, **임대 업체명 `OO임대`**, 구매단가 `123456`)
+   + 가짜 ForecastData(company `OO상사`, docNo `DOC-1`) + **가짜 예약 표식(byName `홍길동`, client `OO예약처`, due `2026-12-24`)** 로 `buildStockExport` → `JSON.stringify` 에서
+   - ⓐ **여전히 하나도 없어야**: `OO임대`(임대 거래처 — 시트 K칸)·`OO상사`(확인서 업체명)·`SN-TEST-1`·`123456`·`DOC-1`,
+     키 이름 `history`·`serialNo`·`clientName`·`location`·`reservedAt`(값은 `reservedAt` 칸에만 — 키는 있음)·`purchasePrice`·`company`·`docNo`·`details` 중 **`clientName`·`history`·`serialNo`·`location`·`purchasePrice`·`company`·`docNo`·`details` 없음**.
+   - ⓑ **이제 나오는 것(맞음)**: `홍길동` 은 `reservedBy` 칸에만, **`OO예약처` 는 `reservedClient` 칸에만**, `2026-12-24` 는 `reservedDue` 칸에만. 그 밖 어느 칸에도 없어야 함.
+   - ⓒ 표식 이름을 `다른사람` 으로 바꾸면 **`OO예약처`·`2026-12-24` 가 사라져야** 함(거짓말 방지 — `rules.reserveDueFromMarks`).
 2. 기기 수 = 내부재고 수, `byCategory[].total`(3품목) = `forecast.categories[].stock`.
 3. `forecast.categories`·`rows`(confirms 뺀 숫자)·`unsure`·`excluded`(label·count·unit) = 같은 입력의 `buildStockForecast` 결과와 값이 같음.
 4. `countConfirmBands` = 예전 상자 식과 같은 결과(날짜 없음·오늘·다음 영업일·그 뒤 사례).

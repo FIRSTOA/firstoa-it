@@ -70,7 +70,7 @@ import {
   type ReserveAction,
   type ReserveAssignmentRef,
   type ReserveFailCode,
-  type ReserveMarkView,
+  type ReserveMarkRow,
   type ReserveReason,
   type ReserveRequest,
   type ReserveSource,
@@ -184,7 +184,7 @@ function rawAction(raw: unknown): ReserveAction | null {
  * mark = 쓴 뒤 그 기기 표식(걸면 이번 표식, 풀면 null, 바뀐 게 없으면 읽은 표식, 못 읽음 undefined).
  * 표식 지도는 이 기기 하나짜리(못 읽었으면 null → reservedVia 'unknown').
  */
-function responseDevice(asset: Asset, mark: ReserveMarkView | null | undefined): StockExportDevice | null {
+function responseDevice(asset: Asset, mark: ReserveMarkRow | null | undefined): StockExportDevice | null {
   if (!isInternalStatus(asset.status)) return null;
   return deviceOf(asset, mark === undefined ? null : new Map(mark ? [[assetKeyOf(asset.assetId), mark]] : []));
 }
@@ -193,7 +193,7 @@ function okOf(
   action: ReserveAction,
   changed: boolean,
   asset: Asset,
-  mark: ReserveMarkView | null | undefined,
+  mark: ReserveMarkRow | null | undefined,
   warnings: readonly ReserveWarning[],
   logCode: 'ok' | 'released_it',
 ): ApplyReservationOk {
@@ -372,7 +372,7 @@ async function completeWrite(
   t: Target,
   date: string | null,
   dateLeft: boolean,
-  markBefore: ReserveMarkView | null | undefined,
+  markBefore: ReserveMarkRow | null | undefined,
 ): Promise<ApplyReservationOk> {
   const op = p.op;
   const afterBy = op.kind === 'set' ? op.by : '';
@@ -417,8 +417,13 @@ async function completeWrite(
   if (!marksOk || !logged || !moved) warnings.push('log_failed');
 
   const after = assetAfter(t, { by: afterBy, date: afterDate });
-  const markAfter: ReserveMarkView | null | undefined =
-    op.kind === 'set' ? { source: ctx.source, byName: op.by } : op.dateOnly ? markBefore : null;
+  // 걸기면 방금 표식에 쓴 값 그대로(추가 읽기 0) — dueLost(SQL 블록 A 전이라 못 담음)면 담기지도 않은 값을 응답에 넣지 않음
+  const markAfter: ReserveMarkRow | null | undefined =
+    op.kind === 'set'
+      ? { source: ctx.source, byName: op.by, client: dueLost ? '' : ctx.req.client, due: dueLost ? '' : ctx.req.due }
+      : op.dateOnly
+        ? markBefore
+        : null;
   const ok = okOf(ctx.action, p.changesReservation, after, markAfter, warnings, p.code);
   if (dueLost) ok.dueLost = true;
   return ok;
@@ -433,7 +438,7 @@ async function writeFailed(
   p: WritePlan,
   t: Target,
   prev: Prev,
-  markBefore: ReserveMarkView | null | undefined,
+  markBefore: ReserveMarkRow | null | undefined,
   err: unknown,
 ): Promise<ApplyReservationResult> {
   const { action } = ctx;
@@ -502,7 +507,7 @@ function dbReadFailOf(action: ReserveAction, r: Exclude<ReserveDbReadResult, { k
 
 /** 앱 DB 에서 그 줄을 다시 읽어 같은 판단을 돌림(조건이 안 맞았을 때만) */
 type ReplanInput = {
-  mark: ReserveMarkView | null | undefined;
+  mark: ReserveMarkRow | null | undefined;
   assignment: readonly ReserveAssignmentRef[] | null | undefined;
 };
 
@@ -564,7 +569,7 @@ async function writeDb(
   p: WritePlan,
   t: Target,
   prev: Prev,
-  mark: ReserveMarkView | null | undefined,
+  mark: ReserveMarkRow | null | undefined,
   re: ReplanInput,
 ): Promise<ApplyReservationResult> {
   const { action } = ctx;
@@ -689,8 +694,10 @@ export async function applyReservation(input: ApplyReservationInput): Promise<Ap
     // ④ 확인서 배정 — 영업웹 걸기만, 시트 줄 읽기 **전**(읽기~쓰기 사이에 다른 await 를 안 두려고)
     const assignment = source === 'sales' && action === 'reserve' ? await assignmentFor(ctx.assetKey, ctx.warnings) : null;
 
-    // ⑤ 표식(잠금 안 — 우리 두 길은 이 기기 표식을 지금 못 바꿈). 못 읽으면 undefined(= 출처 모름)
-    let mark: ReserveMarkView | null | undefined = undefined;
+    // ⑤ 표식(잠금 안 — 우리 두 길은 이 기기 표식을 지금 못 바꿈). 못 읽으면 undefined(= 출처 모름).
+    //    업체명·출고예상일도 **이 한 번의 읽기**에 같이 옴(readMark 가 예전부터 두 칸을 읽고 있었음) → 응답 device 에 쓰는
+    //    추가 읽기 0. 줄 읽기(⑥) **앞**이라 C1(읽기~쓰기 사이 await 0)은 그대로입니다.
+    let mark: ReserveMarkRow | null | undefined = undefined;
     if (ctx.logId) {
       const m = await readMark(ctx.assetKey);
       if (m.kind === 'ok') {

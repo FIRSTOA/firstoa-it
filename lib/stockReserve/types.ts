@@ -61,6 +61,16 @@ export const RESERVE_IT_BATCH_MAX = 10;
 export type SalesCanRelease = 'all' | 'own' | 'sales_only';
 export const SALES_CAN_RELEASE: SalesCanRelease = 'all';
 
+/**
+ * 예약 업체명·출고예상일을 영업웹과 주고받기(설계 docs/tasks/2026-12-21-reserve-fields-to-sales.md S14 — 2026-12-18 D11·D12 를 대체).
+ *  · 'off'  = 어느 창구에도 안 보내고 안 받음(두 칸이 늘 ''·null — 비상 끄기 한 줄. 칸 자체는 남으므로 영업웹이 읽고 있어도 안 깨짐)
+ *  · 'read' = 읽기 창구·쓰기 응답 `devices[]`·`device` 에 **보여 주기만**(영업웹이 보낸 client·due 는 지금처럼 조용히 버림)
+ *  · 'on'   = 영업웹이 보낸 client·due 도 **받음**(조각 2 — 영업웹이 "그 이름을 다른 뜻으로 안 씁니다" 회신 + 사용자 승인 뒤에만)
+ * IT 화면(source 'it')은 이 스위치와 상관없이 늘 업체명 필수·출고예상일 선택(지금 그대로).
+ */
+export type SalesReserveFields = 'off' | 'read' | 'on';
+export const SALES_RESERVE_FIELDS: SalesReserveFields = 'read';
+
 export type ReserveSource = 'sales' | 'it';
 export type ReserveAction = 'reserve' | 'release';
 /** 지금 예약이 어디서 걸렸나 — sales(표식이 영업웹이고 그 이름 = 지금 예약자) · it(그 밖) · unknown(표식을 못 읽음) */
@@ -147,8 +157,14 @@ export type ReserveFailBody = {
 
 /** 앱이 건 예약 표식(it_stock_reserve_marks 한 줄에서 reservedVia 에 필요한 것만) */
 export type ReserveMarkView = { source: ReserveSource; byName: string };
+/**
+ * 표식 한 줄 — 출처·이름 + 업체명·출고예상일(2026-12-21). `client`·`due` 는 글자('' = 없음, due 는 'YYYY-MM-DD').
+ * **사람 이름(due_by)·고친 때(due_at)·updated_at 은 여기 넣지 말 것** — 이 타입이 영업웹 창구로 나가는 값의 재료입니다(S7).
+ * 그 칸들이 필요한 IT 화면은 따로 `dueAttach.DueMarkRow`(store.readDueMarks)를 씁니다.
+ */
+export type ReserveMarkRow = ReserveMarkView & { client: string; due: string };
 /** 자산번호 열쇠(rules.ts assetKeyOf) → 표식. 읽기 창구·쓰기 응답이 reservedVia 를 같은 함수(rules.ts reservedViaFromMarks)로 */
-export type ReserveMarkMap = ReadonlyMap<string, ReserveMarkView>;
+export type ReserveMarkMap = ReadonlyMap<string, ReserveMarkRow>;
 
 /** 아직 안 나간 영업 확인서에 IT가 배정한 기기(assigned.ts) — salesId = 영업 확인서 id */
 export type ReserveAssignmentRef = { salesId: string; deliveryDate: string | null };

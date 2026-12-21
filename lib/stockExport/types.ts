@@ -36,6 +36,16 @@ export type StockExportDevice = {
   reservedAt: string | null;
   /** 예약을 어디서 걸었나 — sales(영업웹) · it(IT 화면·시트 직접·예전 예약) · unknown(표식을 못 읽음) · null(예약 없음) — 2026-12-10 */
   reservedVia: 'sales' | 'it' | 'unknown' | null;
+  /**
+   * 예약 업체명 = 예약 창에 적은 "어디로 나갈 기기인가"(60자) — '' = 안 적었거나 보여 줄 수 없음(지금 예약자와 표식 이름이 다름). 2026-12-21.
+   * **이 기기를 지금 쓰고 있는 임대 거래처(clientName)가 아닙니다** — 그 칸은 여전히 안 보냄(§3-3).
+   */
+  reservedClient: string;
+  /**
+   * 출고예상일 'YYYY-MM-DD'(나갈 예정 날) — null = 안 적음. 2026-12-21.
+   * **예약을 건 날 `reservedAt` 과 다른 값입니다 — 섞지 말 것.**
+   */
+  reservedDue: string | null;
 };
 
 export type StockExportCounts = { total: number; ready: number; preparing: number; reserved: number };

@@ -273,14 +273,22 @@
 #### 예약에 업체명·출고예상일 더하기 — 2026-12-18
 
 사용자 요청 "예약을 할때는 업체명 예약자 출고예상일 세가지를 적게" · "예약 버튼을 눌럿을때 팝업으로 뜨는창에서 3가지 입력받아서 보여줄땐 업체명 예약자 출고일 예약일로" · 목록 앞에 `예약` 표시 · 출고일 바꾸기 · 지난 날짜 표시. 설계 `docs/tasks/2026-12-18-reserve-fields.md`(§0 결정 표 → §12 R1~R14 가 본문보다 우선).
-사용자 답(2026-12-18): **앱 DB 에만 저장**(시트에 새 칸 안 만듦) · **출고예상일은 비워도 됨** · 업체명은 **직접 치기**(+ 최근 10개 자동완성) · 영업웹 창구에는 **안 보냄**.
+사용자 답(2026-12-18): **앱 DB 에만 저장**(시트에 새 칸 안 만듦) · **출고예상일은 비워도 됨** · 업체명은 **직접 치기**(+ 최근 10개 자동완성) · 영업웹 창구에는 **안 보냄**(→ **2026-12-21 뒤집힘** — 아래 ★ 줄).
 - **구글시트는 `예약자`·`예약일` 두 칸 그대로** — 새 값은 앱 DB `it_stock_reserve_marks` 칸 4개(`client_name`·`due_date`·`due_by`·`due_at`, **SQL 순서표 64번** = `stock_reserve_schema.sql` 블록 A 557~594). 시트 호출 수 **한 번도 안 늘어남**(걸기 쓰기 2·풀기 1~2·일괄 10대 최대 20·`✎` 0).
   **★ C1 유지** — 새 값은 `readMark`(시트 읽기 **앞**)에서 같이 읽고, 쓰기는 시트 쓰기가 **끝난 뒤** 기존 `upsertMark` 자리에 묻어감. `applyReservation` 의 읽기~쓰기 사이에 await 를 넣지 말 것(그 사이 시트가 바뀌면 남의 예약을 덮어씀).
 - 순수 `lib/stockReserve/due.ts`(업체명·출고일 검사·지남 판정·시트 예약일 글자 읽기) · `dueAttach.ts`(**시트 예약자가 비었거나 표식 이름과 다르면 업체명·출고일을 `—` 로 숨김** — 사람이 시트에서 예약자를 지워도 거짓말을 안 하게) · 읽기 `dueSource.ts`(목록 열 때 Supabase 1번, 실패하면 빈 값 + 시트 값 그대로).
 - **`✎ 고치기` = `setReserveDue`(앱 DB 한 줄만)** — `sheets.ts` import 0 · 잠금 0 · `revalidatePath` 0 · 첫 줄 `requireUser`. 표식 줄이 없는 옛 예약은 **화면이 본 시트 예약일**로 줄을 새로 만듦(날짜를 못 읽으면 거절). 시트를 다시 읽지 않으므로 그 사이 예약자가 바뀌었으면 표식만 바뀌고 화면엔 안 보임(`dueAttach`).
 - 거르기 = **단일 선택 `reserveState`**(주소 `?reserve=`, 칩 `🔒 예약된 것 n`·`⏰ 출고일 지남 n`) — `MULTI_FILTER_KEYS` 에 넣지 말 것(`feature` 때 생긴 `AssetFilterKey` 갈래가 또 늘어남). **빈 출고일은 지남에 안 들어감.**
 - 팝업 창 `components/inventory/ReserveDialog.tsx`(+ 따로 CSS `reserveDialog.css`, 접두 `.rsv-`) 하나로 **네 자리**(줄 칩·상세 창·일괄·`✎`). `prompt` 는 지움. **`askBatch`(10대 초과 물어보기)는 창보다 먼저**, `handleReserveFromRow`(체크했으면 일괄로)·`dropHandled`(끝난 것만 체크 풀기)는 한 글자도 안 바꿈.
-- 영업웹 요청의 `client`·`due` 는 **조용히 버림**(`rules.parseReserveRequest` 가 `!sales && action===reserve` 일 때만 읽음) → `it-reserve/1` 그대로. `ApplyReservationOk.dueLost` 는 라우트가 칸 이름을 적어 옮겨 담아 **영업웹 body 에 안 나감**. 읽기 창구 `readMarks()` 칸도 그대로(화면용은 `readDueMarks` 따로).
+- (**2026-12-21 까지**) 영업웹 요청의 `client`·`due` 는 **조용히 버림**(`rules.parseReserveRequest` 가 `!sales && action===reserve` 일 때만 읽음) → `it-reserve/1` 그대로. `ApplyReservationOk.dueLost` 는 라우트가 칸 이름을 적어 옮겨 담아 **영업웹 body 에 안 나감**. 읽기 창구 `readMarks()` 칸도 그대로(화면용은 `readDueMarks` 따로).
+- **★ 2026-12-21 영업웹에도 보냄**(사용자 "영업에서도 똑같이 예약하고 보이게해" — 위 12-18 답을 뒤집음). 설계 `docs/tasks/2026-12-21-reserve-fields-to-sales.md`(결정 표 S1~S16 → 검사실 조건 SR1~SR12 가 본문보다 우선).
+  **스위치 `types.ts SALES_RESERVE_FIELDS`**: `off`(안 보내고 안 받음 — 비상 끄기 한 줄, 칸은 남아 영업웹이 읽어도 안 깨짐) · **`read`(지금 — 보여 주기만)** · `on`(영업웹이 보낸 값도 받음 — **영업웹이 "`client`·`due` 를 다른 뜻으로 안 씁니다" 회신 + 사용자 승인 뒤에만**).
+  읽기 창구·쓰기 응답 `devices[]`·`device` 에 **`reservedClient`(글자)·`reservedDue`(`YYYY-MM-DD`|null) 두 칸 더함** — `schema` 는 `it-stock/1`·`it-reserve/1` **그대로**(더하기만). `it-device/1` 은 **한 글자도 안 건드림**(그 창구엔 예약이 없음).
+  값은 `readMarks()` 의 **같은 select 에 칸 두 개만 더해** 옴(Supabase 질의 0 증가 · 구글시트 0). `readDueMarks`(IT 화면용 — `due_by` 사람 이름·`updated_at` 포함)를 **`lib/stockExport/**` 에서 import 하지 말 것**.
+  **★ 거짓말 방지는 `rules.reserveDueFromMarks` 한 곳** — 지금 예약자가 비었거나·표식을 못 읽었거나·표식 이름과 다르면 `''`·`null`(남의 예약 업체명이 새면 안 됨). 이름 비교는 `rules.markNameMatches` 한 곳(`dueAttach`·`reservedViaOf` 도 그것) — 사본 금지.
+  **`due_by`·`due_at`·`updated_at`·`note`·`sales_id`·`log_id` 는 어느 창구에도 안 나감**(`ReserveMarkRow` 에 넣지 말 것). `dueLost`(SQL 64 전)는 여전히 영업웹 body 에 안 나감.
+  **나가는 업체명은 "예약 창에 적은 어디로 나갈지"** — 임대 거래처 이름(`clientName`, 시트 K칸)은 **여전히 안 보냄**(두 값을 섞지 말 것). 로그·오류 글에는 업체명 금지(code 만).
+  알고 감: IT 가 `✎` 로 출고일만 고치면 기록 표에 줄이 안 생겨 창구 60초 재사용이 안 깨짐 → **영업웹에 최대 1분 옛 값**. 영업웹이 풀고 바로 다시 걸면 IT 가 적은 업체명·출고일이 `''` 로 덮임(12-18 D13 그대로).
 - 영업웹이 IT 예약을 풀면 업체명·출고일도 **같이 사라지고** 자산 이력 메모 꼬리 `· 예정: OO상사 2026-12-24` 에만 남음(`rules.reserveHistoryMemo` — **예정 값이 없으면 예전과 글자까지 같음**). 영업웹이 새로 걸면 표식의 업체명·출고일을 `''` 로 덮음(새 예약은 옛 값을 안 물려받음 — 일부러).
 - 칸 없음 판정 `store.isMissingDueColumns`(42703/PGRST204 + 칸 이름) → **64번 전에도 예약 걸기·풀기는 예전 그대로**(DB 왕복만 1번 늘어남), `✎` 만 "SQL 64번 먼저". integration-rules 통과·sql-review 통과(2026-12-18).
 ### 기기 상세 창구 (`GET /api/export/it-stock/device?assetId=&category=`) — it-device/1 — 2026-12-10
