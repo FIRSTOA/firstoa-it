@@ -502,7 +502,7 @@ export default function WorksSourceCompareBox() {
               <BillingSection r={result} />
               <OddSection r={result} />
               <div className="wc-foot">
-                이 비교는 읽기만 해요 — 임대리스트·청구·ERP 어디에도 안 써요. 지금 새 길로 읽는 곳은 반출·외부AS 임대리스트 찾기뿐이고, 임대리스트 대조·청구는 아직 옛 길이에요.
+                이 비교는 읽기만 해요 — 임대리스트·청구·ERP 어디에도 안 써요. 지금 새 길로 읽는 곳은 반출·외부AS 임대리스트 찾기와 청구 대조이고, 임대리스트 대조는 아직 옛 길이에요.
               </div>
             </>
           )}

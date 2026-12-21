@@ -27,11 +27,14 @@ export type WorksSourceArea =
 
 export type WorksSourceMode = 'db' | 'open';
 
-/** ★ lookup 만 'open'(2026-12-18 — 실제 사이트 🔎 찾기 비교 100번 모두 같음 확인 뒤). 나머지는 'db'. */
+/**
+ * ★ lookup 'open'(2026-12-18 — 실제 사이트 🔎 찾기 비교 100번 모두 같음 확인 뒤)
+ *   billing 'open'(2026-12-21 — 실제 사이트 🔎 청구 전체 비교 174,999줄 번호까지 모두 같음 확인 뒤). 나머지는 'db'.
+ */
 export const WORKS_SOURCE: Readonly<Record<WorksSourceArea, WorksSourceMode>> = {
   lookup: 'open', // 반출·외부AS 임대리스트 찾기 — 'open' = 읽기 전용 창구(되돌리기 = 'db' 한 줄)
   rentalSync: 'db',
-  billing: 'db',
+  billing: 'open', // 청구 대조·반영 — 'open' = 읽기 전용 창구(되돌리기 = 'db' 한 줄). 안전장치 두 개는 lib/rentals/worksBilling.ts · app/rentals/actions.ts
   contracts: 'db',
   opsReport: 'db',
   gap: 'db',
