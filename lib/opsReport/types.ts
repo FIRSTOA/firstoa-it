@@ -76,6 +76,9 @@ export type OpsManageRow = {
   /** 같은 업체로 묶인 접수의 상호 글자들(다르게 적힌 것 — 최대 5) */
   names: string[];
   reg: 'active' | 'stopped' | 'none' | 'unknown';
+  /** 통합 보고서면 묶은 지점 수 · 통합 보고서에 묶인 지점의 (예전에 따로 저장된) 보고서면 그 통합 보고서 이름 */
+  branches?: number;
+  memberOf?: string;
   /** 지금 ITAS 에서 센 수(이 기간) */
   live: { received: number; done: number; open: number };
   /** 저장된 보고서 — counts 는 그 보고서에 나가는 숫자(상세 이력 보정 반영, 못 읽으면 null) */
@@ -182,10 +185,18 @@ export type OpsTicketLine = {
   visit?: number;
   work?: number;
   hm?: string;
+  /** 통합 보고서만 — 이 접수가 온 지점(OpsAuto.branches 의 몇째) */
+  br?: number;
 };
 
-/** 관리 자산 한 대 — [이름표, 자산번호, 품목, 제조사, 모델명, 사용자·설치 위치, 관리 상태, 기기 S/N]. 이름표 앞 글자 x 현재 · y 신규 · z 회수(배열인 까닭 = 800대가 넘는 업체도 사본 한도 안에). S/N 은 OpsAuto.assetSn 인 사본부터 */
-export type OpsAssetRow = [id: string, no: string, item: string, maker: string, model: string, place: string, state: string, sn?: string];
+/**
+ * 관리 자산 한 대 — [이름표, 자산번호, 품목, 제조사, 모델명, 사용자·설치 위치, 관리 상태, 기기 S/N, 지점]. 이름표 앞 글자 x 현재 · y 신규 · z 회수(배열인 까닭 = 800대가 넘는 업체도 사본 한도 안에).
+ * S/N 은 OpsAuto.assetSn 인 사본부터 · 지점 = 통합 보고서만(OpsAuto.branches 의 몇째를 글자로 — 앞 달에서 온 회수 줄은 '')
+ */
+export type OpsAssetRow = [id: string, no: string, item: string, maker: string, model: string, place: string, state: string, sn?: string, br?: string];
+
+/** 통합 보고서의 지점 하나(사본 auto.branches) — 이 기간 접수·완료·진행·취소 건수와 이 지점으로 센 관리 자산 대수(못 셈 = null) */
+export type OpsAutoBranch = { key: string; name: string; received: number; done: number; open: number; cancel: number; assets: number | null };
 
 /** 상세 이력의 갈래 — 기술지원 접수 · 현재 등록 자산 · 신규 등록 · 회수·폐기 */
 export type OpsLineKind = 'ticket' | 'now' | 'new' | 'out';
@@ -225,6 +236,8 @@ export type OpsAuto = {
   assetLines?: OpsAssetLine[];
   assetCodes?: string[];
   assetOf?: number[];
+  /** 통합 보고서(2026-12-21 — 계약은 한 곳인데 ITAS 에 지점마다 다른 업체명) — 묶은 지점들. 없으면 보통 보고서 */
+  branches?: OpsAutoBranch[];
   /** 고객 환경 파악 점검 사본 */
   env: OpsEnv;
   tickets: OpsTicketLine[];
@@ -416,7 +429,32 @@ export type OpsCompanyReg = {
   updatedAt: string;
   stoppedBy: string;
   stoppedAt: string | null;
+  /** 통합 보고서면 묶은 지점들(대표 자신 포함, 맨 앞이 대표) — 없으면 [](보통 업체). SQL 69 전엔 늘 [] */
+  branches: OpsBranch[];
 };
+
+// ───────── 통합 보고서(SQL 69 — it_ops_companies.branches · branch_log) ─────────
+
+/** 묶은 지점 하나 — key = ITAS 업체 열쇠(company.ts), name = 보고서에 보이는 지점 이름(담당자가 고칠 수 있음), at·by = 묶은 때·사람 */
+export type OpsBranch = { key: string; name: string; at: string; by: string };
+/** 지점 연결 변경 한 번 — make 만듦 · add 지점 추가 · drop 지점 제외 · rename 지점 이름 · title 대표 계약 업체명 · end 통합 풂(지점이 대표만 남음) */
+export type OpsBranchLog = { at: string; by: string; act: 'make' | 'add' | 'drop' | 'rename' | 'title' | 'end'; key: string; name: string; from?: string; to?: string };
+export const OPS_BRANCH_LOG_LABEL: Record<OpsBranchLog['act'], string> = { make: '통합 등록', add: '지점 추가', drop: '지점 제외', rename: '지점 이름', title: '대표 계약 업체명', end: '통합 풂' };
+export const OPS_BRANCHES_MAX = 40;
+export const OPS_BRANCH_NAME_MAX = 60;
+/** 등록창의 통합 보고서 하나 — 지점마다 ITAS 전체 기간 접수 건수 */
+export type OpsGroupView = {
+  key: string;
+  name: string;
+  active: boolean;
+  rev: number;
+  branches: (OpsBranch & { names: string[]; received: number; lastDate: string; reg: 'new' | 'active' | 'stopped' })[];
+  /** 최근 것부터(최대 100) */
+  log: OpsBranchLog[];
+};
+export type OpsGroupResult =
+  | { ok: true; group: OpsGroupView | null; text: string }
+  | { ok: false; code: 'no_table' | 'no_sql' | 'db_error' | 'no_name' | 'invalid' | 'works' | 'conflict' | 'not_found'; error: string };
 export type OpsCompanyPatch = Partial<Pick<OpsCompanyReg, 'autoGenerate' | 'sendEnabled' | 'manager' | 'sendMethod' | 'recipient' | 'sendDay' | 'active'>>;
 export const OPS_RECIPIENT_MAX = 100;
 export const OPS_REASON_MAX = 200;
@@ -433,9 +471,11 @@ export type OpsCandidate = {
   received: number;
   lastDate: string;
   state: 'new' | 'active' | 'stopped';
+  /** 통합 보고서에 묶였으면 그 통합 보고서(대표 열쇠·이름) — rep = 이 업체가 대표 */
+  group?: { key: string; name: string; rep: boolean };
 };
 export type OpsCandidatesResult =
-  | { ok: true; rows: OpsCandidate[]; truncated: boolean; reportsTable: OpsTableState; companiesTable: OpsTableState; worksNames: 'ok' | 'error' }
+  | { ok: true; rows: OpsCandidate[]; truncated: boolean; reportsTable: OpsTableState; companiesTable: OpsTableState; worksNames: 'ok' | 'error'; groups: OpsGroupView[]; branchesReady: boolean }
   | { ok: false; code: 'no_table' | 'db_error'; error: string };
 export type OpsRegisterResult =
   | { ok: true; added: number; resumed: number; already: number; skipped: number }
@@ -516,8 +556,12 @@ export type OpsDetailResult =
       live: boolean;
       /** 저장된 보고서보다 나중에 고객 환경 파악을 고쳤나 — [자동 집계 다시 하기] 안내 */
       envNewer: boolean;
-      /** 예전 부록 모양으로 저장돼 있던 것을 여는 김에 새 부록으로 다시 취합해 저장했나 — 달라진 숫자 글('' = 숫자는 그대로), null = 안 바꿈 */
-      renewed: string | null;
+      /** 여는 김에 다시 취합해 저장했나 — why form = 예전 부록 모양이었음 · branches = 통합 보고서의 지점 구성이 바뀌었음, diff = 달라진 숫자 글('' = 숫자는 그대로). null = 안 바꿈 */
+      renewed: { why: 'form' | 'branches'; diff: string } | null;
+      /** 통합 보고서면 지금 묶인 지점(대표 먼저) · 지점 구성이 사본과 달라 아직 못 바꿨나 */
+      group: { branches: { key: string; name: string }[]; stale: boolean } | null;
+      /** 통합 보고서에 묶인 지점이면 그 통합 보고서 — 이 화면은 이 지점 접수만 보여 줌 */
+      memberOf: { key: string; name: string } | null;
       reportsTable: 'ok' | 'no_table' | 'error';
     }
   | { ok: false; code: 'bad_period' | 'not_found' | 'no_table' | 'db_error'; error: string };

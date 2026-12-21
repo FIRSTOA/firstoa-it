@@ -4,18 +4,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { getOpsCandidates, registerOpsCompanyList } from '@/app/ops-report/actions';
 import { OPS_FLAG_LABEL, type OpsCandidate, type OpsCandidatesResult } from '@/lib/opsReport/types';
 import OpsDrawer, { NameField } from './OpsDrawer';
+import { useGroupForm } from './OpsGroupForm';
 
 /**
  * 업체 등록 창 — ITAS 에 접수 이력이 있는 업체(전체 기간, 읽기만)에서 골라 보고서 관리 대상으로 등록. 업체명을 직접 치지 않음.
  * - 같은 업체는 한 줄(보고서와 같은 묶기). 이름이 불확실한 업체는 '확인 필요' 구역에 따로 — [전체 선택]에 안 들어감.
  * - [전체 선택] = 지금 검색 결과에 보이는 **미등록** 업체만. 검색을 바꿔도 고른 것은 남음(밖에 있는 수를 같이 보임).
  * - 등록을 중지한 업체는 골라서 다시 사용(설정·지난 보고서 그대로).
+ * - 위 탭 [개별 업체 등록] · [통합 보고서 등록](2026-12-21 — 여러 지점을 대표 계약 업체 하나로, OpsGroupForm). 통합 보고서에 묶인 업체는 개별 탭에서 못 고름.
  */
 
 const STATE_LABEL: Record<OpsCandidate['state'], string> = { new: '미등록', active: '등록됨', stopped: '등록 중지' };
 
 const norm = (s: string): string => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-const canPick = (r: OpsCandidate): boolean => r.state !== 'active' && r.flag !== 'no_name';
+const canPick = (r: OpsCandidate): boolean => r.state !== 'active' && r.flag !== 'no_name' && !r.group;
 
 export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: string; onBy: (v: string) => void; onClose: () => void; onDone: (text: string) => void }) {
   const [res, setRes] = useState<OpsCandidatesResult | null>(null);
@@ -23,6 +25,8 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [mode, setMode] = useState<'one' | 'group'>('one');
+  const grp = useGroupForm({ res, by, busy, setBusy, onDone });
 
   useEffect(() => {
     let alive = true;
@@ -80,6 +84,7 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
         {r.names.length > 1 ? <small title={r.names.join('\n')}>ITAS 에 적힌 이름: {r.names.join(' · ')}</small> : null}
         {r.similar.length ? <small className="warn">확인: 비슷한 이름이 따로 있어요 — {r.similar.join(' · ')}</small> : null}
         {r.flag ? <small className="warn">{OPS_FLAG_LABEL[r.flag]}</small> : null}
+        {r.group ? <small className="warn">통합 「{r.group.name}」{r.group.rep ? '의 대표' : '에 묶인 지점'} — [통합 보고서 등록]에서 관리해요</small> : null}
       </span>
       <span className="n">{r.received}건</span>
       <span className={`opr-pill reg-${r.state}`}>{STATE_LABEL[r.state]}</span>
@@ -97,16 +102,20 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
   return (
     <OpsDrawer
       title="업체 등록"
-      sub="ITAS 접수 이력이 있는 업체에서 골라요. ITAS 데이터는 바뀌지 않아요."
+      sub={mode === 'one' ? 'ITAS 접수 이력이 있는 업체에서 골라요. ITAS 데이터는 바뀌지 않아요.' : '여러 지점을 대표 계약 업체 하나로 묶어 월간 보고서를 1개만 만들어요. ITAS 데이터는 바뀌지 않아요.'}
       busy={busy}
       onClose={onClose}
       footer={
         <>
           <NameField by={by} onBy={onBy} />
           <span className="opr-dw-btns">
-            <button type="button" className="btn btn-primary" disabled={busy || !ready || !picked.size} onClick={() => void onRegister()}>
-              {busy ? '등록 중…' : '선택 업체 등록'}
-            </button>
+            {mode === 'one' ? (
+              <button type="button" className="btn btn-primary" disabled={busy || !ready || !picked.size} onClick={() => void onRegister()}>
+                {busy ? '등록 중…' : '선택 업체 등록'}
+              </button>
+            ) : (
+              grp.footer
+            )}
             <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
               취소
             </button>
@@ -114,6 +123,23 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
         </>
       }
     >
+      <div className="opr-ln-tabs opr-reg-tabs" role="tablist" aria-label="등록 방식">
+        <button type="button" role="tab" aria-selected={mode === 'one'} disabled={busy} onClick={() => setMode('one')}>
+          개별 업체 등록
+        </button>
+        <button type="button" role="tab" aria-selected={mode === 'group'} disabled={busy} onClick={() => setMode('group')}>
+          통합 보고서 등록
+          {res?.ok && res.groups.length ? <em>{res.groups.length}</em> : null}
+        </button>
+      </div>
+      {mode === 'group' ? (
+        <>
+          {res && !res.ok ? <div className="opr-band bad">{res.error}</div> : null}
+          {res?.ok && res.companiesTable !== 'ok' ? <div className="opr-band warn">{res.companiesTable === 'no_table' ? '등록 업체 표가 아직 없어요 — SQL 순서표 55번을 먼저 실행해 주세요.' : '등록 업체를 못 읽어 지금은 저장할 수 없어요 — 잠시 뒤 창을 다시 열어 주세요.'}</div> : null}
+          {!res ? <p className="opr-dw-wait">ITAS 업체 목록을 읽는 중…</p> : res.ok ? grp.body : null}
+        </>
+      ) : (
+      <>
       <div className="opr-cand-tools">
         <input className="opr-input" type="search" aria-label="업체 검색" placeholder="업체명 검색" value={q} onChange={(e) => setQ(e.target.value)} />
         <button type="button" className="btn btn-ghost" disabled={!ready || busy || !fresh.length} onClick={() => setPicked((p) => new Set([...p, ...fresh.map((r) => r.key)]))} title="지금 보이는 미등록 업체만 골라요">
@@ -160,6 +186,8 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
           ) : null}
         </>
       ) : null}
+      </>
+      )}
     </OpsDrawer>
   );
 }

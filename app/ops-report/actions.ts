@@ -12,6 +12,7 @@ import { LINE_ID } from '@/lib/opsReport/lines';
 import { isValidPeriod } from '@/lib/opsReport/period';
 import { loadPriceList } from '@/lib/opsReport/prices';
 import {
+  changeOpsGroup,
   checkOpsCompanyDelete,
   createOpsReport,
   deleteOpsCompany,
@@ -20,6 +21,7 @@ import {
   loadOpsDetail,
   loadOpsHistory,
   loadOpsList,
+  makeOpsGroup,
   recordOpsSend,
   refreshOpsAuto,
   registerOpsCompanies,
@@ -45,6 +47,7 @@ import {
   type OpsDetailResult,
   type OpsFixOp,
   type OpsGenerateResult,
+  type OpsGroupResult,
   type OpsHistoryResult,
   type OpsListResult,
   type OpsPriceListResult,
@@ -90,6 +93,24 @@ export async function registerOpsCompanyList(input: { keys: string[]; by?: strin
   if (!by) return NO_NAME;
   const keys = Array.isArray(input?.keys) ? input.keys.slice(0, 3000).map(cleanKey).filter(Boolean) : [];
   return registerOpsCompanies(keys, by);
+}
+
+/** 화면이 보낸 지점 목록 — 열쇠·이름만(그 밖의 칸은 버림) */
+const picksOf = (v: unknown): { key: string; name: string }[] =>
+  Array.isArray(v) ? v.slice(0, 60).map((x) => ({ key: cleanKey((x as { key?: unknown })?.key), name: str((x as { name?: unknown })?.name).slice(0, 120) })) : [];
+
+/** 통합 보고서 만들기 — 체크한 지점(2곳 이상) + 대표 1곳 + 대표 계약 업체명(SQL 69 전에는 서버가 막고 안내) */
+export async function makeOpsReportGroup(input: { name: string; rep: string; branches: { key: string; name: string }[]; by?: string }): Promise<OpsGroupResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return makeOpsGroup({ name: str(input?.name), rep: cleanKey(input?.rep), branches: picksOf(input?.branches) }, by);
+}
+
+/** 통합 보고서 바꾸기 — 지점 목록 전체(대표 포함) · 대표 계약 업체명. 대표만 남기면 통합 풂 */
+export async function changeOpsReportGroup(input: { key: string; rev: number; name: string; branches: { key: string; name: string }[]; by?: string }): Promise<OpsGroupResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return changeOpsGroup({ key: cleanKey(input?.key), rev: revOf(input?.rev), name: str(input?.name), branches: picksOf(input?.branches) }, by);
 }
 
 export async function getOpsCompany(input: { key: string }): Promise<OpsCompanyResult> {

@@ -99,7 +99,8 @@ steps (no, label) as (
     (65, 'itas_schema.sql 블록 C1 (ITAS 네이버 일정 결과·잠금)'),
     (66, 'asset_no_schema.sql (자산기번 발번 — 번호 줄·뽑은 기록)'),
     (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)'),
-    (68, 'consumables_schema.sql (소모품 가격표를 앱 DB 로 — 가격표 줄·머리 안내 글)')
+    (68, 'consumables_schema.sql (소모품 가격표를 앱 DB 로 — 가격표 줄·머리 안내 글)'),
+    (69, 'ops_report_schema.sql 블록 F (IT 운영 보고서 통합 보고서 — 묶은 지점·변경 이력 칸)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -933,7 +934,12 @@ want (no, kind, tbl, item, needle) as (
     (68, 'table', 'it_consumables_settings', null,                                        null),
     (68, 'con',   'it_consumables_settings', 'it_consumables_settings_id_values',         null),
     (68, 'con',   'it_consumables_settings', 'it_consumables_settings_lengths',           null),
-    (68, 'trg',   'it_consumables_settings', 'it_consumables_settings_set_updated_at',    null)
+    (68, 'trg',   'it_consumables_settings', 'it_consumables_settings_set_updated_at',    null),
+    -- 69 ops_report_schema.sql 블록 F (통합 보고서 — 업체 등록 표에 칸 둘 + 꼴 검사 둘. 새 표·새 권한 없음)
+    (69, 'col',   'it_ops_companies',        'branches',                                  null),
+    (69, 'col',   'it_ops_companies',        'branch_log',                                null),
+    (69, 'con',   'it_ops_companies',        'it_ops_companies_branches_shape',           null),
+    (69, 'con',   'it_ops_companies',        'it_ops_companies_branch_log_shape',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

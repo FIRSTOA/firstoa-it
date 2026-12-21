@@ -51,6 +51,8 @@ import './opsReport.css';
  *   창은 누르면 바로 열리고, 저장된 보고서가 없으면 [저장]할 때 초안부터 만듦(여는 것만으로는 아무것도 안 씀).
  * - 상세 이력 보정(2026-12-17): 자동으로 취합한 접수·자산 줄에 추가·수정·제외·복원하는 창. 화면의 숫자와 글은 모두 보정을 반영한 값(auto = finalOf(rawAuto, 보정)) —
  *   보정한 뒤 원본이 바뀐 줄이 있으면 띠로 알리고, 확인하기 전에는 확정이 안 됨(서버도 막음).
+ * - 통합 보고서(2026-12-21): 지점 구성이 바뀌었으면 확정 전 보고서는 서버가 여는 김에 다시 취합(initialRenewed why 'branches'), 못 했거나 확정본이면 띠로 밝힘.
+ *   묶인 지점으로 열면(memberOf) 그 지점 접수만 보여 주고 초안 만들기를 막고 통합 보고서로 가는 길을 줌.
  * - 예전 부록 모양으로 저장된 보고서: 확정 전이면 서버가 여는 김에 새 부록으로 취합해 저장하고(initialRenewed) 띠로 알림. 못 바꿨거나 확정본이면 예전 부록이라고 띠로 밝힘(2026-12-17 — 아무 말 없이 예전 부록이 나와 '반영 안 됨'으로 보였음).
  * - 보고서가 바뀌면 router.refresh() — 목록에 갔다가 '뒤로' 왔을 때 브라우저가 기억한 옛 값이 나오지 않게.
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
@@ -69,7 +71,11 @@ type Props = {
   initialAuto: OpsAuto;
   initialLive: boolean;
   initialEnvNewer: boolean;
-  initialRenewed: string | null;
+  initialRenewed: { why: 'form' | 'branches'; diff: string } | null;
+  /** 통합 보고서면 지금 묶인 지점 · 사본이 예전 구성인가 */
+  group: { branches: { key: string; name: string }[]; stale: boolean } | null;
+  /** 통합 보고서에 묶인 지점이면 그 통합 보고서 */
+  memberOf: { key: string; name: string } | null;
   reportsTable: 'ok' | 'no_table' | 'error';
   startEdit: boolean;
   today: string;
@@ -107,7 +113,7 @@ function withArea(m: OpsManual, key: OpsAreaKey, patch: { status?: OpsAreaStatus
   return { ...m, areas: { ...(m.areas ?? {}), [key]: { ...(m.areas?.[key] ?? {}), ...patch } } };
 }
 
-export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, initialRenewed, reportsTable, startEdit, today }: Props) {
+export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, initialRenewed, group, memberOf, reportsTable, startEdit, today }: Props) {
   const [report, setReport] = useState<OpsReportRecord | null>(initialReport);
   /** 자동 취합 사본 그대로(보정 전) — 화면에는 아래 auto(보정 반영)를 씀 */
   const [rawAuto, setAuto] = useState<OpsAuto>(initialAuto);
@@ -496,7 +502,11 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   ) : null;
   const manualShown = editing ? draft : (report?.manual ?? {});
   const canWrite = tableReady && !noName;
-  const canEdit = !noName && status !== 'final';
+  // 통합 보고서에 묶인 지점은 따로 보고서를 만들지 않음 — 예전에 따로 저장된 보고서는 고칠 수 있음
+  const canEdit = !noName && status !== 'final' && !(memberOf && !report);
+  /** 저장된 사본의 지점 구성이 지금 등록과 다른가(지점 열쇠·이름 — 다시 취합하면 맞춰짐) */
+  const stampOf = (list: readonly { key: string; name: string }[] | undefined) => (list ?? []).map((b) => `${b.key}=${b.name}`).sort().join('|');
+  const groupStale = !live && !!report && !!group && stampOf(group.branches) !== stampOf(rawAuto.branches);
   const isBusy = busy !== null;
   const tool = (k: 'assets' | 'proposals', label: string) => (
     <button type="button" className="opr-mini opr-noprint" aria-label={`${label} ${status === 'final' ? '변경 이력' : '수정'}`} disabled={isBusy || !canWrite} onClick={() => openSection(k)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : status === 'final' ? '확정한 보고서는 이력만 볼 수 있어요' : ''}>
@@ -640,9 +650,20 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
         {initialRenewed !== null && !oldForm ? (
           <div className="opr-band good">
-            예전 부록으로 저장돼 있던 보고서라 새 부록으로 다시 취합했어요(담당자 글과 보정은 그대로){initialRenewed ? ` — 숫자가 바뀌었어요: ${initialRenewed}` : ' — 카드 숫자는 그대로예요'}.
+            {initialRenewed.why === 'branches' ? '통합 보고서의 지점 구성이 바뀌어 지금 구성으로 다시 취합했어요' : '예전 부록으로 저장돼 있던 보고서라 새 부록으로 다시 취합했어요'}(담당자 글과 보정은 그대로)
+            {initialRenewed.diff ? ` — 숫자가 바뀌었어요: ${initialRenewed.diff}` : ' — 카드 숫자는 그대로예요'}.
           </div>
         ) : null}
+        {memberOf ? (
+          <div className="opr-band warn">
+            이 업체는 통합 보고서 「{memberOf.name}」에 묶인 지점이에요 — 이 화면은 이 지점 접수만 보여 줘요. 월간 보고서는 통합 보고서로 1개만 만들어요{report ? '(이 보고서는 묶기 전에 따로 저장된 것이라 그대로 두었어요)' : ''}.{' '}
+            <Link href={`/ops-report/view?c=${encodeURIComponent(memberOf.key)}&p=${encodeURIComponent(period)}`}>통합 보고서 열기</Link>
+          </div>
+        ) : null}
+        {groupStale && report && status !== 'final' ? (
+          <div className="opr-band warn">통합 보고서의 지점 구성이 바뀌었는데 ITAS 나 임대리스트를 지금 다 읽지 못해 다시 취합하지 못했어요 — 잠시 뒤 새로 고치거나 [자동 집계 다시 하기]를 눌러 주세요. 지금 구성으로 다시 취합하기 전에는 확정할 수 없어요.</div>
+        ) : null}
+        {groupStale && status === 'final' ? <div className="opr-band info">확정할 때의 지점 구성이에요(PDF 도 같아요) — 지금 등록된 지점 구성과 달라요. 바꾸려면 [확정 풀기]를 해 주세요 — 풀면 지금 구성으로 다시 취합돼요.</div> : null}
         {oldForm && status !== 'final' ? <div className="opr-band warn">예전 부록으로 저장된 보고서예요 — ITAS 나 임대리스트를 지금 다 읽지 못해 새 부록으로 바꾸지 못했어요. 잠시 뒤 새로 고치거나 [자동 집계 다시 하기]를 눌러 주세요.</div> : null}
         {oldForm && status === 'final' ? <div className="opr-band info">확정할 때의 예전 부록 모양이에요(PDF 도 같아요). 새 부록으로 바꾸려면 [확정 풀기]를 해 주세요 — 풀면 바로 새 부록으로 바뀌어요.</div> : null}
         {afterReview ? <div className="opr-band warn">검토 완료한 뒤에 자동 집계가 새로 됐어요({kstWhen(rawAuto.computedAt)}) — 확정하기 전에 숫자와 부록을 한 번 더 확인해 주세요.</div> : null}
@@ -684,6 +705,11 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
                   ? '고객 환경 파악 표가 아직 없어요(SQL 순서표 52번) — 실행하고 점검을 저장하면 관리영역 상태가 여기에 들어와요'
                   : '고객 환경 파악을 못 읽어 관리영역이 비어 있어요 — 잠시 뒤 새로 고쳐 주세요'}{' '}
             {envLink}
+          </div>
+        ) : null}
+        {rawAuto.branches?.length ? (
+          <div className="opr-detail-meta">
+            통합 보고서 · 지점 {rawAuto.branches.length}곳: {rawAuto.branches.map((b, i) => `${b.name}${i === 0 ? '(대표)' : ''} ${b.received}건`).join(' · ')} — 지점 추가·제외는 목록의 [+ 업체 등록] → [통합 보고서 등록]
           </div>
         ) : null}
         {auto.company.names.length > 1 ? <div className="opr-detail-meta">같은 업체로 묶은 이름: {auto.company.names.join(' · ')}</div> : null}

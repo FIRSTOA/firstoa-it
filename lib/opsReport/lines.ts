@@ -84,6 +84,8 @@ export type OpsLine = {
   issue: OpsLineIssue | null;
   /** 안 고친 칸 중 원본이 바뀌어 따라간 것 */
   followed: OpsLineField[];
+  /** 통합 보고서만 — 이 줄이 온 지점(OpsAuto.branches 의 몇째). 손으로 더한 줄·원본이 사라진 줄은 없음(지점 미지정) */
+  br?: number;
 };
 export type OpsFinal = {
   /** 보정을 반영한 숫자(counts·areas·assets·assetMove·byMonth·repeats). 줄은 이 안의 tickets·assetLines 가 아니라 **lines 를 볼 것** */
@@ -93,7 +95,7 @@ export type OpsFinal = {
   issues: number;
 };
 
-type Raw = { id: string; kind: OpsLineKind; vals: OpsLineVals; result: string; asset: string };
+type Raw = { id: string; kind: OpsLineKind; vals: OpsLineVals; result: string; asset: string; br?: number };
 
 /** 한 건·한 대씩 담은 사본인가(그 전에 저장한 사본은 자동 집계를 다시 해야 보정할 수 있음) */
 export function canFix(a: OpsAuto): boolean {
@@ -138,10 +140,11 @@ function rawLines(a: OpsAuto): Raw[] {
       vals: { date: t.date, item: t.item, model: t.model, text: t.summary, qty: 1, outcome: t.outcome, area: t.area, code: t.no ?? '', maker: t.maker ?? '', act: t.act ?? '', how: t.how ?? '', remote: t.remote ?? null, visit: t.visit ?? null, work: t.work ?? null, res: t.result },
       result: t.result,
       asset: t.asset ?? '',
+      ...(t.br !== undefined ? { br: t.br } : {}),
     }),
   );
   const assets = a.assetRows
-    ? a.assetRows.map(([id, code, item, maker, model, place, state, sn]): Raw => ({ id, kind: ROW_KIND[id[0]] ?? 'now', vals: { date: '', item, model, text: '', qty: 1, code, maker, sn: sn ?? '', place, state }, result: '', asset: '' }))
+    ? a.assetRows.map(([id, code, item, maker, model, place, state, sn, br]): Raw => ({ id, kind: ROW_KIND[id[0]] ?? 'now', vals: { date: '', item, model, text: '', qty: 1, code, maker, sn: sn ?? '', place, state }, result: '', asset: '', ...(br ? { br: Number(br) } : {}) }))
     : (a.assetLines ?? []).map((x): Raw => ({ id: x.id, kind: x.kind, vals: { date: '', item: x.item, model: x.model, text: '', qty: x.qty }, result: '', asset: '' }));
   return [...tickets, ...assets];
 }
@@ -306,7 +309,7 @@ function linesOf(a: OpsAuto, fixes: readonly OpsFix[]): OpsLine[] {
   const out: OpsLine[] = [];
   for (const r of raws) {
     const f = r.id ? fixOf.get(r.id) : undefined;
-    const base = { id: r.id, kind: r.kind, src: r.vals, asset: r.asset };
+    const base = { id: r.id, kind: r.kind, src: r.vals, asset: r.asset, ...(r.br !== undefined ? { br: r.br } : {}) };
     if (!f) {
       out.push({ ...base, state: 'auto', vals: r.vals, result: r.result, fix: null, issue: null, followed: [] });
       continue;

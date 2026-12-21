@@ -13,7 +13,8 @@ import 'server-only';
  */
 import { codeOf, isMissingTable as envTableMissing, readBriefs, type CeAreaBrief } from '@/lib/customerEnv/store';
 import { buildAuto, emptyGroup, groupByCompany, type OpsCompanyGroup } from './aggregate';
-import { assetsForCompany, assetsReadFailed, linkFor, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex, type OpsLinkRows } from './assets';
+import { assetsForCompany, assetsReadFailed, linkFor, loadLinkRows, loadOpsAssetIndex, type CompanyAssets, type OpsAssetIndex, type OpsLinkRows } from './assets';
+import { autoBranchesOf, branchKnown, branchStamp, combineAssets, groupDefsOf, mergeBranches, ownerOf, ownersOf } from './branches';
 import { OPS_GENERATE_MAX_COMPANIES } from './config';
 import { envOf } from './env';
 import { isValidPeriod, prevPeriod } from './period';
@@ -57,21 +58,29 @@ export function envFor(read: EnvRead, key: string): OpsEnv {
  * rows = 접수를 이을 임대리스트 줄(assets.loadLinkRows — null = 못 읽음: 그래도 보고서는 만들고 '자산 확인 필요' + 화면 안내)
  */
 export function autoFor(period: string, group: OpsCompanyGroup, index: OpsAssetIndex | null, indexCode: string, prev: PrevAssets | undefined, env: OpsEnv, rows: OpsLinkRows | null): OpsAuto {
-  const usable = index && (group.tickets.length || index.byCore.has(group.key)) ? index : null;
-  const mine = usable ? assetsForCompany(usable, group.key, group.tickets, group.names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
+  const one = (key: string, tickets: OpsCompanyGroup['tickets'], names: readonly string[]): CompanyAssets => {
+    const usable = index && (tickets.length || index.byCore.has(key)) ? index : null;
+    return usable ? assetsForCompany(usable, key, tickets, names) : assetsReadFailed(index ? 'no_tickets' : indexCode);
+  };
+  // 통합 보고서 — 지점마다 관리 자산을 찾아 합침(같은 기기·자산번호는 한 대). 앞 달과 지점 구성이 다르면 변동 비교를 안 함
+  const parts = group.parts;
+  const all = parts ? combineAssets(parts.map((p) => ({ key: p.key, mine: one(p.key, p.tickets, p.names) })), index?.readAt ?? null) : null;
+  const mine: CompanyAssets = all ?? one(group.key, group.tickets, group.names);
+  const same = prev && prev.sig === branchStamp(parts);
   return buildAuto({
     period,
     group,
     assets: mine.assets,
-    assetsPrev: prevOf(period, prev),
+    assetsPrev: same ? prevOf(period, prev) : null,
     assetList: mine.list,
-    prevList: prev?.list ?? null,
-    link: linkFor(group.key, mine, rows ?? []),
+    prevList: same ? prev.list : null,
+    link: linkFor(parts ? parts.map((p) => p.key) : group.key, mine, rows ?? []),
     linkMiss: !rows && group.tickets.length > 0,
     dup: mine.dup,
     held: mine.held,
     env,
     nowIso: new Date().toISOString(),
+    ...(parts && all ? { branches: autoBranchesOf(parts, all.per) } : {}),
   });
 }
 
@@ -96,7 +105,15 @@ export async function generateOpsDrafts(input: {
     console.warn(`[ops-report] generate companies ${code}`);
     return { ok: false, code: 'db_error', error: `등록 업체를 못 읽었어요(오류 ${code}) — 잠시 뒤 다시 해 보세요` };
   }
-  const chosen = regs.filter((r) => r.active && (!input.companyKey || r.key === input.companyKey));
+  // 통합 보고서에 묶인 지점은 따로 만들지 않음 — 대표(통합 보고서)가 대신(사용자 결정 2026-12-21)
+  const defs = groupDefsOf(regs);
+  const owners = ownersOf(defs);
+  const under = input.companyKey ? ownerOf(owners, input.companyKey) : null;
+  if (under) {
+    const rep = regs.find((r) => r.key === under);
+    return { ok: false, code: 'no_targets', error: `이 업체는 통합 보고서 「${rep?.name ?? under}」에 묶인 지점이에요 — 통합 보고서로 만들어 주세요` };
+  }
+  const chosen = regs.filter((r) => r.active && !ownerOf(owners, r.key) && (!input.companyKey || r.key === input.companyKey));
   const usable = chosen.filter((r) => r.autoGenerate);
   if (!usable.length) {
     const error = chosen.length
@@ -137,7 +154,8 @@ export async function generateOpsDrafts(input: {
     }
     if (src.cs.state === 'failed') errors.push('cs_stored');
     const index = idx.index;
-    const groups = new Map(groupByCompany(src.tickets, { saved: [...regs, ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index.companies }).map((g) => [g.key, g]));
+    const raw = groupByCompany(src.tickets, { saved: [...regs, ...branchKnown(defs), ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index.companies });
+    const groups = new Map(mergeBranches(raw, defs).map((g) => [g.key, g]));
     const targets = usable.slice(0, OPS_GENERATE_MAX_COMPANIES).map((r) => groups.get(r.key) ?? emptyGroup(r.key, r.name));
     counts.companies = targets.length;
     if (usable.length > targets.length) errors.push('too_many_companies');

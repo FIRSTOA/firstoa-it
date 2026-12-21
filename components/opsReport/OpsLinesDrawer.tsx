@@ -527,6 +527,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
           <div className="opr-sec-nm">
             <span className={`opr-src ${x.state}`}>{LINE_STATE_LABEL[x.state]}</span>
             {tab === 'asset' ? <small className="k">{LINE_KIND_LABEL[x.kind]}</small> : null}
+            {auto.branches?.length ? <small className="k">{x.br !== undefined && auto.branches[x.br] ? auto.branches[x.br].name : '지점 미지정'}</small> : null}
             <b>{[x.vals.date, x.vals.code || (x.kind === 'ticket' ? NEED_ASSET : '자산번호 미등록'), deviceOf(x.vals)].filter(Boolean).join(' · ')}</b>
             {p ? <small>저장 전</small> : null}
           </div>

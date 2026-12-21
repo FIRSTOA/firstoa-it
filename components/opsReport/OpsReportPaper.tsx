@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { areaLabelOf } from '@/lib/opsReport/aggregate';
+import { branchRows } from '@/lib/opsReport/branches';
 import { HOW_LABEL, makerModel, minText, NEED_ACTION, NEED_ASSET, NO_TIME, sumText, supportText, type SupportSum } from '@/lib/opsReport/detail';
 import { canFix, isOut, LINE_KIND_LABEL, LINE_STATE_LABEL, supportOf, type OpsLine } from '@/lib/opsReport/lines';
 import { isMonthPeriod } from '@/lib/opsReport/period';
@@ -37,6 +38,7 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, ty
  * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
+ * - 통합 보고서(auto.branches — 2026-12-21): 고객사 옆 '지점 n곳 통합', 부록 1 위 지점별 표, 부록 1·2 에 '지점' 칸(부록 2 는 지점 순). 보통 보고서는 전과 같음.
  * - tools: 화면 상세만 — 자산 변동·개선 제안 제목 옆 [수정](오른쪽 편집 창)과 손으로 적은 수의 '수동' 표시. 인쇄·PDF 에는 안 나옴.
  * - auto·lines = 상세 이력 보정까지 반영한 최종 값(lines.finalOf) — 카드 숫자와 부록 줄이 같은 곳에서 나옴. 제외한 줄·'취합 상태' 칸·보류한 조치 글 안내는 화면 상세(tools)에만.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
@@ -204,9 +206,24 @@ type AppendixProps = { auto: OpsAuto; lines: readonly OpsLine[]; listed: number;
 
 /** 부록 1 · 2(2026-12-17 작업서 "부록 개선" + "방문·원격 및 지원시간") — 빈 값은 지어내지 않고 '자산 확인 필요'·'조치 내용 확인 필요'·'미확인'·'미기록'·'미등록'으로 */
 function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
+  const brs = auto.branches?.length ? auto.branches : null;
+  // 통합 보고서 — 지점 이름(손으로 더한 줄 = 지점 미지정), 자산은 지점 순(같은 지점 안은 원래 순서)
+  const brName = (x: OpsLine): string => (x.br !== undefined && brs?.[x.br] ? brs[x.br].name : '지점 미지정');
+  const brRank = (x: OpsLine): number => (x.br !== undefined && brs?.[x.br] ? x.br : 999);
+  const byBr = (list: OpsLine[]): OpsLine[] => (brs ? list.map((x, i) => [x, i] as const).sort(([a, i], [b, j]) => brRank(a) - brRank(b) || i - j).map(([x]) => x) : list);
   const tickets = lines.filter((x) => x.kind === 'ticket');
-  const now = lines.filter((x) => x.kind === 'now');
-  const moved = lines.filter((x) => x.kind === 'new' || x.kind === 'out');
+  const now = byBr(lines.filter((x) => x.kind === 'now'));
+  const moved = byBr(lines.filter((x) => x.kind === 'new' || x.kind === 'out'));
+  const brTable = brs
+    ? branchRows(
+        brs,
+        tickets.filter((x) => !isOut(x)).map((x) => ({ br: x.br, qty: x.vals.qty, outcome: x.vals.outcome })),
+        now.map((x) => ({ br: x.br, qty: x.vals.qty, out: isOut(x) })),
+        canFix(auto) && auto.ticketsMore === 0,
+      )
+    : null;
+  const brCell = (x: OpsLine) => (brs ? <td data-l="지점">{brName(x)}</td> : null);
+  const brHead = brs ? <th className="w-br">지점</th> : null;
   const held = new Map(auto.tickets.filter((t) => t.hold).map((t) => [t.id, t.hold!]));
   const more = auto.assetsMore ?? 0;
   const need = (text: string) => <span className="opr-need-t">{text}</span>;
@@ -225,14 +242,51 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
           {tools?.tickets}
         </div>
         <Months list={auto.byMonth} />
+        {brTable ? (
+          <>
+            <h3 className="opr-ap-sub">지점별 현황 · {fmtNum(brs!.length)}개 지점 통합</h3>
+            <table className="opr-grid-table opr-ap opr-brs">
+              <thead>
+                <tr>
+                  <th>지점</th>
+                  <th className="w-n">AS 접수</th>
+                  <th className="w-n">완료</th>
+                  <th className="w-n">진행 중</th>
+                  <th className="w-n">관리 자산</th>
+                </tr>
+              </thead>
+              <tbody>
+                {brTable.map((r, i) => (
+                  <tr key={i}>
+                    <td data-l="지점">{r.name}</td>
+                    <td className="num" data-l="AS 접수">
+                      {fmtNum(r.received)}건
+                    </td>
+                    <td className="num" data-l="완료">
+                      {fmtNum(r.done)}건
+                    </td>
+                    <td className="num" data-l="진행 중">
+                      {fmtNum(r.open)}건
+                    </td>
+                    <td className="num" data-l="관리 자산">
+                      {r.assets === null ? need('확인 필요') : `${fmtNum(r.assets)}대`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="opr-hint">※ 같은 계약의 지점 접수를 합친 숫자입니다. 같은 접수는 한 번, 같은 자산번호의 기기는 한 대로 셉니다.</p>
+          </>
+        ) : null}
         {tickets.length ? (
           <>
             <SupportTable s={supportOf(auto, tickets).sum} more={auto.ticketsMore} />
             <div className="opr-ap1-box">
-              <table className="opr-grid-table opr-ap opr-ap1">
+              <table className={`opr-grid-table opr-ap opr-ap1${brs ? ' has-br' : ''}`}>
                 <thead>
                   <tr>
                     <th className="w-date">접수일</th>
+                    {brHead}
                     <th className="w-no">자산번호</th>
                     <th className="w-dev">장비명</th>
                     <th className="w-how">지원 방식</th>
@@ -252,6 +306,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                         <td className="date" data-l="접수일">
                           {x.vals.date}
                         </td>
+                        {brCell(x)}
                         <td data-l="자산번호">{x.vals.code || need(NEED_ASSET)}</td>
                         <td data-l="장비명">{device(x)}</td>
                         <td data-l="지원 방식">{x.vals.how ? HOW_LABEL[x.vals.how] : need(HOW_LABEL[''])}</td>
@@ -296,9 +351,10 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
             {tools?.assetList}
           </div>
           {now.length ? (
-            <table className="opr-grid-table opr-ap opr-ap2">
+            <table className={`opr-grid-table opr-ap opr-ap2${brs ? ' has-br' : ''}`}>
               <thead>
                 <tr>
+                  {brHead}
                   <th className="w-no">자산번호</th>
                   <th className="w-item">품목</th>
                   <th>제조사·모델명</th>
@@ -311,6 +367,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
               <tbody>
                 {now.map((x, i) => (
                   <tr key={x.id || i} className={rowClass(x)}>
+                    {brCell(x)}
                     <td className="date" data-l="자산번호">
                       {x.vals.code || '미등록'}
                     </td>
@@ -339,6 +396,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                 <thead>
                   <tr>
                     <th className="w-kind">구분</th>
+                    {brHead}
                     <th className="w-no">자산번호</th>
                     <th className="w-item">품목</th>
                     <th>제조사·모델명 · 내용</th>
@@ -351,6 +409,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                       <td className="date" data-l="구분">
                         {LINE_KIND_LABEL[x.kind]}
                       </td>
+                      {brCell(x)}
                       <td data-l="자산번호">{x.vals.code || '미등록'}</td>
                       <td data-l="품목">{x.vals.item}</td>
                       <td data-l="제조사·모델명 · 내용">
@@ -516,7 +575,10 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
           <dl className="opr-info">
             <div>
               <dt>고객사</dt>
-              <dd>{companyName}</dd>
+              <dd>
+                {companyName}
+                {auto.branches?.length ? <small className="opr-info-br"> · 지점 {fmtNum(auto.branches.length)}곳 통합</small> : null}
+              </dd>
             </div>
             <div>
               <dt>보고일</dt>

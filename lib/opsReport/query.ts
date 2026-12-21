@@ -7,6 +7,7 @@ import 'server-only';
  */
 import { emptyGroup, groupByCompany } from './aggregate';
 import { codesOfOthers, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex } from './assets';
+import { branchKnown, branchStamp, groupDefsOf, mergeBranches, ownerOf, ownersOf } from './branches';
 import { assetNoKey } from './detail';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
@@ -14,7 +15,7 @@ import { applyFixes, finalOf, isCurrent } from './lines';
 import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
-import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany } from './registry';
+import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany, writeGroup, type Candidates } from './registry';
 import { applyAssets, applyProposals, keepSections, MANUAL_CHARS_BIG, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
@@ -28,6 +29,7 @@ import {
   isMissingTable,
   listEvents,
   listReportBriefs,
+  listReportsOfKey,
   methodOf,
   readLastRun,
   readPrevAssets,
@@ -41,10 +43,15 @@ import {
   type ReportBrief,
 } from './store';
 import {
+  OPS_BRANCH_NAME_MAX,
+  OPS_BRANCHES_MAX,
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
   type OpsAssetEdits,
   type OpsAuto,
+  type OpsBranch,
+  type OpsBranchLog,
+  type OpsGroupResult,
   type OpsCandidatesResult,
   type OpsCompanyReg,
   type OpsCompanyResult,
@@ -88,9 +95,18 @@ async function briefsOf(period: string): Promise<Briefs> {
   }
 }
 
-/** 업체 묶기에 쓰는 이미 아는 업체(company.ts resolveCompanies ①②) — 등록 업체 먼저(이름도 등록 이름), 그다음 이 기간 보고서 */
+/** 업체 묶기에 쓰는 이미 아는 업체(company.ts resolveCompanies ①②) — 등록 업체 먼저(이름도 등록 이름), 통합 보고서에 묶은 지점 열쇠, 그다음 이 기간 보고서 */
 function knownOf(regs: readonly OpsCompanyReg[], briefs: readonly ReportBrief[], index: OpsAssetIndex | null) {
-  return { saved: [...regs, ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index?.companies ?? [] };
+  return { saved: [...regs, ...branchKnown(groupDefsOf(regs)), ...briefs.map((b) => ({ key: b.companyKey, name: b.companyName }))], works: index?.companies ?? [] };
+}
+
+/** 이 보고서의 사본이 지금 등록된 통합 보고서 구성(지점 열쇠·이름 · 대표 계약 업체명)과 다른가 — 통합이 아니었고 지금도 아니면 false */
+function branchesMoved(report: OpsReportRecord, regs: readonly OpsCompanyReg[]): boolean {
+  if (!report.auto) return false;
+  const reg = regs.find((r) => r.key === report.companyKey);
+  const want = reg?.branches.length ? `${branchStamp(reg.branches, true)}#${reg.name}` : '';
+  const have = report.auto.branches?.length ? `${branchStamp(report.auto.branches, true)}#${report.companyName}` : '';
+  return want !== have;
 }
 
 /**
@@ -109,14 +125,20 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
   if (!src.ok) return src;
   const { briefs, reportsTable } = b;
   const groups = groupByCompany(src.tickets, knownOf(regs.list, briefs, idx.ok ? idx.index : null));
+  // 통합 보고서 — 대표 줄 = 지점들을 합친 숫자, 묶인 지점은 따로 줄을 안 냄(그 달에 따로 저장된 보고서가 있을 때만 '통합: X' 로)
+  const defs = groupDefsOf(regs.list);
+  const owners = ownersOf(defs);
+  const merged = new Map(mergeBranches(groups, defs).map((g) => [g.key, g]));
   const groupOf = new Map(groups.map((g) => [g.key, g]));
   const regOf = new Map(regs.list.map((r) => [r.key, r]));
   const briefOf = new Map(briefs.map((x) => [x.companyKey, x]));
-  const active = regs.list.filter((r) => r.active);
+  const own = (r: OpsCompanyReg) => !ownerOf(owners, r.key);
+  const active = regs.list.filter((r) => r.active && own(r));
 
   const keys = new Set([...active.map((r) => r.key), ...briefs.map((x) => x.companyKey), ...(regs.state === 'ok' ? [] : groups.filter((g) => g.flag === '').map((g) => g.key))]);
   const rows: OpsManageRow[] = [...keys].map((key) => {
-    const g = groupOf.get(key);
+    const under = ownerOf(owners, key);
+    const g = (under ? undefined : merged.get(key)) ?? groupOf.get(key);
     const r = regOf.get(key);
     const rep = briefOf.get(key);
     return {
@@ -124,6 +146,8 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
       name: r?.name || g?.name || rep?.companyName || key,
       names: g?.names ?? [],
       reg: regs.state !== 'ok' ? 'unknown' : !r ? 'none' : r.active ? 'active' : 'stopped',
+      ...(r?.branches.length && !under ? { branches: r.branches.length } : {}),
+      ...(under ? { memberOf: regOf.get(under)?.name ?? under } : {}),
       live: { received: g?.received ?? 0, done: g?.done ?? 0, open: g?.open ?? 0 },
       report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, autoCounts: rep.autoCounts, send: rep.send } : null,
     };
@@ -135,8 +159,8 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
     rows,
     cs: src.cs,
     registered: active.length,
-    stopped: regs.list.length - active.length,
-    unregistered: regs.state === 'ok' ? groups.filter((g) => g.flag === '' && !regOf.has(g.key)).length : 0,
+    stopped: regs.list.filter((r) => !r.active && own(r)).length,
+    unregistered: regs.state === 'ok' ? groups.filter((g) => g.flag === '' && !regOf.has(g.key) && !owners.has(g.key)).length : 0,
     truncated: src.truncated,
     reportsTable,
     companiesTable: regs.state,
@@ -157,7 +181,7 @@ export async function loadOpsCandidates(): Promise<OpsCandidatesResult> {
     ),
   ]);
   if (!c.ok) return c;
-  return { ok: true, rows: c.rows, truncated: c.truncated, reportsTable, companiesTable: c.companiesTable, worksNames: c.worksNames };
+  return { ok: true, rows: c.rows, truncated: c.truncated, reportsTable, companiesTable: c.companiesTable, worksNames: c.worksNames, groups: c.groups, branchesReady: c.branchesReady };
 }
 
 /** 고른 업체 등록 — 목록을 서버가 다시 만들어 그 안에 있는 열쇠만(이름도 그 목록 것) */
@@ -169,7 +193,8 @@ export async function registerOpsCompanies(keys: readonly string[], by: string):
   if (c.companiesTable === 'no_table') return { ok: false, code: 'no_table', error: NEED_55 };
   if (c.companiesTable === 'error') return { ok: false, code: 'db_error', error: '등록 업체를 못 읽었어요 — 잠시 뒤 다시 해 보세요' };
   if (c.worksNames === 'error') return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 업체를 정확히 묶을 수 없어요 — 잠시 뒤 다시 해 보세요(등록한 것 없음)' };
-  const picked = c.rows.filter((r) => want.has(r.key) && canRegister(r));
+  // 통합 보고서에 묶인 업체(대표·지점)는 개별 등록하지 않음 — [통합 보고서 등록]에서 관리
+  const picked = c.rows.filter((r) => want.has(r.key) && canRegister(r) && !r.group);
   try {
     const r = await registerCompanies(picked, by);
     console.log(`[ops-report] register want=${want.size} added=${r.added} resumed=${r.resumed} already=${r.already}`);
@@ -213,6 +238,8 @@ export async function checkOpsCompanyDelete(key: string, role: string): Promise<
   try {
     const cur = await readCompany(key);
     if (!cur) return { ok: false, code: 'not_found', error: '등록한 업체가 아니에요 — 이미 지웠을 수 있어요. [조회]를 눌러 목록을 새로 읽어 주세요' };
+    // 통합 보고서 줄을 지우면 지점 연결과 그 변경 이력이 같이 사라짐 — 먼저 풀게 함
+    if (cur.branches.length) return { ok: false, code: 'linked', error: `${cur.name} — 지점 ${cur.branches.length}곳을 묶은 통합 보고서라 삭제할 수 없어요\n\n[+ 업체 등록] → [통합 보고서 등록]에서 지점을 모두 빼 통합을 푼 뒤 다시 해 주세요. 보고서를 더 만들지 않으려면 [설정]에서 [등록 중지]를 눌러 주세요.` };
     const [c, reports] = await Promise.all([loadCandidates(), countReports(key)]);
     if (!c.ok) return { ok: false, code: 'db_error', error: `AS 이력을 확인하지 못해 삭제하지 않았어요 — ${c.error}` };
     const as = c.rows.find((r) => r.key === key);
@@ -261,7 +288,11 @@ async function computeLive(period: string, companyKey: string) {
   ]);
   if (!src.ok) return src;
   const index = idx.ok ? idx.index : null;
-  const group = groupByCompany(src.tickets, knownOf(regs.list, b.briefs, index)).find((g) => g.key === companyKey);
+  // 통합 보고서(대표 열쇠)면 지점들을 합친 묶음 — 묶인 지점 열쇠로 열면 그 지점 접수만(합치지 않음)
+  const defs = groupDefsOf(regs.list);
+  const raw = groupByCompany(src.tickets, knownOf(regs.list, b.briefs, index));
+  const under = ownerOf(ownersOf(defs), companyKey);
+  const group = (under ? raw : mergeBranches(raw, defs)).find((g) => g.key === companyKey);
   const checks = envs.state === 'ok' ? (envs.byKey.get(companyKey) ?? []) : [];
   const reg = regs.list.find((r) => r.key === companyKey);
   const g =
@@ -271,6 +302,8 @@ async function computeLive(period: string, companyKey: string) {
   return {
     ok: true as const,
     group: g,
+    regs: regs.list,
+    memberOf: under ? { key: under, name: regs.list.find((r) => r.key === under)?.name ?? under } : null,
     found: !!group || !!reg || checks.length > 0,
     worksOk: idx.ok,
     csFailed: src.cs.state === 'failed',
@@ -279,15 +312,16 @@ async function computeLive(period: string, companyKey: string) {
 }
 
 /**
- * 예전 부록 모양으로 저장된 보고서(확정 전만)를 새 모양으로 다시 취합해 저장 — 2026-12-17 "수정이 실제 화면에 반영되지 않았어"(저장된 사본을 그대로 열어 예전 부록이 나왔음).
- * [자동 집계 다시 하기]와 같은 일이라 담당자 글·보정은 그대로. 원본을 하나라도 못 읽었으면 **안 바꿈**(멀쩡한 사본을 빈 값으로 덮지 않게) → null.
+ * 확정 전 보고서를 새로 취합해 저장 — why form = 예전 부록 모양(2026-12-17 "수정이 실제 화면에 반영되지 않았어") · branches = 통합 보고서의 지점을 더하거나 뺌(2026-12-21).
+ * [자동 집계 다시 하기]와 같은 일이라 담당자 글·보정은 그대로. 원본을 하나라도 못 읽었으면 **안 바꿈**(멀쩡한 사본을 빈 값으로 덮지 않게) → null. 확정은 절대 안 바꿈.
  */
-async function renewAuto(cur: OpsReportRecord): Promise<{ report: OpsReportRecord; diff: string } | null> {
+async function renewAuto(cur: OpsReportRecord, why: 'form' | 'branches' = 'form'): Promise<{ report: OpsReportRecord; diff: string } | null> {
   if (!cur.auto || cur.status === 'final') return null;
   try {
     const live = await computeLive(cur.period, cur.companyKey);
     if (!live.ok || !live.found || !live.worksOk || live.csFailed || live.auto.linkMiss || live.auto.env.state === 'error') return null;
-    if (cur.auto.counts.received > 0 && live.auto.counts.received === 0) return null;
+    // 모양만 바꾸는데 접수가 0건이 되면 무언가 못 읽은 것 — 지점을 뺀 때는 0건이 맞을 수 있음
+    if (why === 'form' && cur.auto.counts.received > 0 && live.auto.counts.received === 0) return null;
     const report = await updateReportAuto(cur.id, live.auto, live.group.name, { allowReviewed: true });
     if (!report?.auto) return null;
     const [was, now] = [cur.auto, report.auto].map((a) => finalOf(a, cur.manual).auto);
@@ -296,7 +330,7 @@ async function renewAuto(cur: OpsReportRecord): Promise<{ report: OpsReportRecor
       .filter(([, a, b]) => a !== b)
       .map(([k, a, b, unit]) => `${k} ${a === null ? '확인 필요' : `${a}${unit}`} → ${b === null ? '확인 필요' : `${b}${unit}`}`)
       .join(' · ');
-    console.log(`[ops-report] renew ok status=${cur.status}`);
+    console.log(`[ops-report] renew ok why=${why} status=${cur.status}`);
     return { report, diff };
   } catch (err) {
     console.warn(`[ops-report] renew ${codeOfError(err)}`);
@@ -317,14 +351,24 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
     reportsTable = isMissingTable(codeOfError(err)) ? 'no_table' : 'error';
     if (reportsTable === 'error') return dbFail(err, 'detail read');
   }
-  let renewed: string | null = null;
-  if (report?.auto && report.status !== 'final' && !isCurrent(report.auto)) {
-    const r = await renewAuto(report);
+  const regs = await companiesOrNone();
+  const defs = groupDefsOf(regs.list);
+  const under = ownerOf(ownersOf(defs), key);
+  const memberOf = under ? { key: under, name: regs.list.find((r) => r.key === under)?.name ?? under } : null;
+  const def = under ? undefined : defs.find((d) => d.key === key);
+  let renewed: { why: 'form' | 'branches'; diff: string } | null = null;
+  // 통합 보고서의 지점 구성이 사본과 다르면(확정 전만) 지금 구성으로 다시 취합 — 확정은 그때 구성 그대로
+  const moved = !!report && regs.state === 'ok' && branchesMoved(report, regs.list);
+  if (report?.auto && report.status !== 'final' && (!isCurrent(report.auto) || moved)) {
+    const why = moved ? 'branches' : 'form';
+    const r = await renewAuto(report, why);
     if (r) {
       report = r.report;
-      renewed = r.diff;
+      renewed = { why, diff: r.diff };
     }
   }
+  const groupOf = (shown: OpsAuto, rec: OpsReportRecord | null): { branches: { key: string; name: string }[]; stale: boolean } | null =>
+    def || shown.branches?.length ? { branches: (def?.branches ?? []).map((b) => ({ key: b.key, name: b.name })), stale: !!rec && regs.state === 'ok' && branchesMoved(rec, regs.list) } : null;
   if (report?.auto) {
     // 확정 전이면 그 뒤에 고객 환경 파악을 고쳤는지만 봄(고쳤으면 화면이 [자동 집계 다시 하기]를 안내)
     let envNewer = false;
@@ -333,13 +377,16 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
       const now = envs.state === 'ok' ? latestOf(envs.byKey.get(key) ?? []) : '';
       envNewer = now > (report.auto.env.state === 'ok' ? report.auto.env.updatedAt : '');
     }
-    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, renewed, reportsTable };
+    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, renewed, group: groupOf(report.auto, report), memberOf, reportsTable };
   }
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
   if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
-  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, renewed: null, reportsTable };
+  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, renewed: null, group: groupOf(live.auto, null), memberOf, reportsTable };
 }
+
+/** 통합 보고서에 묶인 지점으로는 보고서를 따로 만들거나 다시 집계하지 않음 */
+const memberNo = (m: { name: string }): string => `이 업체는 통합 보고서 「${m.name}」에 묶인 지점이에요 — 통합 보고서에서 만들어 주세요(이 지점 접수는 통합 보고서에 들어가요)`;
 
 /** 초안 하나 만들기(상세 `초안 만들기`·`수정` 처음) — 이미 있으면 그 보고서 */
 export async function createOpsReport(companyKey: string, period: string, by: string): Promise<OpsWriteResult> {
@@ -350,6 +397,7 @@ export async function createOpsReport(companyKey: string, period: string, by: st
     if (existing) return { ok: true, report: existing };
     const live = await computeLive(period, companyKey);
     if (!live.ok) return { ok: false, code: 'db_error', error: live.error };
+    if (live.memberOf) return { ok: false, code: 'invalid', error: memberNo(live.memberOf) };
     if (!live.found) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
     const made = await insertReport({ companyKey, companyName: live.group.name, period, auto: live.auto, via: 'manual', by });
     const r = made ?? (await readReport(companyKey, period));
@@ -476,6 +524,7 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
     if (open) return { ok: false, code: 'invalid', error: `보정한 뒤 자동 취합 원본이 바뀐 이력이 ${open}건 있어요 — 보고서의 [상세 이력 보정]에서 [내 보정 유지]나 [원본 따르기]를 고른 뒤 확정해 주세요`, report: cur };
     const regs = cur.status === 'final' || to === 'final' ? await companiesOrNone() : null;
     const reg = regs?.list.find((r) => r.key === cur.companyKey);
+    if (to === 'final' && regs?.state === 'ok' && branchesMoved(cur, regs.list)) return { ok: false, code: 'invalid', error: '통합 보고서의 지점 구성이 바뀌었는데 이 보고서는 아직 예전 구성이에요 — 목록의 [열기]로 한 번 열어 다시 취합된 내용을 확인한 뒤 확정해 주세요', report: cur };
     let send: 'waiting' | 'none' | undefined;
     let note = '';
     if (cur.status === 'final') {
@@ -491,7 +540,10 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
     } else if (to === 'final' && reg?.active && reg.sendEnabled) send = 'waiting';
     const r = await updateReportStatus(cur, to, actor.by, { send, reason: note });
     // 확정을 푼 예전 보고서도 바로 새 부록으로(못 바꿨으면 화면이 알림)
-    if (r) return { ok: true, report: (r.auto && r.status !== 'final' && !isCurrent(r.auto) ? await renewAuto(r) : null)?.report ?? r };
+    if (r) {
+      const moved = regs?.state === 'ok' && branchesMoved(r, regs.list);
+      return { ok: true, report: (r.auto && r.status !== 'final' && (!isCurrent(r.auto) || moved) ? await renewAuto(r, moved ? 'branches' : 'form') : null)?.report ?? r };
+    }
     const again = await readReportById(id);
     return { ok: false, code: 'conflict', error: '그 사이 다른 곳에서 이 보고서를 고쳤어요 — 다시 읽은 내용을 확인해 주세요', ...(again ? { report: again } : {}) };
   } catch (err) {
@@ -565,11 +617,189 @@ export async function refreshOpsAuto(id: string): Promise<OpsWriteResult> {
     if (cur.status === 'final') return { ok: false, code: 'final', error: '확정된 보고서는 자동 집계를 다시 하지 않아요 — 먼저 `확정 풀기`를 눌러 주세요', report: cur };
     const live = await computeLive(cur.period, cur.companyKey);
     if (!live.ok) return { ok: false, code: 'db_error', error: live.error };
+    if (live.memberOf) return { ok: false, code: 'invalid', error: memberNo(live.memberOf), report: cur };
     const r = await updateReportAuto(cur.id, live.auto, live.found ? live.group.name : cur.companyName, { allowReviewed: true });
     if (r) return { ok: true, report: r };
     const again = await readReportById(id);
     return { ok: false, code: 'final', error: '그 사이 확정되어 자동 집계를 다시 하지 않았어요', ...(again ? { report: again } : {}) };
   } catch (err) {
     return dbFail(err, 'refresh');
+  }
+}
+
+// ───────── 통합 보고서(SQL 69 — 2026-12-21 사용자 작업서 "IT 운영 보고서 통합 계약 업체 기능") ─────────
+
+const NEED_69 = '통합 보고서를 저장할 칸이 아직 없어요 — Supabase SQL Editor 에서 SQL 순서표 69번을 먼저 실행해 주세요(실행 전에는 통합 등록을 막아 두었어요)';
+const GROUP_CONFLICT = '그 사이 다른 곳에서 이 통합 보고서(또는 대표 업체 등록)를 고쳤어요 — 저장하지 않았으니 목록을 새로 읽은 뒤 다시 해 주세요';
+
+/** 화면이 보낸 지점 목록 → 열쇠·이름만(겹친 열쇠는 앞 것) */
+function cleanPicks(v: unknown): { key: string; name: string }[] | null {
+  if (!Array.isArray(v) || v.length > OPS_BRANCHES_MAX + 5) return null;
+  const seen = new Set<string>();
+  const out: { key: string; name: string }[] = [];
+  for (const x of v) {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    const key = String(o.key ?? '').slice(0, 80);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, name: clip(String(o.name ?? '').replace(/\s+/g, ' '), OPS_BRANCH_NAME_MAX) });
+  }
+  return out;
+}
+
+/** 통합 등록·변경 전 공통 확인 — 등록창 목록을 서버가 다시 만듦(화면이 보낸 열쇠는 그 안에 있는 것만) */
+async function groupCandidates(): Promise<{ ok: true; c: Candidates } | { ok: false; code: 'no_table' | 'no_sql' | 'db_error' | 'works'; error: string }> {
+  const c = await loadCandidates();
+  if (!c.ok) return { ok: false, code: 'db_error', error: c.error };
+  if (c.companiesTable === 'no_table') return { ok: false, code: 'no_table', error: NEED_55 };
+  if (c.companiesTable === 'error') return { ok: false, code: 'db_error', error: '등록 업체를 못 읽었어요 — 잠시 뒤 다시 해 보세요' };
+  if (!c.branchesReady) return { ok: false, code: 'no_sql', error: NEED_69 };
+  if (c.worksNames === 'error') return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 지점을 정확히 묶을 수 없어요 — 잠시 뒤 다시 해 보세요(저장한 것 없음)' };
+  return { ok: true, c };
+}
+
+/** 저장 뒤 — 대표 열쇠의 확정 전 보고서를 지금 구성으로 다시 취합(최근 12개까지 — 나머지는 열 때). 확정은 그대로 */
+async function renewGroupReports(key: string): Promise<{ renewed: number; failed: number; kept: number }> {
+  const out = { renewed: 0, failed: 0, kept: 0 };
+  let list: Awaited<ReturnType<typeof listReportsOfKey>>;
+  try {
+    list = await listReportsOfKey(key);
+  } catch (err) {
+    if (!isMissingTable(codeOfError(err))) console.warn(`[ops-report] group reports ${codeOfError(err)}`);
+    return out;
+  }
+  out.kept = list.filter((r) => r.status === 'final').length;
+  for (const b of list.filter((r) => r.status !== 'final').slice(0, 12)) {
+    try {
+      const cur = await readReportById(b.id);
+      if (!cur?.auto || cur.status === 'final') continue;
+      if (await renewAuto(cur, 'branches')) out.renewed += 1;
+      else out.failed += 1;
+    } catch {
+      out.failed += 1;
+    }
+  }
+  return out;
+}
+
+function groupText(head: string, r: { renewed: number; failed: number; kept: number }): string {
+  return [
+    head,
+    r.renewed ? `확정 전 보고서 ${r.renewed}건을 바뀐 지점 구성으로 다시 취합했어요` : '',
+    r.failed ? `확정 전 보고서 ${r.failed}건은 원본을 다 못 읽어 다시 취합하지 못했어요 — 보고서를 열면 다시 시도해요` : '',
+    r.kept ? `확정된 보고서 ${r.kept}건은 확정 당시 그대로 두었어요` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 저장한 뒤 다시 읽어 실제로 그렇게 저장됐는지 */
+async function savedAs(key: string, want: readonly OpsBranch[], name: string): Promise<boolean> {
+  const now = await readCompany(key);
+  return !!now && branchStamp(now.branches, true) === branchStamp(want, true) && (!want.length || now.name === name);
+}
+
+/**
+ * 통합 보고서 만들기 — 담당자가 체크한 지점(2곳 이상)과 그중 대표 1곳 · 대표 계약 업체명. 업체명이 비슷하다고 저절로 묶지 않음.
+ * 대표의 등록 줄이 통합 보고서 줄이 됨(없으면 새로, 중지돼 있으면 다시 사용). 지점들의 따로 등록 줄·ITAS·임대리스트는 안 건드림.
+ */
+export async function makeOpsGroup(input: { name: unknown; rep: unknown; branches: unknown }, by: string): Promise<OpsGroupResult> {
+  const name = clip(String(input.name ?? '').replace(/\s+/g, ' '), OPS_BRANCH_NAME_MAX);
+  if (!name) return { ok: false, code: 'invalid', error: '대표 계약 업체명을 적어 주세요' };
+  const picks = cleanPicks(input.branches);
+  const rep = String(input.rep ?? '').slice(0, 80);
+  if (!picks || picks.length < 2) return { ok: false, code: 'invalid', error: '묶을 지점을 2곳 이상 체크해 주세요' };
+  if (picks.length > OPS_BRANCHES_MAX) return { ok: false, code: 'invalid', error: `한 통합 보고서에는 지점을 ${OPS_BRANCHES_MAX}곳까지 묶을 수 있어요` };
+  if (!picks.some((p) => p.key === rep)) return { ok: false, code: 'invalid', error: '체크한 지점 중에서 대표 계약 업체를 1곳 골라 주세요' };
+  const g = await groupCandidates();
+  if (!g.ok) return g;
+  const rowOf = new Map(g.c.rows.map((r) => [r.key, r]));
+  const bad = picks.filter((p) => !rowOf.get(p.key) || !canRegister(rowOf.get(p.key)!));
+  if (bad.length) return { ok: false, code: 'invalid', error: `목록에 없거나 업체명이 없는 업체가 있어요(${bad.length}곳) — 목록을 새로 읽은 뒤 다시 골라 주세요` };
+  const taken = picks.map((p) => rowOf.get(p.key)!).filter((r) => r.group);
+  if (taken.length) return { ok: false, code: 'invalid', error: `이미 다른 통합 보고서에 묶인 업체가 있어요 — ${taken.map((r) => `${r.name}(통합: ${r.group!.name})`).join(', ')}` };
+  const at = new Date().toISOString();
+  const ordered = [...picks.filter((p) => p.key === rep), ...picks.filter((p) => p.key !== rep)];
+  const branches: OpsBranch[] = ordered.map((p) => ({ key: p.key, name: p.name || rowOf.get(p.key)!.name, at, by }));
+  try {
+    const cur = await readCompany(rep);
+    if (cur?.branches.length) return { ok: false, code: 'conflict', error: GROUP_CONFLICT };
+    const log: OpsBranchLog[] = [{ at, by, act: 'make', key: rep, name, ...(cur ? { from: cur.name } : {}) }, ...branches.map((b): OpsBranchLog => ({ at, by, act: 'add', key: b.key, name: b.name }))];
+    const saved = await writeGroup(cur, rep, { name, branches }, log, by);
+    if (!saved) return { ok: false, code: 'conflict', error: GROUP_CONFLICT };
+    if (!(await savedAs(rep, branches, name))) return { ok: false, code: 'db_error', error: '저장한 뒤 다시 읽었더니 다르게 저장돼 있어요 — 목록을 새로 읽어 확인해 주세요' };
+    const r = await renewGroupReports(rep);
+    console.log(`[ops-report] group make branches=${branches.length} renewed=${r.renewed} failed=${r.failed} kept=${r.kept}`);
+    return { ok: true, group: null, text: groupText(`「${name}」 통합 보고서로 지점 ${branches.length}곳을 묶었어요 — 다음 월간 보고서부터 1개로 만들어요`, r) };
+  } catch (err) {
+    const code = codeOfError(err);
+    if (code === '42703' || code === 'PGRST204') return { ok: false, code: 'no_sql', error: NEED_69 };
+    return dbFail(err, 'group make', NEED_55, '통합 보고서를 저장하지 못했어요');
+  }
+}
+
+/**
+ * 통합 보고서 바꾸기 — 화면이 보낸 지점 목록 전체(대표 포함)와 대표 계약 업체명을 지금과 견줘 추가·제외·이름 변경을 이력에 남김.
+ * 대표는 뺄 수 없음(대표를 바꾸려면 통합을 풀고 다시). 대표만 남기면 통합 풂(대표 줄은 대표 지점 이름의 개별 등록으로 돌아감). rev 가 같을 때만.
+ */
+export async function changeOpsGroup(input: { key: unknown; rev: unknown; name: unknown; branches: unknown }, by: string): Promise<OpsGroupResult> {
+  const key = String(input.key ?? '').slice(0, 80);
+  const name = clip(String(input.name ?? '').replace(/\s+/g, ' '), OPS_BRANCH_NAME_MAX);
+  const picks = cleanPicks(input.branches);
+  if (!key || !picks) return { ok: false, code: 'invalid', error: '바꿀 내용이 맞지 않아요 — 목록을 새로 읽은 뒤 다시 해 주세요' };
+  if (!name) return { ok: false, code: 'invalid', error: '대표 계약 업체명을 적어 주세요' };
+  if (picks.length > OPS_BRANCHES_MAX) return { ok: false, code: 'invalid', error: `한 통합 보고서에는 지점을 ${OPS_BRANCHES_MAX}곳까지 묶을 수 있어요` };
+  if (!picks.some((p) => p.key === key)) return { ok: false, code: 'invalid', error: '대표 계약 업체는 뺄 수 없어요 — 대표를 바꾸려면 통합을 푼 뒤 다시 만들어 주세요' };
+  const g = await groupCandidates();
+  if (!g.ok) return g;
+  try {
+    const cur = await readCompany(key);
+    if (!cur?.branches.length) return { ok: false, code: 'not_found', error: '통합 보고서를 찾지 못했어요 — 이미 풀었을 수 있어요. 목록을 새로 읽어 주세요' };
+    if (cur.rev !== Number(input.rev)) return { ok: false, code: 'conflict', error: GROUP_CONFLICT };
+    const rowOf = new Map(g.c.rows.map((r) => [r.key, r]));
+    const had = new Map(cur.branches.map((b) => [b.key, b]));
+    const added = picks.filter((p) => !had.has(p.key));
+    const bad = added.filter((p) => !rowOf.get(p.key) || !canRegister(rowOf.get(p.key)!));
+    if (bad.length) return { ok: false, code: 'invalid', error: `목록에 없거나 업체명이 없는 업체가 있어요(${bad.length}곳) — 목록을 새로 읽은 뒤 다시 골라 주세요` };
+    const taken = added.map((p) => rowOf.get(p.key)!).filter((r) => r.group && r.group.key !== key);
+    if (taken.length) return { ok: false, code: 'invalid', error: `이미 다른 통합 보고서에 묶인 업체가 있어요 — ${taken.map((r) => `${r.name}(통합: ${r.group!.name})`).join(', ')}` };
+    const at = new Date().toISOString();
+    const log: OpsBranchLog[] = [];
+    const next: OpsBranch[] = [...picks.filter((p) => p.key === key), ...picks.filter((p) => p.key !== key)].map((p) => {
+      const old = had.get(p.key);
+      if (!old) {
+        const b = { key: p.key, name: p.name || rowOf.get(p.key)!.name, at, by };
+        log.push({ at, by, act: 'add', key: b.key, name: b.name });
+        return b;
+      }
+      const nm = p.name || old.name;
+      if (nm !== old.name) log.push({ at, by, act: 'rename', key: old.key, name: nm, from: old.name, to: nm });
+      return { ...old, name: nm };
+    });
+    for (const b of cur.branches) if (!picks.some((p) => p.key === b.key)) log.push({ at, by, act: 'drop', key: b.key, name: b.name });
+    const end = next.length < 2;
+    if (!end && name !== cur.name) log.push({ at, by, act: 'title', key, name, from: cur.name, to: name });
+    // 대표만 남음 = 통합 풂 → 대표 줄은 대표 지점 이름의 개별 등록으로
+    const repName = next[0]?.name || cur.name;
+    if (end) log.push({ at, by, act: 'end', key, name: cur.name, to: repName });
+    if (!log.length) return { ok: true, group: null, text: '바뀐 것이 없어요' };
+    const want = end ? [] : next;
+    const saved = await writeGroup(cur, key, { name: end ? repName : name, branches: want }, log, by);
+    if (!saved) return { ok: false, code: 'conflict', error: GROUP_CONFLICT };
+    if (!(await savedAs(key, want, name))) return { ok: false, code: 'db_error', error: '저장한 뒤 다시 읽었더니 다르게 저장돼 있어요 — 목록을 새로 읽어 확인해 주세요' };
+    const r = await renewGroupReports(key);
+    const parts = [
+      log.filter((x) => x.act === 'add').length ? `지점 ${log.filter((x) => x.act === 'add').length}곳 추가` : '',
+      log.filter((x) => x.act === 'drop').length ? `지점 ${log.filter((x) => x.act === 'drop').length}곳 제외` : '',
+      log.filter((x) => x.act === 'rename').length ? `지점 이름 ${log.filter((x) => x.act === 'rename').length}곳 변경` : '',
+      log.some((x) => x.act === 'title') ? '대표 계약 업체명 변경' : '',
+    ].filter(Boolean);
+    console.log(`[ops-report] group change acts=${log.length} end=${end} renewed=${r.renewed} failed=${r.failed} kept=${r.kept}`);
+    const head = end ? `「${cur.name}」 통합을 풀었어요 — 묶었던 지점은 다시 따로 보여요(따로 등록한 지점만 월간 보고서가 따로 만들어져요)` : `「${name}」 통합 보고서를 바꿨어요 — ${parts.join(' · ')}`;
+    return { ok: true, group: null, text: groupText(head, r) };
+  } catch (err) {
+    const code = codeOfError(err);
+    if (code === '42703' || code === 'PGRST204') return { ok: false, code: 'no_sql', error: NEED_69 };
+    return dbFail(err, 'group change', NEED_55, '통합 보고서를 저장하지 못했어요');
   }
 }

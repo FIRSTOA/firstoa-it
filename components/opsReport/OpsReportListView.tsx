@@ -251,6 +251,8 @@ export default function OpsReportListView({
             {r.name}
           </span>
           {r.reg === 'stopped' || (r.reg === 'none' && manageReady) ? <span className="opr-co-sub">{r.reg === 'stopped' ? '등록 중지' : '등록 안 한 업체'}</span> : null}
+          {r.branches ? <span className="opr-co-sub grp">통합 보고서 · 지점 {r.branches}곳</span> : null}
+          {r.memberOf ? <span className="opr-co-sub warn">통합 「{r.memberOf}」에 묶인 지점 — 따로 저장된 보고서</span> : null}
         </td>
         <td>{periodLabel(loaded)}</td>
         <td>

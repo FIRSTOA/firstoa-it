@@ -37,6 +37,8 @@ async function Body({ companyKey, period, edit }: { companyKey: string; period: 
       initialLive={d.live}
       initialEnvNewer={d.envNewer}
       initialRenewed={d.renewed}
+      group={d.group}
+      memberOf={d.memberOf}
       reportsTable={d.reportsTable}
       startEdit={edit}
       today={kstYmd(Date.now())}

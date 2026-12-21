@@ -12,6 +12,7 @@ import 'server-only';
  */
 import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
 import { assetKey, type OwnedAsset } from './aggregate';
+import { branchStamp } from './branches';
 import { cleanFix, finalOf, OPS_LOG_TEXT_MAX } from './lines';
 import { fitChanges, manualTooBig, MANUAL_CHARS_BIG } from './sections';
 import {
@@ -399,7 +400,8 @@ export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
   return out;
 }
 
-export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number; list: OwnedAsset[] | null };
+/** sig = 그 달 사본의 지점 구성 도장(branches.branchStamp — 보통 업체 '') — 지금과 다르면 앞 달 비교를 안 함(지점을 더하거나 뺀 달) */
+export type PrevAssets = { totalOnly: boolean; total: number; desktop: number; laptop: number; monitor: number; list: OwnedAsset[] | null; sig: string };
 
 /**
  * 앞 기간 보고서들의 관리 자산(변동 비교에 쓰는 칸만). 대수 = 담당자가 적은 수(합계만 — totalOnly) → 상세 이력을 보정한 수 → 임대리스트로 센 수.
@@ -413,29 +415,31 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
     if (!part.length) continue;
     const { data, error } = await db()
       .from(OPS_REPORTS_TABLE)
-      .select('id, company_key, assets:auto->assets, rows:auto->assetRows, codes:auto->assetCodes, of:auto->assetOf, lines:auto->assetLines, manual_total:manual->assetTotal, fixes:manual->fixes')
+      .select('id, company_key, assets:auto->assets, rows:auto->assetRows, codes:auto->assetCodes, of:auto->assetOf, lines:auto->assetLines, branches:auto->branches, manual_total:manual->assetTotal, fixes:manual->fixes')
       .eq('period', period)
       .in('company_key', part);
     check(error);
-    const rows = (data ?? []) as unknown as { id: string; company_key: string; assets: unknown; rows: unknown; codes: unknown; of: unknown; lines: unknown; manual_total: unknown; fixes: unknown }[];
+    const rows = (data ?? []) as unknown as { id: string; company_key: string; assets: unknown; rows: unknown; codes: unknown; of: unknown; lines: unknown; branches: unknown; manual_total: unknown; fixes: unknown }[];
     const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes)).map((r) => r.id));
     for (const r of rows) {
+      const brs = (Array.isArray(r.branches) ? r.branches : []).map((b) => ({ key: String((b as { key?: unknown })?.key ?? '') })).filter((b) => b.key);
+      const sig = branchStamp(brs);
       const mt = r.manual_total;
       const now = (Array.isArray(r.lines) ? (r.lines as NonNullable<OpsAuto['assetLines']>) : []).filter((x) => x?.kind === 'now');
       const of = Array.isArray(r.of) ? r.of : [];
       const counted = r.assets as OpsAuto['assets'] | null;
       const each = (Array.isArray(r.rows) ? (r.rows as OpsAssetRow[]) : [])
         .filter((x) => x?.[0]?.[0] === 'x')
-        .map(([id, no, item, maker, model, place, state, sn]): OwnedAsset => ({ code: assetKey(no) || `#${id.slice(1)}`, id: id.slice(1), no, item, maker, model, place, state, sn }));
+        .map(([id, no, item, maker, model, place, state, sn, br]): OwnedAsset => ({ code: assetKey(no) || `#${id.slice(1)}`, id: id.slice(1), no, item, maker, model, place, state, sn, ...(br && brs[Number(br)] ? { br: brs[Number(br)].key } : {}) }));
       // 센 대수와 담은 줄 수가 다르면(다 못 담음·업체명이 달라 목록을 안 담음) 못 견줌
       const list = Array.isArray(r.rows) ? (counted?.state === 'ok' && counted.total === each.length ? each : null) : Array.isArray(r.codes) ? r.codes.map((c, j): OwnedAsset => ({ code: String(c), item: now[of[j]]?.item ?? '', model: now[of[j]]?.model ?? '' })) : null;
       if (typeof mt === 'number' && Number.isInteger(mt) && mt >= 0) {
-        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, list });
+        out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, list, sig });
         continue;
       }
       const a = finals.get(r.id)?.assets ?? (r.assets as OpsAuto['assets'] | null);
       if (a && typeof a === 'object' && a.state === 'ok') {
-        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, list });
+        out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, list, sig });
       }
     }
   }
@@ -453,6 +457,13 @@ export async function countReports(companyKey: string): Promise<number> {
   const { data, error } = await db().from(OPS_REPORTS_TABLE).select('id').eq('company_key', companyKey).limit(1000);
   check(error);
   return (data ?? []).length;
+}
+
+/** 이 업체의 보고서들(모든 기간 · id·기간·상태만) — 통합 보고서 지점을 바꾼 뒤 확정 전 보고서를 다시 취합할 때 */
+export async function listReportsOfKey(companyKey: string): Promise<{ id: string; period: string; status: OpsReportStatus }[]> {
+  const { data, error } = await db().from(OPS_REPORTS_TABLE).select('id, period, status').eq('company_key', companyKey).order('period', { ascending: false }).limit(240);
+  check(error);
+  return ((data ?? []) as { id: string; period: string; status: unknown }[]).map((r) => ({ id: r.id, period: r.period, status: statusOf(String(r.status)) }));
 }
 
 export async function readReportById(id: string): Promise<OpsReportRecord | null> {

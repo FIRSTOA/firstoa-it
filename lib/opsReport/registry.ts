@@ -8,17 +8,38 @@ import 'server-only';
  * - 중지 = active false(줄·설정·지난 보고서·전송 기록 그대로). ITAS·works 에 쓰지 않음.
  * - 삭제 = 잘못 등록한 업체의 이 표 한 줄만(deleteCompany — 이어진 AS 이력·보고서가 없고 관리자일 때만, 판단은 query.deleteOpsCompany).
  * - recipient(고객 수신처)는 로그·목록에 넣지 않음.
+ * - 통합 보고서(SQL 69 — branches·branch_log 칸): 대표 열쇠의 등록 줄에 묶은 지점들을 적음(writeGroup). 지점들의 따로 등록 줄은 안 건드림.
+ *   칸이 아직 없으면(SQL 69 전) 칸 없이 다시 읽고 branchesReady false — 화면은 통합 등록을 막고 SQL 을 안내.
  */
 import { createAdminClient, OPS_COMPANIES_TABLE } from '@/lib/supabase/server';
 import { groupByCompany } from './aggregate';
 import { loadOpsAssetIndex } from './assets';
+import { branchKnown, cleanBranches, cleanBranchLog, groupDefsOf, ownersOf } from './branches';
 import { companyFlagOf, NO_NAME_KEY } from './company';
 import { readAllVendors } from './source';
 import { causeOf, cleanName, clip, codeOfError, isMissingTable, methodOf, OpsStoreError } from './store';
-import { OPS_RECIPIENT_MAX, type OpsCandidate, type OpsCompanyPatch, type OpsCompanyReg, type OpsTableState } from './types';
+import { OPS_RECIPIENT_MAX, type OpsBranch, type OpsBranchLog, type OpsCandidate, type OpsCompanyPatch, type OpsCompanyReg, type OpsGroupView, type OpsTableState } from './types';
 
-const COLS =
+const BASE_COLS =
   'company_key, company_name, active, auto_generate, send_enabled, manager, send_method, recipient, send_day, rev, created_by, created_at, updated_by, updated_at, stopped_by, stopped_at';
+const COLS = `${BASE_COLS}, branches`;
+
+/** branches 칸이 아직 없음(SQL 69 전) — 읽기 42703 · 쓰기 PGRST204 */
+export function isMissingColumn(code: string): boolean {
+  return code === '42703' || code === 'PGRST204';
+}
+
+/** COLS 로 읽어 보고, branches 칸이 없으면 칸 없이 다시 — ready = 칸이 있음 */
+async function withCols<T>(run: (cols: string) => PromiseLike<{ data: T; error: { code?: string | null; message?: string } | null }>): Promise<{ data: T; ready: boolean }> {
+  const first = await run(COLS);
+  if (!first.error || !isMissingColumn(String(first.error.code ?? ''))) {
+    check(first.error);
+    return { data: first.data, ready: true };
+  }
+  const second = await run(BASE_COLS);
+  check(second.error);
+  return { data: second.data, ready: false };
+}
 
 type Row = {
   company_key: string;
@@ -37,6 +58,7 @@ type Row = {
   updated_at: string;
   stopped_by: string;
   stopped_at: string | null;
+  branches?: unknown;
 };
 
 function check(error: { code?: string | null } | null | undefined): void {
@@ -61,68 +83,168 @@ function toReg(r: Row): OpsCompanyReg {
     updatedAt: r.updated_at,
     stoppedBy: r.stopped_by ?? '',
     stoppedAt: r.stopped_at,
+    branches: cleanBranches(r.branches, r.company_key, r.company_name || r.company_key),
   };
+}
+
+/** 등록 업체 전부(중지 포함) + branches 칸이 있나 — 표가 없으면 던짐(OpsStoreError) */
+async function readAll(): Promise<{ list: OpsCompanyReg[]; ready: boolean }> {
+  const out: OpsCompanyReg[] = [];
+  let ready = true;
+  for (let start = 0; start < 10_000; start += 1000) {
+    const { data, ready: r } = await withCols((cols) => createAdminClient().from(OPS_COMPANIES_TABLE).select(cols).order('company_key').range(start, start + 999));
+    ready &&= r;
+    const rows = (data ?? []) as unknown as Row[];
+    for (const x of rows) out.push(toReg(x));
+    if (rows.length < 1000) break;
+  }
+  return { list: out, ready };
 }
 
 /** 등록 업체 전부(중지 포함) — 표가 없으면 던짐(OpsStoreError) */
 export async function listCompanies(): Promise<OpsCompanyReg[]> {
-  const out: OpsCompanyReg[] = [];
-  for (let start = 0; start < 10_000; start += 1000) {
-    const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).select(COLS).order('company_key').range(start, start + 999);
-    check(error);
-    const rows = (data ?? []) as unknown as Row[];
-    for (const r of rows) out.push(toReg(r));
-    if (rows.length < 1000) break;
-  }
-  return out;
+  return (await readAll()).list;
 }
 
-/** 등록 업체(표가 없거나 못 읽으면 빈 목록 + 상태) — 목록·상세가 이것 때문에 멈추지 않게 */
-export async function companiesOrNone(): Promise<{ list: OpsCompanyReg[]; state: OpsTableState }> {
+/** 등록 업체(표가 없거나 못 읽으면 빈 목록 + 상태) — 목록·상세가 이것 때문에 멈추지 않게. branchesReady = SQL 69 를 실행함 */
+export async function companiesOrNone(): Promise<{ list: OpsCompanyReg[]; state: OpsTableState; branchesReady: boolean }> {
   try {
-    return { list: await listCompanies(), state: 'ok' };
+    const { list, ready } = await readAll();
+    return { list, state: 'ok', branchesReady: ready };
   } catch (err) {
     const missing = isMissingTable(codeOfError(err));
     if (!missing) console.warn(`[ops-report] companies ${codeOfError(err)}`);
-    return { list: [], state: missing ? 'no_table' : 'error' };
+    return { list: [], state: missing ? 'no_table' : 'error', branchesReady: false };
   }
 }
 
 export async function readCompany(key: string): Promise<OpsCompanyReg | null> {
-  const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).select(COLS).eq('company_key', key).maybeSingle();
+  const { data } = await withCols((cols) => createAdminClient().from(OPS_COMPANIES_TABLE).select(cols).eq('company_key', key).maybeSingle());
+  return data ? toReg(data as unknown as Row) : null;
+}
+
+/** 통합 보고서 변경 이력(최근 것부터) — 대표 열쇠마다. 칸이 없거나 못 읽으면 빈 이력(목록은 멈추지 않음) */
+export async function readBranchLogs(keys: readonly string[], max = 100): Promise<Map<string, OpsBranchLog[]>> {
+  const out = new Map<string, OpsBranchLog[]>();
+  if (!keys.length) return out;
+  const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).select('company_key, branch_log').in('company_key', [...keys]);
+  if (error) {
+    console.warn(`[ops-report] branch log ${String(error.code ?? '?').slice(0, 12)}`);
+    return out;
+  }
+  for (const r of (data ?? []) as { company_key: string; branch_log: unknown }[]) out.set(r.company_key, cleanBranchLog(r.branch_log, max));
+  return out;
+}
+
+/** 한 줄의 변경 이력 전부(오래된 것부터 — 덧붙여 쓸 때). 칸이 없으면 던짐 */
+async function readLogRaw(key: string): Promise<unknown[]> {
+  const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).select('branch_log').eq('company_key', key).maybeSingle();
+  check(error);
+  const raw = (data as { branch_log?: unknown } | null)?.branch_log;
+  return Array.isArray(raw) ? raw : [];
+}
+
+/** 변경 이력 칸 한도(SQL 69 검사 200,000자 · 약 1,000건) — 이력은 지우지 않으므로 넘치면 저장을 멈추고 까닭을 보임(오래된 것을 빼지 않음) */
+const LOG_CHARS_MAX = 150_000;
+function fitLog(list: readonly unknown[]): unknown[] {
+  if (JSON.stringify(list).length > LOG_CHARS_MAX) throw new OpsStoreError('log_full', '지점 변경 이력이 가득 찼어요(약 1,000건). 이력을 지우지 않으려고 저장을 멈췄어요 — 팀장에게 알려 주세요');
+  return [...list];
+}
+
+/**
+ * 통합 보고서 저장 — cur = 대표 열쇠의 지금 등록 줄(없으면 새 줄), rev 가 같을 때만. 지점이 대표만 남으면 branches [] = 통합 풂.
+ * 이력(add)은 지금 이력 뒤에 덧붙임(지우지 않음). 바뀐 줄이 없으면 null(그 사이 다른 곳에서 고침 · 같은 열쇠를 누가 먼저 등록).
+ */
+export async function writeGroup(
+  cur: OpsCompanyReg | null,
+  repKey: string,
+  next: { name: string; branches: readonly OpsBranch[] },
+  add: readonly OpsBranchLog[],
+  by: string,
+): Promise<OpsCompanyReg | null> {
+  const sb = createAdminClient();
+  const name = Array.from(next.name).slice(0, 120).join('');
+  const branches = next.branches.map((b) => ({ key: b.key, name: b.name, at: b.at, by: b.by }));
+  if (!cur) {
+    const { data, error } = await sb
+      .from(OPS_COMPANIES_TABLE)
+      .insert({ company_key: repKey, company_name: name, branches, branch_log: fitLog(add), created_by: by, updated_by: by })
+      .select(COLS)
+      .maybeSingle();
+    if (error && String(error.code) === '23505') return null;
+    check(error);
+    return data ? toReg(data as unknown as Row) : null;
+  }
+  const log = fitLog([...(await readLogRaw(cur.key)), ...add]);
+  const row: Record<string, unknown> = { company_name: name, branches, branch_log: log, rev: cur.rev + 1, updated_by: by };
+  // 새로 묶을 때 중지돼 있던 줄이면 다시 사용(업체 등록의 '다시 사용'과 같음) — 바꾸기·풀기는 사용 여부를 안 건드림
+  if (!cur.branches.length && branches.length && !cur.active) Object.assign(row, { active: true, stopped_by: '', stopped_at: null });
+  const { data, error } = await sb.from(OPS_COMPANIES_TABLE).update(row).eq('company_key', cur.key).eq('rev', cur.rev).select(COLS).maybeSingle();
   check(error);
   return data ? toReg(data as unknown as Row) : null;
 }
 
-export type Candidates = { rows: OpsCandidate[]; truncated: boolean; companiesTable: OpsTableState; worksNames: 'ok' | 'error' };
+export type Candidates = { rows: OpsCandidate[]; truncated: boolean; companiesTable: OpsTableState; worksNames: 'ok' | 'error'; groups: OpsGroupView[]; branchesReady: boolean };
 
 /** 등록창 목록 — 미등록(접수 많은 순) → 중지 → 등록됨 */
 export async function loadCandidates(): Promise<({ ok: true } & Candidates) | { ok: false; code: 'no_table' | 'db_error'; error: string }> {
   const [src, regs, idx] = await Promise.all([readAllVendors(), companiesOrNone(), loadOpsAssetIndex()]);
   if (!src.ok) return src;
   const regOf = new Map(regs.list.map((r) => [r.key, r]));
-  const groups = groupByCompany(src.tickets, { saved: regs.list, works: idx.ok ? idx.index.companies : [] });
+  // 지점은 합치지 않고 따로(지점별 접수 건수를 보여 줌) — 묶은 지점 열쇠는 저장된 열쇠로 넣어 같은 열쇠로 잡히게
+  const defs = groupDefsOf(regs.list);
+  const groups = groupByCompany(src.tickets, { saved: [...regs.list, ...branchKnown(defs)], works: idx.ok ? idx.index.companies : [] });
   const stateOf = (key: string): OpsCandidate['state'] => {
     const r = regOf.get(key);
     return !r ? 'new' : r.active ? 'active' : 'stopped';
   };
-  const rows: OpsCandidate[] = groups.map((g) => ({
-    key: g.key,
-    name: regOf.get(g.key)?.name ?? g.name,
-    names: g.names,
-    flag: g.flag,
-    similar: g.similar,
-    received: g.received,
-    lastDate: g.tickets.reduce((m, t) => (t.receiptDate > m ? t.receiptDate : m), ''),
-    state: stateOf(g.key),
-  }));
+  const owners = ownersOf(defs);
+  const groupOf = (key: string): OpsCandidate['group'] => {
+    const o = owners.get(key);
+    return o ? { key: o, name: regOf.get(o)?.name ?? o, rep: o === key } : undefined;
+  };
+  const lastOf = (g: (typeof groups)[number]) => g.tickets.reduce((m, t) => (t.receiptDate > m ? t.receiptDate : m), '');
+  const rows: OpsCandidate[] = groups.map((g) => {
+    const grp = groupOf(g.key);
+    return {
+      key: g.key,
+      name: regOf.get(g.key)?.name ?? g.name,
+      names: g.names,
+      flag: g.flag,
+      similar: g.similar,
+      received: g.received,
+      lastDate: lastOf(g),
+      state: stateOf(g.key),
+      ...(grp ? { group: grp } : {}),
+    };
+  });
   const seen = new Set(rows.map((r) => r.key));
   for (const r of regs.list) {
-    if (!seen.has(r.key)) rows.push({ key: r.key, name: r.name, names: [], flag: companyFlagOf(r.key), similar: [], received: 0, lastDate: '', state: r.active ? 'active' : 'stopped' });
+    const grp = groupOf(r.key);
+    if (!seen.has(r.key)) rows.push({ key: r.key, name: r.name, names: [], flag: companyFlagOf(r.key), similar: [], received: 0, lastDate: '', state: r.active ? 'active' : 'stopped', ...(grp ? { group: grp } : {}) });
   }
   const order = { new: 0, stopped: 1, active: 2 };
   rows.sort((a, b) => order[a.state] - order[b.state] || b.received - a.received || a.name.localeCompare(b.name, 'ko'));
-  return { ok: true, rows, truncated: src.truncated, companiesTable: regs.state, worksNames: idx.ok ? 'ok' : 'error' };
+  // 통합 보고서마다 — 지점별 ITAS 전체 기간 접수 건수 · 변경 이력
+  const byKey = new Map(groups.map((g) => [g.key, g]));
+  const logs = regs.branchesReady ? await readBranchLogs(defs.map((d) => d.key)) : new Map<string, OpsBranchLog[]>();
+  const views: OpsGroupView[] = defs.map((d) => {
+    const reg = regOf.get(d.key)!;
+    return {
+      key: d.key,
+      name: d.name,
+      active: reg.active,
+      rev: reg.rev,
+      branches: d.branches.map((b) => {
+        const g = byKey.get(b.key);
+        // 대표의 등록 줄 = 이 통합 보고서 줄 → 대표는 통합 줄의 상태
+        const st: 'new' | 'active' | 'stopped' = b.key === d.key ? (reg.active ? 'active' : 'stopped') : stateOf(b.key);
+        return { ...b, names: g?.names ?? [], received: g?.received ?? 0, lastDate: g ? lastOf(g) : '', reg: st };
+      }),
+      log: logs.get(d.key) ?? [],
+    };
+  });
+  return { ok: true, rows, truncated: src.truncated, companiesTable: regs.state, worksNames: idx.ok ? 'ok' : 'error', groups: views, branchesReady: regs.branchesReady };
 }
 
 /** 고른 업체 등록 — 없으면 새 줄(업체 열쇠 유일 — 두 번 눌러도 하나), 중지된 줄이면 다시 사용(설정 그대로) */
@@ -183,8 +305,7 @@ export async function updateCompany(cur: OpsCompanyReg, patch: OpsCompanyPatch, 
     row.stopped_by = patch.active ? '' : by;
     row.stopped_at = patch.active ? null : new Date().toISOString();
   }
-  const { data, error } = await createAdminClient().from(OPS_COMPANIES_TABLE).update(row).eq('company_key', cur.key).eq('rev', cur.rev).select(COLS).maybeSingle();
-  check(error);
+  const { data } = await withCols((cols) => createAdminClient().from(OPS_COMPANIES_TABLE).update(row).eq('company_key', cur.key).eq('rev', cur.rev).select(cols).maybeSingle());
   return data ? toReg(data as unknown as Row) : null;
 }
 

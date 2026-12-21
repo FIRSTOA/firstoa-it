@@ -535,7 +535,7 @@ select '일' as "무엇",
 --     새 트리거 it_ops_reports_log 위 기록을 DB 가 저절로 남김 — 상태만 바뀌고 기록이 빠지는 일이 없게(한 트랜잭션)
 --   **확정 전에는 전송할 수 없음**을 DB 검사(it_ops_reports_send_final)로도 막습니다.
 --
--- 실행 방법: 이 블록("-- 블록 C (2026-12-16)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 방법: 이 블록("-- 블록 C (2026-12-16)" 줄부터 아래 "-- 블록 D (2026-12-17)" 머리 줄 앞까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
 -- 실행 전에도 앱이 도나요: 네. 관리 화면이 "SQL 55번 먼저" 띠를 보이고 업체 등록·전송 기록만 막힙니다. 49번만 실행한 상태면 보고서 저장·상태는 됩니다.
 -- 여러 번 실행해도 안전합니다: create table if not exists / add column if not exists / 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦.
 --   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면 그 줄들 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
@@ -844,7 +844,7 @@ $$;
 --   한 달에 수십 건을 고치면 담당자 칸(it_ops_reports.manual)의 글자 수 검사(4만 자)에 걸릴 수 있습니다. 그 검사의 숫자만 20만으로 올립니다
 --   (자동 집계 칸 auto 와 같은 한도). 새 표·새 칸·새 권한 없음. 저장된 보고서는 한 줄도 안 바뀝니다.
 --
--- 실행 방법: 이 블록("-- 블록 E (2026-12-17)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 방법: 이 블록("-- 블록 E (2026-12-17)" 줄부터 아래 "-- 블록 F (2026-12-21)" 머리 줄 앞까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
 -- 실행 전에도 앱이 도나요: 네. 보정 저장·집계·PDF 가 모두 됩니다. 고친 것이 아주 많은 보고서만 오래된 변경 이력이 먼저 빠지고(빠진 수는 화면에 나옴),
 --   이력을 다 빼도 안 들어가면 저장하지 않고 "SQL 순서표 63번" 안내가 나옵니다.
 -- 여러 번 실행해도 안전합니다(같은 이름으로 지우고 바로 다시 만듦 — DO 블록 하나 = 한 트랜잭션). Editor 가 "위험한 작업" 창을 띄워도 그대로 실행하세요.
@@ -862,3 +862,56 @@ begin
     check (jsonb_typeof(manual) = 'object' and char_length(manual::text) <= 200000);
 end
 $$;
+
+
+-- ==================================================================
+-- 블록 F (2026-12-21) — 통합 보고서: 여러 지점을 대표 계약 업체 하나로 묶는 칸 둘(it_ops_companies.branches · branch_log)
+--   순서표 69번. 55번(블록 C — 업체 표)이 먼저. 49·50·60·63번과는 상관없습니다.
+--
+-- 목적(쉬운 말):
+--   계약은 한 곳인데 ITAS 에는 지점마다 다른 업체명으로 들어와 월간 보고서가 지점 수만큼 갈렸습니다.
+--   담당자가 [+ 업체 등록] → [통합 보고서 등록]에서 체크한 지점만, 대표 계약 업체의 등록 줄에 적어 두고 보고서를 1개로 만듭니다.
+--   - branches   = 묶은 지점들(대표 포함, ITAS 업체 열쇠 · 보고서에 보이는 지점 이름 · 묶은 때·사람). 비어 있으면 보통 업체.
+--   - branch_log = 지점 연결 변경 이력(만듦·추가·제외·이름 변경·대표 계약 업체명 변경·통합 풂) — 앱은 덧붙이기만 하고 지우지 않습니다.
+--   새 표·새 권한 없음(블록 C 의 표 권한 그대로). 이미 있는 줄은 빈 목록([])으로 채워질 뿐 한 글자도 안 바뀝니다.
+--   ITAS·FIRSTOA CS·임대리스트·저장된 보고서는 건드리지 않습니다.
+--
+-- 실행 방법: 이 블록("-- 블록 F (2026-12-21)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 전에도 앱이 도나요: 네. 보고서·업체 등록은 예전과 같고, [통합 보고서 등록] 탭만 "SQL 순서표 69번 먼저" 안내와 함께 막혀 있습니다(저장되는 것처럼 보이지 않게).
+-- 여러 번 실행해도 안전합니다(칸은 없을 때만 더하고, 검사는 같은 이름으로 지우고 바로 다시 만듦 — DO 블록 하나 = 한 트랜잭션).
+--   같은 이름의 칸이 다른 모양으로 이미 있으면 아무것도 바꾸지 않고 멈춥니다. Editor 가 "위험한 작업" 창을 띄워도 그대로 실행하세요.
+--
+-- 되돌리기(통합 보고서를 모두 푼 뒤에만 — 묶음과 이력이 지워집니다):
+--   alter table public.it_ops_companies drop column branch_log, drop column branches;
+-- ==================================================================
+do $$
+declare
+  t text;
+begin
+  if to_regclass('public.it_ops_companies') is null then
+    raise exception '등록 업체 표(it_ops_companies)가 아직 없어요 — 순서표 55번(이 파일의 블록 C)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  -- 이미 있으면 멈춤 — 같은 이름인데 jsonb 가 아니면(다른 작업이 만든 칸) 덮지 않음
+  for t in
+    select format_type(a.atttypid, a.atttypmod) from pg_attribute a
+     where a.attrelid = 'public.it_ops_companies'::regclass and a.attname in ('branches', 'branch_log') and a.attnum > 0 and not a.attisdropped
+  loop
+    if t <> 'jsonb' then
+      raise exception 'it_ops_companies 에 branches 또는 branch_log 칸이 다른 모양(%)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+    end if;
+  end loop;
+
+  alter table public.it_ops_companies add column if not exists branches   jsonb not null default '[]'::jsonb;
+  alter table public.it_ops_companies add column if not exists branch_log jsonb not null default '[]'::jsonb;
+
+  -- 꼴·크기 검사 — 지점은 40곳까지(앱 OPS_BRANCHES_MAX), 이력은 20만 자까지(앱은 15만 자가 넘으면 이력을 지우지 않고 저장을 멈춤)
+  alter table public.it_ops_companies drop constraint if exists it_ops_companies_branches_shape;
+  alter table public.it_ops_companies add constraint it_ops_companies_branches_shape
+    check (jsonb_typeof(branches) = 'array' and jsonb_array_length(branches) <= 40 and char_length(branches::text) <= 20000);
+  alter table public.it_ops_companies drop constraint if exists it_ops_companies_branch_log_shape;
+  alter table public.it_ops_companies add constraint it_ops_companies_branch_log_shape
+    check (jsonb_typeof(branch_log) = 'array' and char_length(branch_log::text) <= 200000);
+end
+$$;
+
+notify pgrst, 'reload schema';

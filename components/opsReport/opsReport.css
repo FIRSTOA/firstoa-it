@@ -68,6 +68,7 @@
 .opr-co{font-weight:700; color:var(--ink-900);}
 .opr-co-sub{display:block; font-size:11.5px; font-weight:500; color:var(--ink-500); margin-top:2px;}
 .opr-co-sub.warn{color:var(--amber-600);}
+.opr-co-sub.grp{color:var(--indigo-600); font-weight:600;}
 .opr-row-actions{display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;}
 .opr-row-actions .btn{padding:6px 10px; font-size:12.5px; border-radius:8px; text-decoration:none;}
 .opr-pill{display:inline-flex; align-items:center; border-radius:999px; padding:3px 10px; font-size:12px; font-weight:700; line-height:1.5; white-space:nowrap; background:#edf0f5; color:#67758a;}
@@ -118,6 +119,32 @@
 .opr-cand .nm small.warn{color:#a56a0c;}
 .opr-cand .n{text-align:right; font-variant-numeric:tabular-nums;}
 .opr-cand .opr-pill{justify-self:start; padding:2px 9px; font-size:11.5px;}
+/* 통합 보고서 등록(2026-12-21) — 개별/통합 탭 · 지점 체크 + 대표 · 연결된 지점 · 변경 이력 */
+.opr-reg-tabs{margin:-6px 0 12px;}
+.opr-reg-tabs button:disabled{cursor:default; opacity:.6;}
+.opr-grp-top{display:flex; flex-direction:column; gap:10px; margin-bottom:6px;}
+.opr-grp-top > label{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:#33475f;}
+.opr-grp-top .opr-hint{margin:0; font-size:12px; line-height:1.55; color:#6b7a92;}
+.opr-cand.grp{grid-template-columns:20px minmax(0,1fr) 58px 48px 72px; cursor:default;}
+.opr-cand.grp .nm{cursor:pointer;} .opr-cand.grp.off .nm{cursor:default;}
+.opr-cand.grp.on{background:#f4f3ff;}
+.opr-cand .rep{display:inline-flex; align-items:center; gap:3px; font-size:12px; color:#33475f;}
+.opr-cand .rep input{width:14px; height:14px;}
+.opr-pill.reg-group{background:#eef0ff; color:#5548ec;}
+.opr-grp-sum{flex:1 1 auto; margin-right:auto;}
+.opr-br-list{border:1px solid #dce4ef; border-radius:8px; overflow:hidden; margin:8px 0 12px;}
+.opr-br{display:grid; grid-template-columns:minmax(0,1fr) 58px 84px; align-items:center; gap:6px 10px; padding:10px 12px; border-top:1px solid #e9edf4; font-size:13px;}
+.opr-br:first-child{border-top:0;}
+.opr-br .opr-input{width:100%; min-width:0;}
+.opr-br .n{text-align:right; font-variant-numeric:tabular-nums;}
+.opr-br .btn{justify-self:end; padding:4px 10px; font-size:12px;}
+.opr-br .tag{justify-self:end; padding:2px 9px; border-radius:999px; background:#eef0ff; font-size:11.5px; font-weight:700; color:#5548ec;}
+.opr-br small{grid-column:1 / -1; font-size:11.5px; line-height:1.5; color:#7e8ba4; overflow-wrap:anywhere;}
+.opr-br.drop{background:#fbf5f5;} .opr-br.drop .opr-input{text-decoration:line-through; color:#8494a6;}
+.opr-grp-more{display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 8px;}
+.opr-grp-log{margin:0; padding:0; list-style:none; border:1px solid #dce4ef; border-radius:8px; font-size:12px; color:#33475f; max-height:260px; overflow:auto;}
+.opr-grp-log li{padding:7px 12px; border-top:1px solid #e9edf4; overflow-wrap:anywhere;} .opr-grp-log li:first-child{border-top:0;}
+.opr-grp-log b{margin-right:6px; color:#20324b;} .opr-grp-log small{display:block; color:#7e8ba4;}
 /* 설정·전송 기록 칸 */
 .opr-form{display:flex; flex-direction:column; gap:14px;}
 .opr-form.two{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
@@ -397,6 +424,8 @@
 @media screen and (max-width:1500px){
   .opr-ap1 .w-date{width:84px;} .opr-ap1 .w-no{width:80px;} .opr-ap1 .w-how{width:58px;} .opr-ap1 .w-time{width:100px;} .opr-ap1 .w-res{width:62px;} .opr-ap1 .w-dev{width:12%;} .opr-ap1 .w-sym{width:17%;} .opr-ap .opr-tw-src{width:78px;}
   .opr-ap1-box{overflow-x:auto;} .opr-ap1{min-width:860px;}
+  .opr-ap1 .w-br{width:88px;} .opr-ap1.has-br{min-width:950px;}
+  .opr-ap2.has-br .w-br{width:90px;} .opr-ap2.has-br .w-no{width:88px;} .opr-ap2.has-br .w-item{width:66px;} .opr-ap2.has-br .w-sn{width:118px;} .opr-ap2.has-br .w-place{width:15%;} .opr-ap2.has-br .w-state{width:70px;}
 }
 .opr-need-t{color:#a5620a; font-weight:600;} .opr-nb{white-space:nowrap;}
 .opr-ap-sub{margin:14px 0 8px; font-size:12.5px; font-weight:800; color:var(--opr-title);}
@@ -404,6 +433,10 @@
 .opr-sup > div{min-width:0; padding:7px 10px; border-left:1px solid #c7d8e5;} .opr-sup > div:first-child{border-left:0;}
 .opr-sup dt{font-size:11px; color:#49678c;} .opr-sup dd{margin:1px 0 0; font-size:13px; font-weight:800; line-height:1.45; color:var(--opr-blue);}
 .opr-sup + .opr-hint{margin:6px 0 10px;}
+/* 통합 보고서(2026-12-21) — 고객사 옆 지점 수 · 부록 1 위 지점별 표 · 부록 1·2 의 지점 칸 */
+.opr-info-br{font-size:11.5px; font-weight:600; color:var(--opr-blue);}
+.opr-ap .w-br{width:120px;} .opr-brs .w-n{width:120px;} .opr-brs td.num{text-align:right; white-space:nowrap;}
+.opr-brs + .opr-hint{margin:6px 0 12px;}
 
 /* 수정 칸(상세 수정 모드에서 종이 안에 끼움 — 인쇄 페이지엔 없음) */
 .opr-textarea, .opr-edit-input, .opr-edit-select, .opr-edit-num{border:1px solid var(--opr-field, #bfd3e2); border-radius:5px; font:inherit; font-size:12.5px; font-weight:500; background:#fff; color:var(--opr-ink, #233750);}
@@ -459,6 +492,8 @@
   .opr-cand-tools .opr-input{flex-basis:100%;}
   .opr-cand-tools .btn{flex:1 1 0; justify-content:center;}
   .opr-cand{grid-template-columns:20px minmax(0,1fr) 46px 72px; gap:8px; padding:11px 10px;}
+  .opr-cand.grp{grid-template-columns:20px minmax(0,1fr) 44px 46px; gap:6px;} .opr-cand.grp .opr-pill{display:none;}
+  .opr-br{grid-template-columns:minmax(0,1fr) 46px 72px; padding:10px;}
   .opr-cand input{width:18px; height:18px;}
   .opr-dw-foot{padding:10px 14px calc(10px + env(safe-area-inset-bottom));}
   .opr-dw-btns{width:100%;}

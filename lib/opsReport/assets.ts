@@ -279,8 +279,9 @@ export async function codesOfOthers(key: string, codes: readonly string[]): Prom
   }
 }
 
-/** 한 업체의 접수를 잇는 함수 — 그 업체의 줄만 넣음(업체명이 같거나 업체명으로 찾은 거래처 코드가 같음) */
-export function linkFor(key: string, mine: CompanyAssets, rows: OpsLinkRows): ReturnType<typeof assetLinker> {
+/** 한 업체의 접수를 잇는 함수 — 그 업체의 줄만 넣음(업체명이 같거나 업체명으로 찾은 거래처 코드가 같음). 통합 보고서 = 지점 열쇠들 + 지점 자산을 합친 것(branches.combineAssets) */
+export function linkFor(key: string | readonly string[], mine: CompanyAssets, rows: OpsLinkRows): ReturnType<typeof assetLinker> {
+  const keys = new Set(typeof key === 'string' ? [key] : key);
   const own = (mine.list ?? []).map((a): LinkAsset => ({ id: a.id ?? '', no: a.no ?? '', sn: a.sn ?? '', seq: a.seq ?? '', item: a.item, maker: a.maker ?? '', model: a.model }));
-  return assetLinker([...own, ...rows.filter((r) => r.core === key || (r.cid && mine.cids.includes(r.cid))).map((r) => r.asset)]);
+  return assetLinker([...own, ...rows.filter((r) => keys.has(r.core) || (r.cid && mine.cids.includes(r.cid))).map((r) => r.asset)]);
 }
