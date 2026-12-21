@@ -95,7 +95,8 @@ export function groupPcmAddresses(lines: readonly { address: string; siteName: s
     acc.count += 1;
     if (text) acc.texts.set(text, (acc.texts.get(text) ?? 0) + 1);
     const site = cleanPcmLine(l.siteName, 200);
-    if (site && !acc.sites.includes(site)) acc.sites.push(site);
+    // works 현장 칸의 '-' 같은 빈 표시는 현장으로 안 봄(목록 PcmClientList.realSites 와 같은 기준)
+    if (site && !/^[-–—.·\s]+$/.test(site) && !acc.sites.includes(site)) acc.sites.push(site);
   });
   const out = [...byKey.entries()].map(([key, acc]) => {
     let best = '';
