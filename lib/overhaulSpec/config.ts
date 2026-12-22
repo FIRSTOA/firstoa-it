@@ -363,6 +363,15 @@ export const OVERHAUL_SPEC_SLOT_NAMES = ['CPU', '세대', 'RAM', 'SSD', 'HDD', '
 export const OVERHAUL_MIRROR_WRITTEN_FORBIDDEN: readonly OverhaulCol[] = ['N', 'O', 'R', 'S', 'T'];
 
 /**
+ * 오버홀 작업자 고르개 목록(2026-12-22 사용자 — "1.KJS 2.HYJ 3.KDW 4.KTY 5.MSJ 6.YSY 7.KKT 이렇게 목록나오고 아니면 이니셜 적게").
+ * **이니셜만** 둡니다(공개 저장소 — 사람 이름을 코드에 쓰지 말 것). 사람이 바뀌면 **이 줄만** 고치면 됩니다.
+ * 목록은 화면 고르개를 채울 뿐이고 **검사에는 안 씁니다** — 여기 없는 이니셜도 직접 적어 저장할 수 있습니다
+ * (서버는 지금처럼 빈 값 금지 + `OVERHAUL_FIELD_MAX.worker` 자 수만 봅니다). 차례도 사용자가 준 그대로.
+ * **★ 오버홀 PC `.bat` 의 번호 매핑(1~7)과 차례가 같아야 함** — 그 파일은 저장소 밖이라 바꾸면 사람에게 새 줄을 줄 것.
+ */
+export const OVERHAUL_WORKERS: readonly string[] = ['KJS', 'HYJ', 'KDW', 'KTY', 'MSJ', 'YSY', 'KKT'];
+
+/**
  * 칸 글자 최대(DB 검사와 같음 — 넘으면 23514). 실측 최대(2026-12-10): B 40 · C 5 · D 16 · E 56 · F 62 · G 62 · H 44 · I 70 · J 50
  * · K 95(줄바꿈 있음) · L 89(줄바꿈 있음) · M 9 · P 23 · Q 22 · N 원문 2,319자. 들여오기·붙여넣기는 넣기 전에 이 값으로 검사(넘으면 그 줄만 "너무 김").
  */
@@ -522,7 +531,10 @@ export const OVERHAUL_COLLECT_RETRY_AFTER_SEC = 600;
 /** 화면 목록 한 번에 */
 export const OVERHAUL_COLLECT_LIST_MAX = 50;
 
-/** 창구가 만든 기록의 created_by — **사람 이름이 아님**(CMD 는 사람을 모름, 작업자 worker 는 '') */
+/**
+ * 창구가 만든 기록의 created_by — **사람 이름이 아님**(누가 올렸는지는 모름).
+ * 작업자(worker)는 따로 — 수집 스크립트가 물어본 `[작업자]` 블록 값(paste.ts rawWorkerOf), 안 적었으면 ''.
+ */
 export const OVERHAUL_COLLECT_CREATED_BY = 'CMD';
 
 /** 깨짐 의심(§2-2 (2)5) — 고른 글에 `\uFFFD` 가 이만큼 이상이거나, euc-kr 쪽인데 서유럽 글자가 이 수를 넘으면 기록을 안 만들고 손볼 것으로 */

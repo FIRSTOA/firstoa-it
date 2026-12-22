@@ -27,7 +27,7 @@ import {
   type OverhaulInboxRawFormat,
 } from './config';
 import { isAutoHoldReason } from './autoRules';
-import { rawFormatOf, rawVendorOf, splitOverhaulPaste, utf8Bytes } from './paste';
+import { rawFormatOf, rawVendorOf, rawWorkerOf, splitOverhaulPaste, utf8Bytes } from './paste';
 
 // ───────── ① 바이트 → 글자(§2-2) ─────────
 
@@ -138,6 +138,8 @@ export type CollectBlock = {
   rawAssetId: string;
   /** 원문 `[업체명]` 블록 값(없으면 '') — 있으면 남의 기기(판정은 owner.ts decideOwner 가 prepare 에서) */
   rawVendor: string;
+  /** 원문 `[작업자]` 블록 값(없으면 '') — 기록의 worker 칸으로(2026-12-22). 창구는 사람을 모르므로 이 값이 유일한 근거 */
+  rawWorker: string;
   /** 20,000자를 넘음 — 표 검사(raw_text 1~20,000)에 걸려 **담지 못함** */
   tooLong: boolean;
 };
@@ -162,7 +164,7 @@ export type CollectSplit =
  * 조각 나누기 — 화면 [저장]과 **같은 함수**(splitOverhaulPaste)를 씀.
  * 머리말 앞 글(headless — 수집 스크립트 앞머리)은 버리고, 남은 조각이 없으면 no_header.
  * raw_format 은 표가 받는 셋(new·hostname·old)인지 **여기서 확인**(아니면 그 조각을 버림 — 23514 로 묶음이 통째 실패하지 않게).
- * 조각마다 `[업체명]`(rawVendor)도 같이 읽고, 잡음 번호는 여기서 ''(§5-4) — 원문 글자(text)는 **그대로**(raw_hash 재료).
+ * 조각마다 `[업체명]`(rawVendor)·`[작업자]`(rawWorker)도 같이 읽고, 잡음 번호는 여기서 ''(§5-4) — 원문 글자(text)는 **그대로**(raw_hash 재료).
  */
 export function splitCollectBody(text: string): CollectSplit {
   const split = splitOverhaulPaste(text);
@@ -177,6 +179,7 @@ export function splitCollectBody(text: string): CollectSplit {
       text: b.text,
       rawAssetId: isCollectNoiseAsset(b.rawAssetId) ? '' : b.rawAssetId,
       rawVendor: rawVendorOf(b.text, b.format),
+      rawWorker: rawWorkerOf(b.text, b.format),
       tooLong: b.tooLong,
     });
   }

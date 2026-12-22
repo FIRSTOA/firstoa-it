@@ -395,7 +395,9 @@ async function processCandidates(candidates: Entry[], opts: ProcessOpts): Promis
     }
 
     const j = judgeOf(p);
-    const record = { ...newRecordOf(p, today, '', j, mirrorOn), created_by: OVERHAUL_COLLECT_CREATED_BY };
+    // 작업자 = 원문 `[작업자]` 블록(수집 스크립트가 물어본 이니셜). 없으면 예전처럼 '' — 사람이 화면에서 적음.
+    // created_by 는 그대로 'CMD'(누가 올렸는지는 모름 — 작업자와 다른 뜻).
+    const record = { ...newRecordOf(p, today, e.block.rawWorker, j, mirrorOn), created_by: OVERHAUL_COLLECT_CREATED_BY };
     if (prevRow) {
       changedLabels = diffOverhaulValues(prevRow as unknown as Record<string, unknown>, record as unknown as Record<string, unknown>);
       carry = carryHumanFields(prevRow, record);

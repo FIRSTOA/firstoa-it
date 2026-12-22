@@ -1,6 +1,11 @@
 'use client';
 
-import { OVERHAUL_FIELD_MAX, OVERHAUL_PASTE_MAX_BYTES } from '@/lib/overhaulSpec/config';
+import { useState } from 'react';
+import { OVERHAUL_FIELD_MAX, OVERHAUL_PASTE_MAX_BYTES, OVERHAUL_WORKERS } from '@/lib/overhaulSpec/config';
+import './overhaulWorker.css';
+
+/** 고르개의 「직접 입력」 값. 이니셜로는 쓸 수 없는 글자라 사람이 적은 값과 안 겹침. */
+const WORKER_CUSTOM = '__custom__';
 
 /**
  * 오버홀 원문 붙여넣기 칸(여러 대를 이어서 한 번에) + 오버홀 날짜 + 작업자. 값은 위(OverhaulPage)가 들고 있음.
@@ -31,10 +36,14 @@ export default function OverhaulPasteBox({
   onPreview: () => void;
   onClear: () => void;
 }) {
+  // 작업자 = 목록에서 고르기 또는 직접 입력. 목록에 없는 값(옛 기억·직접 입력)이면 저절로 입력칸으로.
+  const [custom, setCustom] = useState(false);
+  const inList = OVERHAUL_WORKERS.includes(worker);
+  const showCustom = custom || (worker !== '' && !inList);
   const bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length;
   const tooBig = bytes > OVERHAUL_PASTE_MAX_BYTES;
   const dateBad = !date || date < minDate || date > maxDate;
-  const missing = !text.trim() ? '원문을 붙여 넣어 주세요' : !worker.trim() ? '작업자 이름을 적어 주세요' : dateBad ? '날짜가 범위 밖이에요' : tooBig ? '글이 너무 길어요' : '';
+  const missing = !text.trim() ? '원문을 붙여 넣어 주세요' : !worker.trim() ? '작업자를 골라 주세요' : dateBad ? '날짜가 범위 밖이에요' : tooBig ? '글이 너무 길어요' : '';
 
   return (
     <div className="oh-paste">
@@ -71,15 +80,51 @@ export default function OverhaulPasteBox({
           <label htmlFor="oh-worker">
             작업자 <span className="oh-req">필수</span>
           </label>
-          <input
-            id="oh-worker"
-            type="text"
-            value={worker}
-            maxLength={OVERHAUL_FIELD_MAX.worker}
-            onChange={(e) => onWorker(e.target.value)}
-            placeholder="이름"
-            autoComplete="off"
-          />
+          {showCustom ? (
+            <>
+              <input
+                id="oh-worker"
+                type="text"
+                value={worker}
+                maxLength={OVERHAUL_FIELD_MAX.worker}
+                onChange={(e) => onWorker(e.target.value)}
+                placeholder="이니셜(예: ABC)"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="ohw-back"
+                onClick={() => {
+                  setCustom(false);
+                  onWorker('');
+                }}
+              >
+                목록에서 고르기
+              </button>
+            </>
+          ) : (
+            <select
+              id="oh-worker"
+              className="ohw-select"
+              value={inList ? worker : ''}
+              onChange={(e) => {
+                if (e.target.value === WORKER_CUSTOM) {
+                  setCustom(true);
+                  onWorker('');
+                } else {
+                  onWorker(e.target.value);
+                }
+              }}
+            >
+              <option value="">고르기</option>
+              {OVERHAUL_WORKERS.map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+              <option value={WORKER_CUSTOM}>➕ 직접 입력</option>
+            </select>
+          )}
         </div>
         <div className="oh-paste-go">
           <button type="button" className="btn btn-primary oh-btn" disabled={busy || !!missing} onClick={onPreview}>

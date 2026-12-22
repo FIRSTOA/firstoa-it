@@ -144,6 +144,30 @@ export function rawVendorOf(text: string, format?: OverhaulRawFormat): string {
   return cleanVendorName(firstLineOfBlock(lines, /^업체명$/));
 }
 
+// ───────── 원문 속 작업자(2026-12-22) ─────────
+
+/**
+ * 원문 속 작업자 이니셜 = `[작업자]` 블록 첫 값 줄. 수집 스크립트(.bat)가 "오버홀 작업자"에 적은 값이 여기로 올라옵니다.
+ *
+ * `[업체명]` 과 **똑같이** 블록 이름으로만 찾으므로 세 판 어디에 끼워 넣어도 읽히고, 조각을 가르는 머리말
+ * (headerFormatOfLine)·부품 블록 이름(parse.ts BLOCK_NAMES)·옛 판 머리말(OLD_SECTION_HEAD_RE) 어디에도 안 걸립니다
+ * → **자산번호·조각 나누기·지문(raw_hash)은 한 글자도 안 바뀜**.
+ *
+ * 영문 소문자만 대문자로 바꿉니다(`kjs` → `KJS` — 스크립트의 ToUpper 와 같은 결). 한글 이름은 그대로 둡니다.
+ * 너무 길면(OVERHAUL_FIELD_MAX.worker) 자르지 않고 ''(사람이 화면에서 적게 — 조용히 잘린 이름을 남기지 않음).
+ */
+export function rawWorkerOf(text: string, format?: OverhaulRawFormat): string {
+  if (format === 'none') return '';
+  const lines = overhaulRawCanonical(text).split('\n');
+  const v = firstLineOfBlock(lines, /^작업자$/)
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[a-z]/g, (c) => c.toUpperCase());
+  return v.length <= OVERHAUL_FIELD_MAX.worker ? v : '';
+}
+
 // ───────── 나누기 ─────────
 
 /** UTF-8 바이트 수(TextEncoder 없이 — 어디서나 같은 값) */
