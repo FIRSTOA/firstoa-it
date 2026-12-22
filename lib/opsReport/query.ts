@@ -16,6 +16,7 @@ import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEN
 import { isValidPeriod, prevPeriod } from './period';
 import { loadPriceList } from './prices';
 import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany, writeGroup, type Candidates } from './registry';
+import { applySaving } from './saving';
 import { applyAssets, applyProposals, keepSections, MANUAL_CHARS_BIG, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
 import { NO_NAME_KEY } from './company';
@@ -48,6 +49,7 @@ import {
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
   type OpsAssetEdits,
+  type OpsSavingEdits,
   type OpsAuto,
   type OpsBranch,
   type OpsBranchLog,
@@ -458,6 +460,15 @@ export async function saveOpsAssets(id: string, expectedRev: number, edits: OpsA
   return writeManual(id, expectedRev, by, 'assets', async (cur, auto) => (auto ? madeOf(applyAssets(finalOf(auto, cur).auto, cur, edits, by, new Date().toISOString())) : NO_AUTO));
 }
 
+/** 업무시간·비용 절감 추정 산정 고치기(편집 창) — 바뀐 칸만, 사유·이력은 saving.applySaving(자동값은 상세 이력 보정까지 반영한 줄로) */
+export async function saveOpsSaving(id: string, expectedRev: number, edits: OpsSavingEdits, by: string): Promise<OpsWriteResult> {
+  return writeManual(id, expectedRev, by, 'saving', async (cur, auto) => {
+    if (!auto) return NO_AUTO;
+    const fin = finalOf(auto, cur);
+    return madeOf(applySaving(fin.auto, fin.lines, cur, edits, by, new Date().toISOString()));
+  });
+}
+
 /**
  * 상세 이력(기술지원·자산 내역) 보정 — 추가·수정·제외·복원·원본 변경 확인(규칙·이력은 lines.applyFixes). 원본 줄은 **서버가 저장된 사본에서** 읽음.
  * seenAt = 화면이 보던 자동 취합의 때 — 그 사이 다시 취합됐으면 안 본 값을 확인한 것이 되므로 저장하지 않고 새 목록을 돌려줌.
@@ -538,7 +549,9 @@ export async function setOpsStatus(id: string, expectedRev: number, to: OpsRepor
       }
       send = 'none';
     } else if (to === 'final' && reg?.active && reg.sendEnabled) send = 'waiting';
-    const r = await updateReportStatus(cur, to, actor.by, { send, reason: note });
+    // 확정본은 확정할 때의 절감 산정 그대로 보이게 — 지금 방식이라는 표시(savingV)를 붙여 둠(없는 옛 확정본 = 예전 산정 모양 그대로, saving.isLegacySaving)
+    const stamp = to === 'final' && cur.manual.savingV !== 2 ? { manual: { ...cur.manual, savingV: 2 as const } } : {};
+    const r = await updateReportStatus(cur, to, actor.by, { send, reason: note, ...stamp });
     // 확정을 푼 예전 보고서도 바로 새 부록으로(못 바꿨으면 화면이 알림)
     if (r) {
       const moved = regs?.state === 'ok' && branchesMoved(r, regs.list);

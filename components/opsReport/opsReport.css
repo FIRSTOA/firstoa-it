@@ -204,6 +204,18 @@
 .opr-sec-edit p.bad{flex:1 1 100%; color:#b3261e;}
 .opr-sec-edit .opr-input[aria-invalid=true]{border-color:#d6453c; background:#fff6f5;}
 .opr-sec-no{margin:8px 0 0; font-size:12.5px; font-weight:600; color:#b3261e;}
+/* 업무시간·비용 절감 편집 창(2026-12-22) — 적는 즉시 다시 계산하는 상자 */
+.opr-sv-calc{padding:12px 14px; border:1px solid #cfe0f2; border-radius:8px; background:#f3f8fd;}
+.opr-sv-calc h4{margin:0 0 6px; font-size:13px; font-weight:800; color:#20324b;}
+.opr-sv-calc h4 small{margin-left:6px; padding:1px 7px; border-radius:999px; background:#fff1db; font-size:11px; font-weight:700; color:#aa7113;}
+.opr-sv-calc ul{margin:0; padding:0; list-style:none;}
+.opr-sv-calc li{display:grid; grid-template-columns:minmax(0,1fr) auto minmax(84px,auto); gap:8px; padding:3px 0; font-size:12.5px; color:#33475f; font-variant-numeric:tabular-nums;}
+.opr-sv-calc li b{text-align:right; font-weight:700;}
+.opr-sv-calc .sum{display:flex; justify-content:space-between; gap:4px 8px; flex-wrap:wrap; margin:6px 0 0; padding-top:6px; border-top:1px solid #d6e4f2; font-size:13px; font-weight:700; color:#20324b;}
+.opr-sv-calc .sum b{color:#2370a7; font-size:15px; font-weight:800; font-variant-numeric:tabular-nums;}
+.opr-sv-calc .note{margin:6px 0 0; font-size:11.5px; line-height:1.5; color:#6b7a92;}
+.opr-sv-tip{margin:0; font-size:12px; line-height:1.5; color:#6b7a92;}
+.opr-sec-edit p.opr-sv-tip{flex:1 1 100%; font-size:12px; color:#6b7a92;}
 .opr-prop-form{margin-top:12px; padding:14px 12px; border-radius:6px; background:#f5f7fb; gap:12px;}
 .opr-prop-form .opr-sec-no{margin:0;}
 .opr-prop-form .opr-textarea{min-height:56px; border-color:var(--ink-200); border-radius:8px; font-size:13px;}
@@ -382,6 +394,8 @@
 .opr-inbox{display:flex; align-items:center; min-height:33px; padding:4px 9px; border:1px solid var(--opr-field); border-radius:4px; font-size:13px; font-weight:500;}
 .opr-save-sum{display:flex; justify-content:space-between; gap:6px 14px; flex-wrap:wrap; margin-top:10px; padding:8px 10px; border-radius:4px; background:#e5f3fc; font-size:13px; line-height:20px;}
 .opr-save-sum b{font-weight:800; color:var(--opr-blue);}
+.opr-paper .opr-save-notice{font-weight:600;}
+.opr-paper .opr-save-need{color:#aa7113;}
 .opr-prop{margin:0; padding:0; list-style:none;}
 .opr-prop li{display:flex; align-items:center; gap:13px; padding:11px 4px; border-top:1px solid var(--opr-line); break-inside:avoid; page-break-inside:avoid;}
 .opr-prop li:first-child{border-top:0;}

@@ -7,7 +7,7 @@ import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus
 import { autoConclusion } from '@/lib/opsReport/aggregate';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
-import { canFix, finalOf, GAP_LABEL, hasGap, isCurrent, LINE_STATE_LABEL, supportOf, type OpsGap } from '@/lib/opsReport/lines';
+import { canFix, finalOf, GAP_LABEL, hasGap, isCurrent, LINE_STATE_LABEL, type OpsGap } from '@/lib/opsReport/lines';
 import { areaAutoText, areaNextOf, areaNoteOf, autoTextOf, dateDot, envAreaOf, NO_CHECK_TEXT, textOf, type TextKey } from '@/lib/opsReport/paperText';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { keepSections } from '@/lib/opsReport/sections';
@@ -15,14 +15,11 @@ import {
   OPS_AREA_STATUS_LABEL,
   OPS_AREA_STATUS_ORDER,
   OPS_AREAS,
-  OPS_COUNT_MAX,
-  OPS_MINUTES_MAX,
   OPS_NOTE_MAX,
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
   OPS_STATUS_LABEL,
   OPS_TEXT_MAX,
-  OPS_WAGE_MAX,
   type OpsAreaKey,
   type OpsAreaStatus,
   type OpsAssetKey,
@@ -30,13 +27,16 @@ import {
   type OpsManual,
   type OpsReportRecord,
   type OpsReportStatus,
+  type OpsSavingKey,
   type OpsWriteResult,
 } from '@/lib/opsReport/types';
+import { SAVING_LABEL } from '@/lib/opsReport/saving';
 import OpsAssetDrawer from './OpsAssetDrawer';
 import { assetLabel } from './OpsChangeList';
 import { NameField, reachFail, useRememberedBy } from './OpsDrawer';
 import OpsLinesDrawer, { type LinesTab } from './OpsLinesDrawer';
 import OpsProposalDrawer from './OpsProposalDrawer';
+import OpsSavingDrawer from './OpsSavingDrawer';
 import OpsReportPaper, { type OpsPaperSlots, type OpsPaperTools } from './OpsReportPaper';
 import OpsSendDrawer from './OpsSendDrawer';
 import './opsReport.css';
@@ -59,8 +59,6 @@ import './opsReport.css';
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
  */
-
-type NumKey = 'saveCases' | 'saveMinutes' | 'hourlyWage' | 'remoteCount' | 'visitCount';
 
 type Msg = { kind: 'ok' | 'err'; text: string } | null;
 
@@ -128,8 +126,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const [unlock, setUnlock] = useState<string | null>(null);
   const [history, setHistory] = useState(false);
   /** 열린 편집 창(자산 변동 · 개선 제안)과 자산 창에서 먼저 갈 칸 */
-  const [section, setSection] = useState<'assets' | 'proposals' | null>(null);
+  const [section, setSection] = useState<'assets' | 'proposals' | 'saving' | null>(null);
   const [assetAt, setAssetAt] = useState<OpsAssetKey | undefined>(undefined);
+  const [savingAt, setSavingAt] = useState<OpsSavingKey | undefined>(undefined);
   /** 열린 상세 이력 보정 창의 갈래 */
   const [lines, setLines] = useState<LinesTab | null>(null);
   /** 이름이 없어 거절된 횟수(이름 칸으로 옮김) */
@@ -244,10 +243,17 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openSection = (k: 'assets' | 'proposals', at?: OpsAssetKey) => {
+  const openSection = (k: 'assets' | 'proposals' | 'saving', at?: OpsAssetKey) => {
     setMsg(null);
     setAssetAt(at);
+    setSavingAt(undefined);
     setSection(k);
+  };
+  /** 업무시간·비용 절감 편집 창 — at = 먼저 갈 칸(본문 숫자를 눌러 열었을 때) */
+  const openSaving = (at?: OpsSavingKey) => {
+    setMsg(null);
+    setSavingAt(at);
+    setSection('saving');
   };
 
   const openLines = (t: LinesTab) => {
@@ -337,27 +343,6 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         const cur = textOf(k, auto, d).replace(/\s+$/, '');
         return { ...d, [k]: cur ? `${cur}\n${v}` : v };
       });
-    const numInput = (k: NumKey, label: string, max: number, none: string, unit = '') => (
-      <span className={`opr-num-wrap${unit ? '' : ' wide'}`}>
-        <input
-          className="opr-edit-num"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={max}
-          step={1}
-          aria-label={label}
-          placeholder={none}
-          value={typeof draft[k] === 'number' ? String(draft[k]) : ''}
-          onChange={(e) => {
-            const v = e.target.value.trim();
-            const n = Number(v);
-            put({ [k]: v === '' || !Number.isFinite(n) || n < 0 ? null : Math.min(Math.floor(n), max) });
-          }}
-        />
-        {unit}
-      </span>
-    );
     /** 글 칸 — 담당자가 안 썼으면 저절로 만든 글(점검·접수)이 들어 있음 */
     const textBox = (k: TextKey, opts: { label: string; placeholder: string; hint: string; suggest?: string }): ReactNode => {
       const own = draft[k] !== undefined;
@@ -451,7 +436,6 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       );
     }
 
-    const sup = supportOf(auto, fin.lines);
     const oneItem = "한 줄 = 한 항목 · 설명은 다음 줄을 '-'로 시작";
     return {
       reportDate: (
@@ -473,8 +457,6 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       areaStatus,
       areaNote,
       areaNext,
-      remoteCount: numInput('remoteCount', '원격처리 건수', OPS_COUNT_MAX, sup.remote === null ? '미집계' : String(sup.remote), '건'),
-      visitCount: numInput('visitCount', '방문처리 건수', OPS_COUNT_MAX, sup.visit === null ? '미집계' : String(sup.visit), '건'),
       issues: textBox('issues', { label: '관리 필요사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem }),
       plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem }),
       assetNote: (
@@ -487,11 +469,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           onChange={(e) => put({ assetNote: e.target.value || undefined })}
         />
       ),
-      saveCases: numInput('saveCases', '절감 근거가 확인된 건수', OPS_COUNT_MAX, '미입력'),
-      saveMinutes: numInput('saveMinutes', '건당 절감시간(분)', OPS_MINUTES_MAX, '미입력'),
-      hourlyWage: numInput('hourlyWage', '시간당 인건비(원)', OPS_WAGE_MAX, '미입력'),
     };
-  }, [editing, draft, auto, fin.lines, writtenOn]);
+  }, [editing, draft, auto, writtenOn]);
 
   const env = auto.env;
   const envHref = isCompanyKey(companyKey) ? `/customer-env?${new URLSearchParams({ c: companyKey, n: companyName }).toString()}` : '';
@@ -508,7 +487,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const stampOf = (list: readonly { key: string; name: string }[] | undefined) => (list ?? []).map((b) => `${b.key}=${b.name}`).sort().join('|');
   const groupStale = !live && !!report && !!group && stampOf(group.branches) !== stampOf(rawAuto.branches);
   const isBusy = busy !== null;
-  const tool = (k: 'assets' | 'proposals', label: string) => (
+  const tool = (k: 'assets' | 'proposals' | 'saving', label: string) => (
     <button type="button" className="opr-mini opr-noprint" aria-label={`${label} ${status === 'final' ? '변경 이력' : '수정'}`} disabled={isBusy || !canWrite} onClick={() => openSection(k)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : status === 'final' ? '확정한 보고서는 이력만 볼 수 있어요' : ''}>
       {status === 'final' ? '변경 이력' : '수정'}
     </button>
@@ -535,6 +514,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       </span>
     ),
     proposals: tool('proposals', '고객 맞춤 IT 개선 제안'),
+    saving: tool('saving', '업무시간·비용 절감 추정 산정'),
+    editSaving: editing && canWrite && canEdit ? (key, text) => editOpen(SAVING_LABEL[key], text, () => openSaving(key), '눌러서 값과 사유를 적어요 — 바로 다시 계산돼요') : undefined,
     edit:
       editing && canWrite && canEdit
         ? (key, text) => editOpen(assetLabel(key, period), text, () => openSection('assets', key), '눌러서 수량과 사유를 적어요')
@@ -724,10 +705,11 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         ) : null}
 
         <div className="opr-paper-wrap">
-          <OpsReportPaper auto={auto} lines={fin.lines} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} tools={tools} />
+          <OpsReportPaper auto={auto} lines={fin.lines} manual={manualShown} companyName={companyName} period={period} writtenOn={writtenOn} slots={slots} tools={tools} final={status === 'final'} />
         </div>
       </section>
       {section === 'assets' ? <OpsAssetDrawer report={report} company={companyName} period={period} auto={auto} at={assetAt} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
+      {section === 'saving' ? <OpsSavingDrawer report={report} company={companyName} period={period} auto={auto} lines={fin.lines} at={savingAt} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
       {section === 'proposals' ? <OpsProposalDrawer report={report} company={companyName} period={period} auto={auto} by={by} onBy={rememberBy} prepare={prepare} onClose={() => setSection(null)} onChanged={takeReport} /> : null}
       {lines ? (
         <OpsLinesDrawer

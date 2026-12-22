@@ -37,20 +37,25 @@ const FIELD_LABEL: Record<string, string> = {
   assetOut: '회수·폐기',
   assetDiff: '전월·전년 대비',
   reportDate: '보고일',
-  saveCases: '절감 건수',
-  saveMinutes: '건당 절감시간',
-  hourlyWage: '시간당 인건비',
-  remoteCount: '원격처리',
-  visitCount: '방문처리',
+  saveCases: '절감 건수(예전)',
+  saveMinutes: '건당 절감시간 기준',
+  hourlyWage: '시간당 인건비(예전)',
+  remoteCount: '원격지원 건수',
+  visitCount: '방문지원 횟수',
+  siteHours: '현장 작업시간',
+  saveHours: '업무시간 절감',
   proposals: '개선 제안(승인)',
   proposalsOk: '개선 제안(승인)',
   fixes: '상세 이력 보정',
 };
 /** 값 옆에 같이 저장되는 칸(사유·이력) — 사람이 고친 칸이 아니라 안 보임. 앞뒤 값은 위쪽 '자산·제안·상세 이력 변경 이력'에 */
-const HIDDEN_FIELDS = new Set(['assetMeta', 'changes', 'changesCut']);
+const HIDDEN_FIELDS = new Set(['assetMeta', 'savingMeta', 'savingV', 'changes', 'changesCut']);
 
 const statusText = (s: string): string => OPS_STATUS_LABEL[s as OpsReportStatus] ?? '미작성';
 const sendText = (s: string): string => OPS_SEND_LABEL[s as OpsSendStatus] ?? s;
+
+/** 숨은 칸만 바뀐 저장(확정할 때 붙는 절감 산정 표시 savingV 등)은 사람이 고친 것이 아니라 목록에서 뺌 */
+const isQuietEdit = (e: OpsEvent): boolean => e.kind === 'edit' && e.fields.length > 0 && e.fields.every((f) => HIDDEN_FIELDS.has(f));
 
 function eventText(e: OpsEvent): { what: string; detail: string } {
   if (e.kind === 'status') return { what: e.from ? `작성 상태 ${statusText(e.from)} → ${statusText(e.to)}` : `보고서 만듦(${statusText(e.to)})`, detail: e.note ? `사유: ${e.note}` : '' };
@@ -68,6 +73,7 @@ type Draft = { to: 'sent' | 'failed'; method: OpsSendMethod | ''; at: string; fa
 export default function OpsSendDrawer({ reportId, by, onBy, onClose, onChanged }: { reportId: string; by: string; onBy: (v: string) => void; onClose: () => void; onChanged: (r: OpsReportRecord) => void }) {
   const [report, setReport] = useState<OpsReportRecord | null>(null);
   const [events, setEvents] = useState<OpsEvent[]>([]);
+  const shown = events.filter((e) => !isQuietEdit(e));
   const [company, setCompany] = useState<OpsCompanyReg | null>(null);
   const [form, setForm] = useState<Draft>({ to: 'sent', method: '', at: '', fail: '', note: '', confirmed: false });
   const [reason, setReason] = useState('');
@@ -271,9 +277,9 @@ export default function OpsSendDrawer({ reportId, by, onBy, onClose, onChanged }
           <h3 className="opr-dw-sec">
             변경·전송 이력 <small>최근 것부터 · 지울 수 없어요</small>
           </h3>
-          {events.length ? (
+          {shown.length ? (
             <ol className="opr-ev">
-              {events.map((e) => {
+              {shown.map((e) => {
                 const t = eventText(e);
                 return (
                   <li key={e.id} className={e.kind === 'send' ? `send ${e.to}` : e.kind}>

@@ -14,6 +14,7 @@ import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_R
 import { assetKey, type OwnedAsset } from './aggregate';
 import { branchStamp } from './branches';
 import { cleanFix, finalOf, OPS_LOG_TEXT_MAX } from './lines';
+import { hours2, savingValueOk } from './saving';
 import { fitChanges, manualTooBig, MANUAL_CHARS_BIG } from './sections';
 import {
   OPS_AREA_KEYS,
@@ -31,6 +32,7 @@ import {
   OPS_PROPOSAL_TITLE_MAX,
   OPS_PROPOSALS_MAX,
   OPS_REASON_MAX,
+  OPS_SAVING_KEYS,
   OPS_SEND_METHODS,
   OPS_SEND_STATUSES,
   OPS_TEXT_MAX,
@@ -150,7 +152,7 @@ export function cleanProposal(v: unknown, fallbackId: string): OpsProposal | nul
 function cleanChange(v: unknown): OpsChange | null {
   const c = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const at = isoOf(c.at);
-  if (!at || (c.part !== 'asset' && c.part !== 'proposal' && c.part !== 'line')) return null;
+  if (!at || (c.part !== 'asset' && c.part !== 'proposal' && c.part !== 'line' && c.part !== 'saving')) return null;
   const why = clip(c.why, OPS_REASON_MAX);
   const max = c.part === 'line' ? OPS_LOG_TEXT_MAX : OPS_CHANGE_VALUE_MAX;
   return { at, by: cleanName(c.by), part: c.part, on: clip(c.on, OPS_PROPOSAL_TITLE_MAX), field: clip(c.field, 20), from: clip(c.from, max), to: clip(c.to, max), ...(why ? { why } : {}) };
@@ -191,6 +193,18 @@ export function cleanManual(v: unknown): OpsManual {
     meta[k] = one;
   }
   if (Object.keys(meta).length) out.assetMeta = meta;
+  // 절감 산정 — 시간 칸은 0 이상 소수 둘째 자리까지(0 = 실제 0시간, 칸 없음 = 자동·미기록)
+  for (const k of ['siteHours', 'saveHours'] as const) if (savingValueOk(k, src[k])) out[k] = hours2(src[k] as number);
+  const svIn = (src.savingMeta && typeof src.savingMeta === 'object' && !Array.isArray(src.savingMeta) ? src.savingMeta : {}) as Record<string, unknown>;
+  const sv: NonNullable<OpsManual['savingMeta']> = {};
+  for (const k of OPS_SAVING_KEYS) {
+    const x = (svIn[k] && typeof svIn[k] === 'object' ? svIn[k] : {}) as Record<string, unknown>;
+    const at = isoOf(x.at);
+    if (!at || typeof out[k] !== 'number') continue;
+    sv[k] = { by: cleanName(x.by), at, reason: clip(x.reason, OPS_REASON_MAX), auto: typeof x.auto === 'number' && Number.isFinite(x.auto) ? x.auto : null };
+  }
+  if (Object.keys(sv).length) out.savingMeta = sv;
+  if (src.savingV === 2) out.savingV = 2;
   const rd = typeof src.reportDate === 'string' ? src.reportDate : '';
   const day = /^\d{4}-\d{2}-\d{2}$/.test(rd) ? new Date(`${rd}T00:00:00Z`) : null;
   if (day && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === rd) out.reportDate = rd;
@@ -559,10 +573,12 @@ export async function updateReportStatus(
   cur: OpsReportRecord,
   to: OpsReportStatus,
   by: string,
-  extra: { send?: 'waiting' | 'none'; reason?: string } = {},
+  extra: { send?: 'waiting' | 'none'; reason?: string; manual?: OpsManual } = {},
 ): Promise<OpsReportRecord | null> {
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = { status: to, rev: cur.rev + 1, updated_by: by };
+  // 확정할 때 절감 산정 표시(savingV)만 붙임 — 그 밖의 담당자 칸은 그대로
+  if (extra.manual) patch.manual = cleanManual(extra.manual);
   if (cur.manageReady) {
     patch.change_note = extra.reason ?? '';
     if (extra.send) Object.assign(patch, SEND_EMPTY, { send_status: extra.send });

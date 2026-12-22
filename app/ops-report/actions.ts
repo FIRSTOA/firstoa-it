@@ -26,6 +26,7 @@ import {
   refreshOpsAuto,
   registerOpsCompanies,
   saveOpsAssets,
+  saveOpsSaving,
   saveOpsCompany,
   saveOpsLines,
   saveOpsManual,
@@ -36,11 +37,13 @@ import {
 import { cleanName } from '@/lib/opsReport/store';
 import {
   OPS_ASSET_KEYS,
+  OPS_SAVING_KEYS,
   OPS_FIXES_MAX,
   OPS_LINE_KINDS,
   OPS_PROPOSALS_MAX,
   OPS_SEND_STATUSES,
   type OpsAssetEdits,
+  type OpsSavingEdits,
   type OpsCandidatesResult,
   type OpsCompanyResult,
   type OpsDeleteResult,
@@ -194,6 +197,20 @@ export async function saveOpsReportAssets(input: { id: string; rev: number; edit
     if (e && typeof e === 'object') edits[k] = { value: e.value === null ? null : Number(e.value ?? NaN), reason: str(e.reason) };
   }
   return saveOpsAssets(input.id, rev, edits, by);
+}
+
+/** 업무시간·비용 절감 추정 산정 고치기 — 값 검사·사유·이력은 서버(saving.applySaving) */
+export async function saveOpsReportSaving(input: { id: string; rev: number; edits: OpsSavingEdits; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  const rev = revOf(input?.rev);
+  if (typeof input?.id !== 'string' || rev < 0) return { ok: false, code: 'invalid', error: '보고서를 다시 열어 주세요' };
+  const edits: OpsSavingEdits = {};
+  for (const k of OPS_SAVING_KEYS) {
+    const e = input.edits?.[k];
+    if (e && typeof e === 'object') edits[k] = { value: e.value === null ? null : Number(e.value ?? NaN), reason: str(e.reason) };
+  }
+  return saveOpsSaving(input.id, rev, edits, by);
 }
 
 function cleanFixOp(v: unknown): OpsFixOp | null {

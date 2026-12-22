@@ -62,7 +62,7 @@ export default async function OpsReportPrintPage({ searchParams }: { searchParam
         </p>
       ) : null}
       <div className="opr-paper-wrap">
-        <OpsReportPaper auto={fin.auto} lines={fin.lines} manual={manual} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint draftMark={status !== 'final'} />
+        <OpsReportPaper auto={fin.auto} lines={fin.lines} manual={manual} companyName={companyName} period={d.period} writtenOn={updated || kstYmd(Date.now())} forPrint draftMark={status !== 'final'} final={status === 'final'} />
       </div>
       <p className="opr-print-hint">
         인쇄 창에서 대상을 &apos;PDF로 저장&apos;으로 고르면 파일로 저장돼요(파일 이름: {fileName}.pdf). &apos;머리글과 바닥글&apos;을 끄고 &apos;배경 그래픽&apos;을 켜면 화면과 같은 색으로

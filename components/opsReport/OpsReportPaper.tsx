@@ -24,11 +24,11 @@ import {
   proposalDetails,
   proposalLine,
   proposalsOf,
-  savingsOf,
   textOf,
   type PaperItem,
 } from '@/lib/opsReport/paperText';
-import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, type OpsAuto, type OpsManual } from '@/lib/opsReport/types';
+import { costFormula, hoursFormula, SAVING_NOTICE, savingOf, savingText, wonOf, type Saving } from '@/lib/opsReport/saving';
+import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, type OpsAuto, type OpsManual, type OpsSavingKey } from '@/lib/opsReport/types';
 
 /**
  * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
@@ -41,6 +41,8 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, ty
  * - 통합 보고서(auto.branches — 2026-12-21): 고객사 옆 '지점 n곳 통합', 부록 1 위 지점별 표, 부록 1·2 에 '지점' 칸(부록 2 는 지점 순). 보통 보고서는 전과 같음.
  * - tools: 화면 상세만 — 자산 변동·개선 제안 제목 옆 [수정](오른쪽 편집 창)과 손으로 적은 수의 '수동' 표시. 인쇄·PDF 에는 안 나옴.
  * - auto·lines = 상세 이력 보정까지 반영한 최종 값(lines.finalOf) — 카드 숫자와 부록 줄이 같은 곳에서 나옴. 제외한 줄·'취합 상태' 칸·보류한 조치 글 안내는 화면 상세(tools)에만.
+ * - 업무시간·비용 절감(2026-12-22): 원격지원 건수·방문지원 횟수·현장 작업시간 → 예상 비용 절감(단가 환산), 업무시간 절감(자동 또는 담당자 확정) — 계산은 lib/opsReport/saving.ts 한 곳.
+ *   카드·운영 성과·산정 상자가 같은 값(savingOf). 예전 산정으로 확정한 보고서(final + savingV 없음)는 그때 모양 그대로.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
  */
 
@@ -50,17 +52,22 @@ export type OpsPaperSlots = {
   areaNote?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaStatus?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaNext?: Partial<Record<OpsAreaKey, ReactNode>>;
-  remoteCount?: ReactNode;
-  visitCount?: ReactNode;
   issues?: ReactNode;
   plan?: ReactNode;
   assetNote?: ReactNode;
-  saveCases?: ReactNode;
-  saveMinutes?: ReactNode;
-  hourlyWage?: ReactNode;
 };
 /** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·운영 성과·자산 변동 세 곳 — 같은 값이라 한 창에서 고침) */
-export type OpsPaperTools = { assets: ReactNode; proposals: ReactNode; tickets: ReactNode; assetList: ReactNode; edit?: (key: OpsAssetKey, text: string) => ReactNode; editTickets?: (text: string) => ReactNode };
+/** saving = 절감 산정 제목 옆 [수정] · editSaving = 본문 수정 중에 절감 숫자 자리(카드·운영 성과·산정 상자)를 누르면 절감 편집 창이 열리는 단추로 */
+export type OpsPaperTools = {
+  assets: ReactNode;
+  proposals: ReactNode;
+  tickets: ReactNode;
+  assetList: ReactNode;
+  saving?: ReactNode;
+  edit?: (key: OpsAssetKey, text: string) => ReactNode;
+  editTickets?: (text: string) => ReactNode;
+  editSaving?: (key: OpsSavingKey, text: string) => ReactNode;
+};
 
 type Props = {
   auto: OpsAuto;
@@ -75,6 +82,8 @@ type Props = {
   forPrint?: boolean;
   /** 확정 전 인쇄 — 쪽마다 '확정 전 — 검토용' 표시(종이 배치는 그대로) */
   draftMark?: boolean;
+  /** 확정한 보고서인가 — 예전 절감 산정으로 확정한 것을 그때 모양 그대로 보이려고(saving.isLegacySaving) */
+  final?: boolean;
 };
 
 /** 관리 필요사항·조치 계획의 하얀 칸 — 한 항목이면 점 없이, 여럿이면 점 목록 */
@@ -523,7 +532,55 @@ function OldAppendix({ auto, lines, listed, total, hand, tools }: AppendixProps)
   );
 }
 
-export default function OpsReportPaper({ auto, lines, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false }: Props) {
+/** 업무시간·비용 절감 추정 산정 — 입력 셋(원격·방문·현장) → 업무시간 절감·예상 비용 절감 + 산식·안내 */
+function SavingBox({ sv, hours, cost, svEdit, own, screen }: { sv: Saving; hours: string; cost: string; svEdit: (key: OpsSavingKey, text: string) => ReactNode; own: (v: number | null) => ReactNode; screen: boolean }) {
+  const r = sv.rows;
+  const byHand = r.saveHours.own !== null;
+  const hoursWhy = byHand
+    ? '담당자가 확인한 값'
+    : sv.hoursAuto !== null
+      ? hoursFormula(sv)
+      : r.saveMinutes.shown === null
+        ? '산정 전(건당 절감시간 기준 미설정)'
+        : '산정 전(원격·방문 건수 미집계)';
+  const empty = [...sv.missing.map((k) => `${k === 'siteHours' ? '현장 작업시간' : k === 'remoteCount' ? '원격지원 건수' : '방문지원 횟수'}(${savingText(k, null)})`), ...(sv.hours === null && r.saveMinutes.shown === null ? ['건당 절감시간 기준'] : [])];
+  return (
+    <>
+      <div className="opr-save3">
+        <div>
+          <span>원격지원 건수{own(r.remoteCount.own)}</span>
+          <div className="opr-inbox">{svEdit('remoteCount', savingText('remoteCount', r.remoteCount.shown))}</div>
+        </div>
+        <div>
+          <span>방문지원 횟수{own(r.visitCount.own)}</span>
+          <div className="opr-inbox">{svEdit('visitCount', savingText('visitCount', r.visitCount.shown))}</div>
+        </div>
+        <div>
+          <span>현장 작업시간 (시간){own(r.siteHours.own)}</span>
+          <div className="opr-inbox">{svEdit('siteHours', savingText('siteHours', r.siteHours.shown))}</div>
+        </div>
+      </div>
+      <div className="opr-save-sum">
+        <span>
+          업무시간 절감{own(r.saveHours.own)} <b>{svEdit('saveHours', hours)}</b>
+        </span>
+        <span>
+          예상 비용 절감 <b>{cost}</b>
+        </span>
+      </div>
+      <p className="opr-hint">산식: {costFormula(sv)}</p>
+      <p className="opr-hint">업무시간 절감: {hoursWhy} — 현장 작업시간은 업무시간 절감에 넣지 않습니다.</p>
+      {r.siteHours.own === null && sv.base.siteHours !== null && sv.base.siteMiss ? <p className="opr-hint">※ 현장 작업시간은 처리 기록에 적힌 방문 작업시간 합계입니다(시간 미기록 {fmtNum(sv.base.siteMiss)}건 제외).</p> : null}
+      {screen && sv.base.unknown && (r.remoteCount.own === null || r.visitCount.own === null) ? (
+        <p className="opr-hint opr-noprint opr-save-need">※ 처리 기록에 방식이 안 적힌 접수 {fmtNum(sv.base.unknown)}건은 원격·방문에 넣지 않았어요 — 맞는 수인지 [수정]에서 확인해 주세요.</p>
+      ) : null}
+      {screen && empty.length ? <p className="opr-hint opr-noprint opr-save-need">※ 비어 있는 값: {empty.join(' · ')} — 제목 옆 [수정]에서 적으면 바로 계산돼요.</p> : null}
+      <p className="opr-hint opr-save-notice">{SAVING_NOTICE}</p>
+    </>
+  );
+}
+
+export default function OpsReportPaper({ auto, lines, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false, final = false }: Props) {
   const month = isMonthPeriod(period);
   const thisWord = month ? '이번 달' : '올해';
   const nextWord = month ? '다음 달' : '다음 해';
@@ -532,12 +589,9 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const now = assetsNow(auto, manual);
   const move = assetMoveNow(auto, manual);
   const diff = assetDiff(auto, manual);
-  const saving = savingsOf(manual);
   const dates = envDates(auto, manual);
   const proposals = proposalsOf(auto, manual).filter((p) => !forPrint || p.ok);
   const count = (v: number | null | undefined, unit: string, none: string) => (typeof v === 'number' ? `${fmtNum(v)}${unit}` : none);
-  const hours = count(saving.hours, '시간', '산정 전');
-  const cost = count(saving.cost, '원', '산정 전');
   const change = diff != null ? diffText(diff) : '확인 필요';
   const asset = (key: OpsAssetKey, text: string): ReactNode => tools?.edit?.(key, text) ?? text;
   const ticket = (text: string): ReactNode => tools?.editTickets?.(text) ?? text;
@@ -550,6 +604,11 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const sup = supportOf(auto, seen);
   /** 손으로 적은 수 표시(화면만) */
   const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
+  // 업무시간·비용 절감 — 카드·운영 성과·산정 상자가 같은 값(예전 산정 확정본은 그때 산식)
+  const sv = savingOf(auto, seen, manual, final);
+  const hours = sv.legacy ? count(sv.hours, '시간', '산정 전') : savingText('saveHours', sv.hours);
+  const cost = sv.cost === null ? '산정 전' : wonOf(sv.cost);
+  const svEdit = (key: OpsSavingKey, text: string): ReactNode => (sv.legacy ? text : (tools?.editSaving?.(key, text) ?? text));
 
   return (
     <>
@@ -602,7 +661,7 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             </div>
             <div className="opr-kpi sage">
               <div className="l">업무시간 절감</div>
-              <div className="v">{hours}</div>
+              <div className="v">{svEdit('saveHours', hours)}</div>
             </div>
             <div className="opr-kpi peach">
               <div className="l">예상 비용 절감</div>
@@ -651,11 +710,11 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             <div className="opr-perf">
               <div>
                 <span>원격처리</span>
-                <b>{slots?.remoteCount ?? count(manual.remoteCount ?? sup.remote, '건', '미집계')}</b>
+                <b>{svEdit('remoteCount', count(sv.rows.remoteCount.shown, '건', '미집계'))}</b>
               </div>
               <div>
                 <span>방문처리</span>
-                <b>{slots?.visitCount ?? count(manual.visitCount ?? sup.visit, '건', '미집계')}</b>
+                <b>{svEdit('visitCount', count(sv.rows.visitCount.shown, '건', '미집계'))}</b>
               </div>
               <div>
                 <span>완료 / 진행</span>
@@ -714,30 +773,40 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
           </section>
 
           <section className="opr-box">
-            <h3>업무시간·비용 절감 추정 산정</h3>
-            <div className="opr-save3">
-              <div>
-                <span>절감 근거가 확인된 건수</span>
-                {slots?.saveCases ?? <div className="opr-inbox">{count(manual.saveCases, '건', '미입력')}</div>}
-              </div>
-              <div>
-                <span>건당 절감시간 (분)</span>
-                {slots?.saveMinutes ?? <div className="opr-inbox">{count(manual.saveMinutes, '분', '미입력')}</div>}
-              </div>
-              <div>
-                <span>시간당 인건비 (원)</span>
-                {slots?.hourlyWage ?? <div className="opr-inbox">{count(manual.hourlyWage, '원', '미입력')}</div>}
-              </div>
+            <div className="opr-box-top">
+              <h3>업무시간·비용 절감 추정 산정</h3>
+              {tools?.saving}
             </div>
-            <div className="opr-save-sum">
-              <span>
-                예상 절감시간 <b>{hours}</b>
-              </span>
-              <span>
-                예상 비용 절감 <b>{cost}</b>
-              </span>
-            </div>
-            <p className="opr-hint">산식: 확인된 건수 × 건당 절감시간 ÷ 60 × 시간당 인건비. 실제 현금 절감액이 아닌 업무시간 환산 추정치입니다.</p>
+            {sv.legacy ? (
+              // 예전 산정으로 확정한 보고서 — 그때 모양·글 그대로
+              <>
+                <div className="opr-save3">
+                  <div>
+                    <span>절감 근거가 확인된 건수</span>
+                    <div className="opr-inbox">{count(manual.saveCases, '건', '미입력')}</div>
+                  </div>
+                  <div>
+                    <span>건당 절감시간 (분)</span>
+                    <div className="opr-inbox">{count(manual.saveMinutes, '분', '미입력')}</div>
+                  </div>
+                  <div>
+                    <span>시간당 인건비 (원)</span>
+                    <div className="opr-inbox">{count(manual.hourlyWage, '원', '미입력')}</div>
+                  </div>
+                </div>
+                <div className="opr-save-sum">
+                  <span>
+                    예상 절감시간 <b>{hours}</b>
+                  </span>
+                  <span>
+                    예상 비용 절감 <b>{cost}</b>
+                  </span>
+                </div>
+                <p className="opr-hint">산식: 확인된 건수 × 건당 절감시간 ÷ 60 × 시간당 인건비. 실제 현금 절감액이 아닌 업무시간 환산 추정치입니다.</p>
+              </>
+            ) : (
+              <SavingBox sv={sv} hours={hours} cost={cost} svEdit={svEdit} own={own} screen={!!tools} />
+            )}
           </section>
 
           {tools?.proposals || proposals.length ? (

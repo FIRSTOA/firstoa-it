@@ -328,7 +328,7 @@ export type OpsFixOp =
  * 자산·제안·상세 이력 변경 이력 한 줄 — manual 안에 같이 저장(값과 이력이 한 번에 저장되고, SQL 을 안 바꿔도 됨). **서버만 만듦**(화면이 보낸 이력은 버림).
  * on = 자산 칸(OpsAssetKey) · 상품명 · 상세 이력 줄 이름 · field = 어느 칸(add·remove·ok·reset·drop·restore·keep 은 일)
  */
-export type OpsChange = { at: string; by: string; part: 'asset' | 'proposal' | 'line'; on: string; field: string; from: string; to: string; why?: string };
+export type OpsChange = { at: string; by: string; part: 'asset' | 'proposal' | 'line' | 'saving'; on: string; field: string; from: string; to: string; why?: string };
 
 /**
  * 종이 모양 = 견본(2026-12-16 5차). 글 칸(conclusion·issues·plan·areas[].note·next)은 **칸이 없으면 저절로 만든 글**(고객 환경 파악 점검 + ITAS 숫자)이 나오고,
@@ -354,13 +354,22 @@ export type OpsManual = {
   assetMeta?: Partial<Record<OpsAssetKey, OpsAssetMeta>>;
   /** 보고일('YYYY-MM-DD' — 없으면 마지막 저장일) */
   reportDate?: string;
-  /** 절감 추정의 근거 — 확인된 건수 · 건당 절감시간(분) · 시간당 인건비(원). 셋 다 담당자 입력, 계산은 paperText.savingsOf */
+  /** 예전 절감 산정(2026-12-22 전) — 확인된 건수 · 시간당 인건비. 그때 확정한 보고서를 그때 모양 그대로 보일 때만 씀(paperText.savingsOf). 새로 고치는 길 없음 */
   saveCases?: number | null;
-  saveMinutes?: number | null;
   hourlyWage?: number | null;
-  /** 원격처리·방문처리 건수 — ITAS 에 처리 방법 칸이 없어 담당자 입력 */
+  /** 업무시간 절감 기준 — 건당 절감시간(분, 담당자 입력). 예전 산정에서도 같은 칸(건당 절감시간) */
+  saveMinutes?: number | null;
+  /** 원격지원 건수·방문지원 횟수(운영 성과의 원격처리·방문처리와 같은 값) — 없으면 처리 기록에서 센 수(saving.ts) */
   remoteCount?: number | null;
   visitCount?: number | null;
+  /** 현장 작업시간(시간, 0.01 단위 · 0 = 실제 0시간) — 없으면 처리 기록의 방문 작업시간 합계(미기록이면 null) */
+  siteHours?: number | null;
+  /** 업무시간 절감(시간) — 담당자가 확정한 값. 없으면 자동 산정. 자동 산정이 바뀌어도 덮어쓰지 않음 */
+  saveHours?: number | null;
+  /** 위 절감 칸을 적은 사람·때·사유·그때 자동값 */
+  savingMeta?: Partial<Record<OpsSavingKey, OpsSavingMeta>>;
+  /** 2 = 지금 절감 산정(원격·방문·현장 단가). 확정할 때·절감 칸을 고칠 때 붙음. 없는 확정본 = 예전 산정 그대로 보임 */
+  savingV?: 2;
   /** 고객 맞춤 IT 개선 제안 — 없으면 후보만(화면에만, 전부 승인 전). 상품마다 ok(담당자 승인)일 때만 PDF 에 나옴 */
   proposals?: OpsProposal[];
   /** 옛 저장(목록 전체 승인 하나) — 읽기만, 새로 저장하면 상품마다 ok 로 바뀜(store.cleanManual) */
@@ -373,12 +382,45 @@ export type OpsManual = {
 };
 
 /** 오른쪽 편집 창으로만 고치는 칸들 — 본문 [수정 저장]은 이 칸을 건드리지 않음(서버가 저장된 값을 그대로 둠) */
-export const OPS_SECTION_KEYS = ['assetTotal', 'assetNew', 'assetOut', 'assetDiff', 'assetMeta', 'proposals', 'proposalsOk', 'fixes', 'changes', 'changesCut'] as const satisfies readonly (keyof OpsManual)[];
+export const OPS_SECTION_KEYS = [
+  'assetTotal',
+  'assetNew',
+  'assetOut',
+  'assetDiff',
+  'assetMeta',
+  'proposals',
+  'proposalsOk',
+  'fixes',
+  'changes',
+  'changesCut',
+  'remoteCount',
+  'visitCount',
+  'siteHours',
+  'saveMinutes',
+  'saveHours',
+  'savingMeta',
+  'savingV',
+  'saveCases',
+  'hourlyWage',
+] as const satisfies readonly (keyof OpsManual)[];
+
+// ───────── 업무시간·비용 절감 추정 산정(2026-12-22 사용자 요청) ─────────
+
+/** 편집 창에서 고치는 칸 — 원격지원 건수 · 방문지원 횟수 · 현장 작업시간(시간) · 건당 절감시간 기준(분) · 업무시간 절감(시간) */
+export const OPS_SAVING_KEYS = ['remoteCount', 'visitCount', 'siteHours', 'saveMinutes', 'saveHours'] as const satisfies readonly (keyof OpsManual)[];
+export type OpsSavingKey = (typeof OPS_SAVING_KEYS)[number];
+/** 예상 비용 절감 단가(원) — 원격 1건 · 방문 1회 · 현장 작업 1시간. **바꿀 곳은 여기 한 곳**(계산·화면·PDF 글이 모두 이 값을 씀) */
+export const OPS_SAVING_RATE = { remote: 30_000, visit: 50_000, siteHour: 30_000 } as const;
+/** 시간 칸 상한(현장 작업시간·업무시간 절감) — 소수 둘째 자리까지 */
+export const OPS_HOURS_MAX = 10_000;
+export type OpsSavingMeta = { by: string; at: string; reason: string; auto: number | null };
+/** 화면 → 서버: 절감 칸 고치기(value null = 자동값으로 되돌림 · 기준은 지움) */
+export type OpsSavingEdits = Partial<Record<OpsSavingKey, { value: number | null; reason: string }>>;
 
 export const OPS_TEXT_MAX = 2000;
 export const OPS_NOTE_MAX = 300;
 export const OPS_NAME_MAX = 20;
-/** 숫자 칸 상한(건수·대수) · 건당 절감시간(분) · 시간당 인건비(원) */
+/** 숫자 칸 상한(건수·대수) · 건당 절감시간(분) · 예전 시간당 인건비(원) */
 export const OPS_COUNT_MAX = 100_000;
 export const OPS_MINUTES_MAX = 1_440;
 export const OPS_WAGE_MAX = 1_000_000;
