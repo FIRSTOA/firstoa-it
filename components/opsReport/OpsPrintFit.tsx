@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { planPrintFit, type OpsPrintFit as Fit } from '@/lib/opsReport/printFit';
+import { fitVars, planPrintFit, type OpsPrintFit as Fit } from '@/lib/opsReport/printFit';
 
 type Note = { kind: 'over'; mm: number; long: string[] } | { kind: 'narrow' };
 /** 핸드폰 화면 규칙(opsReport.css @media (max-width:640px))이 걸린 폭 — 그 모양으로 재면 인쇄(PC 모양)와 달라서 맞춤을 안 함 */
@@ -9,7 +9,7 @@ const NARROW = '(max-width: 640px)';
 
 /**
  * IT 운영 보고서 인쇄 페이지의 종이 묶음 — 본문(머리 ~ 회사 띠)을 A4 세로 한 장에 맞춤(2026-12-22, 계산은 lib/opsReport/printFit.ts).
- * 인쇄 직전(beforeprint — [인쇄 · PDF 저장] 단추·Ctrl+P 모두)에 본문을 재서 간격 단계·배율을 붙이고(.opr-pr · data-fit · --opr-w · --opr-z),
+ * 인쇄 직전(beforeprint — [인쇄 · PDF 저장] 단추·Ctrl+P 모두)에 본문을 재서 간격·배율을 붙이고(.opr-pr · 간격 변수 --g 등 · --opr-w · --opr-z · 한 장이면 data-one),
  * 인쇄 창을 닫으면(afterprint) 뗌 → 평소 화면 모양은 그대로. 부록(가로 종이)은 손대지 않음.
  * 열 때 한 번 재 보고, 최소 배율에서도 한 장을 넘으면(그때는 예전 크기로 두 장) 화면에만 원인을 알림(인쇄물엔 안 나옴). 쓰기·서버 호출 없음.
  * 핸드폰처럼 좁은 화면(≤640px)은 종이가 핸드폰 모양으로 그려져 잴 수 없음 → 맞춤 없이 예전처럼 인쇄하고 PC 인쇄를 안내.
@@ -23,6 +23,7 @@ export default function OpsPrintFit({ children }: { children: ReactNode }) {
     if (!wrap) return;
     const set = (tier: number, width: number) => {
       wrap.dataset.fit = String(tier);
+      for (const [k, v] of Object.entries(fitVars(tier))) wrap.style.setProperty(k, v);
       wrap.style.setProperty('--opr-w', `${width}px`);
     };
     /** .opr-pr 가 붙은 채로 재고 결과를 붙임. 본문이 없으면 null(그대로 인쇄) */
@@ -36,6 +37,9 @@ export default function OpsPrintFit({ children }: { children: ReactNode }) {
       });
       set(plan.tier, plan.width);
       wrap.style.setProperty('--opr-z', String(plan.z));
+      // 한 장에 들어가면 여백 0 장 + 종이가 스스로 10mm(opsReport.css data-one) — 예전 부록이 회사 띠 뒤에 붙은 보고서는 다음 장에 여백이 있어야 해서 뺌
+      if (!plan.over && !paper.querySelector(':scope > .opr-body > .opr-banner ~ *')) wrap.dataset.one = '1';
+      else delete wrap.dataset.one;
       if (!plan.over) return { plan, long: [] };
       // 넘칠 때만 — 담당자 글·제안이 기본 높이(0단계 최소 높이)보다 길어진 곳, 많이 길어진 순(넘칠 땐 0단계로 되돌린 뒤라 0단계 기준)
       const h = (el: Element | null | undefined): number => (el ? el.getBoundingClientRect().height : 0);
