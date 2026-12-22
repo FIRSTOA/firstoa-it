@@ -17,6 +17,7 @@ import type { ReturnDone } from '@/lib/withdrawal/returnProgress';
 import {
   SALES_CONFIRM_ACTOR_KEY,
   SALES_CONFIRM_STATUSES,
+  SALES_PREP_SALE_TYPE,
   SALES_STATE_DELETED,
   isHiddenByDefault,
   isOtherSalesType,
@@ -96,9 +97,17 @@ function isSalesDeletedRow(row: SalesConfirmListRow): boolean {
   return row.salesState === SALES_STATE_DELETED;
 }
 
-/** 따로 보는 종류(판매·철수·이전) — 서버 값이 없으면 종류 이름으로 */
+/**
+ * 따로 보는 종류(철수·이전·출고 준비가 아닌 판매) — 서버가 정해 준 값(row.other)이 기준.
+ * 서버 값이 없을 때만 종류 이름으로(2026-12-22: 퍼스트가 가는 IT 판매는 서버가 other=false 로 보냄 — 화면에서 다시 판정하지 말 것).
+ */
 function isOtherRow(row: SalesConfirmListRow): boolean {
   return row.other ?? isOtherSalesType(row.type);
+}
+
+/** 출고 준비 확인서 칩 안에 섞여 보이는 판매 줄(2026-12-22) — 구분 칸이 '판매' */
+function isSalePrepRow(row: SalesConfirmListRow): boolean {
+  return !isOtherRow(row) && row.type.trim() === SALES_PREP_SALE_TYPE;
 }
 
 function groupOf(row: SalesConfirmListRow): ListGroup {
@@ -326,9 +335,9 @@ export default function SalesConfirmListPage({
   // ───────── 출고 일정 연결 표시 읽기(읽기만 — 아무것도 안 씀) ─────────
   const loadBadges = useCallback(async () => {
     if (badgeBusyRef.current) return;
-    // 출고 준비 대상(직송·철수·이전·판매 아님) 줄만, 최대 500
+    // 출고 준비 대상(직송·철수·이전 아님, 판매는 퍼스트가 가는 IT 건만) 줄만, 최대 500 — 판정은 isOtherRow 한 곳
     const ids = rowsRef.current
-      .filter((r) => !(r.other ?? isOtherSalesType(r.type)) && !r.directShip)
+      .filter((r) => !isOtherRow(r) && !r.directShip)
       .map((r) => r.id)
       .slice(0, 500);
     if (ids.length === 0) return;
@@ -531,6 +540,8 @@ export default function SalesConfirmListPage({
     return c;
   }, [rows]);
   const groupRows = useMemo(() => rows.filter((r) => groupOf(r) === group), [rows, group]);
+  /** '출고 준비 확인서' 안에 섞여 들어온 판매 줄 수(2026-12-22 — 스위치가 꺼져 있으면 늘 0) */
+  const salePrepCount = useMemo(() => rows.filter((r) => groupOf(r) === 'ship' && isSalePrepRow(r)).length, [rows]);
 
   // 준비하는 날 보기(출고 준비 확인서 항목에서 날짜를 골랐을 때) — 그날 납품분 = 고른 날의 다음 영업일
   const prepMode = group === 'ship' && prepDate !== '';
@@ -826,6 +837,14 @@ export default function SalesConfirmListPage({
           {isDirectGroup && (
             <div className="ct-band muted sc-other-note" role="note">
               <span>우리를 안 거치고 매입처에서 바로 가는 건 — 출고 준비 숫자에서 빠져요. 눌러서 열면 받은 시리얼·자산번호를 적어 둘 수 있어요.</span>
+            </div>
+          )}
+          {isShipGroup && salePrepCount > 0 && (
+            <div className="ct-band muted sc-other-note" role="note">
+              <span>
+                퍼스트가 가는 IT <b>판매</b> 확인서 {salePrepCount}건도 여기에 같이 보여요(줄의 <b>구분</b> 칸이 <b>판매</b>예요 — 아래 구분 칩으로 따로
+                볼 수 있어요). 기기 칸은 납품 확인서와 똑같이 적을 수 있고, 종이는 영업 양식 그대로만 나와요.
+              </span>
             </div>
           )}
 

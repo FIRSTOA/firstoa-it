@@ -38,7 +38,7 @@ import {
   unitRowFromDb,
 } from './slots';
 import {
-  isOtherSalesType,
+  isPrepTargetConfirm,
   isSalesConfirmStatus,
   safeDocUrl,
   salesChangedSince,
@@ -527,8 +527,16 @@ export async function loadSalesConfirmDetail(id: string, actorRaw: string): Prom
   if (!rec) return { ok: false, notFound: true, error: '확인서를 못 찾았어요 — 영업에서 지웠거나 주소가 틀렸을 수 있어요.' };
   const { row: c, confirm, ver, payloadHash: hash } = rec;
 
-  // 따로 보는 종류(판매·철수·이전): 기기 칸·출고 준비 후보·체크리스트·처리자 명단을 안 만듦(영업 값 보기만)
-  const other = isOtherSalesType(confirm.type);
+  // 따로 보는 종류(철수·이전·출고 준비가 아닌 판매): 기기 칸·출고 준비 후보·체크리스트·처리자 명단을 안 만듦(영업 값 보기만).
+  // 판매는 퍼스트가 가고(위탁사 칸이 빔) IT 품목이 있으면 출고 준비 대상(2026-12-22 §3-2) — 위탁사·직송은 payload 칸으로(DB 안 읽음).
+  const mode = deliveryModeOf(confirm, c.payload);
+  const other = !isPrepTargetConfirm({
+    type: confirm.type,
+    consignName: mode.consignName,
+    directShip: mode.directShip,
+    deliveryDate: confirm.deliveryDate,
+    itemNames: confirm.items.map((it) => it.model),
+  });
   const notices: string[] = [];
   const soft = async <T,>(p: Promise<T>, fallback: T, where: string, notice: string): Promise<T> => {
     try {
@@ -658,6 +666,8 @@ export async function loadSalesConfirmDetail(id: string, actorRaw: string): Prom
       progress: slotProgress(lines),
       assetElsewhere,
       notices,
+      // 화면은 종류로 다시 판정하지 말고 이 값만 볼 것(consignName 은 대상이 아니면 '' 로 지워 보냄)
+      prepTarget: !other,
       ...detailDeliveryMode(confirm, c.payload, other),
       ...(delivery ?? {}),
     },
@@ -693,7 +703,17 @@ async function detailWho(supabase: Supa, c: Json, prepLink: PrepLinkState | null
   const saved = prepLink?.savedEventId ?? null;
   const res = await readDeliveryHints(
     supabase,
-    [{ id, type: asStr(c.type), special: asStr(c.special), address: asStr(c.address), items: c.items }],
+    [
+      {
+        id,
+        type: asStr(c.type),
+        special: asStr(c.special),
+        address: asStr(c.address),
+        items: c.items,
+        // 판매가 출고 준비 대상인지 볼 때만(SALES_PREP_SALE_FROM) — 다른 종류는 안 봄
+        delivery_date: asStr(c.delivery_date) || null,
+      },
+    ],
     new Map([[id, { prep_event_id: saved }]]),
     pre,
   );
@@ -719,10 +739,18 @@ async function detailWho(supabase: Supa, c: Json, prepLink: PrepLinkState | null
   return { delivery: d.hints, who: d.who, whoEventId, consignPrep, failed };
 }
 
-/** 4-0: 직송 판정 — formDoc(정규화된 doc)으로, 없으면(옛 원문) payload 맨 위 칸으로. 따로 보는 종류는 직송 아님 */
-function detailDeliveryMode(confirm: NormalizedSalesConfirm, payload: unknown, other: boolean): { directShip: boolean; consignName: string } {
-  if (other) return { directShip: false, consignName: '' };
+/**
+ * 위탁사·직송 — formDoc(정규화된 doc)으로, 없으면(옛 원문) payload 맨 위 칸으로. **종류를 안 가림**(DB 안 읽음, 순수).
+ * 2026-12-22: 판매가 출고 준비 대상인지(위탁사 칸이 비었나) 볼 때도 이 값을 씀.
+ */
+function deliveryModeOf(confirm: NormalizedSalesConfirm, payload: unknown): { directShip: boolean; consignName: string } {
   const fromDoc = deliveryModeFromPayload({ doc: confirm.formDoc });
   if (fromDoc.consignName) return fromDoc;
   return deliveryModeFromPayload(payload);
+}
+
+/** 4-0: 화면으로 내보내는 직송·위탁사 — 따로 보는 종류는 직송 아님(값을 지워 보냄) */
+function detailDeliveryMode(confirm: NormalizedSalesConfirm, payload: unknown, other: boolean): { directShip: boolean; consignName: string } {
+  if (other) return { directShip: false, consignName: '' };
+  return deliveryModeOf(confirm, payload);
 }

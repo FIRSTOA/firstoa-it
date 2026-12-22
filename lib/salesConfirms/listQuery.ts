@@ -33,15 +33,20 @@ import { regionWithGuess } from './prepMatch';
 import { buildSlotLines, recheckSlotCount, slotItems, slotProgress, toSalesItems, unitRowFromDb } from './slots';
 import {
   SALES_CONFIRM_DONE_STATUSES,
+  SALES_PREP_SALE_TYPE,
   SALES_STATE_DELETED,
   contactLine,
   importStateFromRow,
   isOtherSalesType,
+  isSalePrepCandidate,
+  isSalePrepTarget,
   isSalesConfirmStatus,
   safeDocUrl,
+  salePrepItemCat,
   salesChangedSince,
   salesTimeToIso,
   type SalesConfirmContacts,
+  type SalesConfirmItem,
   type SalesConfirmListResult,
   type SalesConfirmListRow,
   type SalesImportStateRow,
@@ -205,23 +210,46 @@ interface DeletedInfo {
   by: string;
 }
 
+/** ① items(저장된 사본)의 품목 이름 — 판매는 영업 name 이 model 에 들어 있음(2026-12-22 §3-2) */
+function saleItemNames(items: unknown): string[] {
+  return toSalesItems(items).map((it) => it.model);
+}
+
+/**
+ * 판매 확인서 품목구분 — 목록이 쓰는 ① items 는 **받을 때 만든 사본**이라 아직 예전('판매')일 수 있음
+ * (그날 첫 깊은 받기가 '칸 다시 맞추기'로 고쳐 줌). 그 사이에도 목록이 상세와 같은 종류를 보게 여기서 다시 뽑음.
+ * 규칙은 types.salePrepItemCat 한 곳(normalize 와 같은 함수) — 스위치가 꺼져 있으면 '' 가 와서 그대로.
+ */
+function withSalePrepCats(type: string | null, items: SalesConfirmItem[]): SalesConfirmItem[] {
+  if (String(type ?? '').trim() !== SALES_PREP_SALE_TYPE) return items;
+  return items.map((it) => {
+    const cat = salePrepItemCat(it.model);
+    return cat && cat !== it.cat ? { ...it, cat } : it;
+  });
+}
+
 function buildRow(
   c: ConfirmDbRow,
   work: WorkDbRow | undefined,
   units: SalesUnitRow[],
   flags: ReadFlags,
-  deleted?: DeletedInfo,
+  deleted: DeletedInfo | undefined,
+  /** 출고 준비 대상인지(rowsFor 가 위탁사 칸까지 보고 정함 — 2026-12-22). 안 넘기면 예전처럼 종류로만 */
+  prepTarget: boolean = !isOtherSalesType(c.type),
 ): SalesConfirmListRow {
-  const other = isOtherSalesType(c.type);
+  const other = !prepTarget;
   const isDeleted = c.sales_state === SALES_STATE_DELETED;
-  // 따로 보는 종류(판매·철수·이전)는 기기 칸·진행·출력 값을 안 만듦
+  // 따로 보는 종류(철수·이전·출고 준비가 아닌 판매)는 기기 칸·진행·출력 값을 안 만듦
   // 칸 계산은 slots.ts 한 곳(교체 건에 items 가 비면 after 를 1칸으로)
   const items = other
     ? []
-    : slotItems({
-        items: toSalesItems(c.items),
-        replaceInfo: c.replace_info && typeof c.replace_info === 'object' ? (asObj(c.replace_info) as { before: unknown; after: unknown }) : null,
-      });
+    : withSalePrepCats(
+        c.type,
+        slotItems({
+          items: toSalesItems(c.items),
+          replaceInfo: c.replace_info && typeof c.replace_info === 'object' ? (asObj(c.replace_info) as { before: unknown; after: unknown }) : null,
+        }),
+      );
   if (other) units = [];
   const { lines, orphans } = buildSlotLines(items, units);
 
@@ -510,6 +538,8 @@ export interface DeliveryHintConfirm {
   address?: string | null;
   /** ① items(이미 읽었으면 — 품목 설치장소·요청사항에서 택배 찾기). 없으면 안 봄 */
   items?: unknown;
+  /** ① delivery_date — 판매가 출고 준비 대상인지 볼 때만(SALES_PREP_SALE_FROM). 안 넘기면 날짜 제한이 걸린 판매는 대상이 아님 */
+  delivery_date?: string | null;
 }
 
 /**
@@ -542,7 +572,7 @@ export interface ConfirmDelivery {
  *   ① 영업 칸(readDeliveryModes — 이미 읽었으면 pre 로 넘김) → salesDeliveryHints
  *   ② ③ prep_event_id 가 있는 확인서: 그 일정 id·title(캘린더) + it_prep_events 저장값 → withLinkedEventTitle + whoGoes(저장값)
  *   ③ 없으면 영업 제목 ★ 기본값(저장값 '')
- * 따로 보는 종류는 map 에 없음. ① 칸을 못 읽으면 map 비고 failed(= 그 건은 보통 건으로 셈 — 직송과 같은 규칙).
+ * 따로 보는 종류는 map 에 없음(2026-12-22 — 출고 준비 대상인 판매는 들어옴). ① 칸을 못 읽으면 map 비고 failed(= 그 건은 보통 건으로 셈 — 직송과 같은 규칙).
  * 연결 일정·저장값을 못 읽으면 영업 제목 기본값으로(로그 code 만, failed). 칸 없음(SQL 블록 W 전)은 저장값 '' 로(실패 아님).
  */
 export async function readDeliveryHints(
@@ -551,10 +581,22 @@ export async function readDeliveryHints(
   workRows: ReadonlyMap<string, { prep_event_id?: string | null }>,
   pre?: DeliveryModesRead,
 ): Promise<{ map: Map<string, ConfirmDelivery>; modes: DeliveryModesRead; failed: boolean }> {
-  const list = confirms.filter((c) => !isOtherSalesType(c.type));
-  const modes = pre ?? (await readDeliveryModes(supabase, list.map((c) => c.id)));
+  // 판매는 위탁사 칸(consign)을 읽어야 최종 판정이 되는데 그 칸을 읽을 id 를 여기서 고름 → 위탁사 빼고 본 어림(후보)으로 먼저 읽음
+  const saleInput = (c: DeliveryHintConfirm) => ({
+    type: c.type,
+    deliveryDate: c.delivery_date ?? null,
+    itemNames: saleItemNames(c.items),
+  });
+  const candidates = confirms.filter((c) => !isOtherSalesType(c.type) || isSalePrepCandidate(saleInput(c)));
+  const modes = pre ?? (await readDeliveryModes(supabase, candidates.map((c) => c.id)));
   const map = new Map<string, ConfirmDelivery>();
   if (modes.failed) return { map, modes, failed: true };
+  // 위탁사 칸을 보고 최종 판정 — 칸을 못 읽은 판매(map 에 없음)는 출고 준비 대상으로 안 봄
+  const list = candidates.filter((c) => {
+    if (!isOtherSalesType(c.type)) return true;
+    const m = modes.map.get(c.id);
+    return !!m && isSalePrepTarget({ ...saleInput(c), consignName: m.consignName, directShip: m.directShip });
+  });
 
   const linkedOf = (id: string): string | null => {
     const v = workRows.get(id)?.prep_event_id;
@@ -607,8 +649,10 @@ export async function readDeliveryHints(
 async function rowsFor(supabase: Supa, confirms: ConfirmDbRow[]): Promise<SalesConfirmListRow[]> {
   const ids = confirms.map((c) => c.id);
   const deletedIds = confirms.filter((c) => c.sales_state === SALES_STATE_DELETED).map((c) => c.id);
-  // 따로 보는 종류(판매·철수·이전)는 직송 판정 대상이 아님
-  const modeIds = confirms.filter((c) => !isOtherSalesType(c.type)).map((c) => c.id);
+  // 판매가 출고 준비 대상인지는 위탁사 칸(consign)을 봐야 앎 — 그 후보까지 같이 읽음(질의 수는 그대로, id 만 몇 개 늘어남)
+  const saleInput = (c: ConfirmDbRow) => ({ type: c.type, deliveryDate: c.delivery_date, itemNames: saleItemNames(c.items) });
+  // 철수·이전과 출고 준비 후보가 아닌 판매는 직송 판정 대상이 아님
+  const modeIds = confirms.filter((c) => !isOtherSalesType(c.type) || isSalePrepCandidate(saleInput(c))).map((c) => c.id);
   const [work, units, deleted, modes] = await Promise.all([
     readWork(supabase, ids),
     readUnits(supabase, ids),
@@ -619,8 +663,11 @@ async function rowsFor(supabase: Supa, confirms: ConfirmDbRow[]): Promise<SalesC
   const delivery = await readDeliveryHints(supabase, confirms, work.map, modes);
   const flags: ReadFlags = { unitsReady: units.unitsReady, printedReady: work.printedReady };
   return confirms.map((c) => {
-    const row = buildRow(c, work.map.get(c.id), units.map.get(c.id) ?? [], flags, deleted.get(c.id));
     const mode = modes.map.get(c.id);
+    // 출고 준비 대상 = 출고 준비 종류 or 조건을 다 채운 판매(위탁사 칸을 못 읽었으면 판매는 아님 — isSalePrepTarget)
+    const prepTarget =
+      !isOtherSalesType(c.type) || (!!mode && isSalePrepTarget({ ...saleInput(c), consignName: mode.consignName, directShip: mode.directShip }));
+    const row = buildRow(c, work.map.get(c.id), units.map.get(c.id) ?? [], flags, deleted.get(c.id), prepTarget);
     row.directShip = !row.other && !!mode?.directShip;
     row.consignName = mode?.consignName ?? '';
     const d = row.other ? undefined : delivery.map.get(c.id);

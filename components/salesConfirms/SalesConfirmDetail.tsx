@@ -153,10 +153,17 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
 
   const c = data.confirm;
   /**
-   * 따로 보는 종류(철수·이전·판매 — 2026-11-27 사용자 "별도의 항목으로만 우선 보이게"): 출고 준비 대상이 아님 →
-   * 기기 칸 카드·체크리스트·출고 준비 후보·🖨 확인서 출력 없음. 영업 값 보기 + 영업 원본 보기(영업 실시간 HTML)만. 1분 동기화는 그대로.
+   * 따로 보는 종류(철수·이전·출고 준비가 아닌 판매 — 2026-11-27 사용자 "별도의 항목으로만 우선 보이게"): 출고 준비 대상이 아님 →
+   * 기기 칸 카드·체크리스트·출고 준비 후보 없음. 영업 값 보기 + 영업 원본 보기(영업 실시간 HTML)만. 1분 동기화는 그대로.
+   * 2026-12-22: **서버 판정(data.prepTarget)을 그대로 씀** — 퍼스트가 가는 IT 판매는 출고 준비 대상(여기서 다시 판정하지 말 것:
+   * 대상이 아니면 서버가 consignName 을 '' 로 지워 보내 화면 계산이 어긋남). 옛 응답(값 없음)이면 예전처럼 종류로.
    */
-  const isOther = isOtherSalesType(c.type) || !!c.otherRenderer;
+  const isOther = data.prepTarget === undefined ? isOtherSalesType(c.type) || !!c.otherRenderer : !data.prepTarget;
+  /**
+   * IT 기재 칸을 넣은 종이(🖨 확인서 출력)가 되는 종류인가 — 우리에게 **판매 양식 사본이 없어서**(설계 §2-5·S9) 판매는 늘 영업 원본만.
+   * SalesPrintDialog 안의 같은 판정과 **글자까지 같아야 함**(그 파일은 이번 범위 밖 — 조각 3).
+   */
+  const noItPrint = isOtherSalesType(c.type) || !!c.otherRenderer;
   /** 영업에서 지운 확인서(normalize salesDeleted — 설계 E26·E27). 입력·저장은 막지 않음 */
   const salesDeleted = c.salesDeleted === true;
   const isSwap = !isOther && (c.renderer === 'swap' || c.type === '교체');
@@ -774,7 +781,12 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
   const deletedMeta = salesDeleted
     ? [c.deletedAt ? fmtDateTime(c.deletedAt) : '', (c.deletedBy ?? '').trim()].filter((v) => v && v !== '-').join(' · ')
     : '';
-  const dateLabel = !isOther ? '납품/교체일' : ['판매', '철수', '이전'].includes(c.type.trim()) ? `${c.type.trim()}일` : '날짜';
+  // 판매·철수·이전은 출고 준비 대상이어도 '판매일'·'철수일'·'이전일'(2026-12-22 조각 2 — 종류 이름이 먼저)
+  const dateLabel = ['판매', '철수', '이전'].includes(c.type.trim())
+    ? `${c.type.trim()}일`
+    : !isOther
+      ? '납품/교체일'
+      : '날짜';
   function toggleProcessor(name: string) {
     const list = data.work.processors.includes(name) ? data.work.processors.filter((p) => p !== name) : [...data.work.processors, name];
     void saveWork({ processors: list });
@@ -938,7 +950,7 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
             <button type="button" className="btn btn-ghost sc-btn" onClick={() => setPrintMode('original')}>
               영업 원본 보기
             </button>
-            {!isOther && (
+            {!noItPrint && (
               <>
                 {/* 핸드폰에서도 출력(2026-11-27 사용자 결정 — 예전엔 "출력은 PC에서") */}
                 <button type="button" className="btn btn-primary" onClick={() => setPrintMode('fill')}>
@@ -981,7 +993,7 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
               키 {keyStat.have}/{keyStat.slots}
             </span>
           )}
-          {!isOther && printedVer !== null && printedVer !== undefined && (
+          {!noItPrint && printedVer !== null && printedVer !== undefined && (
             <span className={`sc-pill ${printStale ? 'sc-pill-amber' : 'sc-pill-indigo'}`}>
               {printStale
                 ? `v${printedVer} 출력 뒤 바뀌었어요 — 다시 뽑기`
@@ -1065,6 +1077,14 @@ function DetailBody({ initial }: { initial: SalesConfirmDetailData }) {
       {isOther && (
         <div className="ct-band muted" role="note">
           <span>철수·이전·판매 확인서는 지금은 보기만 해요(출고 준비 대상이 아니에요).</span>
+        </div>
+      )}
+      {!isOther && noItPrint && (
+        <div className="ct-band muted" role="note">
+          <span>
+            퍼스트가 가는 <b>판매</b> 확인서예요 — 기기 칸은 납품 확인서와 똑같이 적을 수 있어요. 종이는 <b>영업 양식 그대로</b>만 나와요(IT 자산번호는
+            종이에 안 찍혀요 — 화면·완료 보고로 전해요).
+          </span>
         </div>
       )}
       {(data.notices ?? []).map((n, i) => (

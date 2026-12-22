@@ -1,8 +1,11 @@
 /**
- * 영업 확인서 원문 1건 → NormalizedSalesConfirm (순수 함수 — import type 말고는 import 없음, Node 로 바로 돌려 볼 수 있음).
+ * 영업 확인서 원문 1건 → NormalizedSalesConfirm (순수 함수 — Node 로 바로 돌려 볼 수 있음).
+ * 값 import 는 import 0줄짜리 순수 모듈 둘뿐(./config 상수 · ./types 의 salePrepItemCat — 2026-12-22 판매 확인서 §3-3).
  * 응답 모양은 키를 받은 뒤 1회 실측으로 확정(설계 §3-6) — 지금은 지침의 칸 이름만 너그럽게 읽고, 칸 이름을 추측으로 더 만들지 않음.
  * 실패 reason 에는 칸 이름만(값·연락처 금지).
  */
+import { SALES_PREP_INCLUDE_SALE } from './config';
+import { salePrepItemCat } from './types';
 import type {
   NormalizedSalesConfirm,
   SalesConfirmContacts,
@@ -312,11 +315,14 @@ function svcQty(v: unknown): number {
   return Math.max(0, n);
 }
 
-/** 영업 doc 얕은 복사 — svc 면 items[].cost(매입가)를 뺀 새 배열(브라우저로 안 감, E25) */
-function formDocOf(doc: unknown, renderer: 'confirm' | 'swap' | 'svc' | null): Record<string, unknown> | null {
+/**
+ * 영업 doc 얕은 복사 — svc·sale 이면 items[].cost(대당 매입가)를 뺀 새 배열(브라우저로 안 감, E25 · 2026-12-22 S8·R2).
+ * ★ 판매(sale)에 cost 가 있음 — 갈래를 더할 때 이 cost 빼기를 같이 하지 않으면 매입가가 화면까지 감.
+ */
+function formDocOf(doc: unknown, renderer: 'confirm' | 'swap' | 'svc' | 'sale' | null): Record<string, unknown> | null {
   if (!isObj(doc)) return null;
   const copy: Record<string, unknown> = { ...doc };
-  if (renderer === 'svc' && Array.isArray(doc.items)) {
+  if ((renderer === 'svc' || renderer === 'sale') && Array.isArray(doc.items)) {
     copy.items = doc.items.map((it) => {
       if (!isObj(it)) return it;
       const { cost: _cost, ...rest } = it;
@@ -388,13 +394,25 @@ export function normalizeSalesConfirm(raw: unknown): NormalizeResult {
     raw.renderer === 'confirm' || raw.renderer === 'swap' || raw.renderer === 'svc' ? raw.renderer : null;
   const otherRenderer: SalesOtherRenderer | null =
     raw.renderer === 'sale' || raw.renderer === 'pull' || raw.renderer === 'move' ? raw.renderer : null;
-  // 판매 doc 에는 매입가(cost)가 있음 — 따로 보는 종류는 formDoc 을 아예 안 만들어 브라우저로 안 감
-  const formDoc = otherRenderer ? null : formDocOf(raw.doc, renderer);
+  // 판매 doc 에는 매입가(cost)가 있음 — 철수·이전은 formDoc 을 아예 안 만들고(브라우저로 안 감),
+  // 판매는 스위치를 켰을 때만 **cost 를 뺀 사본**을 만듦(2026-12-22 S8 — 출력·짝짓기 제목·직송 판정이 doc 을 봄).
+  const formDoc = otherRenderer
+    ? otherRenderer === 'sale' && SALES_PREP_INCLUDE_SALE
+      ? formDocOf(raw.doc, 'sale')
+      : null
+    : formDocOf(raw.doc, renderer);
 
   let items: SalesConfirmItem[];
   if (otherRenderer) {
     const top = (Array.isArray(raw.items) ? raw.items : []).map(itemOf).filter((x): x is SalesConfirmItem => x !== null);
     items = top.length > 0 ? top : otherItemsFromDoc(raw.doc, otherRenderer, str(raw.type));
+    // 판매 품목구분(S7) — 이름이 IT 기기면 이름 그대로(스위치가 꺼져 있으면 '' 가 와서 예전 값 그대로). 규칙은 types.salePrepItemCat 한 곳
+    if (otherRenderer === 'sale') {
+      items = items.map((it) => {
+        const cat = salePrepItemCat(it.model);
+        return cat && cat !== it.cat ? { ...it, cat } : it;
+      });
+    }
   } else if (renderer === 'svc' && isObj(raw.doc) && Array.isArray(raw.doc.items)) {
     // 유지보수·소프트웨어: 맨 위 items 의 qty 는 '3대' 면 0 이라 doc 에서(영업 종이도 이름 있는 줄만·숫자만 셈)
     const kind = str(raw.type);

@@ -38,7 +38,8 @@
  *                              last_window_days int · last_error_code · last_error · last_counts jsonb · updated_at
  */
 
-import type { ItemKind } from './itemKind';
+import { itemKind, type ItemKind } from './itemKind';
+import { SALES_PREP_INCLUDE_SALE, SALES_PREP_SALE_FROM } from './config';
 import type { PrepUnit } from '@/lib/shipmentPrep'; // 4-2 절(타입만 — 실행 때 지워짐)
 import type { ConsignPrepState, DeliveryHints, WhoGoes } from './deliveryMode'; // 2026-12-10 (타입만)
 
@@ -193,6 +194,87 @@ export function isOtherSalesType(type: string | null | undefined): boolean {
   const t = String(type ?? '').trim();
   if (!t) return false;
   return !(SALES_SHIP_TYPES as readonly string[]).includes(t);
+}
+
+// ───────── 판매 확인서도 IT 확인서 리스트에(2026-12-22 — docs/tasks/2026-12-22-sales-confirm-to-it-list.md §0-답 → §3-2) ─────────
+// 사용자 요청 "판매 확인서도 **퍼스트** 라고 되어 있으면 IT쪽 확인서 리스트에 있어야 돼".
+// ★ isOtherSalesType·SALES_SHIP_TYPES 본문은 **한 글자도 안 바꿈**(뜻 = "출고 준비 '종류'인가" 그대로).
+//   SALES_SHIP_TYPES 에 '판매'를 넣으면 **복합기 판매까지 전부** 들어옴(S2) — 넣지 말 것.
+// ★ 품목 종류·위탁사 판정 규칙을 여기에 베껴 적지 말 것 — itemKind() 를 import 해서 씀, 위탁사는 deliveryMode.consignOf 결과를 받음(S1·S3).
+
+/** 출고 준비로 볼 수 있는 '따로 보는 종류' — 지금은 판매 하나(철수 S5·이전 S6 은 건드리지 않음) */
+export const SALES_PREP_SALE_TYPE = '판매';
+
+/** 판매 확인서가 IT 출고 준비 대상인지 볼 때 넘기는 값 — payload·연락처는 안 받음(§3-2) */
+export interface SalePrepInput {
+  /** ① type */
+  type: string | null | undefined;
+  /**
+   * 위탁사(매입처) 이름 — deliveryMode.consignOf 결과 그대로. '' 면 퍼스트가 감(영업 제목 둘째 칸 '퍼스트' — S1).
+   * **글자가 아니면(= 아직 안 읽었거나 못 읽음) 출고 준비 대상으로 안 봄**(모르는 걸 '퍼스트'로 치지 않게).
+   */
+  consignName: string | null | undefined;
+  /** deliveryMode.isDirectShip 결과(없으면 안 봄 — consignName 이 '' 면 어차피 직송이 아님) */
+  directShip?: boolean;
+  /** 영업 품목 이름 — 판매는 영업 name(= SalesConfirmItem.model). 판매 확인서엔 IT/복합기 표시 칸이 없어 이름으로만 가름(§2-2) */
+  itemNames: readonly (string | null | undefined)[];
+  /** 'YYYY-MM-DD' — SALES_PREP_SALE_FROM 이 있으면 그 날짜부터만(사용자 답 A3) */
+  deliveryDate?: string | null;
+}
+
+/** 품목 이름이 IT 기기(장비·모니터)인지 — 판정은 itemKind 한 곳(정규식 사본 금지) */
+function isItDeviceName(name: string | null | undefined): boolean {
+  const k = itemKind(name);
+  return k === 'device' || k === 'monitor';
+}
+
+/**
+ * 판매 품목의 품목구분(cat) — 영업 품목 이름이 IT 기기면 **그 이름 그대로**, 아니면 ''(부르는 쪽이 예전 값 '판매'를 그대로 씀).
+ * 까닭(S7): 지금은 판매 품목 cat 이 '판매' 하나로 뭉개져 itemKind('판매') = other → 사양 칸·체크리스트가 없고 진행 n/m 에도 안 셈.
+ *   이름을 넣으면 itemKind 가 종류를 맞게 읽음(예: 'I5고급사무데스크탑' → device, '24인치 모니터' → monitor).
+ * 100자까지(slots.parseItem 이 ① items 를 읽을 때 cat 을 100자로 자름 — 넘치면 칸 열쇠 slot_key 가 어긋남).
+ * **normalize.ts(저장용 사본)와 listQuery.buildRow(목록)가 같이 씀 — 규칙은 이 함수 한 곳.**
+ * 스위치가 꺼져 있으면 늘 '' → 예전과 글자까지 같음.
+ */
+export function salePrepItemCat(name: string | null | undefined): string {
+  if (!SALES_PREP_INCLUDE_SALE) return '';
+  const n = String(name ?? '').trim().slice(0, 100);
+  return n && isItDeviceName(n) ? n : '';
+}
+
+/**
+ * '판매' 중 출고 준비로 볼 것(§3-2) — 아래가 **전부 참일 때만**:
+ *   ① 종류가 '판매' ② 퍼스트가 감(위탁사 칸이 빔) ③ IT 품목(장비·모니터)이 하나라도 있음
+ *   + 스위치 SALES_PREP_INCLUDE_SALE · 납품일 ≥ SALES_PREP_SALE_FROM(값이 있을 때).
+ * 위탁·직송 판매는 **그대로 '철수·이전·판매' 칩**에 남음(사용자 요청이 "퍼스트"라 — S1·§3-2 조건 ②).
+ */
+export function isSalePrepTarget(input: SalePrepInput): boolean {
+  if (!SALES_PREP_INCLUDE_SALE) return false;
+  if (String(input.type ?? '').trim() !== SALES_PREP_SALE_TYPE) return false;
+  // 위탁사 칸을 못 읽었으면(글자가 아님) 아님 — 모르는 것을 '퍼스트'로 치지 않음
+  if (typeof input.consignName !== 'string' || input.consignName.trim() !== '') return false;
+  if (input.directShip) return false;
+  if (SALES_PREP_SALE_FROM) {
+    const d = String(input.deliveryDate ?? '').trim();
+    if (!d || d < SALES_PREP_SALE_FROM) return false;
+  }
+  return input.itemNames.some(isItDeviceName);
+}
+
+/**
+ * 출고 준비(기기 칸·목록 '출고 준비 확인서'·상세 입력) 대상인가 — 목록·상세가 isOtherSalesType 대신 이 함수를 씀.
+ * = 출고 준비 종류(납품·교체·유지보수·소프트웨어)이거나, 위 조건을 다 채운 판매.
+ */
+export function isPrepTargetConfirm(input: SalePrepInput): boolean {
+  return !isOtherSalesType(input.type) || isSalePrepTarget(input);
+}
+
+/**
+ * **아직 위탁사 칸을 안 읽었을 때만** 쓰는 어림(= 어느 확인서의 payload 칸을 읽을지 고를 때).
+ * 위탁사 말고는 다 보므로 여기서 떨어지면 읽을 필요가 없음. **최종 판정은 반드시 isSalePrepTarget(위탁사 포함)으로 다시 할 것.**
+ */
+export function isSalePrepCandidate(input: Omit<SalePrepInput, 'consignName'>): boolean {
+  return isSalePrepTarget({ ...input, consignName: '' });
 }
 
 // ───────── 영업에서 지운 확인서(2차 — 설계 docs/tasks/2026-11-27-sales-export-b33a4c3.md E26~E28) ─────────
@@ -754,6 +836,12 @@ export interface SalesConfirmDetailData {
   assetElsewhere?: Record<string, { confirmId: string; docNo: string; company: string }[]>;
   /** 일부를 못 읽었을 때의 쉬운 말(처리자 명단·체크리스트·출고 준비 후보·같은 자산번호·판 비교) — 화면은 주황 한 줄씩(실패를 삼키지 않음) */
   notices?: string[];
+  /**
+   * (2026-12-22) 서버가 정한 출고 준비 대상 여부 — isPrepTargetConfirm(종류 + 판매는 퍼스트·IT 품목·날짜).
+   * 화면은 이 값만 믿을 것(consignName 은 대상이 아니면 '' 로 지워 보내므로 화면에서 다시 판정하면 어긋남).
+   * 없으면(옛 응답) 화면이 예전처럼 종류로 가름.
+   */
+  prepTarget?: boolean;
   /** 4-0: 직송(F28 — formDoc 으로 같은 판정)·위탁사 이름. 상세는 그대로 열림(사용자 결정 Q5), 위에 "직송 — 매입처 ○○" 띠 */
   directShip?: boolean;
   consignName?: string;
