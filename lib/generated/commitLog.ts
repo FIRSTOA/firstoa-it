@@ -3,6 +3,31 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "2bb60834c0",
+    "date": "2026-12-22",
+    "time": "18:01",
+    "subject": "IT 운영 보고서 인쇄 재수정 — 인쇄 창 배율·여백과 상관없이 본문 A4 190mm 가운데 한 장",
+    "crew": [
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "d48d5d1a67",
+    "date": "2026-12-22",
+    "time": "18:01",
+    "subject": "IT 운영 보고서 인쇄 — 본문 A4 세로 한 장 가운데 맞춤(부록은 가로 여러 장 그대로)",
+    "crew": [
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "65fe9c0a36",
+    "date": "2026-12-22",
+    "time": "17:09",
+    "subject": "판매 확인서 IT 리스트 켬 — SALES_PREP_INCLUDE_SALE true (사용자 \"켜\")",
+    "crew": []
+  },
+  {
     "hash": "33316b55b0",
     "date": "2026-12-22",
     "time": "17:03",
