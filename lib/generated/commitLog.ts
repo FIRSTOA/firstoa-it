@@ -3,6 +3,17 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "6ae16b7b8a",
+    "date": "2026-12-22",
+    "time": "17:00",
+    "subject": "판매 확인서도 IT 리스트에 — 조각 1·2(목록·기기 칸, 스위치 꺼짐)",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "47a7f30725",
     "date": "2026-12-22",
     "time": "17:00",
