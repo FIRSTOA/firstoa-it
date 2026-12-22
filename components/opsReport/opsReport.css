@@ -484,6 +484,7 @@
 .opr-print-bar{max-width:794px; margin:0 auto 12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;}
 .opr-print-bar .opr-print-name{font-size:13px; font-weight:800; color:var(--ink-700);}
 .opr-print-hint{max-width:794px; margin:10px auto 0; font-size:12px; color:var(--ink-500); line-height:1.6;}
+.opr-print-hint.opr-print-over{margin:0 auto 10px; font-weight:600; color:#9a5b07;}
 .opr-print-empty{max-width:560px; margin:60px auto; background:#fff; border:1px solid var(--ink-200); border-radius:12px; padding:24px; font-size:14px; line-height:1.7; color:var(--ink-700);}
 .opr-print-empty b{display:block; font-size:16px; margin-bottom:6px; color:var(--ink-900);}
 
@@ -599,16 +600,53 @@
   .opr-ap td > small{grid-column:2;} .opr-ap .opr-src{justify-self:start;}
 }
 
-/* ───────── 인쇄 — 본문 A4 세로, 부록 1·2 는 A4 가로. 메뉴·단추·안내는 빼고 종이만 ─────────
-   종이(794px)를 zoom .9 로 줄여 A4 본문(190×277mm ≈ 718×1047px)에 맞춤 → 화면과 같은 모양.
-   쪽은 저절로 나뉨 — 상자·표 줄·짝 상자는 쪽 사이에서 안 갈라짐(break-inside). 보통 첫 장 = 머리~조치 계획, 둘째 장 = 자산 변동~부록.
-   담당자 글이 길면 그다음 상자부터 다음 장으로 밀림(잘리지 않음). */
+/* ───────── 인쇄 — 본문 A4 세로 한 장, 부록 1·2 는 A4 가로(여러 장). 메뉴·단추·안내는 빼고 종이만 ─────────
+   본문(머리 ~ 회사 띠): 종이(794px)를 배율 ≈ .904 로 줄여 A4 본문 폭(190mm ≈ 718px)을 꼭 채우고 가운데 정렬(좌우 여백 같음, 상하 10mm).
+   길면 인쇄 직전에 간격을 단계적으로 줄이고, 그래도 넘치면 최소 배율(.82 — 본문 글자 약 8pt)까지 줄임(아래 .opr-pr · OpsPrintFit). 최소 배율에서도 넘치면 다음 장으로 이어짐(잘리지 않음 — 화면에 원인 안내).
+   쪽 사이에서 상자·표 줄·짝 상자는 안 갈라짐(break-inside). 예전 부록(회사 띠 뒤)은 새 장에서 시작. */
 @page opr{size:A4 portrait; margin:10mm;}
 /* 확정 전 인쇄 — 첫 쪽은 머리 안 표시(.opr-draft-mark), 다음 쪽부터는 종이 위 여백에 */
 @page opr-draft{size:A4 portrait; margin:10mm; @top-right{content:'확정 전 — 검토용'; font-family:'Malgun Gothic',sans-serif; font-size:9pt; font-weight:800; color:#b3261e;}}
 @page opr-draft:first{@top-right{content:none;}}
 @page opr-wide{size:A4 landscape; margin:10mm;}
 @page opr-draft-wide{size:A4 landscape; margin:10mm; @top-right{content:'확정 전 — 검토용'; font-family:'Malgun Gothic',sans-serif; font-size:9pt; font-weight:800; color:#b3261e;}}
+
+/* 본문 한 장 맞춤(2026-12-22) — OpsPrintFit 이 인쇄 직전에만 .opr-paper-wrap 에 .opr-pr · data-fit(간격 단계 0~3) · --opr-w(종이 폭) · --opr-z(배율)을 붙이고
+   인쇄 창을 닫으면 뗌(평소 화면엔 안 붙음). 계산·최소 배율은 lib/opsReport/printFit.ts. 0단계 = 예전 인쇄 간격 그대로, 3단계 = 가장 촘촘(글자 크기는 안 바뀜).
+   부록(.opr-paper-wide · 예전 부록 = 회사 띠 뒤)은 0단계 값으로 되돌려 손대지 않음. */
+.opr-pr > .opr-paper:not(.opr-paper-wide), .opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-banner ~ *{--g:16px; --bt:18px; --hy:22px; --imin:40px; --ip:8px; --cmin:106px; --cp:14px; --kmin:75px; --kp:11px; --vh:30px; --row:47px; --cell:6px; --th:7px; --sh:8px; --pp:11px; --pb:27px; --np:12px; --nh:7px; --nmin:61px; --bp:13px; --bh:8px; --hint:9px; --lab:6px; --inbox:33px; --sum:10px; --sp:8px; --li:11px; --bn:14px; --lh:1.65; --tl:1.4; --pill:19px; --hl:1.6; --bnl:1.55;}
+.opr-pr > .opr-paper:not(.opr-paper-wide){width:var(--opr-w,794px)!important; max-width:none!important; border:0;}
+.opr-pr[data-fit="1"] > .opr-paper:not(.opr-paper-wide){--g:12px; --bt:14px; --hy:18px; --imin:36px; --ip:6px; --cmin:84px; --cp:12px; --kmin:66px; --kp:9px; --row:38px; --cell:5px; --th:6px; --sh:7px; --pp:9px; --np:10px; --nh:6px; --nmin:50px; --bp:11px; --bh:7px; --hint:7px; --lab:5px; --inbox:31px; --sum:8px; --sp:7px; --li:9px; --bn:12px; --lh:1.6;}
+.opr-pr[data-fit="2"] > .opr-paper:not(.opr-paper-wide){--g:9px; --bt:12px; --hy:15px; --imin:32px; --ip:5px; --cmin:66px; --cp:10px; --kmin:58px; --kp:7px; --row:32px; --cell:4px; --th:5px; --sh:6px; --pp:7px; --np:9px; --nh:5px; --nmin:42px; --bp:9px; --bh:6px; --hint:5px; --lab:4px; --inbox:29px; --sum:6px; --sp:6px; --li:7px; --bn:10px; --lh:1.55;}
+.opr-pr[data-fit="3"] > .opr-paper:not(.opr-paper-wide){--g:6px; --bt:8px; --hy:10px; --imin:28px; --ip:3px; --cmin:0px; --cp:7px; --kmin:48px; --kp:4px; --vh:26px; --row:25px; --cell:2px; --th:3px; --sh:4px; --pp:4px; --pb:24px; --np:6px; --nh:4px; --nmin:30px; --bp:7px; --bh:4px; --hint:3px; --lab:3px; --inbox:25px; --sum:4px; --sp:4px; --li:4px; --bn:6px; --lh:1.45; --tl:1.25; --pill:16px; --hl:1.45; --bnl:1.4;}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-noprint, .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-screen-only{display:none!important;}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-hd{padding-top:var(--hy); padding-bottom:calc(var(--hy) - 2px);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-hd-title{line-height:var(--tl);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body{padding-top:var(--bt); padding-bottom:0;}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > * + *{margin-top:var(--g);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-info{min-height:var(--imin); padding-top:var(--ip); padding-bottom:var(--ip);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-concl{min-height:var(--cmin); padding-top:var(--cp); padding-bottom:calc(var(--cp) - 2px);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-concl-text, .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-items{line-height:var(--lh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-kpi{min-height:var(--kmin); padding-top:var(--kp); padding-bottom:var(--kp);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-kpi .v{min-height:var(--vh); line-height:var(--vh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-sh{margin-bottom:var(--sh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-st-table th{padding-top:var(--th); padding-bottom:var(--th);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-st-table td{height:var(--row); padding-top:var(--cell); padding-bottom:var(--cell);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-st-table .opr-stat{line-height:var(--pill);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-perf{padding-top:var(--pp); padding-bottom:var(--pp);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-perf b, .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-asset4 b{min-height:var(--pb); line-height:var(--pb);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-need, .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-next{padding-top:var(--np); padding-bottom:calc(var(--np) + 2px);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-need h3, .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-next h3{margin-bottom:var(--nh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-items{min-height:var(--nmin);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-box{padding-top:var(--bp); padding-bottom:calc(var(--bp) + 1px);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-box h3{margin-bottom:var(--bh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-box .opr-hint:not(.top){margin-top:var(--hint); line-height:var(--hl);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-box .opr-box-note{margin-top:var(--bh);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-save3 > div > span:first-child{margin-bottom:var(--lab);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-inbox{min-height:var(--inbox);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-save-sum{margin-top:var(--sum); padding-top:var(--sp); padding-bottom:var(--sp);}
+.opr-pr > .opr-paper:not(.opr-paper-wide) .opr-prop li{padding-top:var(--li); padding-bottom:var(--li);} .opr-pr > .opr-paper:not(.opr-paper-wide) .opr-prop li:last-child{padding-bottom:4px;}
+.opr-pr > .opr-paper:not(.opr-paper-wide) > .opr-body > .opr-banner{padding-top:var(--bn); line-height:var(--bnl);}
 @media print{
   html:has(.opr-print-page), body:has(.opr-print-page){height:auto!important; overflow:visible!important; background:#fff!important;}
   body:has(.opr-print-page){margin:0!important; padding:0!important;}
@@ -620,6 +658,11 @@
   .opr-paper-wrap{display:block; padding:0;}
   .opr-paper{width:794px!important; max-width:none!important; margin:0; border:0; box-shadow:none; overflow:visible; zoom:.9;}
   .opr-paper-wide{page:opr-wide; width:auto!important; break-before:page;} .opr-paper-wide.draft{page:opr-draft-wide;}
+  /* 본문 — 가운데 · 본문 폭을 꼭 채움(맞춤 전에도). 맞춤이 붙으면 그 배율(종이 폭은 --opr-w) · 예전 부록은 예전 배율 .9 그대로 새 장에서 */
+  .opr-print-page .opr-paper:not(.opr-paper-wide){margin:0 auto; zoom:.9044;}
+  .opr-print-page .opr-pr > .opr-paper:not(.opr-paper-wide){zoom:var(--opr-z,.9044);}
+  .opr-print-page .opr-pr > .opr-paper > .opr-body > .opr-banner + *{break-before:page;}
+  .opr-print-page .opr-pr > .opr-paper > .opr-body > .opr-banner ~ *{zoom:calc(.9 / var(--opr-z,.9044));}
   .opr-paper-wide .opr-body{padding:0;} .opr-sup{break-inside:avoid;} .opr-appendix .opr-box-top{break-after:avoid;}
   .opr-paper *{-webkit-print-color-adjust:exact; print-color-adjust:exact;}
   .opr-body{padding-bottom:0;}
