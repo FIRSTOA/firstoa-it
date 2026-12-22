@@ -1374,7 +1374,7 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **알고 감**: ⓐ 앱이 만든 줄은 **오버홀 펼침(OS·CPU 등)·업체명·종료일·VGA·용도구분이 영영 빔**(시트 수식이 채우던 칸 — 사람이 "사양이 안 보여요" 할 수 있음) ⓑ 두 요청이 **동시에 같은 번호**를 등록하면 서로 "나 말고 또 있다"고 보아 **둘 다 묘비** = 한 대도 안 만들어짐(중복이 남는 것보다 안전 — 다시 누르면 됨) ⓒ 묘비까지 실패하면 두 줄이 남음(`DUP_LEFT_TEXT` 가 알림 — `rentalGapRegister` 쪽에서는 일반 "모름" 글로 보임) ⓓ 섞인 동안(일부 품목만 DB)에는 DB 품목만 골라도 시트를 한 번 읽어 그때 탭이 깨지면 등록 전체가 거절 ⓔ `RentalStockGapBox.tsx` 가 `config.ts` 를 import 해 **`/rentals` +1kB**(141 → 142kB — `config.ts` 는 import 0줄 순수 상수라 안전).
 - integration-rules 통과 · qa-checker 통과(2026-12-20).
 
-### ③단계 W-F2 — 품목 바꾸기를 앱 DB 로 (스위치 꺼진 채) + 앱이 만든 줄도 자산번호 바꾸기 — 2026-12-20
+### ③단계 W-F2 — 품목 바꾸기를 앱 DB 로 (**2026-12-22 켬**) + 앱이 만든 줄도 자산번호 바꾸기 — 2026-12-20
 
 설계 `docs/tasks/2026-12-20-category-move-to-db.md`(**맨 위 결정 표 M1~M20 이 본문보다 우선**). 2026-12-20 에 다섯 품목이 전부 켜지면서 `rowUpdate.MOVE_PAUSED_TEXT` 가 막아 버린 **품목 바꾸기를 되살리는 코드**(아직 꺼짐) + 같이 터진 두 구멍을 막음. **SQL 0 · 새 표 0 · 새 칸 0 · 새 환경값 0.**
 - **★ F2-b — 켠 날부터 실제로 바뀌는 유일한 조각**(스위치 없음): `sheets.ts updateAssetInSheet(…, { allowMove })` — 앱 DB 에 **아직 안 담긴 줄**(`not_found`)로 품목을 바꾸려 하면 `moveRowToCategory` 를 **부르기 전에 거절**. 그 길이 **시트 줄을 진짜 지워 그 탭 아래 줄 번호를 전부 밀던 마지막 구멍**이었음(★1). `rowUpdate.sheetOpts()` 를 시트로 넘기는 **다섯 곳 전부**에 넘길 것 — 한 곳이라도 빠지면 구멍이 남음. 전부 시트로 되돌리면 `allowMove: true` 라 예전과 글자까지 같음.
@@ -1386,7 +1386,9 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **값은 세 겹으로 옮김**(M6): 옛 줄 29칸 바탕(17칸 + `assetStore.readStockAssetCarryValues` 12칸 — **목록을 손으로 적지 않고 `STOCK_VALUE_FIELDS − ROW_UPDATE_READ_COLS` 로 계산**) → 화면이 보낸 5칸 → **새 품목 기준 재계산 4칸**(순수 `derive.deriveMovedCells` — 구분·화면크기·모니터 사양·세부품목). **비고(`history`)는 `.trim()` 만 — `tidySpace` 금지.** 예전 시트 방식은 새 탭에 여섯 칸만 적어 **구입처·매입가·담당자·용도구분·예약·오버홀 펼침이 조용히 사라졌음**.
 - 새 파일 **`lib/inventory/rowCells.ts`**(설계에 없음 — 개발자 판단): `rowUpdate.ts` 의 도구(`cellsOf`·`colsOf`·`dbText`·`storedText`·`dbConflictError`·`throwWriteFailure`·`ROLE_COLUMN`·`ROLE_SLOT`)를 **바이트 그대로** 옮김(두 파일이 서로 부르는 고리를 피하려고 — **사본이 아니라 옮기기**). 고칠 때 한쪽만 고치지 말 것.
 - `app/actions.ts`·`components/InventoryPage.tsx` **diff 0**(둘 다 `moved`·`partial` 을 이미 제대로 다룸). `lib/stockExport/*`·`lib/stockReserve/*`·`writeThrough.ts`·`createRow.ts`·`createGuard.ts`·`importFromSheets.ts`·`app/globals.css`·`supabase/*` 도 diff 0.
-- **켜기 전에 할 것**: integration-rules **전·후 2회**(W20) · 사용자 "켜" · SQL 67번·겹친 자산번호 확인 · 켠 날 **기기 한 대로 사용자와 같이 시험**(목록 반영 · 자산 이력 **한 줄** · 옛 탭 시트 줄이 남아 있나 · 10분 뒤 담기에 **유령 기기가 안 생기나**).
+- **2026-12-22 켬**(사용자 "켜" · integration-rules 전 검사 "켜도 됨" · SQL 67번 실행됨 · 겹친 자산번호 1건은 P1024 하나로 **품목 바꾸기도 거절**되니 안전). 되돌리기 = `INVENTORY_DB_WRITE_SCOPES` 에서 `'move'` 다시 주석(그다음부터 막힘 — **이미 옮긴 기기는 새 품목 그대로**).
+  켠 날 같이 고친 글: `lib/releases.ts` 12-20 "잠시 막혀요" 줄 + 새 글 · 설명서 `docs/inventory.ts` 수정 창 꼭지(="새 품목 탭에 넣고 원래 탭 줄을 지워요" 가 거짓이 됨 — 이제 앱 DB 에 만들고 옛 줄은 묘비, **시트 줄은 남음**).
+- **옛 켜기 조건**(기록): integration-rules **전·후 2회**(W20) · 사용자 "켜" · SQL 67번·겹친 자산번호 확인 · 켠 날 **기기 한 대로 사용자와 같이 시험**(목록 반영 · 자산 이력 **한 줄** · 옛 탭 시트 줄이 남아 있나 · 10분 뒤 담기에 **유령 기기가 안 생기나**).
 - **알고 감**: ⓐ 옮긴 기기는 **영영 "앱이 만든 줄"**(`sheet_row` 없음) — W-F1 과 같은 외길 ⓑ **옛 품목의 시트 줄은 영영 남음**(지우면 줄 번호가 밀림 — 사람도 손으로 지우지 말 것) ⓒ `모니터 → 데스크탑`(사양 없음)은 구분이 **`확인필요`** 로 들어감(시트 A칸 수식·새 데스크탑 등록과 같은 값 — 놀라지 말 것) ⓓ 켤 때마다 `/inventory-migration` 의 `앱이 만든 줄` +1 · `앱에서 지운 줄` +1(정상) ⓔ 일괄 품목 바꾸기는 없음(한 요청 한 대) ⓕ 기록 표 `it_asset_id_changes.row_number` 에 9xxxxx 가 섞임 = **앱이 만든 줄**이라는 뜻(SQL 주석은 "그때 시트 줄 번호" 그대로 — 다음에 그 파일을 손댈 때 `comment on column` 한 줄).
 - integration-rules 통과 · qa-checker 통과(2026-12-20).
 ### ③ 켜기 기록 — 품목 차례 (사용자 2026-12-20 "순서대로 다 켜")

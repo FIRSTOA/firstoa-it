@@ -21,7 +21,7 @@ import 'server-only';
  *
  * ── 붙이지 않는 곳 ──
  *  **품목 바꾸기**(`sheets.ts moveRowToCategory` — 같은 번호를 다른 탭으로 옮김)에는 붙이면 안 됩니다.
- *  옮길 그 기기 자신이 "이미 있는 번호"로 잡혀 늘 거절됩니다(품목 바꾸기는 W-E2 가 따로 막습니다).
+ *  옮길 그 기기 자신이 "이미 있는 번호"로 잡혀 늘 거절됩니다(품목 바꾸기는 `moveCategory.ts` 가 따로 — 2026-12-22 켬, 그 길은 `createGuard` 대신 `insertAppStockAsset({ignoreIds})` 로 자기 줄을 뺍니다).
  */
 import { dupAssetKey } from './assetIdDup';
 import { readLiveAssetIdRows } from './assetStore';

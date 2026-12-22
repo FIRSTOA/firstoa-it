@@ -107,7 +107,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //      안 켜면 `🔢 자산번호 바꾸기`가 스스로 막힙니다('paused' — 시트 길이 시트 비고를 읽어 writeThrough 로 되적는데
   //      그 함수가 칸 주인을 안 봐서 앱이 고친 비고를 덮기 때문). 그런데 'row-update' 가 켜지면 **겹친 자산번호 기기는
   //      줄 수정 자체가 거절**(duplicate)되므로, 고칠 유일한 길인 자산번호 바꾸기까지 같이 막으면 손쓸 방법이 없어집니다.
-  //   ⓖ **품목 바꾸기는 막힙니다**(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
+  //   ⓖ ~~품목 바꾸기는 막힙니다~~ → **2026-12-22 풀림**(아래 `'move'`). 옛 까닭:(새 줄 + 옛 줄 지우기 = 줄 번호 밀림 — 설계 ★4). 사람에게는 "새로 등록한 뒤 원래 줄을 지워 주세요" 안내.
   'row-update',
   // ③ W-G(2026-12-20) — 자산번호 바꾸기(`🔢`)를 앱 DB 로. **2026-12-20 켰습니다.**
   //   켜는 한 줄 = 아래 주석을 풀기. **위 'row-update' 와 같은 커밋에서 켤 것**(ⓕ) — 'row-update' 가 꺼져 있으면
@@ -126,8 +126,8 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //      구분(A)·화면크기·모니터 사양(B)은 앱이 계산해 채웁니다(`lib/inventory/derive.ts`).
   //      기기 상세 창의 오버홀 칸(OS·CPU·메인보드 …)도 **앱이 만든 줄은 빕니다**(시트 IMPORTRANGE 가 없으므로).
   'create',
-  // ③ W-F2(2026-12-20) — **품목 바꾸기**를 앱 DB 로. **지금은 꺼져 있습니다**(설계 docs/tasks/2026-12-20-category-move-to-db.md M5).
-  //   켜는 한 줄 = 아래 주석을 풀기. 사용자 "켜" + **integration-rules 전·후 2회** 뒤에만(W20 — 켜면
+  // ③ W-F2(2026-12-20) — **품목 바꾸기**를 앱 DB 로. **2026-12-22 켰습니다**(설계 docs/tasks/2026-12-20-category-move-to-db.md M5, integration-rules 전·후).
+  //   켠 한 줄 = 아래 `'move'`. 사용자 "켜"(2026-12-22) + **integration-rules 전·후 2회** 뒤에 켬(W20 — 켜서
   //   `moveRowToCategory`(시트 append + 시트 줄 지우기)가 죽은 길이 됩니다 = "시트 쓰기가 사라지는 조각").
   //   켜기 전에 꼭 볼 것:
   //     ⓐ SQL 67번 ⓑ `/inventory-migration` 의 **겹친 자산번호**(두 줄이면 그 기기는 수정 자체가 거절됨)
@@ -140,7 +140,7 @@ export const INVENTORY_DB_WRITE_SCOPES: readonly InventoryWriteScope[] = [
   //     · 옛 품목 **시트 줄은 그대로 남습니다**(지우면 그 탭 아래 줄 번호가 전부 밀림 — ★1). 사람이 손으로 지우지 말 것.
   //     · 지금 조용히 사라지던 값(구입처·매입가·담당자·예약·오버홀 펼침)이 **같이 따라갑니다**(설계 M11).
   //   되돌리기 = 이 줄만 다시 주석(그다음부터 지금처럼 "막힘"). 이미 옮긴 기기는 새 품목 그대로입니다.
-  // 'move',
+  'move', // 2026-12-22 켬 — 사용자 "켜"
 ];
 
 /**
