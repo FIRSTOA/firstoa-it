@@ -863,6 +863,22 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **SQL**: `sales_confirms_schema.sql` 맨 끝 블록 A(④ extra·diff_ack, ③ printed_ver·printed_by), `contracts_schema.sql` 맨 끝 블록 B(source 에 'sales_confirm').
   블록 A 전 판정 = 42703/PGRST204 + 칸 이름, 블록 B 전 = 23514 + `it_sw_*_source_check`(좁게). `select('*')` 는 없는 칸에 오류를 안 내니 판정엔 칸 이름을 적어서.
 
+### 판매 확인서도 IT 리스트에 — 조각 1·2(목록·기기 칸) — 2026-12-22 켬
+
+설계 `docs/tasks/2026-12-22-sales-confirm-to-it-list.md`(**맨 위 §0-답 표 → §0 결정 표 → §3-2·§3-3·§3-4 가 본문보다 우선**). 사용자 "확인서에서 판매 확인서도 퍼스트 라고 되어있으면 IT쪽 확인서 리스트에 있어야돼".
+사용자 답(2026-12-22): A1 **판매만**(철수·이전은 안 건드림 — 철수는 반출 보고가 원본) · A2 **품목 이름으로 어림**(영업에 표시 부탁 안 함) · A3 **켜는 날부터만** · A4 종이는 IT 칸까지 원하지만 **판매 사본 양식이 없어 조각 3 으로 미룸**.
+**SQL 0 · 새 표 0 · 새 환경값 0 · 바깥(시트·네이버·카톡·works·영업웹)에 쓰는 코드 diff 0.**
+- **'퍼스트' 판정에 새 규칙을 안 만듦** — 영업 사본 `confTitle.titleSale` 의 `who(consign)` 이 `consign` 이 비면 `['퍼스트','운영팀']` → **제목 둘째 칸 '퍼스트' = payload 위탁사 칸이 빈 값**. 제목 글자를 파싱하지 말고 `deliveryMode.ts` 의 `consignOf`·`isDirectShip` 결과를 받아 쓸 것.
+- **새 순수 판정은 `types.ts` 한 곳** — `isSalePrepTarget`(① 종류 `판매` ② 위탁사 칸 빔 ③ IT 품목 하나 이상, + 스위치·`SALES_PREP_SALE_FROM`) · `isPrepTargetConfirm` · `isSalePrepCandidate`(위탁사를 아직 모를 때 쓰는 어림) · `salePrepItemCat`.
+  **★ `isOtherSalesType`·`SALES_SHIP_TYPES` 본문은 한 글자도 바꾸지 말 것** — `'판매'` 를 넣으면 **복합기 판매까지 전부** 출고 준비로 들어옴(S2). 품목 종류는 `itemKind()` 를 **import**(정규식 사본 금지).
+- **★ 매입가(`doc.items[].cost`)** — 판매 `formDoc` 을 열되 `normalize.formDocOf` 가 `svc` 와 **같은 방식**으로 cost 를 뺀 새 배열을 만듦. **`formDocOf` 에 갈래를 더할 때 cost 빼기를 같이 하지 않으면 매입가가 화면까지 감**(QA 실측: 켠 상태 formDoc 에 cost 글자·값 없음, 브라우저로 가는 타입 셋에도 칸 없음).
+- **닭-달걀** — 위탁사 칸은 `readDeliveryModes` 로 읽어야 하는데 "어느 id 를 읽을지" 고를 때는 아직 모름 → `isSalePrepCandidate`(위탁사 빼고)로 후보를 고르고 읽은 뒤 `isSalePrepTarget` 으로 최종. **못 읽었으면 출고 준비로 안 봄**(모르는 걸 퍼스트로 치지 않음). Supabase 왕복 **0 증가**(같은 `.in()` 에 id 만 늘어남).
+- 화면은 **서버 판정 `data.prepTarget`·`row.other` 를 그대로 씀** — 대상이 아닌 건은 서버가 `consignName` 을 `''` 로 지워 보내므로 **화면에서 다시 판정하면 위탁 판매가 '퍼스트'로 보임**. 상세의 `noItPrint` 는 **옛 판정 그대로**(`SalesPrintDialog.tsx` 안의 판정과 글자까지 같아야 함 — 그 파일은 조각 3).
+- **스위치 `lib/salesConfirms/config.ts`**: `SALES_PREP_INCLUDE_SALE`(**2026-12-22 켬** — 사용자 "켜") · `SALES_PREP_SALE_FROM = '2026-12-22'`(켠 날 — 그날부터 납품분만, **납품일이 빈 판매도 안 들어옴**) · `SALES_PREP_SALE_LINK`(조각 4 — **아직 어느 코드도 안 읽음**).
+  비상 끄기 = 첫 줄 `false` 한 줄(판매가 다시 `철수·이전·판매` 칩으로. ④ 에 적어 둔 자산번호·시리얼은 표에 남고 화면에서만 안 보임).
+- **안 한 것(조각 3·4·5 — 그 파일들 diff 0)**: 종이(`SalesPrintDialog.tsx` — 우리에게 판매 사본 양식 `saleDoc.ts` 가 없음. 영업 저장소에서 받아오거나 영업이 `data-it` 를 붙여야 함) · 출고 준비 일정 짝짓기·완료 보고(`prepLink*`·`prepLinkActions` — **카톡 `! IT 출고`·IT재고 `임대중` 까지 닿으므로 켤 때 integration-rules 필수**, `kindMatches` 의 `/이전|판매/ → true` 를 좁혀야 함) · 홈 숫자(`homeDashboard.ts` — **목록 숫자와 어긋나 보이는 것이 지금 정상**).
+- 알고 감: 위탁·직송 판매도 `normalize` 가 cat 을 품목 이름으로 바꾸고 cost 뺀 `formDoc` 을 만듦(그 건 상세 품목 칸 글자만 바뀜 — 목록·출력 변화 0) · 목록은 ① `items` 사본, 상세는 payload 재정규화라 영업이 막 고친 직후 잠깐 어긋날 수 있음(그날 첫 깊은 받기가 맞춤).
+
 ## 확인서 출고 기재 (예전 방식 — 확인서리스트 시트) — 2026-11-18 만듦 · **2026-12-15 없앰**
 
 사용자 결정(2026-12-15) "확인서 출고준비에 예전 방식은 이제 없애줘" + 답(추천안 둘): 영업이 확인서를 영업 웹앱에서 만들게 되어(위 '영업 확인서 가져오기' 절) 예전 화면을 통째로 지움.

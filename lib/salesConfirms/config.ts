@@ -16,14 +16,14 @@
  * 조각 1~3 — 퍼스트가 가는 IT 판매 확인서를 '출고 준비 확인서'로(목록·상세·기기 칸).
  * 켜는 커밋은 **사용자 승인 뒤**. 켜면 목록 칩·준비하는 날 숫자·홈 숫자가 한 번 크게 움직임(설계 §2-4).
  */
-export const SALES_PREP_INCLUDE_SALE: boolean = false;
+export const SALES_PREP_INCLUDE_SALE: boolean = true; // 2026-12-22 켬 — 사용자 "켜"
 
 /**
  * 'YYYY-MM-DD' — 납품(판매)일이 이 날짜**부터**인 판매만 출고 준비로 봄(사용자 답 A3 "켜는 날부터만").
  * 빈 값이면 날짜 제한 없음(최근 120일 판매가 한꺼번에 들어와 홈 '새로 들어옴'이 크게 튐 — §2-4·R1).
  * 이 값이 있으면 **납품일이 비어 있는 판매도 안 들어옴**(날짜를 모르니 "켜는 날부터"를 못 가림).
  */
-export const SALES_PREP_SALE_FROM: string = '';
+export const SALES_PREP_SALE_FROM: string = '2026-12-22'; // 켠 날(사용자 답 A3 "켜는 날부터만")
 
 /**
  * 조각 4 — 출고 준비 일정 짝짓기·완료 보고(카톡 `! IT 출고` · IT재고 위치 `임대중` 까지 닿음).
