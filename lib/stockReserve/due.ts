@@ -18,8 +18,16 @@ const DUE_FLOOR = '2020-01-01';
 export type CleanResult = { ok: true; value: string } | { ok: false };
 
 /** 업체명 — 앞뒤 공백 뗌, 비면 거절, 60자 넘거나 줄바꿈·제어문자가 있으면 거절 */
-export function cleanClientName(raw: unknown): CleanResult {
+/**
+ * 예약 업체명 정리. `required: false`(영업웹 — 설계 2026-12-21 S10)면 **안 보냈거나 빈 글자**를 통과시켜 `''` 로 둡니다.
+ * 기본은 `true`(IT 화면 — 업체명 필수) 라 **기존 호출 세 곳은 동작이 한 글자도 안 바뀝니다**.
+ * 길이·제어문자 검사는 두 경우 모두 그대로(값을 보냈는데 꼴이 틀리면 거절).
+ */
+export function cleanClientName(raw: unknown, opts: { required?: boolean } = {}): CleanResult {
+  const required = opts.required !== false;
+  if (!required && (raw === undefined || raw === null || raw === '')) return { ok: true, value: '' };
   if (typeof raw !== 'string') return { ok: false };
+  if (!required && !raw.trim()) return { ok: true, value: '' };
   const v = raw.normalize('NFC').trim();
   if (!v || v.length > RESERVE_CLIENT_MAX || CONTROL_RE.test(v)) return { ok: false };
   return { ok: true, value: v };

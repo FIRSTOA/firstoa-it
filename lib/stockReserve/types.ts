@@ -69,7 +69,7 @@ export const SALES_CAN_RELEASE: SalesCanRelease = 'all';
  * IT 화면(source 'it')은 이 스위치와 상관없이 늘 업체명 필수·출고예상일 선택(지금 그대로).
  */
 export type SalesReserveFields = 'off' | 'read' | 'on';
-export const SALES_RESERVE_FIELDS: SalesReserveFields = 'read';
+export const SALES_RESERVE_FIELDS: SalesReserveFields = 'on'; // 2026-12-22 켬 — 영업웹 회신(그 이름 안 씀) + 사용자 승인
 
 export type ReserveSource = 'sales' | 'it';
 export type ReserveAction = 'reserve' | 'release';

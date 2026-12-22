@@ -119,8 +119,10 @@ export function parseReserveRequest(raw: unknown, source: ReserveSource): ParseR
   // 영업웹 요청이나 풀기에 와도 조용히 버림(it-reserve/1 그대로 — 영업웹이 보내도 안 깨짐)
   let client = '';
   let due = '';
-  if (!sales && action === 'reserve') {
-    const c = cleanClientName(r.client);
+  // 영업웹은 스위치가 'on' 일 때만, 그리고 **선택**(안 보내면 '' — 설계 2026-12-21 S10. 필수로 하면 영업웹이
+  // 화면을 고치기 전까지 영업웹 예약이 전부 400 으로 막힘). IT 화면은 예전 그대로 업체명 필수.
+  if (action === 'reserve' && (!sales || SALES_RESERVE_FIELDS === 'on')) {
+    const c = cleanClientName(r.client, { required: !sales });
     if (!c.ok) return { ok: false, field: 'client' };
     client = c.value;
     const d = parseDueDate(r.due, kstTodayOf(Date.now()), { allowPast: false });
