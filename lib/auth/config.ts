@@ -11,7 +11,7 @@
 export type AuthMode = 'off' | 'test' | 'on';
 
 /** 문지기 스위치(G4) — 'on' 커밋은 사용자 승인 뒤 */
-export const AUTH_MODE: AuthMode = 'test';
+export const AUTH_MODE: AuthMode = 'on'; // 2026-12-22 켬(사용자 "로그인 기능 이제 켜") — 비상 끄기 = 'off' 한 줄
 
 export type AuthEntry = 'all' | 'departments';
 

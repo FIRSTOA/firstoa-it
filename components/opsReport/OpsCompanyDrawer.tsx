@@ -135,7 +135,7 @@ export default function OpsCompanyDrawer({ companyKey, name, by, onBy, onClose, 
             <label className="opr-field">
               <span>고객 수신처</span>
               <input className="opr-input" maxLength={OPS_RECIPIENT_MAX} placeholder="받는 분·카톡방 이름·메일 주소" value={form.recipient} onChange={(e) => put({ recipient: e.target.value })} />
-              <small>아직 로그인 없이 열리는 화면이라 주소를 아는 사람이 볼 수 있어요 — 꼭 필요한 만큼만 적어 주세요.</small>
+              <small>로그인한 사람은 누구나 볼 수 있어요 — 꼭 필요한 만큼만 적어 주세요.</small>
             </label>
             <label className="opr-field">
               <span>매월 발송 예정일</span>
