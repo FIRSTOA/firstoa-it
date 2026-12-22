@@ -77,6 +77,10 @@ export type ClientSummary = {
   lastVisitOn: string | null;
   /** PC 유지보수만 — 점검 기록 수(지운 것 뺌) */
   visitCount: number;
+  /** 소프트웨어만 — WORK 임대중 줄인데 이어진 좌석이 없는 줄 수("모자람"). WORK 를 못 읽었거나 PC 유지보수 탭이면 0 */
+  seatShortage: number;
+  /** 소프트웨어만 — 사용중·미배정 좌석인데 이어진 WORK 줄이 임대종료("WORK 는 끝남 — 계정 회수했나요?") */
+  seatWorkEnded: number;
 };
 
 export type ContractsOverview = {
@@ -91,6 +95,110 @@ export type ContractsOverview = {
   visitsMissing?: boolean;
   /** PC 유지보수만 — 점검 기록 요약을 못 읽음(표 없음 말고). 이때 목록의 "점검 기록 없음"은 믿으면 안 됨 */
   visitsError?: boolean;
+  /**
+   * 소프트웨어만 — "고객에게 알릴 갱신" 건수(상품 단위, buildRenewalNotices 와 같은 계산).
+   * 목록 응답엔 숫자만 — 연락처·계정·좌석 이름은 상자를 펼칠 때 getSwRenewalNotices 로만.
+   */
+  notices?: { total: number; urgent: number };
+};
+
+/* ───────── 소프트웨어 좌석 ↔ WORK 줄 — 설계 docs/tasks/2026-12-22-sw-contract-seats.md §2-2 ───────── */
+
+/**
+ * 좌석 쪽 꼬리표(계산값 — 저장 안 함, 판정은 lib/contracts/seatLink.ts 한 곳):
+ *  linked 이어짐 · work_ended 좌석은 사용중·미배정인데 WORK 줄이 임대종료(빨강) · shared 같은 WORK 줄을 좌석 여럿이 가리킴(주황)
+ *  other_client 가리키는 줄이 지금 다른 거래처 것(빨강) · line_gone 가리키는 줄이 WORK 에서 안 읽힘(주황)
+ *  sale WORK 줄 없음 + 상품이 영구·무료(회색 '판매') · not_linked WORK 줄 없음 + 구독·모름(회색 '확인')
+ *  closed 좌석이 회수·해지·만료(경고 없음) · unknown WORK 를 못 읽어 비교 안 함
+ */
+export type SeatLinkTag = 'linked' | 'work_ended' | 'shared' | 'other_client' | 'line_gone' | 'sale' | 'not_linked' | 'closed' | 'unknown';
+
+/**
+ * WORK 줄 쪽 꼬리표:
+ *  linked 임대중 줄에 살아 있는 좌석 하나 · no_seat 임대중인데 살아 있는 좌석 없음("모자람", 주황)
+ *  multi 살아 있는 좌석 둘 이상(주황 — SEAT_LINK_ONE_PER_LINE 일 때만, 아니면 linked)
+ *  ended 임대종료 + 살아 있는 좌석 없음(회색) · ended_in_use 임대종료인데 살아 있는 좌석 있음(빨강)
+ *  unknown WORK 를 못 읽음
+ * "살아 있는 좌석" = 상태 사용중·미배정.
+ */
+export type LineSeatTag = 'linked' | 'no_seat' | 'multi' | 'ended' | 'ended_in_use' | 'unknown';
+
+/** 좌석이 가리키는 WORK 줄 요약(화면 칩용) */
+export type SwSeatLink = {
+  tag: SeatLinkTag;
+  /** 가리키는 줄의 순번(없거나 못 찾으면 저장된 works_seq) */
+  seq: string;
+  /** 가리키는 줄의 WORK 상태(임대중·임대종료 …) — 못 찾으면 '' */
+  status: string;
+  /** 가리키는 줄의 WORK 종료일 — 없으면 '' ([WORK 종료일로 채우기]) */
+  endDate: string;
+  /** other_client 일 때만 — 그 줄의 WORK 거래처 이름 */
+  otherVendor: string;
+};
+
+/** WORK 줄 하나에 붙은 좌석들(거래처 창 "WORK 임대 줄" 표의 '좌석' 칸) */
+export type LineSeatInfo = {
+  tag: LineSeatTag;
+  seats: { seatId: string; contractId: string; product: string; userName: string; status: string }[];
+};
+
+/** 거래처 한 곳의 숫자 비교(상세 머리 한 줄·경고 띠) */
+export type SeatLinkSummary = {
+  /** WORK(또는 사본)를 읽어 비교했나 — false 면 아래 숫자는 믿지 말 것("못 읽음"을 "모자람 0"으로 보이지 않게) */
+  compared: boolean;
+  workActive: number; // WORK 소프트웨어 임대중 줄
+  workEnded: number; // WORK 소프트웨어 임대종료 줄
+  seatsLive: number; // 사용중·미배정 좌석
+  linked: number; // 살아 있는 좌석 중 임대중 WORK 줄에 이어진 것
+  shortage: number; // no_seat 줄 수
+  workEndedInUse: number; // work_ended 좌석 수
+  shared: number; // multi 줄 수
+  otherClient: number; // other_client 좌석 수
+  lineGone: number; // line_gone 좌석 수
+  notLinked: number; // not_linked 좌석 수(구독인데 WORK 줄 없음)
+  sale: number; // sale 좌석 수(영구·무료 — 정상)
+};
+
+/* ───────── 고객에게 알릴 갱신 — 설계 §4 (사용자 답 Q2 = 앱이 글을 만들고 사람이 복사해 보냄, Q3 = 30일 전·7일 안 빨강) ───────── */
+
+export type RenewalNoticeSeat = {
+  seatId: string;
+  userName: string;
+  /** 비밀 칸 '마스터 아이디·비번'에서 아이디만(서버가 잘라 줌 — 비번은 절대 안 실음). 모르면 '' */
+  accountId: string;
+  status: string; // 사용중 · 미배정
+};
+
+export type RenewalNotice = {
+  contractId: string;
+  clientKey: string; // 거래처 창 열기용(ClientSummary.key)
+  clientName: string;
+  product: string;
+  due: string; // YYYY-MM-DD
+  /** renew 갱신 · end 만료(그날짜가 종료일에서 왔으면) */
+  dueKind: 'renew' | 'end';
+  state: 'expired' | 'due30';
+  /** 오늘부터 며칠 남음(음수 = 지남) */
+  daysLeft: number;
+  /** 7일 안(지난 것 포함) — 빨강 */
+  urgent: boolean;
+  /** 그날 갱신·만료되는 사용중·미배정 좌석 */
+  seats: RenewalNoticeSeat[];
+  /** 상품 수량(좌석이 0개일 때 글에 씀) */
+  quantity: number | null;
+  /** 보낼 사람: ours = 우리 키맨 · work = WORK 고객 담당자(키맨이 비었을 때) · none 둘 다 없음 */
+  contactFrom: 'ours' | 'work' | 'none';
+  contactName: string;
+  contactPhone: string;
+  /** WORK 고객 담당자(키맨이 있어도 같이 보여 줌 — 둘 다) */
+  workContactName: string;
+  workContactPhone: string;
+};
+
+export type RenewalNoticeList = {
+  notices: RenewalNotice[];
+  source: ListSource;
+  readAt: string;
 };
 
 /* ───────── PC 유지보수 거래처 창 — 설계 docs/tasks/2026-12-21-pcm-client-detail.md §3-5 ───────── */
@@ -178,6 +286,10 @@ export type SwSeat = {
   secrets: Partial<Record<SecretField, string>>; // 잠금 해제 상태에서 서버가 채운 값(빈 칸은 키 없음)
   sourceRaw: Record<string, string> | null;
   updatedAt: string;
+  /** 비밀 칸 '마스터 아이디·비번'에서 아이디만(서버가 잘라 줌 — lib/contracts/renewalNotice.ts accountIdOf). 모르면 '' */
+  accountId: string;
+  /** 이 좌석이 가리키는 WORK 줄과의 비교(계산값) */
+  link: SwSeatLink;
 };
 
 export type SwContract = {
@@ -213,9 +325,17 @@ export type ClientDetail = {
     manualStatus: '' | 'ended' | 'hidden';
     notInWorks: boolean;
   };
+  /** 이 거래처의 WORK **소프트웨어** 줄(2026-12-22 부터 PC유지보수 줄은 뺌) — 임대중 먼저 */
   lines: WorksLine[];
   source: ListSource;
   contracts: SwContract[];
+  /** 열쇠 = String(WorksLine.assetId) */
+  lineSeats: Record<string, LineSeatInfo>;
+  linkSummary: SeatLinkSummary;
+  /** WORK 를 실시간으로 읽었을 때만 true — 사본·못 읽음이면 잇기·좌석 만들기를 막음(사본은 끝난 임대를 임대중으로 봄) */
+  canLink: boolean;
+  /** WORK 고객 담당자(이 거래처 소프트웨어 줄에서 가장 많이 나온 값) — 없으면 null. 상세에서만 브라우저로 감 */
+  workContact: { name: string; phone: string } | null;
 };
 
 /** 소프트웨어 탭 잠금 상태 (D13) — 2026-12-15 비밀번호 잠금을 없애 늘 { passwordSet:true, unlocked:true } */
@@ -368,7 +488,10 @@ export type SwContractInput = {
   status: (typeof SW_CONTRACT_STATUSES)[number];
   memo: string;
 };
-/** 비밀 칸은 여기 없음 — saveSecret 으로만 */
+/**
+ * 비밀 칸은 여기 없음 — saveSecret 으로만.
+ * WORK 줄 잇기(works_asset_id·works_seq)도 여기 없음(2026-12-22) — linkSwSeatToWork 로만(서버가 WORK 를 다시 읽어 확인).
+ */
 export type SwSeatInput = {
   id: string | null;
   contractId: string;
@@ -376,8 +499,6 @@ export type SwSeatInput = {
   dept: string;
   pcAssetCode: string;
   mfaNote: string;
-  worksAssetId: number | null;
-  worksSeq: string;
   installedOn: string | null;
   purchasedOn: string | null;
   renewsOn: string | null;
@@ -399,9 +520,19 @@ export type SwSeatInput = {
  *   saveSwContract(input: SwContractInput, actor: string): ActionResult<{ id: string; clientId: string }>
  *   deleteSwContract(id: string, actor?: string): ActionResult                     // 좌석 0개일 때만("이 상품 지우기" = deleteSwSeats(전부) → deleteSwContract)
  *   moveSwContract(contractId: string, clientKey: string, actor: string): ActionResult<{ clientId: string }>
- *   saveSwSeat(input: SwSeatInput, actor: string): ActionResult<{ id: string }>
+ *   saveSwSeat(input: SwSeatInput, actor: string): ActionResult<{ id: string }>   // WORK 줄 칸은 안 씀(그대로 둠)
  *   addSwSeats(contractId: string, count: number, actor: string): ActionResult<{ ids: string[] }>  // 최대 200
  *   renewSwContract(id: string, actor: string): ActionResult<{ renewsOn: string | null }>
+ *   ── 2026-12-22 좌석 ↔ WORK 줄(설계 2026-12-22-sw-contract-seats.md §2-3) ──
+ *   linkSwSeatToWork(seatId: string, worksAssetId: number | null, seenUpdatedAt: string, actor: string)
+ *       : ActionResult<{ worksAssetId: number | null; worksSeq: string; updatedAt: string }>
+ *       // null = 잇기 풀기. 서버가 WORK 를 실시간으로 다시 읽어 그 줄이 이 거래처의 소프트웨어 줄인지 확인, works_seq 는 서버가 WORK 값으로.
+ *       // 사본·못 읽음이면 거절. 다른 살아 있는 좌석이 이미 그 줄에 이어져 있으면 거절(SEAT_LINK_ONE_PER_LINE 일 때). updated_at 조건부.
+ *   createSwSeatsFromWork(contractId: string, worksAssetIds: number[], actor: string)
+ *       : ActionResult<{ ids: string[]; skipped: number }>   // 줄마다 '미배정' 좌석 하나(그 줄에 이어짐), 최대 200, 이미 살아 있는 좌석이 있는 줄은 건너뜀
+ *   setSwSeatStatus(seatId: string, status: (typeof SW_SEAT_STATUSES)[number], seenUpdatedAt: string, actor: string)
+ *       : ActionResult<{ updatedAt: string }>   // [회수로 바꾸기] — updated_at 조건부
+ *   getSwRenewalNotices(actor?: string): ActionResult<{ list: RenewalNoticeList }>   // 쓰기 0, 바깥 쓰기 0
  * app/contracts/secretActions.ts (개발 A) — 비밀 칸 쓰기·좌석 지우기·기록(2026-12-15 비밀번호 잠금·해제·바꾸기 액션은 없앰)
  *   saveSecret(owner: SecretOwner, field: SecretField, value: string, actor?: string): ActionResult   // 빈 값 = 삭제
  *   deleteSwSeat(id: string, actor?: string): ActionResult

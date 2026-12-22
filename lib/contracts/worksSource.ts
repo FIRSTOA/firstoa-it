@@ -6,6 +6,8 @@ import 'server-only';
  * 읽기 실패가 우리 표에 쓰기를 일으키지 않음 — 이 파일은 읽기만 한다.
  * 거래처 코드(ecount_code)는 vendorCodeKey 로 정리한 값만 서버 안에서 쓰고 브라우저로 안 보냄(주민번호 꼴은 '').
  * 주소·제조사(2026-12-21)는 PC 유지보수 화면만 브라우저로 보냄 — 소프트웨어 탭 응답엔 싣지 않음(clients.ts summarize·buildClientDetail).
+ * WORK 고객 담당자·전화(2026-12-22, 설계 docs/tasks/2026-12-22-sw-contract-seats.md §4-1·§6)는 **서버 안에서만**(contactName·contactPhone) —
+ * WorksLine(브라우저로 가는 모양)엔 없음. 화면으로는 상세의 workContact·갱신 알림 목록으로만 감(목록 응답·로그엔 안 실음).
  */
 import { fetchWorksAssetsByItems, isWorksConfigured } from '@/lib/works/client';
 import { RENTAL_TABLE, createAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
@@ -13,7 +15,15 @@ import { vendorCodeKey } from './nameKey';
 import { cleanPcmLine, pcmAddressOf } from './pcmRules';
 import { PCM_ITEMS, SW_ITEMS, type ListSource, type WorksLine } from './types';
 
-export type ContractAssetLine = WorksLine & { vendorCodeKey: string };
+/** WORK 고객 담당자 이름·전화 정리 길이 */
+const CONTACT_NAME_MAX = 60;
+const CONTACT_PHONE_MAX = 40;
+
+/**
+ * 서버 전용 줄 — vendorCodeKey(거래처 코드)·contactName·contactPhone(WORK 고객 담당자)는 브라우저로 안 감.
+ * 화면으로 보낼 땐 칸 이름을 적어 WorksLine 으로 옮겨 담을 것(펼치기 금지).
+ */
+export type ContractAssetLine = WorksLine & { vendorCodeKey: string; contactName: string; contactPhone: string };
 
 export type ContractAssets = {
   lines: ContractAssetLine[];
@@ -24,9 +34,12 @@ export type ContractAssets = {
 
 const ITEMS = [...SW_ITEMS, ...PCM_ITEMS];
 
-/** 주소(address_raw → 비면 delivery_address_basic — 외부AS gapSource 와 같은 차례)·제조사는 2026-12-21 PC 유지보수 거래처 창 때 더함 */
+/**
+ * 주소(address_raw → 비면 delivery_address_basic — 외부AS gapSource 와 같은 차례)·제조사는 2026-12-21 PC 유지보수 거래처 창 때 더함.
+ * 고객 담당자·전화(contact_person·contact_phone)는 2026-12-22 — 창구 대응표(lib/works/openMap.ts 'lease.contact')에 있는 이름.
+ */
 const WORKS_COLS =
-  'id,classification_number,ecount_code,name,sales_location,asset_code,model_name,device_sn,item_category,rental_status,contract_date,end_date,address_raw,delivery_address_basic,manufacturer';
+  'id,classification_number,ecount_code,name,sales_location,asset_code,model_name,device_sn,item_category,rental_status,contract_date,end_date,address_raw,delivery_address_basic,manufacturer,contact_person,contact_phone';
 
 type WorksRow = {
   id: number;
@@ -44,6 +57,8 @@ type WorksRow = {
   address_raw: unknown;
   delivery_address_basic: unknown;
   manufacturer: unknown;
+  contact_person: unknown;
+  contact_phone: unknown;
 };
 
 const str = (v: string | number | null | undefined) => String(v ?? '').trim();
@@ -79,6 +94,8 @@ async function readWorks(): Promise<ContractAssetLine[]> {
     address: pcmAddressOf(r.address_raw, r.delivery_address_basic),
     maker: cleanPcmLine(r.manufacturer, 60),
     vendorCodeKey: vendorCodeKey(r.ecount_code),
+    contactName: cleanPcmLine(r.contact_person, CONTACT_NAME_MAX),
+    contactPhone: cleanPcmLine(r.contact_phone, CONTACT_PHONE_MAX),
   }));
 }
 
@@ -94,6 +111,10 @@ type RentalRow = {
   status: string | null;
   contract_date: string | null;
   end_date: string | null;
+  /** = WORK contact_person(고객 담당자) — lib/rentals/worksSync.ts 가 manager 칸에 담음 */
+  manager: string | null;
+  /** = WORK contact_phone */
+  phone: string | null;
 };
 
 /** 임대리스트 사본 — sheet_row = works assets.id, seq = 순. 거래처 코드는 사본에 없음 */
@@ -104,7 +125,7 @@ async function readRentalCopy(): Promise<ContractAssetLine[]> {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from(RENTAL_TABLE)
-      .select('sheet_row, seq, vendor_name, site_name, asset_code, model_name, serial_number, item, status, contract_date, end_date')
+      .select('sheet_row, seq, vendor_name, site_name, asset_code, model_name, serial_number, item, status, contract_date, end_date, manager, phone')
       .in('item', ITEMS)
       .order('sheet_row', { ascending: true })
       .range(from, from + 999);
@@ -127,6 +148,9 @@ async function readRentalCopy(): Promise<ContractAssetLine[]> {
         address: '',
         maker: '',
         vendorCodeKey: '',
+        // 사본의 manager·phone = WORK contact_person·contact_phone(마지막 대조 때 값)
+        contactName: cleanPcmLine(r.manager, CONTACT_NAME_MAX),
+        contactPhone: cleanPcmLine(r.phone, CONTACT_PHONE_MAX),
       });
     }
     if (rows.length < 1000) return out;

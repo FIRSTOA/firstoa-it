@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addClientAlias, deleteClient, getClientDetail, saveClient } from '@/app/contracts/actions';
-import type { ClientDetail, ClientInput, ClientSummary } from '@/lib/contracts/types';
+import { addClientAlias, createSwSeatsFromWork, deleteClient, getClientDetail, saveClient } from '@/app/contracts/actions';
+import { LINE_SEAT_LABEL, isActiveWorkLine, isLiveSeat } from '@/lib/contracts/seatLink';
+import type { ClientDetail, ClientInput, ClientSummary, LineSeatInfo, WorksLine } from '@/lib/contracts/types';
 import SwContractCard from './SwContractCard';
 import { readStoredName, requireActor, useContractsCtx } from './UnlockDialog';
+import './swSeats.css';
 
 type Props = {
   clientKey: string;
@@ -24,6 +26,30 @@ type InfoForm = {
   memo: string;
   manualStatus: ClientInput['manualStatus'];
 };
+
+/** WORK 줄 표의 '좌석' 칸 — 이어진 좌석 이름 / 미배정 / 좌석 없음 / ⚠ 둘 이상 (글자·색은 seatLink.LINE_SEAT_LABEL 한 곳) */
+function LineSeatCell({ info }: { info: LineSeatInfo | undefined }) {
+  if (!info) return <>-</>;
+  const live = info.seats.filter((s) => isLiveSeat(s.status));
+  const names = live.map((s) => s.userName || (s.status === '미배정' ? '미배정' : '(이름 없음)'));
+  const products = Array.from(new Set(live.map((s) => s.product).filter(Boolean))).join(', ');
+  const lab = LINE_SEAT_LABEL[info.tag];
+  return (
+    <div className="sws-line-seat">
+      {names.length > 0 && (
+        <span className="sws-names" title={products ? `상품: ${products}` : undefined}>
+          {names.join(' · ')}
+        </span>
+      )}
+      {info.tag !== 'linked' && (
+        <span className={`sws-tag ${lab.tone}`}>
+          {info.tag === 'multi' || info.tag === 'ended_in_use' ? '⚠ ' : ''}
+          {lab.label}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function infoOf(d: ClientDetail): InfoForm {
   return {
@@ -47,7 +73,12 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [mergeKey, setMergeKey] = useState('');
-  const [linesOpen, setLinesOpen] = useState(false);
+  // WORK 소프트웨어 임대 줄 표는 기본 펼침(설계 §7 — 좌석과 줄을 맞추는 곳)
+  const [linesOpen, setLinesOpen] = useState(true);
+  /** [좌석 만들기]로 고른 WORK 줄(assets.id) */
+  const [pickedLines, setPickedLines] = useState<Set<number>>(() => new Set());
+  const [makeFor, setMakeFor] = useState('');
+  const [making, setMaking] = useState(false);
   const reqRef = useRef(0);
 
   const load = useCallback(async (k: string, silent: boolean) => {
@@ -184,13 +215,62 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
     }
   }
 
+  // ── WORK 줄 → 좌석 만들기(설계 §2-3 — 줄마다 '미배정' 좌석 하나, 서버가 WORK 를 다시 읽어 확인) ──
+  const lineSeats: Record<string, LineSeatInfo> = detail?.lineSeats ?? {};
+  const canLink = detail?.canLink === true;
+  /** 고를 수 있는 줄 = 살아 있는 좌석이 없는 임대중 줄 */
+  const pickable = (l: WorksLine) =>
+    isActiveWorkLine(l) && !(lineSeats[String(l.assetId)]?.seats ?? []).some((s) => isLiveSeat(s.status));
+  const pickableIds = (detail?.lines ?? []).filter(pickable).map((l) => l.assetId);
+  const pickedNow = pickableIds.filter((id) => pickedLines.has(id));
+  const contracts = detail?.contracts ?? [];
+  const makeTarget =
+    makeFor && contracts.some((x) => x.id === makeFor) ? makeFor : contracts.length === 1 ? contracts[0].id : '';
+
+  function togglePick(id: number, on: boolean) {
+    setPickedLines((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  async function makeSeats() {
+    if (!canLink || pickedNow.length === 0 || !makeTarget) return;
+    const product = contracts.find((x) => x.id === makeTarget)?.product ?? '고른 상품';
+    if (!window.confirm(`"${product}"에 '미배정' 좌석 ${pickedNow.length}개를 만들어 고른 WORK 줄에 이을까요?\n쓰는 분은 만든 뒤 좌석 [수정]에서 적어 주세요.`)) return;
+    const actor = requireActor();
+    if (!actor) {
+      toast('이름을 적어야 저장할 수 있어요.');
+      return;
+    }
+    setMaking(true);
+    try {
+      const r = await createSwSeatsFromWork(makeTarget, pickedNow, actor);
+      if (!r.ok) {
+        fail(r);
+        void load(key, true); // 그 사이 다른 사람이 만들었을 수 있어 다시 읽음
+        return;
+      }
+      toast(`좌석 ${r.ids.length}개를 만들었어요${r.skipped > 0 ? `(이미 있는 줄 ${r.skipped}개 건너뜀)` : ''}.`);
+      setPickedLines(new Set());
+      afterChange();
+    } catch {
+      toast('좌석을 만들지 못했어요. 잠시 뒤 다시 해 주세요.');
+    } finally {
+      setMaking(false);
+    }
+  }
+
   const setI = <K extends keyof InfoForm>(k: K, v: InfoForm[K]) => setInfo((f) => (f ? { ...f, [k]: v } : f));
   const c = detail?.client;
+  const ls = detail?.linkSummary;
   const sourceNote =
     detail?.source === 'rental_copy'
-      ? 'works를 못 읽어서 임대리스트 사본으로 보여 드려요.'
+      ? 'WORK 를 못 읽어서 임대리스트 사본(마지막 대조 기준)으로 보여 드려요. WORK 를 사본으로 보고 있어 잇기·좌석 만들기를 막았어요.'
       : detail?.source === 'none'
-        ? 'works를 읽지 못해 아래 임대 줄을 보여 드릴 수 없어요. 저장된 정보만 보여요.'
+        ? 'WORK 를 읽지 못해 아래 임대 줄을 보여 드릴 수 없어요. 저장된 정보만 보여요.'
         : '';
 
   return (
@@ -200,7 +280,7 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="modal ct-modal">
+      <div className="modal ct-modal sws-modal">
         <div className="ct-modal-head">
           <h2>{c ? c.name : '거래처'}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
@@ -228,6 +308,55 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
             {sourceNote && <div className="ct-band warn">{sourceNote}</div>}
             {c.needsDetail && !c.id && (
               <div className="ct-band muted">아직 저장한 적 없는 거래처예요. 정보나 계약 상품을 저장하면 목록에 기록돼요.</div>
+            )}
+
+            {/* 좌석 ↔ WORK 줄 숫자 한 줄 + 경고(설계 §2-2 — 판정은 seatLink.ts, 화면은 숫자만 그림) */}
+            {ls?.compared ? (
+              <>
+                <div className="sws-sum">
+                  <span>
+                    WORK 소프트웨어 임대중 <b>{ls.workActive}</b>줄
+                  </span>
+                  <span>·</span>
+                  <span>
+                    좌석 <b>{ls.seatsLive}</b>개
+                  </span>
+                  <span>·</span>
+                  <span>
+                    이어짐 <b>{ls.linked}</b>
+                  </span>
+                </div>
+                {ls.workEndedInUse > 0 && (
+                  <div className="ct-band bad">
+                    <span>WORK 는 끝났는데 사용중인 좌석 {ls.workEndedInUse}개 — 계정 회수했나요?</span>
+                  </div>
+                )}
+                {ls.otherClient > 0 && (
+                  <div className="ct-band bad">
+                    <span>다른 거래처의 WORK 줄에 이어진 좌석 {ls.otherClient}개 — 잘못 이은 것 같아요. 좌석 [수정]에서 맞는 줄로 고쳐 주세요.</span>
+                  </div>
+                )}
+                {ls.shortage > 0 && (
+                  <div className="ct-band warn">
+                    <span>
+                      WORK 엔 있는데 좌석이 없는 줄 {ls.shortage}개 —{' '}
+                      {canLink ? '아래 표에서 골라 [좌석 만들기]' : 'WORK 를 실시간으로 읽을 때 [좌석 만들기]를 할 수 있어요'}
+                    </span>
+                  </div>
+                )}
+                {ls.lineGone > 0 && (
+                  <div className="ct-band warn">
+                    <span>WORK 에서 사라진 줄에 이어진 좌석 {ls.lineGone}개 — 줄이 지워졌거나 품목이 바뀌었어요. 좌석 [수정]에서 다시 이어 주세요.</span>
+                  </div>
+                )}
+                {ls.shared > 0 && (
+                  <div className="ct-band warn">
+                    <span>좌석이 둘 이상 이어진 WORK 줄 {ls.shared}개 — WORK 줄 하나에 좌석 하나가 맞아요.</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="sws-sum muted">WORK 를 못 읽어 좌석 비교를 못 했어요.</div>
             )}
 
             <div className="ct-section-title">
@@ -267,6 +396,12 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
                 <textarea rows={2} value={info.memo} onChange={(e) => setI('memo', e.target.value)} />
               </div>
             </div>
+            {detail.workContact && (detail.workContact.name || detail.workContact.phone) && (
+              <div className="sws-work-contact">
+                WORK 고객 담당자: <b>{[detail.workContact.name, detail.workContact.phone].filter(Boolean).join(' · ')}</b>
+                {!info.keyPerson.trim() && !info.keyPhone.trim() && ' — 키맨이 비어 있으면 갱신 안내는 이분께 보내요.'}
+              </div>
+            )}
             <div className="ct-btnrow">
               <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void saveInfo()}>
                 {saving ? '저장 중…' : '거래처 정보 저장'}
@@ -299,41 +434,106 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
             )}
 
             <details className="ct-details" open={linesOpen} onToggle={(e) => setLinesOpen((e.target as HTMLDetailsElement).open)}>
-              <summary>works 임대 줄 {detail.lines.length}개 (자산번호·모델·현장)</summary>
+              <summary>WORK 소프트웨어 임대 줄 {detail.lines.length}개</summary>
               {detail.lines.length === 0 ? (
                 <div className="empty-state">
                   <div>📋</div>
-                  {detail.source === 'none' ? 'works를 읽지 못했어요.' : 'works에서 이 거래처의 소프트웨어 줄을 찾지 못했어요.'}
+                  {detail.source === 'none' ? 'WORK 를 읽지 못했어요.' : 'WORK 에서 이 거래처의 소프트웨어 줄을 찾지 못했어요.'}
                 </div>
               ) : (
-                <table className="m-cards">
-                  <thead>
-                    <tr>
-                      <th data-m="title" data-label="자산번호">자산번호</th>
-                      <th data-m="badge" data-label="상태">상태</th>
-                      <th data-m="inline" data-label="순">순</th>
-                      <th data-m="inline" data-label="모델">모델</th>
-                      <th data-m="sub" data-label="현장">현장</th>
-                      <th data-m="hide">계약일</th>
-                      <th data-m="hide">종료일</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.lines.map((l) => (
-                      <tr key={l.assetId}>
-                        <td>{l.assetCode || '(번호 없음)'}</td>
-                        <td>
-                          <span className={`badge ${l.status === '임대종료' ? 'badge-미정' : 'badge-임대중'}`}>{l.status || '-'}</span>
-                        </td>
-                        <td>{l.seq || '-'}</td>
-                        <td>{l.modelName || '-'}</td>
-                        <td>{l.siteName || '-'}</td>
-                        <td>{l.contractDate || '-'}</td>
-                        <td>{l.endDate || '-'}</td>
+                <>
+                  <table className="m-cards sws-lines-table">
+                    <thead>
+                      <tr>
+                        {canLink && (
+                          <th data-m="hide" className="sws-pc-only">
+                            <input
+                              type="checkbox"
+                              aria-label="좌석 없는 임대중 줄 전체 선택"
+                              checked={pickableIds.length > 0 && pickedNow.length === pickableIds.length}
+                              disabled={pickableIds.length === 0 || making}
+                              onChange={(e) => setPickedLines(e.target.checked ? new Set(pickableIds) : new Set())}
+                            />
+                          </th>
+                        )}
+                        <th data-m="title" data-label="자산번호">자산번호</th>
+                        <th data-m="badge" data-label="상태">상태</th>
+                        <th data-m="inline" data-label="순">순</th>
+                        <th data-m="inline" data-label="모델">모델</th>
+                        <th data-m="full" data-label="좌석">좌석</th>
+                        <th data-m="sub" data-label="현장">현장</th>
+                        <th data-m="hide">계약일</th>
+                        <th data-m="hide">종료일</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {detail.lines.map((l) => {
+                        const canPick = pickable(l);
+                        return (
+                          <tr key={l.assetId}>
+                            {canLink && (
+                              <td className="sws-pc-only">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`순번 ${l.seq || '-'} 줄 고르기`}
+                                  title={canPick ? undefined : '살아 있는 좌석이 없는 임대중 줄만 고를 수 있어요'}
+                                  checked={canPick && pickedLines.has(l.assetId)}
+                                  disabled={!canPick || making}
+                                  onChange={(e) => togglePick(l.assetId, e.target.checked)}
+                                />
+                              </td>
+                            )}
+                            <td>{l.assetCode || '(번호 없음)'}</td>
+                            <td>
+                              <span className={`badge ${l.status === '임대종료' ? 'badge-미정' : 'badge-임대중'}`}>{l.status || '-'}</span>
+                            </td>
+                            <td>{l.seq ? `순번 ${l.seq}` : '-'}</td>
+                            <td>{l.modelName || '-'}</td>
+                            <td>
+                              <LineSeatCell info={lineSeats[String(l.assetId)]} />
+                            </td>
+                            <td>{l.siteName || '-'}</td>
+                            <td>{l.contractDate || '-'}</td>
+                            <td>{l.endDate || '-'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {canLink && pickableIds.length > 0 && (
+                    <div className="sws-make sws-pc-only">
+                      {contracts.length === 0 ? (
+                        <span className="ct-warn">좌석을 만들려면 먼저 [상품 추가]를 해 주세요.</span>
+                      ) : (
+                        <>
+                          <span className="sws-make-label">고른 줄 {pickedNow.length}개를</span>
+                          <select value={makeTarget} onChange={(e) => setMakeFor(e.target.value)} aria-label="좌석을 만들 상품" disabled={making}>
+                            <option value="">상품을 고르세요</option>
+                            {contracts.map((ct) => (
+                              <option key={ct.id} value={ct.id}>
+                                {ct.product}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={making || pickedNow.length === 0 || !makeTarget}
+                            onClick={() => void makeSeats()}
+                          >
+                            {making ? '만드는 중…' : `좌석 만들기 (${pickedNow.length})`}
+                          </button>
+                        </>
+                      )}
+                      <span className="ct-muted">
+                        좌석 없는 임대중 줄만 고를 수 있어요. 만든 좌석은 &apos;미배정&apos;이에요 — 쓰는 분은 좌석 [수정]에서 적어 주세요.
+                      </span>
+                    </div>
+                  )}
+                  {pickableIds.length > 0 && (
+                    <div className="ct-muted sws-mobile-only">좌석 만들기·WORK 줄 잇기는 PC 에서 해 주세요.</div>
+                  )}
+                </>
               )}
             </details>
 
@@ -347,7 +547,17 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
             </div>
             {adding && <SwContractCard contract={null} clientKey={c.key} clients={clients} onChanged={afterChange} onCancelNew={() => setAdding(false)} />}
             {detail.contracts.map((ct) => (
-              <SwContractCard key={ct.id} contract={ct} clientKey={c.key} clients={clients} onChanged={afterChange} />
+              <SwContractCard
+                key={ct.id}
+                contract={ct}
+                clientKey={c.key}
+                clients={clients}
+                onChanged={afterChange}
+                lines={detail.lines}
+                lineSeats={lineSeats}
+                canLink={canLink}
+                compared={ls?.compared === true}
+              />
             ))}
             {detail.contracts.length === 0 && !adding && (
               <div className="empty-state">

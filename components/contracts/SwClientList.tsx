@@ -4,9 +4,15 @@ import { useMemo, useState } from 'react';
 import { createManualClient } from '@/app/contracts/actions';
 import type { ClientSummary, ContractsOverview } from '@/lib/contracts/types';
 import MobileFilterRows from '@/components/MobileFilterRows';
+import RenewalNoticeBox from './RenewalNoticeBox';
 import { requireActor, useContractsCtx } from './UnlockDialog';
+import './swSeats.css';
 
-type Filter = 'all' | 'needsDetail' | 'due30' | 'expired' | 'ended' | 'notInWorks';
+type Filter = 'all' | 'needsDetail' | 'due30' | 'expired' | 'shortage' | 'workEnded' | 'ended' | 'notInWorks';
+
+/** 좌석 ↔ WORK 줄 비교(설계 2026-12-22-sw-contract-seats.md §2-2) — 계약 종료 거래처는 안 셈 */
+const hasShortage = (c: ClientSummary) => c.seatShortage > 0 && c.state !== 'ended';
+const hasWorkEnded = (c: ClientSummary) => c.seatWorkEnded > 0 && c.state !== 'ended';
 
 type Props = {
   overview: ContractsOverview;
@@ -54,6 +60,8 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
       needsDetail: clients.filter((c) => c.needsDetail && c.state !== 'ended').length,
       due30: clients.filter((c) => c.renewal === 'due30' && c.state !== 'ended').length,
       expired: clients.filter((c) => c.renewal === 'expired' && c.state !== 'ended').length,
+      shortage: clients.filter(hasShortage).length,
+      workEnded: clients.filter(hasWorkEnded).length,
       ended: clients.filter((c) => c.state === 'ended').length,
       notInWorks: clients.filter(isNotInWorks).length,
     }),
@@ -67,6 +75,8 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
         if (filter === 'needsDetail' && !(c.needsDetail && c.state !== 'ended')) return false;
         if (filter === 'due30' && !(c.renewal === 'due30' && c.state !== 'ended')) return false;
         if (filter === 'expired' && !(c.renewal === 'expired' && c.state !== 'ended')) return false;
+        if (filter === 'shortage' && !hasShortage(c)) return false;
+        if (filter === 'workEnded' && !hasWorkEnded(c)) return false;
         if (filter === 'ended' && c.state !== 'ended') return false;
         if (filter === 'notInWorks' && !isNotInWorks(c)) return false;
         if (term && !`${c.name} ${c.worksName} ${c.searchText}`.toLowerCase().includes(term)) return false;
@@ -80,6 +90,8 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
     { key: 'needsDetail', label: '상세 미입력' },
     { key: 'due30', label: '30일 안' },
     { key: 'expired', label: '날짜 지남' },
+    { key: 'shortage', label: '좌석 모자람' },
+    { key: 'workEnded', label: 'WORK 는 끝남' },
     { key: 'ended', label: '계약 종료' },
     { key: 'notInWorks', label: 'works에 없음' },
   ];
@@ -116,6 +128,7 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
 
   return (
     <>
+      <RenewalNoticeBox counts={overview.notices} onOpen={onOpen} />
       <div className="panel ct-listbar">
         <MobileFilterRows>
           <div className="filter-row">
@@ -222,6 +235,12 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
                   <span className={differs ? 'ct-warn' : undefined}>
                     라이선스 {c.licenseCount}개{differs ? ' (달라요)' : ''}
                   </span>
+                  {(hasShortage(c) || hasWorkEnded(c)) && (
+                    <div className="sws-list-flags">
+                      {hasShortage(c) && <span className="sws-tag warn">좌석 모자람 {c.seatShortage}</span>}
+                      {hasWorkEnded(c) && <span className="sws-tag bad">WORK 는 끝남 {c.seatWorkEnded} — 계정 회수?</span>}
+                    </div>
+                  )}
                 </td>
                 <td>{c.nextDate ?? '-'}</td>
                 <td>{[c.salesOwner && `영업 ${c.salesOwner}`, c.itOwner && `전산 ${c.itOwner}`].filter(Boolean).join(' · ') || '-'}</td>

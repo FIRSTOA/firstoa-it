@@ -1,21 +1,34 @@
 'use client';
 
 import { useState } from 'react';
-import { moveSwContract, renewSwContract, addSwSeats, deleteSwContract, saveSwContract, saveSwSeat } from '@/app/contracts/actions';
+import {
+  moveSwContract,
+  renewSwContract,
+  addSwSeats,
+  deleteSwContract,
+  saveSwContract,
+  saveSwSeat,
+  linkSwSeatToWork,
+  setSwSeatStatus,
+} from '@/app/contracts/actions';
 import { deleteSwSeat, deleteSwSeats } from '@/app/contracts/secretActions';
+import { SEAT_LINK_LABEL, isLiveSeat, sortLinePicker } from '@/lib/contracts/seatLink';
 import {
   SW_CONTRACT_STATUSES,
   SW_SEAT_STATUSES,
   type ClientSummary,
   type LicenseType,
+  type LineSeatInfo,
   type RenewalState,
   type SwContract,
   type SwContractInput,
   type SwSeat,
   type SwSeatInput,
+  type WorksLine,
 } from '@/lib/contracts/types';
 import { SecretFields } from './SecretValue';
 import { requireActor, useContractsCtx } from './UnlockDialog';
+import './swSeats.css';
 
 export const RENEWAL_BADGE: Record<RenewalState, { cls: string; label: string }> = {
   expired: { cls: 'badge-수리중', label: '날짜 지남' },
@@ -69,13 +82,12 @@ function formOf(c: SwContract | null): ContractForm {
   };
 }
 
+/** WORK 줄 잇기(works_asset_id·works_seq)는 여기 없음 — [이 줄로 잇기] 단추(linkSwSeatToWork)로만 */
 type SeatForm = {
   userName: string;
   dept: string;
   pcAssetCode: string;
   mfaNote: string;
-  worksAssetId: string;
-  worksSeq: string;
   installedOn: string;
   purchasedOn: string;
   renewsOn: string;
@@ -90,8 +102,6 @@ function seatFormOf(s: SwSeat): SeatForm {
     dept: s.dept,
     pcAssetCode: s.pcAssetCode,
     mfaNote: s.mfaNote,
-    worksAssetId: s.worksAssetId === null ? '' : String(s.worksAssetId),
-    worksSeq: s.worksSeq,
     installedOn: s.installedOn ?? '',
     purchasedOn: s.purchasedOn ?? '',
     renewsOn: s.renewsOn ?? '',
@@ -103,6 +113,37 @@ function seatFormOf(s: SwSeat): SeatForm {
 
 const orNull = (v: string): string | null => (v.trim() ? v.trim() : null);
 
+/** 좌석의 WORK 순번 칩 — 글자·색은 seatLink.SEAT_LINK_LABEL 한 곳(판정은 서버 계산값 s.link) */
+function SeatLinkChip({ seat }: { seat: SwSeat }) {
+  const link = seat.link;
+  if (!link) return <>-</>;
+  const lab = SEAT_LINK_LABEL[link.tag];
+  const seqText = link.seq ? `순번 ${link.seq}` : '';
+  // 회수·해지·만료 좌석은 경고 없이 흐린 순번만
+  if (link.tag === 'closed') return seqText ? <span className="sws-seq closed">{seqText}</span> : <>-</>;
+  let text: string;
+  if (link.tag === 'other_client') text = `다른 거래처 줄(${link.otherVendor || '이름 모름'})${seqText ? ` · ${seqText}` : ''}`;
+  else if (link.tag === 'sale' || link.tag === 'not_linked') text = lab.label;
+  else text = [seqText, lab.label].filter(Boolean).join(' · ');
+  return (
+    <span className={`sws-seq ${lab.tone}`} title={link.status ? `WORK 상태: ${link.status}` : undefined}>
+      {text}
+    </span>
+  );
+}
+
+/** 고르기 목록 한 줄 글자: 순번 · 모델 · 자산번호 · 계약일 · 상태 (+ 이미 이어진 다른 좌석) */
+function lineOptionText(l: WorksLine, info: LineSeatInfo | undefined, seatId: string): string {
+  const base = [`순번 ${l.seq || '-'}`, l.modelName || '-', l.assetCode || '번호 없음', l.contractDate || '-', l.status || '-'].join(' · ');
+  const others = (info?.seats ?? [])
+    .filter((s) => s.seatId !== seatId && isLiveSeat(s.status))
+    .map((s) => s.userName || (s.status === '미배정' ? '미배정' : '이름 없음'));
+  return others.length ? `${base} — 이어진 좌석: ${others.join(', ')}` : base;
+}
+
+/** YYYY-MM-DD 로 시작하면 그 10자, 아니면 '' (date 칸에 넣을 수 있는 꼴만) */
+const ymdOf = (s: string): string => (/^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '');
+
 type Props = {
   /** null = 새 상품 만들기 */
   contract: SwContract | null;
@@ -113,9 +154,27 @@ type Props = {
   /** 저장·삭제 뒤 — 거래처 창이 다시 읽음. clientId 가 오면 그 거래처로 바꿔 읽음 */
   onChanged: (clientId?: string) => void;
   onCancelNew?: () => void;
+  /** 이 거래처의 WORK 소프트웨어 줄(좌석 [수정]의 고르기 목록) */
+  lines?: WorksLine[];
+  /** 열쇠 = String(WorksLine.assetId) */
+  lineSeats?: Record<string, LineSeatInfo>;
+  /** WORK 를 실시간으로 읽었을 때만 true — 아니면 잇기 단추를 흐리게 */
+  canLink?: boolean;
+  /** WORK(또는 사본)를 읽어 비교했나 — false 면 머리 줄 숫자를 안 믿음 */
+  compared?: boolean;
 };
 
-export default function SwContractCard({ contract, clientKey, clients, onChanged, onCancelNew }: Props) {
+export default function SwContractCard({
+  contract,
+  clientKey,
+  clients,
+  onChanged,
+  onCancelNew,
+  lines = [],
+  lineSeats = {},
+  canLink = false,
+  compared = false,
+}: Props) {
   const { toast, fail } = useContractsCtx();
   const isNew = contract === null;
   const [editing, setEditing] = useState(isNew);
@@ -127,6 +186,8 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState(false);
   const [moveTo, setMoveTo] = useState('');
+  /** 좌석 [수정] 창의 "WORK 줄" 고르기 값 — '' = 잇지 않음, 그 밖 = WORK assets.id 글자 */
+  const [linkPick, setLinkPick] = useState('');
 
   const seats = contract?.seats ?? [];
   const set = <K extends keyof ContractForm>(k: K, v: ContractForm[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -296,13 +357,53 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
     }, '좌석을 만들지 못했어요. 잠시 뒤 다시 해 주세요.');
   }
 
+  /** [이 줄로 잇기]/[잇기 풀기] — 좌석 저장과 따로, 서버가 WORK 를 다시 읽어 그 거래처의 소프트웨어 줄인지 확인 */
+  async function linkSeat(seat: SwSeat) {
+    if (!canLink) return;
+    const target = linkPick === '' ? null : Number(linkPick);
+    if (target !== null && !Number.isInteger(target)) return;
+    if (target === seat.worksAssetId) return;
+    const name = seat.userName || '이 좌석';
+    const line = target !== null ? lines.find((l) => l.assetId === target) : undefined;
+    const msg =
+      target === null
+        ? `${name}의 WORK 줄 잇기를 풀까요?`
+        : `${name}을(를) WORK ${line?.seq ? `순번 ${line.seq}` : '고른'} 줄에 이을까요?\n이은 줄로 갱신 안내·회수 확인이 나가요.`;
+    if (!window.confirm(msg)) return;
+    const actor = actorOrWarn();
+    if (!actor) return;
+    await run(async () => {
+      const r = await linkSwSeatToWork(seat.id, target, seat.updatedAt, actor);
+      if (!r.ok) {
+        fail(r);
+        onChanged(); // 그 사이 바뀌었을 수 있어 새로 읽음(다음 시도가 새 값으로)
+        return;
+      }
+      toast(target === null ? 'WORK 줄 잇기를 풀었어요.' : r.worksSeq ? `WORK 순번 ${r.worksSeq} 줄에 이었어요.` : 'WORK 줄에 이었어요.');
+      onChanged();
+    }, 'WORK 줄에 잇지 못했어요. 잠시 뒤 다시 해 주세요.');
+  }
+
+  /** WORK 는 끝났는데 사용중인 좌석 → [회수로 바꾸기] */
+  async function markReturned(seat: SwSeat) {
+    const name = seat.userName || '이 좌석';
+    if (!window.confirm(`${name}의 WORK 임대가 끝났어요.\n고객 쪽 계정을 회수했으면 좌석 상태를 '회수'로 바꿀까요?`)) return;
+    const actor = actorOrWarn();
+    if (!actor) return;
+    await run(async () => {
+      const r = await setSwSeatStatus(seat.id, '회수', seat.updatedAt, actor);
+      if (!r.ok) {
+        fail(r);
+        onChanged();
+        return;
+      }
+      toast(`${name} 좌석을 '회수'로 바꿨어요.`);
+      onChanged();
+    }, '상태를 바꾸지 못했어요. 잠시 뒤 다시 해 주세요.');
+  }
+
   async function saveSeat(seat: SwSeat) {
     if (!seatForm || !contract) return;
-    const wid = seatForm.worksAssetId.trim();
-    if (wid && !/^\d+$/.test(wid)) {
-      toast('임대 건 번호는 숫자로 적어 주세요.');
-      return;
-    }
     const actor = actorOrWarn();
     if (!actor) return;
     const input: SwSeatInput = {
@@ -312,8 +413,6 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
       dept: seatForm.dept.trim(),
       pcAssetCode: seatForm.pcAssetCode.trim().toUpperCase().replace(/\s+/g, ''),
       mfaNote: seatForm.mfaNote,
-      worksAssetId: wid ? Number(wid) : null,
-      worksSeq: seatForm.worksSeq.trim(),
       installedOn: orNull(seatForm.installedOn),
       purchasedOn: orNull(seatForm.purchasedOn),
       renewsOn: orNull(seatForm.renewsOn),
@@ -468,6 +567,40 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
 
   const editingSeat = seatEditId ? seats.find((s) => s.id === seatEditId) ?? null : null;
 
+  // ── 상품 머리 한 줄: WORK 임대 n줄 · 좌석 k개(사용 a·미배정 b) · 이어짐 c · 계약 수량 q (설계 §2-2) ──
+  const workLineIds = new Set<number>();
+  let linkedSeats = 0;
+  for (const s of seats) {
+    const t = s.link?.tag;
+    if ((t === 'linked' || t === 'shared' || t === 'work_ended') && s.worksAssetId !== null) workLineIds.add(s.worksAssetId);
+    if (t === 'linked' || t === 'shared') linkedSeats += 1;
+  }
+  const inUseSeats = seats.filter((s) => s.status === '사용중').length;
+  const unassignedSeats = seats.filter((s) => s.status === '미배정').length;
+  const closedSeats = seats.length - inUseSeats - unassignedSeats;
+  const seatPart = `좌석 ${seats.length}개(사용 ${inUseSeats} · 미배정 ${unassignedSeats}${closedSeats > 0 ? ` · 끝남 ${closedSeats}` : ''})`;
+  const qtyPart = c.quantity !== null ? ` · 계약 수량 ${c.quantity}` : '';
+
+  // ── 좌석 [수정] 창의 WORK 줄 고르기 ──
+  const pickerLines = editingSeat
+    ? sortLinePicker(lines, lineSeats, { id: editingSeat.id, worksAssetId: editingSeat.worksAssetId, pcAssetCode: editingSeat.pcAssetCode })
+    : [];
+  /** 지금 이어진 줄이 이 거래처 목록에 없음(다른 거래처 줄·사라진 줄) — 고르기 목록 맨 위에 따로 보여 줌 */
+  const currentOutside =
+    editingSeat !== null && editingSeat.worksAssetId !== null && !lines.some((l) => l.assetId === editingSeat.worksAssetId);
+  const currentId = editingSeat?.worksAssetId ?? null;
+  const pickId = linkPick === '' ? null : Number(linkPick);
+  const linkUnchanged = pickId === currentId;
+  const linkBtnLabel = linkUnchanged ? (currentId === null ? '잇지 않음' : '지금 이어진 줄') : pickId === null ? '잇기 풀기' : '이 줄로 잇기';
+  const nowLink = editingSeat?.link;
+  const nowLinkText =
+    currentId === null
+      ? '지금 이어진 WORK 줄 없음'
+      : `지금: ${nowLink?.seq ? `순번 ${nowLink.seq}` : 'WORK 줄'}${nowLink && nowLink.tag !== 'closed' && SEAT_LINK_LABEL[nowLink.tag].label ? ` · ${SEAT_LINK_LABEL[nowLink.tag].label}` : ''}`;
+  /** [WORK 종료일로 채우기] — 갱신일이 비었고 이어진 줄(다른 거래처 줄 말고)에 종료일이 있을 때만 */
+  const fillEnd =
+    seatForm && !seatForm.renewsOn && nowLink && nowLink.tag !== 'other_client' ? ymdOf(nowLink.endDate || '') : '';
+
   return (
     <div className="ct-card">
       <div className="ct-card-head">
@@ -482,6 +615,17 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
           {c.supplier ? ` · ${c.supplier}` : ''}
         </span>
       </div>
+      {compared ? (
+        <div className="sws-contract-sum">
+          WORK 임대 {workLineIds.size}줄 · {seatPart} · 이어짐 {linkedSeats}
+          {qtyPart}
+        </div>
+      ) : (
+        <div className="sws-contract-sum muted">
+          {seatPart}
+          {qtyPart} · WORK 를 못 읽어 이어진 줄은 셀 수 없어요
+        </div>
+      )}
 
       {editing ? (
         contractForm
@@ -568,9 +712,11 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
             </th>
             <th data-m="title" data-label="사용자">사용자</th>
             <th data-m="badge" data-label="상태">상태</th>
-            <th data-m="inline" data-label="PC">PC 자산번호</th>
             <th data-m="inline" data-label="부서">부서</th>
+            <th data-label="계정">계정(아이디)</th>
+            <th data-m="inline" data-label="PC">PC 자산번호</th>
             <th data-m="sub" data-label="날짜">날짜</th>
+            <th data-m="full" data-label="WORK">WORK 순번</th>
             <th data-m="full" data-label="2차인증">2차인증 메모</th>
             <th data-m="full" data-label="비밀 칸">비밀 칸</th>
             <th data-m="actions"></th>
@@ -598,6 +744,8 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
               <td>
                 <span className={`badge ${s.status === '사용중' ? 'badge-상품화완료' : s.status === '미배정' ? 'badge-상품화준비중' : 'badge-미정'}`}>{s.status}</span>
               </td>
+              <td>{s.dept || '-'}</td>
+              <td>{s.accountId ? <span className="sws-account">{s.accountId}</span> : '-'}</td>
               <td>
                 {s.pcAssetCode ? (
                   <a className="asset-id" href={`/?asset=${encodeURIComponent(s.pcAssetCode)}`} target="_blank" rel="noreferrer">
@@ -607,11 +755,20 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
                   '-'
                 )}
               </td>
-              <td>{s.dept || '-'}</td>
               <td className="ct-dates">
                 {[s.installedOn && `설치 ${s.installedOn}`, s.purchasedOn && `구매 ${s.purchasedOn}`, s.renewsOn && `갱신 ${s.renewsOn}`, s.endsOn && `만료 ${s.endsOn}`]
                   .filter(Boolean)
                   .join(' · ') || '-'}
+              </td>
+              <td>
+                <div className="sws-seq-cell">
+                  <SeatLinkChip seat={s} />
+                  {s.link?.tag === 'work_ended' && (
+                    <button type="button" className="btn btn-ghost ct-small ct-danger sws-pc-only" disabled={busy} onClick={() => void markReturned(s)}>
+                      회수로 바꾸기
+                    </button>
+                  )}
+                </div>
               </td>
               <td style={{ whiteSpace: 'pre-wrap' }}>{s.mfaNote || '-'}</td>
               <td>
@@ -626,6 +783,7 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
                     onClick={() => {
                       setSeatEditId(s.id);
                       setSeatForm(seatFormOf(s));
+                      setLinkPick(s.worksAssetId === null ? '' : String(s.worksAssetId));
                     }}
                   >
                     ✏️ 수정
@@ -639,7 +797,7 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
           ))}
           {seats.length === 0 && (
             <tr>
-              <td colSpan={9} className="empty-state">
+              <td colSpan={11} className="empty-state">
                 <div>👤</div>아직 사용자(좌석)가 없어요. 아래에서 좌석을 추가해 주세요.
               </td>
             </tr>
@@ -686,18 +844,53 @@ export default function SwContractCard({ contract, clientKey, clients, onChanged
             <div className="form-field">
               <label>다음 갱신일</label>
               <input type="date" value={seatForm.renewsOn} onChange={(e) => setSeat('renewsOn', e.target.value)} />
+              {fillEnd && (
+                <button type="button" className="btn btn-ghost ct-small sws-fill" onClick={() => setSeat('renewsOn', fillEnd)}>
+                  WORK 종료일로 채우기 ({fillEnd})
+                </button>
+              )}
             </div>
             <div className="form-field">
               <label>만료일</label>
               <input type="date" value={seatForm.endsOn} onChange={(e) => setSeat('endsOn', e.target.value)} />
             </div>
-            <div className="form-field">
-              <label>임대 건 번호 (선택, works 번호)</label>
-              <input inputMode="numeric" value={seatForm.worksAssetId} onChange={(e) => setSeat('worksAssetId', e.target.value)} />
-            </div>
-            <div className="form-field">
-              <label>임대 건 순 (선택)</label>
-              <input value={seatForm.worksSeq} onChange={(e) => setSeat('worksSeq', e.target.value)} />
+            <div className="form-field full">
+              <label htmlFor={`sws-link-${editingSeat.id}`}>WORK 줄 (이 좌석이 쓰는 임대 순번)</label>
+              <div className="sws-link-row sws-pc-only">
+                <select
+                  id={`sws-link-${editingSeat.id}`}
+                  value={linkPick}
+                  disabled={!canLink || busy}
+                  onChange={(e) => setLinkPick(e.target.value)}
+                >
+                  <option value="">(잇지 않음)</option>
+                  {currentOutside && currentId !== null && (
+                    <option value={String(currentId)}>
+                      {`지금: ${nowLink?.seq ? `순번 ${nowLink.seq}` : 'WORK 줄'} — ${nowLink ? SEAT_LINK_LABEL[nowLink.tag].label || '이어짐' : '이 거래처 줄이 아님'}`}
+                    </option>
+                  )}
+                  {pickerLines.map((l) => (
+                    <option key={l.assetId} value={String(l.assetId)}>
+                      {lineOptionText(l, lineSeats[String(l.assetId)], editingSeat.id)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`btn ${linkUnchanged ? 'btn-ghost' : 'btn-primary'}`}
+                  disabled={!canLink || busy || linkUnchanged}
+                  onClick={() => void linkSeat(editingSeat)}
+                >
+                  {linkBtnLabel}
+                </button>
+              </div>
+              <div className="sws-link-now">{nowLinkText}</div>
+              {canLink ? (
+                <div className="ct-muted sws-pc-only">잇기는 [좌석 저장]과 따로 바로 저장돼요. 안 이은 줄이 위에 있어요.</div>
+              ) : (
+                <div className="ct-muted sws-pc-only">WORK 를 실시간으로 읽을 때만 이을 수 있어요.</div>
+              )}
+              <div className="ct-muted sws-mobile-only">WORK 줄 잇기는 PC 에서 해 주세요.</div>
             </div>
             <div className="form-field full">
               <label>메모</label>

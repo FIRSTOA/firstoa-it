@@ -1,0 +1,130 @@
+/*
+ * 소프트웨어 계약 — 좌석 ↔ WORK 임대 줄 · 고객에게 알릴 갱신 (접두 .sws- — app/globals.css 는 안 건드림)
+ * 설계: docs/tasks/2026-12-22-sw-contract-seats.md §7·§8. 색은 기존 변수(--ink-*·--green-*·--amber-*·--red-*)만.
+ * 쓰는 곳: RenewalNoticeBox · SwClientList · SwClientModal · SwContractCard (각자 import './swSeats.css').
+ */
+
+/* ── PC 에서만 / 핸드폰에서만 ── */
+.sws-mobile-only{display:none;}
+
+/* ── 공통 꼬리표 글자(상태 색) ── */
+.sws-tag{font-size:12px; font-weight:700; color:var(--ink-500);}
+.sws-tag.good{color:var(--green-600);}
+.sws-tag.warn{color:var(--amber-600);}
+.sws-tag.bad{color:var(--red-600);}
+.sws-tag.muted{color:var(--ink-400); font-weight:600;}
+
+/* ── 📅 고객에게 알릴 갱신 상자(RenewalNoticeBox) ── */
+.sws-notice{
+  background:#fff; border:1px solid var(--ink-200); border-left:4px solid var(--amber-600);
+  border-radius:12px; margin:0 0 12px; overflow:hidden;
+}
+.sws-notice.urgent{border-left-color:var(--red-600);}
+.sws-notice-head{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;
+  padding:11px 14px; border:0; background:none; font:inherit; text-align:left; cursor:pointer; color:var(--ink-900);
+}
+.sws-notice-head:hover{background:var(--slate-50);}
+.sws-notice-title{font-size:14px; font-weight:800;}
+.sws-urgent-chip{background:var(--red-100); color:var(--red-600); border-radius:999px; padding:2px 10px; font-size:12px; font-weight:800; white-space:nowrap;}
+.sws-caret{margin-left:auto; font-size:12px; font-weight:600; color:var(--ink-500); white-space:nowrap;}
+.sws-notice-body{padding:4px 14px 12px; border-top:1px solid var(--ink-100);}
+.sws-notice-opts{display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; margin:10px 0 4px;}
+.sws-check{display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; color:var(--ink-700); cursor:pointer; white-space:nowrap;}
+.sws-check input{width:16px; height:16px; margin:0;}
+.sws-contact-line{display:flex; align-items:center; gap:6px; flex:1 1 300px; min-width:0; font-size:12.5px; font-weight:700; color:var(--ink-500);}
+.sws-contact-line span{white-space:nowrap;}
+.sws-contact-line input{
+  flex:1 1 auto; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:8px 10px;
+  font-size:13px; font-family:inherit; background:#fff; outline:none;
+}
+.sws-contact-line input:focus{border-color:var(--indigo-600); box-shadow:0 0 0 3px var(--indigo-100);}
+.sws-notice-opts .btn{padding:6px 12px; font-size:12.5px;}
+.sws-hint{font-size:12px; color:var(--ink-500); line-height:1.55; margin:4px 0 8px;}
+.sws-notice-table td{vertical-align:top;}
+.sws-notice-table .badge{white-space:nowrap;}
+.sws-who{font-size:12.5px; color:var(--ink-700); line-height:1.5;}
+.sws-who.none{color:var(--amber-600); font-weight:700;}
+.sws-who-tag{display:inline-block; font-size:11px; font-weight:800; color:var(--ink-500); margin-right:5px;}
+.sws-seatsum{font-size:12.5px; color:var(--ink-500);}
+.sws-notice-acts{display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;}
+.sws-notice-acts .btn{white-space:nowrap;}
+tbody tr.sws-text-row:hover{background:transparent;}
+tbody tr.sws-text-row > td{background:var(--slate-50); padding-top:10px; padding-bottom:12px;}
+.sws-text{margin:0; white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:13px; line-height:1.65; color:var(--ink-900);}
+.sws-copy-fail{font-size:12.5px; font-weight:700; color:var(--amber-600); margin:0 0 6px;}
+.sws-copy-area{
+  width:100%; min-height:120px; border:1px solid var(--amber-100); border-radius:9px; padding:9px 10px;
+  font-size:13px; font-family:inherit; line-height:1.6; background:var(--amber-50); color:var(--ink-900); resize:vertical;
+}
+
+/* ── 목록 '임대 · 라이선스' 칸의 모자람·끝남 한 줄 ── */
+.sws-list-flags{margin-top:3px; display:flex; gap:4px 8px; flex-wrap:wrap;}
+
+/* ── 거래처 창 폭 — 좌석 표에 계정·WORK 순번 칸이 늘어 980px 에선 옆으로 밀림(PC 만, 핸드폰은 globals 의 아래 시트 그대로) ── */
+@media (min-width:641px){
+  .modal.ct-modal.sws-modal{width:1180px; max-width:96vw;}
+}
+
+/* ── 거래처 창: 숫자 한 줄 · WORK 고객 담당자 ── */
+.sws-sum{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; margin:2px 0 10px; font-size:13px; font-weight:700; color:var(--ink-700);}
+.sws-sum b{font-size:15px; color:var(--ink-900);}
+.sws-sum.muted{color:var(--ink-500); font-weight:600;}
+.sws-work-contact{font-size:12.5px; color:var(--ink-500); margin:8px 0 0;}
+.sws-work-contact b{color:var(--ink-700);}
+
+/* ── 거래처 창: WORK 소프트웨어 임대 줄 표 ── */
+.sws-lines-table td{vertical-align:top;}
+.sws-line-seat{display:flex; flex-direction:column; gap:2px; font-size:12.5px; color:var(--ink-900);}
+.sws-line-seat .sws-names{font-weight:600;}
+.sws-make{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0 4px;}
+.sws-make select{
+  flex:0 1 280px; min-width:0; border:1px solid var(--ink-200); border-radius:9px; padding:8px 10px;
+  font-size:13px; font-family:inherit; background:#fff;
+}
+.sws-make-label{font-size:13px; font-weight:700; color:var(--ink-700);}
+.sws-make .ct-muted{flex:1 1 100%;}
+
+/* ── 상품 카드 머리 한 줄 ── */
+.sws-contract-sum{margin:8px 0 2px; font-size:12.5px; font-weight:700; color:var(--ink-700);}
+.sws-contract-sum.muted{color:var(--ink-500); font-weight:600;}
+
+/* ── 좌석 표: 계정(아이디) · WORK 순번 칩 ── */
+.sws-account{font-family:'Cascadia Mono','Consolas',monospace; font-size:12.5px; word-break:break-all; color:var(--ink-900);}
+.sws-seq{
+  display:inline-block; border-radius:999px; padding:2px 9px; font-size:12px; font-weight:700; line-height:1.5;
+  background:var(--ink-100); color:var(--ink-500); max-width:100%; overflow-wrap:anywhere;
+}
+.sws-seq.good{background:var(--green-50); color:var(--green-600);}
+.sws-seq.warn{background:var(--amber-50); color:var(--amber-600);}
+.sws-seq.bad{background:var(--red-50); color:var(--red-600);}
+.sws-seq.closed{background:none; padding-left:0; color:var(--ink-400); font-weight:600;}
+.sws-seq-cell{display:flex; flex-direction:column; align-items:flex-start; gap:4px;}
+
+/* ── 좌석 [수정] 창: WORK 줄 고르기 ── */
+.sws-link-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.sws-link-row select{flex:1 1 320px; min-width:0;}
+.sws-link-row .btn{white-space:nowrap;}
+.sws-link-now{font-size:12.5px; font-weight:700; color:var(--ink-700);}
+.sws-fill{align-self:flex-start; margin-top:2px;}
+
+@media (max-width:640px){
+  .sws-pc-only{display:none !important;}
+  .sws-mobile-only{display:block;}
+  .sws-notice-head{padding:12px;}
+  .sws-notice-body{padding:4px 12px 12px;}
+  .sws-contact-line{flex:1 1 100%; flex-wrap:wrap;}
+  .sws-contact-line input{font-size:16px; min-height:44px; flex:1 1 100%;}
+  .sws-copy-area{font-size:16px; min-height:160px;}
+  .sws-check{min-height:40px; white-space:normal;}
+  .sws-check input{width:20px; height:20px;}
+  .sws-notice .btn{min-height:44px;}
+  table.m-cards.sws-notice-table td[data-mr~="actions"]{flex:1 1 100%; margin-left:0;}
+  .sws-notice-acts{width:100%;}
+  .sws-notice-acts .btn{flex:1 1 auto; justify-content:center;}
+  /* 글 보기·복사 안 됨 줄 — 위 카드에 붙여 한 장처럼(공지 기록 nt-hist-more 와 같은 방식) */
+  table.m-cards tr.sws-text-row{margin-top:-10px; border-top:0; border-radius:0 0 12px 12px; background:var(--slate-50);}
+  table.m-cards tr.sws-text-row > td{order:0; flex:1 1 100%; background:transparent; padding:0;}
+  table.m-cards tr.sws-text-row > td::before{display:none !important;}
+  .sws-text{font-size:14px;}
+}

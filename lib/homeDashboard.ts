@@ -345,6 +345,8 @@ export async function loadContractsCard(): Promise<WorkCard> {
     const due = live.filter((c) => c.renewal === 'due30').length;
     const expired = live.filter((c) => c.renewal === 'expired').length;
     const needsDetail = live.filter((c) => c.needsDetail).length;
+    // WORK 소프트웨어 임대중 줄인데 이어진 좌석이 없는 줄 수(설계 2026-12-22-sw-contract-seats.md §2-2 — seatLink.ts 한 곳에서 셈)
+    const seatShortage = live.reduce((sum, c) => sum + c.seatShortage, 0);
     return {
       key: 'contracts',
       title: o.source === 'rental_copy' ? '계약 (사본 기준)' : '계약',
@@ -354,6 +356,7 @@ export async function loadContractsCard(): Promise<WorkCard> {
         { label: '30일 안 갱신·만료', value: due, tone: due ? 'warn' : 'good' },
         { label: '날짜 지남', value: expired, tone: expired ? 'warn' : 'good' },
         { label: '상세 미입력', value: needsDetail },
+        { label: '좌석 모자람', value: seatShortage, tone: seatShortage > 0 ? 'warn' : undefined },
       ],
       alert: expired ? `날짜 지난 계약 ${expired}곳` : due ? `30일 안 갱신·만료 ${due}곳` : null,
       tone: expired || due ? 'warn' : 'good',

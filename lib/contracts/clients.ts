@@ -8,7 +8,11 @@ import 'server-only';
  *   그 순간 맞은 works 줄 id·거래처 코드를 seen_asset_ids·vendor_codes 에 "더함"(빼지 않음).
  * - 거래처 코드(vendorCodeKey)는 서버 안에서만 — 반환 모양(types.ts)에 싣지 않음.
  * - 비밀 칸 값은 여기서 읽지 않음 — 상세의 secrets 는 빈 채로 두고, 잠금 확인 뒤 app/contracts/actions.ts 가 채움.
+ *   계정 아이디(SwSeat.accountId)·갱신 알림의 accountId 도 여기선 '' — 액션이 비밀 칸을 읽어 accountIdOf 로 채움.
  * - 계약 표 select 는 칸 이름을 적음(* 금지).
+ * - 좌석 ↔ WORK 소프트웨어 줄 비교(2026-12-22, 설계 docs/tasks/2026-12-22-sw-contract-seats.md §2-2)는
+ *   lib/contracts/seatLink.ts compareSeatsToWork 한 곳 — 여기선 입력만 모아 부름(결과는 계산값, 저장 안 함).
+ * - WORK 고객 담당자(contactName·contactPhone)는 상세의 workContact·갱신 알림 목록으로만 — 목록 응답(ClientSummary)엔 안 실음.
  */
 import {
   CONTRACT_CLIENTS_TABLE,
@@ -20,6 +24,8 @@ import {
 import { groupWorksRows, matchClients, type GroupRow, type SavedClientKeys, type WorksGroup } from './grouping';
 import { nameKey } from './nameKey';
 import { clientRenewal, kstTodayYmd, type RenewalContract } from './renewal';
+import { NO_CONTACT, buildRenewalNotices, countRenewalNotices, type NoticeContact, type NoticeContractIn } from './renewalNotice';
+import { compareSeatsToWork, type ElsewhereLine, type LinkSeatIn, type SeatLinkResult } from './seatLink';
 import {
   PCM_ITEMS,
   SW_ITEMS,
@@ -30,12 +36,16 @@ import {
   type ContractsOverview,
   type EndedReason,
   type LicenseType,
+  type LineSeatInfo,
+  type ListSource,
   type MatchedBy,
+  type RenewalNoticeList,
   type SwContract,
   type SwSeat,
+  type SwSeatLink,
   type WorksLine,
 } from './types';
-import { loadContractAssets, type ContractAssetLine } from './worksSource';
+import { loadContractAssets, type ContractAssetLine, type ContractAssets } from './worksSource';
 import { PCM_LOG_TAG, summarizePcmAddresses } from './pcmRules';
 import { isPcmVisitStoreError, readPcmVisitSummaries, type PcmVisitSummary } from './pcmVisits';
 
@@ -210,10 +220,13 @@ type SeatLight = {
   status: string;
   renews_on: string | null;
   ends_on: string | null;
+  /** 좌석이 가리키는 WORK 줄(assets.id) — 2026-12-22 부터 개요 비교(모자람·WORK 는 끝남)에도 씀 */
+  works_asset_id: number | null;
+  works_seq: string;
 };
 
 const CONTRACT_LIGHT_COLS = 'id, client_id, product, license_type, term, quantity, status, renews_on, ends_on';
-const SEAT_LIGHT_COLS = 'id, contract_id, user_name, pc_asset_code, status, renews_on, ends_on';
+const SEAT_LIGHT_COLS = 'id, contract_id, user_name, pc_asset_code, status, renews_on, ends_on, works_asset_id, works_seq';
 
 type OverviewDb = { missing: boolean; saved: SavedClient[]; contracts: ContractLight[]; seats: SeatLight[] };
 
@@ -250,6 +263,50 @@ function group<T>(list: T[], key: (t: T) => string): Map<string, T[]> {
 /** 임대 중 줄(끝나지 않음) — PC 유지보수 거래처 창도 같은 판정을 쓰려고 export */
 export const isActiveLine = (l: { status: string }) => l.status !== '임대종료';
 const LICENSE_TYPES = new Set(['perpetual', 'subscription', 'free', 'unknown']);
+const licenseTypeOf = (v: string): LicenseType => (LICENSE_TYPES.has(v) ? v : 'unknown') as LicenseType;
+
+/** WORK 소프트웨어 줄인가(PC유지보수 줄 빼기) */
+const isSwLine = (l: { item: string }) => (SW_ITEMS as readonly string[]).includes(l.item);
+
+/** 거래처 한 곳의 WORK 소프트웨어 줄 */
+const swLinesOf = (e: Entry): Row[] => entryLines(e).filter(isSwLine);
+
+/** 순번 글자 → 숫자(못 읽으면 맨 뒤) — 상세 줄 차례용 */
+function seqNum(s: string): number {
+  const n = Number(s.replace(/[^\d]/g, ''));
+  return s.trim() && Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+/** 전체 WORK 소프트웨어 줄 → assetId 별 "다른 거래처 줄" 정보(좌석이 엉뚱한 거래처 줄을 가리키는지 볼 때) */
+function swLineIndexOf(lines: readonly ContractAssetLine[]): Map<number, ElsewhereLine> {
+  const m = new Map<number, ElsewhereLine>();
+  for (const l of lines) {
+    if (!isSwLine(l)) continue;
+    m.set(l.assetId, { vendorName: l.vendorName, seq: l.seq, status: l.status, endDate: l.endDate });
+  }
+  return m;
+}
+
+/**
+ * WORK 고객 담당자 — 거래처의 소프트웨어 줄(임대중 먼저)에서 이름·전화가 비지 않은 쌍 중 가장 많이 나온 것.
+ * 같은 수면 먼저 나온 것(임대중 줄이 앞). 이름이나 전화 한쪽만 있어도 셈. 하나도 없으면 null.
+ */
+function workContactOf(lines: readonly ContractAssetLine[]): { name: string; phone: string } | null {
+  const ordered = [...lines.filter(isActiveLine), ...lines.filter((l) => !isActiveLine(l))];
+  const count = new Map<string, { name: string; phone: string; n: number }>();
+  for (const l of ordered) {
+    const name = l.contactName.trim();
+    const phone = l.contactPhone.trim();
+    if (!name && !phone) continue;
+    const k = `${name}\u0000${phone}`;
+    const cur = count.get(k);
+    if (cur) cur.n += 1;
+    else count.set(k, { name, phone, n: 1 });
+  }
+  let best: { name: string; phone: string; n: number } | null = null;
+  for (const c of count.values()) if (!best || c.n > best.n) best = c;
+  return best ? { name: best.name, phone: best.phone } : null;
+}
 
 function toRenewalContract(c: ContractLight, seats: SeatLight[]): RenewalContract {
   return {
@@ -269,9 +326,39 @@ type SummaryCtx = {
   seatsByContract: Map<string, SeatLight[]>;
   /** PC 유지보수만 — 거래처 id → 마지막 점검일·건수(못 읽었거나 소프트웨어 탭이면 비어 있음) */
   visits?: Map<string, PcmVisitSummary>;
+  /** 소프트웨어만 — 전체 WORK 소프트웨어 줄(assetId → 그 줄). 좌석이 다른 거래처 줄을 가리키는지 볼 때 */
+  swLineIndex?: Map<number, ElsewhereLine>;
 };
 
-function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
+/**
+ * 거래처 한 곳의 좌석 × WORK 소프트웨어 줄 비교(판정은 seatLink.ts 한 곳). 소프트웨어 탭에서만.
+ * lines = 그 거래처의 소프트웨어 줄만(PC유지보수 줄 빼기), seats = 그 거래처 모든 상품의 좌석, compared = WORK(또는 사본)를 읽었나.
+ */
+function seatLinkOf(e: Entry, ctx: SummaryCtx): SeatLinkResult {
+  const contracts = e.saved ? ctx.contractsByClient.get(e.saved.id) ?? [] : [];
+  const seats: LinkSeatIn[] = contracts.flatMap((c) =>
+    (ctx.seatsByContract.get(c.id) ?? []).map((s) => ({
+      id: s.id,
+      contractId: c.id,
+      product: c.product,
+      licenseType: licenseTypeOf(c.license_type),
+      userName: s.user_name,
+      status: s.status,
+      worksAssetId: s.works_asset_id ?? null,
+      worksSeq: s.works_seq ?? '',
+    })),
+  );
+  const index = ctx.swLineIndex;
+  return compareSeatsToWork({
+    lines: swLinesOf(e),
+    seats,
+    elsewhere: (assetId) => index?.get(assetId) ?? null,
+    compared: ctx.source !== 'none',
+  });
+}
+
+/** link = 이미 계산한 비교 결과(상세가 넘김). 안 넘기면 소프트웨어 탭에서만 여기서 계산 */
+function summarize(e: Entry, ctx: SummaryCtx, link?: SeatLinkResult | null): ClientSummary {
   const saved = e.saved;
   const lines = entryLines(e);
   const hasGroup = e.groups.length > 0;
@@ -330,6 +417,8 @@ function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
     ...lines.map((l) => l.assetCode),
     ...(pcm ? lines.map((l) => l.address) : []),
   ];
+  // 소프트웨어만 — 좌석 모자람·WORK 는 끝남(WORK 를 못 읽었으면 seatLink 가 0 을 줌)
+  const seatLink = ctx.tab === 'sw' ? link ?? seatLinkOf(e, ctx) : null;
 
   return {
     key: e.key,
@@ -357,6 +446,8 @@ function summarize(e: Entry, ctx: SummaryCtx): ClientSummary {
     addressCount: addr.addressCount,
     lastVisitOn: visit?.last || null,
     visitCount: visit?.count ?? 0,
+    seatShortage: seatLink?.summary.shortage ?? 0,
+    seatWorkEnded: seatLink?.summary.workEndedInUse ?? 0,
   };
 }
 
@@ -396,8 +487,17 @@ function sortRank(c: ClientSummary): number {
 
 // ---------- 개요 ----------
 
-/** 계약 화면 목록 — works(또는 사본)·거래처·계약·좌석을 동시에 읽어 조립. 표가 없으면 tablesMissing(works 거래처는 그대로 보임) */
-export async function buildContractsOverview(tab: ContractTab): Promise<ContractsOverview> {
+type Assembled = {
+  assets: ContractAssets;
+  db: OverviewDb;
+  ctx: SummaryCtx;
+  /** 거래처마다 묶음(entry)과 요약 — 같은 차례(정렬 전) */
+  rows: { entry: Entry; summary: ClientSummary }[];
+  visitRead: VisitSummaryRead | null;
+};
+
+/** 목록·갱신 알림 목록이 같이 쓰는 조립 — works(또는 사본)·거래처·계약·좌석을 동시에 읽음 */
+async function assemble(tab: ContractTab): Promise<Assembled> {
   const supabase = admin();
   const today = kstTodayYmd();
   const [assets, db, visitRead] = await Promise.all([
@@ -426,19 +526,95 @@ export async function buildContractsOverview(tab: ContractTab): Promise<Contract
     contractsByClient: group(db.contracts, (c) => c.client_id),
     seatsByContract: group(db.seats, (s) => s.contract_id),
     visits: visitRead?.map,
+    swLineIndex: tab === 'sw' ? swLineIndexOf(assets.lines) : undefined,
   };
-  const clients = entries.map((e) => summarize(e, ctx));
-  clients.sort((a, b) => sortRank(a) - sortRank(b) || a.name.localeCompare(b.name, 'ko'));
+  const rows = entries.map((entry) => ({ entry, summary: summarize(entry, ctx) }));
+  return { assets, db, ctx, rows, visitRead };
+}
+
+/**
+ * 갱신 알림 입력 — 계약 종료가 아닌 저장 거래처의 상품들(해지·만료·영구·날짜 없음·30일 넘게 남음은 renewalNotice 가 거름).
+ * contactOf = 거래처마다 보낼 사람(목록 숫자만 셀 때는 NO_CONTACT).
+ */
+function noticeInputs(a: Assembled, contactOf: (entry: Entry) => NoticeContact): { contract: NoticeContractIn; contact: NoticeContact }[] {
+  const out: { contract: NoticeContractIn; contact: NoticeContact }[] = [];
+  for (const { entry, summary } of a.rows) {
+    if (summary.state === 'ended' || !entry.saved) continue;
+    const contracts = a.ctx.contractsByClient.get(entry.saved.id) ?? [];
+    if (!contracts.length) continue;
+    const contact = contactOf(entry);
+    for (const c of contracts) {
+      out.push({
+        contract: {
+          id: c.id,
+          clientKey: summary.key,
+          clientName: summary.name,
+          product: c.product,
+          licenseType: licenseTypeOf(c.license_type),
+          term: c.term,
+          status: c.status,
+          renewsOn: c.renews_on,
+          endsOn: c.ends_on,
+          quantity: c.quantity,
+          seats: (a.ctx.seatsByContract.get(c.id) ?? []).map((s) => ({
+            id: s.id,
+            userName: s.user_name,
+            status: s.status,
+            renewsOn: s.renews_on,
+            endsOn: s.ends_on,
+          })),
+        },
+        contact,
+      });
+    }
+  }
+  return out;
+}
+
+/** 계약 화면 목록 — works(또는 사본)·거래처·계약·좌석을 동시에 읽어 조립. 표가 없으면 tablesMissing(works 거래처는 그대로 보임) */
+export async function buildContractsOverview(tab: ContractTab): Promise<ContractsOverview> {
+  const a = await assemble(tab);
+  const clients = a.rows.map((r) => r.summary);
+  clients.sort((x, y) => sortRank(x) - sortRank(y) || x.name.localeCompare(y.name, 'ko'));
+
+  // 소프트웨어만 — "고객에게 알릴 갱신" 숫자만(연락처·좌석 이름은 싣지 않음 — getSwRenewalNotices 로만)
+  const notices =
+    tab === 'sw' ? countRenewalNotices(buildRenewalNotices(noticeInputs(a, () => NO_CONTACT), a.ctx.today)) : undefined;
 
   return {
     tab,
     clients,
-    source: assets.source,
-    sourceMs: assets.ms,
-    sourceError: assets.error,
+    source: a.assets.source,
+    sourceMs: a.assets.ms,
+    sourceError: a.assets.error,
     readAt: new Date().toISOString(),
-    tablesMissing: db.missing,
-    ...(visitRead ? { visitsMissing: visitRead.missing, visitsError: visitRead.error } : {}),
+    tablesMissing: a.db.missing,
+    ...(a.visitRead ? { visitsMissing: a.visitRead.missing, visitsError: a.visitRead.error } : {}),
+    ...(notices ? { notices } : {}),
+  };
+}
+
+/**
+ * "고객에게 알릴 갱신" 전체 목록(설계 §4) — 보낼 사람 = 우리 키맨(key_person·key_phone) → 비면 WORK 고객 담당자(workContactOf 와 같은 규칙).
+ * 좌석의 계정 아이디는 '' 로 둠(액션이 비밀 칸을 읽어 accountIdOf 로 채움 — 이 파일은 비밀 칸을 안 읽음).
+ * 쓰기 0 · 바깥 쓰기 0. 계약 표가 없으면 UserError.
+ */
+export async function buildRenewalNoticeList(): Promise<RenewalNoticeList> {
+  const a = await assemble('sw');
+  if (a.db.missing) throw new UserError('계약 관리 표가 아직 없어요 — supabase/contracts_schema.sql 을 먼저 실행해 주세요.');
+  const contactOf = (entry: Entry): NoticeContact => {
+    const work = workContactOf(swLinesOf(entry));
+    return {
+      ourName: entry.saved?.row.key_person ?? '',
+      ourPhone: entry.saved?.row.key_phone ?? '',
+      workName: work?.name ?? '',
+      workPhone: work?.phone ?? '',
+    };
+  };
+  return {
+    notices: buildRenewalNotices(noticeInputs(a, contactOf), a.ctx.today),
+    source: a.assets.source,
+    readAt: new Date().toISOString(),
   };
 }
 
@@ -532,6 +708,19 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
     }
   }
   const seatsByContract = group(seats, (s) => s.contract_id);
+  const ctx: SummaryCtx = {
+    tab: 'sw',
+    today,
+    source: assets.source,
+    contractsByClient: group(contracts, (c) => c.client_id),
+    seatsByContract,
+    swLineIndex: swLineIndexOf(assets.lines),
+  };
+  // 좌석 × 이 거래처의 WORK 소프트웨어 줄 비교(계산값 — 저장 안 함)
+  const link = seatLinkOf(entry, ctx);
+  const linkOfSeat = (s: SeatFull): SwSeatLink =>
+    link.bySeat.get(s.id) ?? { tag: 'unknown', seq: s.works_seq ?? '', status: '', endDate: '', otherVendor: '' };
+
   const swContracts: SwContract[] = contracts.map((c) => {
     const cs = seatsByContract.get(c.id) ?? [];
     const r = clientRenewal([toRenewalContract(c, cs)], today);
@@ -539,7 +728,7 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
       id: c.id,
       product: c.product,
       supplier: c.supplier,
-      licenseType: (LICENSE_TYPES.has(c.license_type) ? c.license_type : 'unknown') as LicenseType,
+      licenseType: licenseTypeOf(c.license_type),
       term: c.term,
       payCycle: c.pay_cycle,
       licenseTypeRaw: c.license_type_raw,
@@ -572,6 +761,9 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
           secrets: {},
           sourceRaw: rawToStrings(s.source_raw),
           updatedAt: s.updated_at,
+          // 계정 아이디는 액션이 비밀 칸을 읽어 채움(accountIdOf)
+          accountId: '',
+          link: linkOfSeat(s),
         }),
       ),
       nextDate: r.next,
@@ -579,15 +771,15 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
     };
   });
 
-  const summary = summarize(entry, {
-    tab: 'sw',
-    today,
-    source: assets.source,
-    contractsByClient: group(contracts, (c) => c.client_id),
-    seatsByContract,
-  });
+  const summary = summarize(entry, ctx, link);
   const row = entry.saved?.row;
-  const lines: WorksLine[] = entryLines(entry).map((l) => ({
+  // 이 거래처의 WORK **소프트웨어** 줄만(PC유지보수 줄 빼기) — 임대중 먼저, 순번 숫자 차례
+  const ownSw = swLinesOf(entry);
+  const sortedSw = [...ownSw].sort(
+    (a, b) => Number(isActiveLine(b)) - Number(isActiveLine(a)) || seqNum(a.seq) - seqNum(b.seq) || a.assetId - b.assetId,
+  );
+  // 칸 이름을 적어 옮겨 담음 — 펼치기 금지(거래처 코드·WORK 담당자 연락처가 새지 않게)
+  const lines: WorksLine[] = sortedSw.map((l) => ({
     assetId: l.assetId,
     seq: l.seq,
     vendorName: l.vendorName,
@@ -603,6 +795,8 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
     address: '',
     maker: l.maker,
   }));
+  const lineSeats: Record<string, LineSeatInfo> = {};
+  for (const [assetId, info] of link.byLine) lineSeats[String(assetId)] = info;
   return {
     client: {
       ...summary,
@@ -616,7 +810,46 @@ export async function buildClientDetail(key: string): Promise<ClientDetail> {
     lines,
     source: assets.source,
     contracts: swContracts,
+    lineSeats,
+    linkSummary: link.summary,
+    // 사본(it_rental_list)은 끝난 임대를 임대중으로 봄 — WORK 를 실시간으로 읽었을 때만 잇기·좌석 만들기
+    canLink: assets.source === 'works',
+    workContact: workContactOf(ownSw),
   };
+}
+
+// ---------- 잇기 액션용(서버만) ----------
+
+export type ClientWorkLines = {
+  source: ListSource;
+  /** 이 거래처의 WORK 소프트웨어 줄 */
+  lines: ContractAssetLine[];
+  /** 전체 WORK 소프트웨어 줄 — assetId → 맞춘 우리 거래처 id(아직 저장 안 된 거래처·못 맞춘 줄은 null)와 그 줄 */
+  allSw: Map<number, { clientId: string | null; line: ContractAssetLine }>;
+};
+
+/**
+ * 저장된 거래처 id → 그 거래처의 WORK 소프트웨어 줄 + 전체 소프트웨어 줄 주인.
+ * 맞추기는 상세(buildClientDetail)와 같게 전체 줄(소프트웨어·PC유지보수)로 resolveEntries — 잇기 액션이 화면 값을 안 믿고 다시 확인할 때 씀.
+ * 읽기만(WORK·우리 표 어디에도 안 씀).
+ */
+export async function loadClientWorkLines(clientId: string): Promise<ClientWorkLines> {
+  const supabase = admin();
+  const [assets, saved] = await Promise.all([loadContractAssets(), loadSavedClients(supabase)]);
+  const owner = new Map<number, string>();
+  for (const e of resolveEntries(assets.lines, saved)) {
+    if (!e.saved) continue;
+    for (const l of entryLines(e)) owner.set(l.assetId, e.saved.id);
+  }
+  const allSw = new Map<number, { clientId: string | null; line: ContractAssetLine }>();
+  const lines: ContractAssetLine[] = [];
+  for (const l of assets.lines) {
+    if (!isSwLine(l)) continue;
+    const cid = owner.get(l.assetId) ?? null;
+    allSw.set(l.assetId, { clientId: cid, line: l });
+    if (cid === clientId) lines.push(l);
+  }
+  return { source: assets.source, lines, allSw };
 }
 
 // ---------- 거래처 만들기·맞은 줄 더하기(저장할 때만) ----------
