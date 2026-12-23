@@ -1,6 +1,9 @@
-/* IT 재고 표 '구분' 칸 (PC) — 줄바꿈 없이 한 줄 */
+/* IT 재고 표 '구분' 칸 (PC) — 띄어쓰기에서만 줄을 바꿈(2026-12-23 배포 화면 실측).
+   nowrap 이면 모니터 `24인치 높이조절` 때문에 칸이 109px 가 되어 1366~1440 폭에서 표가 옆으로 밀렸음 → 73px.
+   keep-all 이라 `I5고설데` 같은 구분 코드는 글자 사이에서 안 쪼개짐(실측 0건). */
 .gbc-cell {
-  white-space: nowrap;
+  white-space: normal;
+  word-break: keep-all;
 }
 .gbc-none {
   color: #9ca3af;
