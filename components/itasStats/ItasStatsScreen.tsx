@@ -2,42 +2,39 @@
 
 import { useEffect, useState } from 'react';
 import StatBlock, { pct } from './StatBlock';
+import { C_MAIN, C_REST, C_SECOND, Legend, VBars, type BarRow } from './Bars';
 import type { FlowRow, RangeUnit, StatBlockData, ItasStatsViewData, ValueCount } from './types';
 import './itasStats.css';
 
-function FlowTable({ title, rows, head }: { title: string; rows: FlowRow[]; head: string }) {
+/** 흐름 그래프 — 접수 건수를 AS·원격·그 밖으로 쌓은 세로 막대(핸드폰은 가로 막대 목록) */
+function FlowChart({ title, rows }: { title: string; rows: FlowRow[] }) {
+  const barRows: BarRow[] = rows.map((r) => {
+    const rest = Math.max(0, r.total - r.as - r.remote);
+    return {
+      key: r.key,
+      label: r.label,
+      total: r.total,
+      segs: [
+        { value: r.as, color: C_MAIN, name: 'AS' },
+        { value: r.remote, color: C_SECOND, name: '원격' },
+        { value: rest, color: C_REST, name: '그 밖' },
+      ],
+      note: `끝남 ${r.done} · 완료율 ${pct(r.rate)}`,
+      tip: `${r.label} 접수 ${r.total}건 · AS ${r.as} · 원격 ${r.remote} · 끝남 ${r.done} · 완료율 ${pct(r.rate)}`,
+    };
+  });
   return (
-    <details className="ist-fold">
-      <summary>{title}</summary>
-      {rows.length === 0 ? (
-        <p className="ist-empty">보여 줄 기록이 없어요.</p>
-      ) : (
-        <table className="ist-table m-cards">
-          <thead>
-            <tr>
-              <th data-m="title">{head}</th>
-              <th data-m="inline">접수</th>
-              <th data-m="inline">AS</th>
-              <th data-m="inline">원격</th>
-              <th data-m="inline">끝남</th>
-              <th data-m="inline">완료율</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.label}</td>
-                <td>{r.total}</td>
-                <td>{r.as}</td>
-                <td>{r.remote}</td>
-                <td>{r.done}</td>
-                <td>{pct(r.rate)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </details>
+    <section className="ist-fold ist-chart">
+      <h4>{title}</h4>
+      <Legend
+        items={[
+          { name: 'AS', color: C_MAIN },
+          { name: '원격', color: C_SECOND },
+          { name: '그 밖', color: C_REST },
+        ]}
+      />
+      <VBars rows={barRows} emptyText="보여 줄 기록이 없어요." />
+    </section>
   );
 }
 
@@ -199,8 +196,8 @@ export default function ItasStatsScreen({
             sub={prevMonth ? `지난달 ${prevMonth.total}건 · 완료율 ${pct(prevMonth.rate)}` : undefined}
           />
 
-          <FlowTable title="📈 이번 달 일별 흐름" rows={view.daily} head="날짜" />
-          <FlowTable title="📈 달마다 흐름 (최근 12개월)" rows={view.monthly} head="달" />
+          <FlowChart title="📈 이번 달 하루하루 접수 건수" rows={view.daily} />
+          <FlowChart title="📈 달마다 접수 건수 (최근 12개월)" rows={view.monthly} />
 
           {onPickRange ? (
             <RangePicker today={view.today} busy={rangeBusy} custom={custom} onPick={onPickRange} />
