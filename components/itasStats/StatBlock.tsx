@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { HandlerRow, PersonRow, StatBlockData } from './types';
-import { C_MAIN, C_REST, C_SECOND, Legend, Panel, VBars, niceTop, type BarRow } from './Bars';
+import { C_MAIN, C_REST, C_SECOND, Legend, Panel, PairBars, VBars, type BarRow, type PairBar, type PairRow } from './Bars';
 
 export function pct(rate: number | null): string {
   return rate == null ? '-' : `${rate}%`;
@@ -11,19 +11,12 @@ export function pct(rate: number | null): string {
 /** 세로 막대에 그릴 사람 수 — 넘으면 나머지는 "그 밖 n명" 한 칸(라벨이 겹치지 않게) */
 const MAX_PEOPLE = 10;
 
-const TOP_NAME = 'S급 이상';
 const REST_NAME = '그 밖';
 
-/** 막대 하나 = 전체, 아래 조각 = S급(전체에 포함된 일부), 위 조각 = 나머지(전체 − S급, 음수면 0) */
-function stacked(total: number, top: number, topColor: string): { value: number; color: string; name: string }[] {
-  const t = Math.min(Math.max(top, 0), total);
-  return [
-    { value: t, color: topColor, name: TOP_NAME },
-    { value: Math.max(total - t, 0), color: C_REST, name: REST_NAME },
-  ];
-}
-
-/** 10명 넘으면 나머지는 "그 밖 n명" 한 칸 — 조각(S급/나머지)도 각각 합산 */
+/**
+ * 10명 넘으면 나머지는 "그 밖 n명" 한 칸 — 조각도 각각 합산.
+ * 조각이 둘(처리자 = S급/그 밖)일 때만 꼬리에 S급 수를 적음 — 접수자는 조각이 하나라 안 적음.
+ */
 function withOthers(rows: BarRow[]): BarRow[] {
   if (rows.length <= MAX_PEOPLE) return rows;
   const shown = rows.slice(0, MAX_PEOPLE - 1);
@@ -33,7 +26,7 @@ function withOthers(rows: BarRow[]): BarRow[] {
     ...s,
     value: rest.reduce((n, r) => n + (r.segs[i]?.value ?? 0), 0),
   }));
-  const topSum = segs[0]?.value ?? 0;
+  const topTail = segs.length > 1 ? ` (S급 이상 ${segs[0]?.value ?? 0})` : '';
   return [
     ...shown,
     {
@@ -41,11 +34,15 @@ function withOthers(rows: BarRow[]): BarRow[] {
       label: `그 밖 ${rest.length}명`,
       total: sum,
       segs,
-      tip: `그 밖 ${rest.length}명 합쳐 ${sum}건 (S급 이상 ${topSum})`,
+      tip: `그 밖 ${rest.length}명 합쳐 ${sum}건${topTail}`,
     },
   ];
 }
 
+/**
+ * 접수자 그래프 — **S급을 나누지 않음**(사용자 2026-12-23 "접수는 s급 분류할 필요없어").
+ * 한 색 한 조각이라 범례도 안 붙임(색이 하나면 뜻할 것이 없음).
+ */
 function authorBars(rows: PersonRow[]): BarRow[] {
   return withOthers(
     rows
@@ -54,50 +51,78 @@ function authorBars(rows: PersonRow[]): BarRow[] {
         key: r.key,
         label: r.label,
         total: r.total,
-        segs: stacked(r.total, r.top, C_MAIN),
-        tip: `${r.label} 접수 ${r.total}건 (S급 이상 ${Math.min(r.top, r.total)})`,
+        segs: [{ value: r.total, color: C_MAIN, name: '접수' }],
+        tip: `${r.label} 접수 ${r.total}건`,
       })),
   );
 }
 
-/** 처리한 사람 기준 — 끝남 많은 순(서버는 맡음 순이라 화면에서 다시 정렬). 끝낸 건이 없는 사람은 뺌. 맡음·남음·열어만은 올림 상자·작은 글씨 */
-function handlerBars(rows: HandlerRow[], topColor: string): BarRow[] {
-  return withOthers(
-    [...rows]
-      .filter((r) => r.done > 0)
-      .sort((x, y) => (y.done !== x.done ? y.done - x.done : y.total !== x.total ? y.total - x.total : x.label.localeCompare(y.label, 'ko')))
-      .map((r) => ({
-        key: r.key,
-        label: r.label,
-        href: `/itas?handler=${encodeURIComponent(r.label)}`,
-        total: r.done,
-        segs: stacked(r.done, r.top, topColor),
-        note: `맡음 ${r.total} · 남음 ${r.open}${r.openedOnly > 0 ? ` · 열어만 ${r.openedOnly}` : ''}`,
-        tip: `${r.label} 끝남 ${r.done} (S급 이상 ${Math.min(r.top, r.done)}) · 맡음 ${r.total} · 남음 ${r.open} · 열어만 본 건 ${r.openedOnly}`,
-      })),
-  );
-}
+const EMPTY_HANDLER = { done: 0, top: 0, total: 0, open: 0, openedOnly: 0 };
 
-function legendOf(color: string) {
+/**
+ * 원격·IT 두 배열을 사람 열쇠(key)로 합쳐 한 사람 = 막대 둘. 한쪽에만 있으면 없는 쪽은 0.
+ * 정렬 = 두 막대 합이 큰 순(같으면 이름 가나다). 둘 다 0 인 사람은 뺌. 10명 넘으면 조각별 합산한 "그 밖 n명".
+ */
+function pairRows(as: HandlerRow[], remote: HandlerRow[]): PairRow[] {
+  const map = new Map<string, { label: string; as: HandlerRow | null; rm: HandlerRow | null }>();
+  for (const r of as) map.set(r.key, { label: r.label, as: r, rm: null });
+  for (const r of remote) {
+    const cur = map.get(r.key);
+    if (cur) cur.rm = r;
+    else map.set(r.key, { label: r.label, as: null, rm: r });
+  }
+  const people = [...map.entries()]
+    .map(([key, v]) => ({
+      key,
+      label: v.label,
+      rm: v.rm ?? EMPTY_HANDLER,
+      as: v.as ?? EMPTY_HANDLER,
+    }))
+    .filter((p) => p.rm.done + p.as.done > 0)
+    .sort((x, y) => {
+      const dx = x.rm.done + x.as.done;
+      const dy = y.rm.done + y.as.done;
+      return dy !== dx ? dy - dx : x.label.localeCompare(y.label, 'ko');
+    });
+  const mk = (rm: { done: number; top: number }, a: { done: number; top: number }): PairBar[] => [
+    { name: '원격', icon: '📡', done: rm.done, top: rm.top, topColor: C_SECOND },
+    { name: 'IT(AS)', icon: '🛠', done: a.done, top: a.top, topColor: C_MAIN },
+  ];
+  const rows: PairRow[] = people.map((p) => ({
+    key: p.key,
+    label: p.label,
+    href: `/itas?handler=${encodeURIComponent(p.label)}`,
+    note: `맡음 ${p.rm.total + p.as.total} · 남음 ${p.rm.open + p.as.open}${
+      p.rm.openedOnly + p.as.openedOnly > 0 ? ` · 열어만 ${p.rm.openedOnly + p.as.openedOnly}` : ''
+    }`,
+    bars: mk(p.rm, p.as),
+  }));
+  if (rows.length <= MAX_PEOPLE) return rows;
+  const shown = rows.slice(0, MAX_PEOPLE - 1);
+  const rest = people.slice(MAX_PEOPLE - 1);
+  const sum = (f: (p: (typeof people)[number]) => number) => rest.reduce((n, p) => n + f(p), 0);
   return [
-    { name: 'S급 이상(S·SS·V·VV)', color },
-    { name: REST_NAME, color: C_REST },
+    ...shown,
+    {
+      key: '__others',
+      label: `그 밖 ${rest.length}명`,
+      bars: mk(
+        { done: sum((p) => p.rm.done), top: sum((p) => Math.min(p.rm.top, p.rm.done)) },
+        { done: sum((p) => p.as.done), top: sum((p) => Math.min(p.as.top, p.as.done)) },
+      ),
+    },
   ];
 }
 
 /**
- * 접수자 그래프(전체 폭) + 처리 그래프 둘(IT(AS) · 원격, 나란히). 모두 S급을 아래에 쌓음.
+ * 차례(사용자 2026-12-23 "원격처리를 젤위로 보여주고 접수는 s급 분류할 필요없어"):
+ * ① 안내 줄 → ② 처리 그래프 둘(**원격이 왼쪽/먼저** · IT(AS)) → ③ 접수자 그래프.
+ * 처리 그래프만 S급을 아래에 쌓음. 접수자는 한 색이라 범례 없음.
  * 처리 두 그래프 세로 축 최댓값은 같게 — 다만 한쪽이 다른 쪽의 1/4 도 안 되면 작은 쪽이 안 보이므로 각자 눈금.
  */
 function PeopleCharts({ data }: { data: StatBlockData }) {
   const a = authorBars(data.byAuthor);
-  const as = handlerBars(data.byHandlerKind.as, C_MAIN);
-  const rm = handlerBars(data.byHandlerKind.remote, C_SECOND);
-  const ma = Math.max(0, ...as.map((r) => r.total));
-  const mr = Math.max(0, ...rm.map((r) => r.total));
-  const big = Math.max(ma, mr);
-  const same = Math.min(ma, mr) * 4 >= big;
-  const shared = same && big > 0 ? niceTop(big) : undefined;
+  const pairs = pairRows(data.byHandlerKind.as, data.byHandlerKind.remote);
   // 두 그래프에 안 드는 끝낸 건 = 종류가 ledger(누적 시트만)·unknown(모름 — 배포 90일 전 옛 줄)인 것.
   // 실측(2026-12-23 이번 달): 전체 129 중 50 이 빠짐(모름 49·누적 1) → 한 줄로 알려 주지 않으면 "그래프가 왜 적지" 가 됨.
   const doneAll = data.byHandler.reduce((n, r) => n + r.done, 0);
@@ -105,25 +130,26 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
   const offKind = Math.max(0, doneAll - doneKind);
   return (
     <div className="ist-stack">
-      <Panel title="👥 접수한 사람별 접수 건수">
-        <Legend items={legendOf(C_MAIN)} />
-        <VBars rows={a} names mobileFirstNewest={false} emptyText="이 기간에는 접수가 없어요." />
-      </Panel>
       {offKind > 0 ? (
         <p className="ist-kindnote">
           끝낸 {doneAll}건 가운데 <b>{offKind}건</b>은 AS·원격 어느 쪽인지 몰라 아래 두 그래프에 안 들어가요(대부분 종류를 담기 전의 옛 접수예요 — 시간이 지나면 줄어들어요).
         </p>
       ) : null}
-      <div className="ist-cmp">
-        <Panel title="🛠 IT(AS) 처리 건수">
-          <Legend items={legendOf(C_MAIN)} />
-          <VBars rows={as} names axisTop={shared} mobileFirstNewest={false} emptyText="이 기간에는 IT(AS)로 끝낸 건이 없어요." />
-        </Panel>
-        <Panel title="📡 원격 처리 건수">
-          <Legend items={legendOf(C_SECOND)} />
-          <VBars rows={rm} names axisTop={shared} mobileFirstNewest={false} emptyText="이 기간에는 원격으로 끝낸 건이 없어요." />
-        </Panel>
-      </div>
+      <Panel title="📊 처리한 사람별 끝낸 건수">
+        <Legend
+          items={[
+            { name: '📡 원격', color: C_SECOND },
+            { name: '🛠 IT(AS)', color: C_MAIN },
+            { name: REST_NAME, color: C_REST },
+          ]}
+        />
+        <p className="ist-legend-note">※ 막대 아래쪽 진한 색이 S급 이상(S·SS·V·VV)이에요.</p>
+        <PairBars rows={pairs} emptyText="이 기간에는 끝낸 건이 없어요." />
+      </Panel>
+      <details className="ist-fold-who">
+        <summary>👥 접수한 사람별 접수 건수</summary>
+        <VBars rows={a} names mobileFirstNewest={false} emptyText="이 기간에는 접수가 없어요." />
+      </details>
     </div>
   );
 }

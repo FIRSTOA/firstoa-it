@@ -164,6 +164,119 @@ export function VBars({
   );
 }
 
+/** 사람 한 칸 = 막대 둘(원격 · IT). 각 막대는 S급(아래) + 그 밖(위) */
+export type PairBar = { name: string; icon: string; done: number; top: number; topColor: string };
+export type PairRow = {
+  key: string;
+  label: string;
+  href?: string;
+  note?: string;
+  tip?: string;
+  bars: PairBar[];
+};
+
+function pairSegs(b: PairBar): Seg[] {
+  const t = Math.min(Math.max(b.top, 0), b.done);
+  return [
+    { value: t, color: b.topColor, name: 'S급 이상' },
+    { value: Math.max(b.done - t, 0), color: C_REST, name: '그 밖' },
+  ];
+}
+
+/**
+ * 사람 한 칸에 막대 둘을 나란히(PC 세로) — 핸드폰은 사람마다 두 줄 가로 막대(숫자 글자 포함).
+ * 세로 축은 모든 막대가 같은 눈금.
+ */
+export function PairBars({ rows, emptyText }: { rows: PairRow[]; emptyText: string }) {
+  const max = Math.max(0, ...rows.flatMap((r) => r.bars.map((b) => b.done)));
+  if (rows.length === 0 || max === 0) return <p className="ist-empty">{emptyText}</p>;
+  const top = niceTop(max);
+  const ticks = [0, top / 2, top];
+  return (
+    <>
+      <div className="ist-vplot ist-pc-only is-names">
+        <div className="ist-vaxis" aria-hidden="true">
+          {ticks.map((t) => (
+            <span key={t} style={{ bottom: `${(t / top) * PLOT_H}px` }}>
+              {t}
+            </span>
+          ))}
+        </div>
+        <div className="ist-vcols">
+          <div className="ist-vlines" aria-hidden="true">
+            {ticks.map((t) => (
+              <i key={t} style={{ bottom: `${(t / top) * PLOT_H}px` }} />
+            ))}
+          </div>
+          {rows.map((r, i) => (
+            <div key={r.key} className={`ist-vcol${i >= rows.length / 2 ? ' is-right' : ''}`} tabIndex={0} aria-label={r.tip ?? r.label}>
+              <span className="ist-varea ist-pair">
+                {r.bars.map((b) => {
+                  const h = b.done > 0 ? Math.max(2, (b.done / top) * PLOT_H) : 0;
+                  const drawn = pairSegs(b).filter((s) => s.value > 0);
+                  const gap = h >= drawn.length * 4 ? 2 : 0;
+                  return (
+                    <span key={b.name} className="ist-pb">
+                      <span className="ist-vval">{b.done}</span>
+                      {h > 0 ? (
+                        <span className="ist-vbar" style={{ height: `${h}px`, gap: `${gap}px` }}>
+                          {drawn.map((s) => (
+                            <i key={s.name} style={{ flexGrow: s.value, background: s.color }} />
+                          ))}
+                        </span>
+                      ) : null}
+                    </span>
+                  );
+                })}
+              </span>
+              <span className="ist-vname">{r.href ? <a href={r.href}>{r.label}</a> : r.label}</span>
+              <span className="ist-vtip">
+                <b>{r.label}</b>
+                {r.bars.map((b) => {
+                  const s = pairSegs(b);
+                  return (
+                    <span key={b.name} className="ist-vtip-line">
+                      <i className="ist-dot" style={{ background: b.topColor }} aria-hidden="true" />
+                      {b.icon} {b.name} <b>{b.done}</b> (S급 이상 <b>{s[0].value}</b>)
+                    </span>
+                  );
+                })}
+                {r.note ? <span className="ist-vtip-note">{r.note}</span> : null}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="ist-mobile-only">
+        <ul className="ist-pm">
+          {rows.map((r) => (
+            <li key={r.key} title={r.tip}>
+              <span className="ist-hname">
+                {r.href ? <a href={r.href}>{r.label}</a> : r.label}
+                {r.note ? <small>{r.note}</small> : null}
+              </span>
+              {r.bars.map((b) => (
+                <span key={b.name} className="ist-pm-line">
+                  <span className="ist-pm-k">
+                    {b.icon} {b.name}
+                  </span>
+                  <span className="ist-htrack">
+                    <Track segs={pairSegs(b)} pct={(b.done / max) * 100} />
+                  </span>
+                  <span className="ist-hnum">
+                    {b.done}
+                    <small>건</small>
+                  </span>
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}
+
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="ist-sub">
