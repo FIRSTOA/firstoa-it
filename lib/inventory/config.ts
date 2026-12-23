@@ -539,7 +539,9 @@ export type InventoryReadScope =
   /** ③ W-E1 ⓕ — 입고완료의 귀환자산 판별(app/receiving/actions.ts findExistingAsset) */
   | 'receiving-complete'
   /** ③ W-E1 ⓖ — 확인서·출고 준비가 쓰는 자산번호 색인(lib/inventory/assetIndex.ts — 5분 공유 캐시) */
-  | 'asset-index';
+  | 'asset-index'
+  /** 2026-12-23 — 영업 확인서 출력 창이 그 확인서 자산번호의 사양·구분을 읽음(app/confirm-form/salesPrintStockActions.ts, 읽기만) */
+  | 'sales-print';
 
 /**
  * **앱 DB 로 읽는 화면 목록** — 비어 있으면 `INVENTORY_READ_SOURCE` 가 'db' 여도 **전부 구글시트**입니다.
@@ -596,6 +598,7 @@ export const INVENTORY_DB_SCOPES: readonly InventoryReadScope[] = [
   'stocktake',
   'receiving-complete',
   'asset-index',
+  'sales-print', // 2026-12-23 확인서 출력 종이 — 그 확인서 자산번호만 읽음(쓰기 0)
 ];
 
 /** 칸 묶음에 쓸 수 있는 칸 이름 — 값 칸(위 STOCK_FIELD_MAX) + 줄 열쇠 두 칸. 오타는 TypeScript 가 잡습니다 */

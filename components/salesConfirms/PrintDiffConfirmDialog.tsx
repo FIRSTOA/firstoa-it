@@ -11,6 +11,8 @@ export interface PrintDiffGroup {
   /** 소프트웨어 칸이면 '제품명' */
   modelLabel: string;
   diffs: DiffItem[];
+  /** 'stock' = IT재고 값이 요청과 다른 칸(2026-12-23 — 확인만, 기록은 안 남음). 없으면 ④ 에 적은 값 */
+  source?: 'stock';
 }
 
 interface Props {
@@ -28,6 +30,7 @@ interface Props {
  */
 export default function PrintDiffConfirmDialog({ groups, busy, onConfirm, onBack }: Props) {
   const total = groups.reduce((n, g) => n + g.diffs.length, 0);
+  const anyStock = groups.some((g) => g.source === 'stock');
   return (
     <div className="modal-overlay open sc-z-top">
       <div className="modal sc-diff-modal" role="alertdialog" aria-modal="true" aria-labelledby="sc-pdiff-title">
@@ -35,10 +38,18 @@ export default function PrintDiffConfirmDialog({ groups, busy, onConfirm, onBack
         <div className="sub">
           인쇄하기 전에 한 번만 봐 주세요. 맞으면 <b>[맞아요, 인쇄]</b> — 누가 언제 확인했는지 남기고 바로 인쇄 창이 떠요. 틀렸으면{' '}
           <b>[다시 볼게요]</b> → 출력 창을 닫고 상세에서 고쳐 주세요.
+          {anyStock && <> IT재고 값은 확인만 하고 기록은 안 남아요.</>}
         </div>
         {groups.map((g) => (
-          <div key={g.unitId} className="sc-pdiff-group">
-            <div className="sc-pdiff-head">{g.label}</div>
+          <div key={`${g.source ?? 'unit'}:${g.unitId}`} className="sc-pdiff-group">
+            <div className="sc-pdiff-head">
+              {g.label}
+              {g.source === 'stock' && (
+                <span className="tag" style={{ marginLeft: 6, background: 'var(--blue-100)', color: 'var(--blue-600)' }}>
+                  IT재고 값
+                </span>
+              )}
+            </div>
             <ul className="sc-diff-list">
               {g.diffs.map((d) => (
                 <li key={d.field}>

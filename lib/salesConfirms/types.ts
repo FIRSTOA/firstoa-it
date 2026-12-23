@@ -42,6 +42,7 @@ import { itemKind, type ItemKind } from './itemKind';
 import { SALES_PREP_INCLUDE_SALE, SALES_PREP_SALE_FROM } from './config';
 import type { PrepUnit } from '@/lib/shipmentPrep'; // 4-2 절(타입만 — 실행 때 지워짐)
 import type { ConsignPrepState, DeliveryHints, WhoGoes } from './deliveryMode'; // 2026-12-10 (타입만)
+import type { SalesPrintStock } from './printStock'; // 2026-12-23 출력 종이 IT재고(타입만)
 
 // ───────────────────────── 영업 원문(지침 기준 — 키 받은 뒤 1회 실측으로 확정, §3-6) ─────────────────────────
 
@@ -1014,6 +1015,12 @@ export interface SalesPrintInput {
   nowIso: string;
   /** 출력하는 사람(꼬리 "IT 기재") */
   actor: string;
+  /**
+   * (2026-12-23 조각 C) 출력 창이 열 때 읽은 그 확인서 자산번호의 IT재고(printStock.ts — getSalesPrintStock).
+   * 주면 출고 사양·제조사·모델명이 "그 자산번호의 값", 모델명 뒤 `(구분)`, '요청과 같음' 대신 값 그대로·못 찾으면 빈칸(Q2).
+   * **안 주면 종이는 예전과 글자까지 같음(G26)** — 출력 창만 넘김.
+   */
+  stock?: SalesPrintStock;
 }
 
 /** 칸에 넣을 글자 한 토막 — emph = 영업 요청과 다름(굵게+밑줄, 흑백 인쇄라 색 안 씀, E14) */

@@ -24,7 +24,13 @@
  *   marks=false 면 영업 원본과 글자까지 같음(regionFill 도 안 줄 때) · marks=true 면 영업이 붙일 표시와 같은 표시(§3-H)가 붙음.
  *
  * 라이선스 키(D30): input.licenseKeys 는 출력 창 메모리에만 — 이 파일은 어디에도 저장·기록하지 않음.
+ *
+ * IT재고(2026-12-23 조각 C — 설계 docs/tasks/2026-12-23-gubun-spec-display.md G16~G26, 규칙은 printStock.ts 한 곳):
+ *   input.stock 을 받으면 장비·모니터 줄(납품 칸 · '추가 출고 기기' 장 · 교체 후)의 제조사·모델명·출고 사양이 "그 자산번호의 값"
+ *   (④ 사람 값 > ④ '사양' 칸 글 > IT재고(빈 칸만)), 모델명 뒤 `(구분)` 토막(굵게 아님), '요청과 같음' 대신 값 그대로(G17),
+ *   못 찾음·못 읽음 = 출고 사양 빈칸(Q2) + 출력 창 알림. **input.stock 이 없으면(또는 PRINT_STOCK_ENABLED false) 예전과 글자까지 같음(G26).**
  */
+import { gubunSuffix } from '@/lib/inventory/gubunLabel';
 import { emptyConf, emptyItem, hasSpec, regionOf, type ConfDoc } from './salesForm/confirm';
 import { renderConfirm } from './salesForm/confirmDoc';
 import { emptySwap, type SwapDoc } from './salesForm/swap';
@@ -32,6 +38,16 @@ import { renderSwap } from './salesForm/swapDoc';
 import { emptySvc, type SvcDoc } from './salesForm/svc';
 import { renderSvc } from './salesForm/svcDoc';
 import { IT_MARK, fillKey, type ItMark } from './salesForm/itFill';
+import {
+  PRINT_STOCK_ENABLED,
+  effectiveUnit,
+  paperGubun,
+  printStockTargetKind,
+  stockOnlyDiffs,
+  usesStock,
+  type EffectiveUnit,
+  type SalesPrintStock,
+} from './printStock';
 import { sameSpecValue } from './specCompare';
 import type {
   DiffField,
@@ -131,18 +147,112 @@ const catOf = (v: unknown): string => tr(v) || '기타';
 interface Ctx {
   keysShown: boolean;
   keys: Record<string, string>;
-  /** E15 로 영업 요청 값을 채운 기기 수 */
+  /** E15 로 영업 요청 값을 채운 기기 수(IT재고 모드에선 IT재고에서 품목 맞는 줄을 못 찾은 기기만 셈) */
   e15: number;
+  /** IT재고(input.stock) — null 이면 예전 종이 그대로(G26) */
+  stock: SalesPrintStock | null;
+  /** IT재고 모드 알림 셈 */
+  st: StockTally;
 }
 
-/** 제조사·모델명 칸 — IT 값(요청과 다르면 강조), 없으면 E15 일 때 요청 값 */
-function nameCell(field: 'maker' | 'model', req: string, act: string, e15: boolean, used: { e15: boolean }): SalesFillCell | null {
-  if (act) return { parts: [{ text: act, emph: !!req && !same(field, req, act) }], sub: '' };
+interface StockTally {
+  /** IT재고 값(제조사·모델명·사양·구분)이 종이에 하나라도 들어간 기기 */
+  used: number;
+  /** 장비 사양 칸이 Q2 로 빈칸 — IT재고에 없음·사양 글자를 못 읽음 */
+  notFound: number;
+  /** 자산번호가 다른 품목(G21) — IT재고 값을 안 씀 */
+  mismatch: number;
+  /** IT재고를 못 읽어 모르는 기기(state 'failed') */
+  unread: number;
+  /** 그중 출고 사양 칸이 빈칸으로 나가는 기기 */
+  unreadBlank: number;
+}
+
+const emptyTally = (): StockTally => ({ used: 0, notFound: 0, mismatch: 0, unread: 0, unreadBlank: 0 });
+
+/** 칸 글자 뒤에 `(구분)` 토막(굵게 아님, G20) — suffix 가 '' 면 칸을 그대로 돌려줌(예전과 같은 모양) */
+function withSuffix(cell: SalesFillCell | null, suffix: string): SalesFillCell | null {
+  if (!cell || !suffix) return cell;
+  return { ...cell, parts: mergeParts([...cell.parts, { text: suffix, emph: false }]) };
+}
+
+/** 제조사·모델명 칸 — IT 값(요청과 다르면 강조), 없으면 E15 일 때 요청 값. suffix = 모델명 뒤 `(구분)`(IT재고 모드만) */
+function nameCell(
+  field: 'maker' | 'model',
+  req: string,
+  act: string,
+  e15: boolean,
+  used: { e15: boolean },
+  suffix = '',
+): SalesFillCell | null {
+  if (act) return withSuffix({ parts: [{ text: act, emph: !!req && !same(field, req, act) }], sub: '' }, suffix);
   if (e15 && E15_FILL_FROM_REQUEST && req) {
     used.e15 = true;
-    return plainCell(req);
+    return withSuffix(plainCell(req), suffix);
   }
   return null;
+}
+
+/** 모델명 칸에 실제로 찍힐 글자(괄호를 붙일지 볼 때 — nameCell 과 같은 차례) */
+function shownName(req: string, act: string, e15: boolean): string {
+  if (act) return act;
+  return e15 && E15_FILL_FROM_REQUEST ? req : '';
+}
+
+/**
+ * IT재고 모드 출고 사양 칸(장비 + hasSpec) — G16·G17·Q2. 칸별 값(④ → IT재고)이 있으면 요청 순서로 한 줄 **늘 값 그대로**
+ * ('요청과 같음' 안 씀 — 요청과 전부 같아도), 요청과 다른 토막만 강조. IT재고에 없는 칸(OS 등)은 영업 요청 값(강조 없음).
+ * ④ '사양' 칸 글이면 그 글 그대로. 못 찾음·못 읽음·대상 아님 = null(빈칸 — 손으로).
+ */
+function stockSpecCell(item: { spec: SalesSpec }, eff: EffectiveUnit): SalesFillCell | null {
+  if (eff.specSource === 'text') return plainCell(eff.specText);
+  if (eff.specSource !== 'unit' && eff.specSource !== 'stock') return null;
+  const tokens: SalesFillPart[] = [];
+  for (const k of SPEC_LINE_ORDER) {
+    const r = specOf(item.spec, k);
+    const it = specOf(eff.spec, k);
+    const v = it || r;
+    if (!v) continue;
+    if (tokens.length) tokens.push({ text: '/', emph: false });
+    tokens.push({ text: v, emph: !!it && !!r && !same(`spec:${k}` as DiffField, r, it) });
+  }
+  return tokens.length ? { parts: mergeParts(tokens), sub: '' } : null;
+}
+
+/** IT재고 모드 셈 — 기기 한 대(납품 칸·추가 장·교체 후 모두) */
+function tallyStock(ctx: Ctx, line: SalesSlotLine, eff: EffectiveUnit, gubun: string): void {
+  const t = ctx.st;
+  if (eff.status === 'mismatch') t.mismatch += 1;
+  if (eff.status === 'unread') {
+    t.unread += 1;
+    if (eff.specSource === 'blank') t.unreadBlank += 1;
+  }
+  if ((eff.status === 'missing' || eff.status === 'found') && eff.specSource === 'blank' && line.kind === 'device') t.notFound += 1;
+  if (eff.status === 'found' && (usesStock(eff) || !!gubun)) t.used += 1;
+}
+
+/** IT재고 모드에서 장비·모니터 줄 한 대의 제조사·모델명(+구분)·사양 — 납품 칸과 '추가 출고 기기' 장이 같이 씀 */
+function stockNameSpec(
+  line: SalesSlotLine,
+  slot: SalesSlot,
+  ctx: Ctx,
+  stock: SalesPrintStock,
+  has: boolean,
+  used: { e15: boolean },
+): { maker: SalesFillCell | null; model: SalesFillCell | null; spec: SalesFillCell | null } {
+  const item = line.item;
+  const eff = effectiveUnit(line, slot, stock);
+  const gubun = paperGubun(line, slot, stock, eff);
+  const reqModel = tr(item.model);
+  const shown = shownName(reqModel, eff.model, has);
+  const suffix = shown ? gubunSuffix(shown, gubun) : '';
+  const maker = nameCell('maker', tr(item.maker), eff.maker, has, used);
+  const model = nameCell('model', reqModel, eff.model, has, used, suffix);
+  const spec = line.kind === 'device' && hasSpec(item.cat) ? stockSpecCell(item, eff) : plainCell(specTextOf(slot.unit));
+  tallyStock(ctx, line, eff, suffix ? gubun : '');
+  // E15 알림은 IT재고에서 품목 맞는 줄을 못 찾았는데 영업 요청으로 채운 기기만(찾았으면 IT재고와 같아서 요청 값을 쓴 것)
+  if (used.e15 && eff.status === 'found') used.e15 = false;
+  return { maker, model, spec };
 }
 
 /**
@@ -204,6 +314,17 @@ function confirmUnitCells(line: SalesSlotLine, slot: SalesSlot, ctx: Ctx): Parti
   }
   // 장비·모니터·기타
   const has = !!(asset || serial);
+  if (ctx.stock && printStockTargetKind(line.kind)) {
+    // IT재고 모드(G16~G21) — 장비·모니터 줄만. 기타 줄은 아래 예전 그대로
+    const c = stockNameSpec(line, slot, ctx, ctx.stock, has, used);
+    put(IT_MARK.maker, c.maker);
+    put(IT_MARK.model, c.model);
+    put(IT_MARK.asset, plainCell(asset));
+    put(IT_MARK.sn, plainCell(serial));
+    put(IT_MARK.spec, c.spec);
+    if (used.e15) ctx.e15 += 1;
+    return out;
+  }
   put(IT_MARK.maker, nameCell('maker', tr(item.maker), tr(u.actualMaker), has, used));
   put(IT_MARK.model, nameCell('model', tr(item.model), tr(u.actualModel), has, used));
   put(IT_MARK.asset, plainCell(asset));
@@ -251,13 +372,17 @@ function extraRow(seq: number, line: SalesSlotLine, slot: SalesSlot, ctx: Ctx): 
   const asset = tr(u?.assetId);
   const serial = tr(u?.serial);
   const has = !!(asset || serial);
-  const maker = u ? nameCell('maker', tr(item.maker), tr(u.actualMaker), has, used) : null;
-  const model = u ? nameCell('model', tr(item.model), tr(u.actualModel), has, used) : null;
-  const spec = !u
-    ? null
-    : line.kind === 'device' && hasSpec(item.cat)
-      ? extraSpecCell(item, u.specOverride ?? {}, has, specTextOf(u))
-      : plainCell(specTextOf(u));
+  // IT재고 모드(장비·모니터 줄 — G16~G21): 칸마다 ④ > IT재고, 못 찾으면 출고 사양 빈칸(Q2). 그 밖은 예전 그대로
+  const viaStock = u && ctx.stock && printStockTargetKind(line.kind) ? stockNameSpec(line, slot, ctx, ctx.stock, has, used) : null;
+  const maker = viaStock ? viaStock.maker : u ? nameCell('maker', tr(item.maker), tr(u.actualMaker), has, used) : null;
+  const model = viaStock ? viaStock.model : u ? nameCell('model', tr(item.model), tr(u.actualModel), has, used) : null;
+  const spec = viaStock
+    ? viaStock.spec
+    : !u
+      ? null
+      : line.kind === 'device' && hasSpec(item.cat)
+        ? extraSpecCell(item, u.specOverride ?? {}, has, specTextOf(u))
+        : plainCell(specTextOf(u));
   if (used.e15) ctx.e15 += 1;
   return [
     plainCell(String(seq)) ?? blankCell(),
@@ -272,7 +397,7 @@ function extraRow(seq: number, line: SalesSlotLine, slot: SalesSlot, ctx: Ctx): 
 
 // ───────── 교체: 교체 후 열 ─────────
 
-function swapCells(after: Json, slot: SalesSlot | null): Partial<Record<ItMark, SalesFillCell>> {
+function swapCells(after: Json, slot: SalesSlot | null, line: SalesSlotLine | null = null, ctx: Ctx | null = null): Partial<Record<ItMark, SalesFillCell>> {
   const u = slot?.unit ?? null;
   const out: Partial<Record<ItMark, SalesFillCell>> = {};
   if (!u) return out;
@@ -285,21 +410,54 @@ function swapCells(after: Json, slot: SalesSlot | null): Partial<Record<ItMark, 
     if (!sales) return plainCell(it);
     return same('model', sales, it) ? null : subCell(`출고 ${it}`);
   };
+  // IT재고 모드(G24 — 교체 후 장비·모니터 한 대): 제조사·모델명·사양 = ④ > IT재고, 모델 칸에 `(구분)`
+  const stock = ctx?.stock ?? null;
+  const eff = stock && line && slot && printStockTargetKind(line.kind) ? effectiveUnit(line, slot, stock) : null;
+  const gubun = eff && line && slot && stock ? paperGubun(line, slot, stock, eff) : '';
+  let gubunShown = false;
   put(IT_MARK.afterSn, fillOrSub(tr(after.sn), tr(u.serial)));
   put(IT_MARK.afterAsset, fillOrSub(tr(after.asset), tr(u.assetId)));
-  put(IT_MARK.afterModel, fillOrSub(tr(after.model), tr(u.actualModel)));
+  if (!eff) {
+    put(IT_MARK.afterModel, fillOrSub(tr(after.model), tr(u.actualModel)));
+  } else {
+    const sModel = tr(after.model);
+    const itModel = eff.model;
+    if (itModel && !sModel) {
+      // 칸에 쓸 때는 글자 뒤
+      const suffix = gubunSuffix(itModel, gubun);
+      put(IT_MARK.afterModel, withSuffix(plainCell(itModel), suffix));
+      gubunShown = !!suffix;
+    } else if (itModel && !same('model', sModel, itModel)) {
+      const suffix = gubunSuffix(itModel, gubun);
+      put(IT_MARK.afterModel, subCell(`출고 ${itModel}${suffix}`));
+      gubunShown = !!suffix;
+    } else if (sModel) {
+      // 영업 값과 같아(또는 IT 값 없음) 칸을 안 쓸 때는 아래 작은 줄에 `(구분)` 만
+      const suffix = gubunSuffix(sModel, gubun).trim();
+      if (suffix) {
+        put(IT_MARK.afterModel, subCell(suffix));
+        gubunShown = true;
+      }
+    }
+  }
   // 제조사·기종 칸 = "제조사 · 기종" — 칸이 통째로 비었을 때만 IT 제조사를 칸에, 아니면(기종만 있거나 제조사가 다름) 아래 줄
-  const itMaker = tr(u.actualMaker);
+  const itMaker = eff ? eff.maker : tr(u.actualMaker);
   const sMaker = tr(after.maker);
   if (itMaker) {
     if (!sMaker && !tr(after.kindModel)) put(IT_MARK.afterMaker, plainCell(itMaker));
     else if (!sMaker || !same('maker', sMaker, itMaker)) put(IT_MARK.afterMaker, subCell(`출고 ${itMaker}`));
   }
-  // 하드웨어 = 영업 값 그대로 + IT가 고친 사양이 있으면 "출고: …"
-  const ov = u.specOverride ?? {};
-  const hw = SPEC_LINE_ORDER.map((k) => specOf(ov, k)).filter(Boolean);
-  if (hw.length) put(IT_MARK.afterHw, subCell(`출고: ${hw.join('/')}`));
-  else if (specTextOf(u)) put(IT_MARK.afterHw, subCell(`출고: ${specTextOf(u)}`)); // 칸별로 못 읽은 '사양' 칸 글자
+  // 하드웨어 = 영업 값 그대로 + IT가 고친 사양(IT재고 모드면 ④ 빈 칸을 IT재고로 채운 값)이 있으면 "출고: …"
+  if (eff && (eff.specSource === 'unit' || eff.specSource === 'stock')) {
+    const hw = SPEC_LINE_ORDER.map((k) => specOf(eff.spec, k)).filter(Boolean);
+    if (hw.length) put(IT_MARK.afterHw, subCell(`출고: ${hw.join('/')}`));
+  } else {
+    const ov = u.specOverride ?? {};
+    const hw = SPEC_LINE_ORDER.map((k) => specOf(ov, k)).filter(Boolean);
+    if (hw.length) put(IT_MARK.afterHw, subCell(`출고: ${hw.join('/')}`));
+    else if (specTextOf(u)) put(IT_MARK.afterHw, subCell(`출고: ${specTextOf(u)}`)); // 칸별로 못 읽은 '사양' 칸 글자
+  }
+  if (eff && ctx && line) tallyStock(ctx, line, eff, gubunShown ? gubun : '');
   return out;
 }
 
@@ -378,7 +536,11 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
   const actor = tr(input.actor);
   plan.stamp = ` · IT 기재${now ? ` ${now.md} ${now.hm}` : ''}${actor ? ` ${actor}` : ''}`;
 
-  const ctx: Ctx = { keysShown: options.keys === 'shown', keys: input.licenseKeys ?? {}, e15: 0 };
+  // IT재고(조각 C) — 비상 끄기(PRINT_STOCK_ENABLED false)면 받아도 안 씀 → 예전 종이 그대로(G26)
+  const stock = PRINT_STOCK_ENABLED && input.stock ? input.stock : null;
+  const ctx: Ctx = { keysShown: options.keys === 'shown', keys: input.licenseKeys ?? {}, e15: 0, stock, st: emptyTally() };
+  /** IT재고 값이 요청과 다른 칸이 있는 기기(확인 창에 같이 나옴 — G23) */
+  const stockDiffUnits = new Set(stock ? stockOnlyDiffs(detail, stock).map((g) => g.unitId) : []);
   let missingAsset = 0;
   let recheck = 0;
   let swUnits = 0;
@@ -386,7 +548,7 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
   for (const line of detail.lines) {
     for (const s of line.slots) {
       const u = s.unit;
-      if (s.unackedDiffs.length) recheck += 1;
+      if (s.unackedDiffs.length || (u && stockDiffUnits.has(u.id))) recheck += 1;
       if (line.kind === 'device' || line.kind === 'monitor') {
         if (!tr(u?.assetId)) missingAsset += 1;
       } else if (line.kind === 'maintenance') {
@@ -423,10 +585,12 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
             extraRows.push(extraRow(extraRows.length + 1, line, s, ctx));
             continue;
           }
+          const stBefore = { ...ctx.st };
           const cells = confirmUnitCells(line, s, ctx);
           if (!Object.keys(cells).length) continue;
           if (s.unitNo > salesRows) {
             noRow += 1;
+            ctx.st = stBefore; // 종이에 안 나가는 기기는 IT재고 알림 셈에서 뺌
             continue;
           }
           for (const [mark, cell] of Object.entries(cells) as [ItMark, SalesFillCell][]) plan.cells[fillKey(mark, n, s.unitNo)] = cell;
@@ -459,7 +623,7 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
     else {
       const line = detail.lines.find((l) => l.slots.length) ?? null;
       const slot = line?.slots[0] ?? null;
-      for (const [mark, cell] of Object.entries(swapCells(after, slot)) as [ItMark, SalesFillCell][]) plan.cells[fillKey(mark)] = cell;
+      for (const [mark, cell] of Object.entries(swapCells(after, slot, line, ctx)) as [ItMark, SalesFillCell][]) plan.cells[fillKey(mark)] = cell;
       if (detail.lines.reduce((s, l) => s + l.slots.length, 0) > 1) {
         info('교체 확인서는 교체 후 기기 한 대 칸만 있어요 — 첫 칸의 값만 종이에 나가요');
       }
@@ -484,7 +648,23 @@ export function buildFillPlan(input: SalesPrintInput): SalesFillPlan {
   }
   if (recheck) warn(`영업 요청과 다른 기기 칸 ${recheck}개 — [인쇄]를 누르면 한 번에 확인해요(종이엔 지금 값이 그대로 나가요)`);
   if (ctx.e15) {
-    info(`자산번호·시리얼만 적은 기기 ${ctx.e15}대는 출고 칸의 제조사·모델명을 영업 요청 그대로, 출고 사양을 '${E15_SAME_SPEC}'으로 적어요 — 사양이 다르면 상세에서 꼭 고치세요`);
+    if (!stock) {
+      info(`자산번호·시리얼만 적은 기기 ${ctx.e15}대는 출고 칸의 제조사·모델명을 영업 요청 그대로, 출고 사양을 '${E15_SAME_SPEC}'으로 적어요 — 사양이 다르면 상세에서 꼭 고치세요`);
+    } else {
+      // IT재고 모드엔 '요청과 같음'을 안 씀(G17·Q2) — 제조사·모델명만 영업 요청으로 채운 기기(IT재고에서 품목 맞는 줄을 못 찾음)
+      info(`출고 칸의 제조사·모델명을 영업 요청 그대로 적은 기기 ${ctx.e15}대(상세에 안 적었고 IT재고에서 쓸 값도 못 찾음) — 다르면 상세에서 고치세요`);
+    }
+  }
+  if (stock) {
+    const t = ctx.st;
+    if (t.used) info(`IT재고 값으로 적은 기기 ${t.used}대 — 출고 칸에 그 자산번호의 지금 사양을 적고(영업 요청과 다른 토막만 굵게+밑줄), 모델명 뒤 괄호는 구분이에요`);
+    if (t.notFound) warn(`IT재고에서 사양을 못 찾은 기기 ${t.notFound}대는 출고 사양이 빈칸으로 나가요 — 상세에서 사양을 적어 주세요(종이에 손으로 적어도 돼요)`);
+    if (t.mismatch) warn(`자산번호가 다른 품목으로 등록된 기기 ${t.mismatch}대는 IT재고 값을 안 썼어요 — 자산번호를 확인해 주세요`);
+    if (t.unread) {
+      warn(
+        `IT재고를 못 읽어 기기 ${t.unread}대는 모델명 뒤 구분·IT재고 사양을 못 넣었어요${t.unreadBlank ? `(출고 사양이 빈칸인 기기 ${t.unreadBlank}대)` : ''} — 상세에 적은 값은 그대로 나가요. 창을 닫고 다시 열어 보세요`,
+      );
+    }
   }
   if (swUnits) {
     if (!ctx.keysShown) info(`라이선스 키 없이 찍어요 — 소프트웨어 ${swUnits}칸의 키 자리는 빈칸`);

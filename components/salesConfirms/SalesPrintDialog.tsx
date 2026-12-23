@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ackDiffsForPrint, markSalesConfirmPrinted } from '@/app/confirm-form/salesDetailActions';
 import { getSalesPrintKeys } from '@/app/confirm-form/salesLicenseActions';
+import { getSalesPrintStock } from '@/app/confirm-form/salesPrintStockActions';
+import type { SalesPrintStock } from '@/lib/salesConfirms/printStock';
 import { isOtherSalesType } from '@/lib/salesConfirms/types';
 import type {
   ConfirmLicenseState,
@@ -38,6 +40,12 @@ import PrintDiffConfirmDialog, { type PrintDiffGroup } from './PrintDiffConfirmD
  *   부모 → iframe : { source, type: PRINT }                    → window.print()
  *   iframe → 부모 : { source, type: OVERFLOW, pages: number[], fitted: {page, zoom}[] } → 넘친 장·문서 안에서 줄여 맞춘 장(알림만 — 다시 그리지 않음)
  *   iframe → 부모 : { source, type: SIZE, height: number }      → 문서 전체 높이(px)
+ *
+ * IT재고(2026-12-23 조각 C — 설계 docs/tasks/2026-12-23-gubun-spec-display.md G22·G23):
+ *   열 때 ⓐⓑⓒ 와 같이 getSalesPrintStock(서버가 ④ 자산번호를 다시 읽어 IT재고 사양·구분)을 부름 — 최대 8초, 넘으면 '못 읽음'.
+ *   'IT 기재 넣음' 종이는 다 올 때까지 안 그림(그리다가 글자가 바뀌지 않게). 영업 원본 보기·따로 보는 종류는 IT재고를 안 씀.
+ *   [인쇄] 확인 창에 IT재고 값이 요청과 다른 칸도 같이(꼬리표 `IT재고 값`) — 확인 기록(ackDiffsForPrint)은 ④ 칸만 보냄.
+ *   비상 끄기 = printStock.ts PRINT_STOCK_ENABLED false(서버 액션도 안 부르고 예전 종이 그대로).
  */
 
 /**
@@ -57,9 +65,32 @@ const ONE_GAP_MS = 3200;
 
 type PrintFillMod = typeof import('@/lib/salesConfirms/printFill');
 type ItFillMod = typeof import('@/lib/salesConfirms/salesForm/itFill');
+type PrintStockMod = typeof import('@/lib/salesConfirms/printStock');
 interface Mods {
   pf: PrintFillMod;
   it: ItFillMod;
+  ps: PrintStockMod;
+}
+
+// ───────────────────────── IT재고(그 확인서 자산번호의 사양·구분) ─────────────────────────
+
+/** 서버 액션을 최대 waitMs 만 기다림 — 넘거나 실패하면 '못 읽음'(state 'failed' — "없음"으로 안 봄, G22) */
+async function readPrintStock(confirmId: string, waitMs: number): Promise<SalesPrintStock> {
+  const failed: SalesPrintStock = { state: 'failed', byAsset: {} };
+  const t: { id?: ReturnType<typeof setTimeout> } = {};
+  try {
+    return await Promise.race([
+      getSalesPrintStock({ confirmId }).then(
+        (r) => (r && (r.state === 'ok' || r.state === 'failed') && r.byAsset && typeof r.byAsset === 'object' ? r : failed),
+        () => failed,
+      ),
+      new Promise<SalesPrintStock>((resolve) => {
+        t.id = setTimeout(() => resolve(failed), waitMs);
+      }),
+    ]);
+  } finally {
+    if (t.id !== undefined) clearTimeout(t.id);
+  }
 }
 
 // ───────────────────────── 영업 한 건 받기(상세 화면도 같이 씀) ─────────────────────────
@@ -218,6 +249,8 @@ interface BuildArgs {
   origin: string;
   liveChoice: LiveChoice;
   choiceMissing: number;
+  /** IT재고(조각 C) — null = 안 씀(꺼짐·따로 보는 종류) */
+  stock: SalesPrintStock | null;
 }
 
 function buildPrint(a: BuildArgs): SalesPrintBuild {
@@ -231,6 +264,8 @@ function buildPrint(a: BuildArgs): SalesPrintBuild {
     options: { withBack: a.mode === 'fill' && a.withBack && c.renderer === 'confirm', keys: a.keys, mode: a.mode },
     nowIso: a.nowIso,
     actor: a.actor,
+    // IT재고는 'IT 기재 넣음'에서만(영업 원본 그대로는 IT 값을 안 넣음 — buildFillPlan 도 원본 모드면 cells 를 안 만듦)
+    ...(a.mode === 'fill' && a.stock ? { stock: a.stock } : {}),
   });
 
   // ── 영업 원본 그대로(E22): IT 값 없이. 우리 스크립트(인쇄·높이 신호)만 붙이려고 빈 채움 목록으로 한 번 지나감 ──
@@ -301,21 +336,39 @@ function buildOtherPrint(it: ItFillMod, acq: Acquired): SalesPrintBuild {
  * [인쇄](IT 기재) 전에 물을 "영업 요청과 다른 칸" — 종이에 나가는 칸(영업 수량 칸 + 추가한 줄)의 확인 안 된 차이(서버 계산 unackedDiffs) 칸별로.
  * 영업에서 빠진 칸은 종이에 안 나가 안 물음. 서버(ackDiffsForPrint)가 다시 읽어 같은 계산으로 검사함.
  */
-function pendingPrintDiffs(detail: SalesConfirmDetailData): PrintDiffGroup[] {
+function pendingPrintDiffs(detail: SalesConfirmDetailData, stockGroups: readonly PrintDiffGroup[] = []): PrintDiffGroup[] {
   const out: PrintDiffGroup[] = [];
+  const byUnit = new Map(stockGroups.map((g) => [g.unitId, g]));
   for (const line of detail.lines) {
     for (const s of line.slots) {
-      if (!s.unit || !s.unackedDiffs.length) continue;
-      const asset = s.unit.assetId.trim();
-      out.push({
-        unitId: s.unit.id,
-        label: `${line.itemIndex + 1}번 ${line.item.cat || '기타'} · ${s.unitNo}번 기기${s.added ? ' (추가한 줄)' : ''}${asset ? ` · ${asset}` : ''}`,
-        modelLabel: line.kind === 'software' ? '제품명' : '모델명',
-        diffs: s.unackedDiffs,
-      });
+      if (!s.unit) continue;
+      if (s.unackedDiffs.length) {
+        const asset = s.unit.assetId.trim();
+        out.push({
+          unitId: s.unit.id,
+          label: `${line.itemIndex + 1}번 ${line.item.cat || '기타'} · ${s.unitNo}번 기기${s.added ? ' (추가한 줄)' : ''}${asset ? ` · ${asset}` : ''}`,
+          modelLabel: line.kind === 'software' ? '제품명' : '모델명',
+          diffs: s.unackedDiffs,
+        });
+      }
+      // 같은 기기의 IT재고 값 차이는 바로 뒤에(G23 — 확인만, 기록은 안 남음)
+      const sg = byUnit.get(s.unit.id);
+      if (sg) out.push(sg);
     }
   }
   return out;
+}
+
+/** IT재고 값이 영업 요청과 다른 칸(printStock.stockOnlyDiffs) → 확인 창 묶음(source 'stock') */
+function stockPrintDiffs(ps: PrintStockMod, detail: SalesConfirmDetailData, stock: SalesPrintStock | null): PrintDiffGroup[] {
+  if (!stock || !ps.PRINT_STOCK_ENABLED) return [];
+  return ps.stockOnlyDiffs(detail, stock).map((g) => ({
+    unitId: g.unitId,
+    label: `${g.itemIndex + 1}번 ${g.cat} · ${g.unitNo}번 기기${g.added ? ' (추가한 줄)' : ''}${g.assetId ? ` · ${g.assetId}` : ''}`,
+    modelLabel: g.kind === 'software' ? '제품명' : '모델명',
+    diffs: g.diffs,
+    source: 'stock' as const,
+  }));
 }
 
 function readWithBack(): boolean {
@@ -392,6 +445,8 @@ export default function SalesPrintDialog({
   const modsRef = useRef<Mods | null>(null);
   const [modsError, setModsError] = useState(false);
   const [acq, setAcq] = useState<Acquired | null>(null);
+  /** IT재고(조각 C) — undefined = 아직 읽는 중, null = 안 씀(꺼짐·따로 보는 종류) */
+  const [stock, setStock] = useState<SalesPrintStock | null | undefined>(undefined);
   const [liveChoice, setLiveChoice] = useState<LiveChoice>('ask');
   const [choiceMissing, setChoiceMissing] = useState(0);
   const [overflowPages, setOverflowPages] = useState<number[] | null>(null);
@@ -431,10 +486,27 @@ export default function SalesPrintDialog({
       const modsP: Promise<Mods | null> = Promise.all([
         import('@/lib/salesConfirms/printFill'),
         import('@/lib/salesConfirms/salesForm/itFill'),
+        import('@/lib/salesConfirms/printStock'),
       ]).then(
-        ([pf, it]) => ({ pf, it }),
+        ([pf, it, ps]) => ({ pf, it, ps }),
         () => null,
       );
+
+      // IT재고(조각 C) — 받기·양식과 **같이** 시작(최대 8초). 따로 보는 종류·비상 끄기면 안 부름
+      void (async () => {
+        if (isOther) {
+          if (alive) setStock(null);
+          return;
+        }
+        const m = await modsP;
+        if (!alive) return;
+        if (!m || !m.ps.PRINT_STOCK_ENABLED) {
+          setStock(null);
+          return;
+        }
+        const st = await readPrintStock(confirmId, m.ps.PRINT_STOCK_WAIT_MS);
+        if (alive) setStock(st);
+      })();
 
       let syncNote: SalesPrintNote | null = null;
       let ver = detailRef.current.confirm.ver;
@@ -533,6 +605,8 @@ export default function SalesPrintDialog({
   const built = useMemo((): BuildState => {
     if (modsError) return { state: 'error', error: '출력 화면을 불러오지 못했어요. 새로고침(F5) 뒤 다시 열어 주세요.' };
     if (!mods || !acq) return { state: 'loading' };
+    // 'IT 기재 넣음' 종이는 IT재고가 올 때까지 안 그림(그리다가 출고 사양 글자가 바뀌어 보이지 않게 — G22, 최대 8초)
+    if (!isOther && mode === 'fill' && stock === undefined) return { state: 'loading' };
     try {
       if (isOther) return { state: 'ok', b: buildOtherPrint(mods.it, acq) };
       const b = buildPrint({
@@ -548,12 +622,13 @@ export default function SalesPrintDialog({
         origin: window.location.origin,
         liveChoice,
         choiceMissing,
+        stock: stock ?? null,
       });
       return { state: 'ok', b };
     } catch (e) {
       return { state: 'error', error: `출력 화면을 만들지 못했어요 — ${e instanceof Error ? e.message : '알 수 없는 오류'}` };
     }
-  }, [modsError, mods, acq, isOther, detail, mode, withBack, keyChoice, licenseKeys, nowIso, actor, liveChoice, choiceMissing]);
+  }, [modsError, mods, acq, isOther, detail, mode, withBack, keyChoice, licenseKeys, nowIso, actor, liveChoice, choiceMissing, stock]);
 
   const b = built.state === 'ok' ? built.b : null;
   const html = b?.html ?? '';
@@ -640,8 +715,9 @@ export default function SalesPrintDialog({
       return;
     }
     // IT 기재 모드: 영업 요청과 다른 칸이 있으면 목록을 한 번 보여 주고 [맞아요, 인쇄]일 때만(원본 모드는 묻지 않음)
+    // IT재고 값이 요청과 다른 칸도 같이(꼬리표 `IT재고 값` — G23)
     if (mode === 'fill') {
-      const groups = pendingPrintDiffs(detailRef.current);
+      const groups = pendingPrintDiffs(detailRef.current, stockPrintDiffs(mods.ps, detailRef.current, stock ?? null));
       if (groups.length) {
         setHint('');
         setDiffAsk(groups);
@@ -660,10 +736,17 @@ export default function SalesPrintDialog({
       setDiffAsk(null);
       return;
     }
+    // 확인 기록은 ④ 칸 차이만(IT재고 값은 ④ 에 저장된 값이 아니라 기록을 안 남김 — G23). IT재고 차이만 있으면 확인 뒤 바로 인쇄
+    const unitGroups = groups.filter((g) => g.source !== 'stock');
+    if (!unitGroups.length) {
+      setDiffAsk(null);
+      await sendPrint();
+      return;
+    }
     setDiffBusy(true);
     let res: SalesUnitSaveResult | null = null;
     try {
-      res = await ackDiffsForPrint({ confirmId, acks: groups.map((g) => ({ unitId: g.unitId, diffs: g.diffs })), actor: who });
+      res = await ackDiffsForPrint({ confirmId, acks: unitGroups.map((g) => ({ unitId: g.unitId, diffs: g.diffs })), actor: who });
     } catch (e) {
       onWarn(`확인 기록을 남기지 못해 인쇄하지 않았어요 — ${e instanceof Error ? e.message : '인터넷 연결을 확인해 주세요'}`);
     } finally {
@@ -721,9 +804,15 @@ export default function SalesPrintDialog({
   const frameH = docHeight ?? PAGE_H * 3;
   const copyLabel = mods?.pf.SALES_FORM_COPY_LABEL ?? '';
 
+  // 받는 중 글 — 영업 받기·양식이 끝났는데 IT재고만 남았으면 그렇다고
+  const loadingText =
+    mods && acq && stock === undefined && mode === 'fill' && !isOther
+      ? 'IT재고에서 그 자산번호의 사양을 읽는 중…'
+      : '영업 웹앱에서 최신 내용·양식을 받는 중…';
+
   // 위 한 줄 — 어느 양식으로 그렸는지
   const sourceLine = (() => {
-    if (built.state === 'loading') return { cls: 'muted', text: '영업 웹앱에서 최신 내용·양식을 받는 중…' };
+    if (built.state === 'loading') return { cls: 'muted', text: loadingText };
     if (!b || b.blocked || !html) return null;
     if (b.source === 'live') {
       return { cls: 'good', text: mode === 'original' ? '영업 최신 양식 그대로예요(IT 값 없음).' : '영업 최신 양식으로 그렸어요.' };
@@ -903,7 +992,7 @@ export default function SalesPrintDialog({
             {built.state === 'loading' ? (
               <div className="empty-state">
                 <div>⏳</div>
-                <div>영업 웹앱에서 최신 내용·양식을 받는 중…</div>
+                <div>{loadingText}</div>
               </div>
             ) : built.state === 'error' ? (
               <div className="ct-band bad" role="alert">
