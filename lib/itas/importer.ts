@@ -1153,7 +1153,21 @@ async function runFeedLink(sb: Supa, nowMs: number, days: number): Promise<numbe
 // ───────── ② CS 창구 갈래('feed' — 설계 docs/tasks/2026-12-10-itas-window.md §5) ─────────
 
 const WINDOW_DEEP_DAYS = 90; // 그날 첫 성공 전(deep) — 창구 상한 92일 안(M10)
-const WINDOW_NORMAL_DAYS = 2; // 보통 since = 오늘−2 & open=1
+/**
+ * 보통 받기의 since(= 오늘−n & open=1). **2026-12-23 2 → 7**(사용자 "오늘 완료한 건이 통계에 안 보여").
+ *
+ * ★ `open=1` 은 "안 끝난 줄만"이 **아니라 "안 끝난 줄도 더 줘"**(확장)입니다 —
+ *   CS 는 `receipt_date >= since` **또는** (안 끝남 + `receipt_date >= 오늘−90`) 을 줍니다
+ *   (설계 docs/tasks/2026-12-03-itas.md:95 · lib/itas/source.ts fetchItasWindow 의 같은 뜻 `or(...)`).
+ *   그래서 **open 을 빼면 더 나빠집니다**(90일 안 안 끝난 줄이 목록에서 빠져 전부 확인 읽기 5개/회 몫이 됨).
+ *
+ * 메우는 구멍 = "이 창보다 옛 접수가 오늘 CS 에서 완료로 바뀜" — 그 줄은 목록에서 빠져
+ *   확인 읽기(SWEEP_MAX 5개/회)에만 기대고 있었습니다. 창을 7일로 넓히면 그 기간 접수는
+ *   끝났든 안 끝났든 받기마다 다시 읽혀 **다음 받기(100초)에 상태가 맞춰집니다**.
+ * 창구 호출 **횟수는 그대로**(목록 1번) — 한 번에 오는 줄 수만 늘어납니다.
+ * 더 늘리기 전에 전송량을 다시 잴 것(실측 월 180건 기준 7일 ≈ 40여 줄 + 안 끝난 줄 수십).
+ */
+const WINDOW_NORMAL_DAYS = 7;
 const SWEEP_MAX = 5; // 확인 읽기 한 차례 최대(M21)
 const SWEEP_PARALLEL = 3;
 const SWEEP_BUDGET_MS = 25_000;
@@ -1681,6 +1695,7 @@ async function runWindowMain(sb: Supa, force: boolean, nowMs: number, trigger: I
   const lastDeep = claim.row.last_deep_at ? kstYmdOf(claim.row.last_deep_at) : '';
   const deep = lastDeep !== today;
   const since = shiftYmd(today, -(deep ? WINDOW_DEEP_DAYS : WINDOW_NORMAL_DAYS));
+  // open 은 **확장**(안 끝난 줄을 90일까지 더 줌) — 빼지 말 것. 까닭은 WINDOW_NORMAL_DAYS 주석
   const win = await fetchWindowList({ since, open: !deep });
   if (!win.ok) return failed(win.code, win.error);
 
@@ -1712,10 +1727,12 @@ async function runWindowMain(sb: Supa, force: boolean, nowMs: number, trigger: I
       .order('last_seen_at', { ascending: true })
       .range(0, 999);
     if (res.error) dbFail(res.error, '확인 읽기 대상');
-    const targets = ((res.data ?? []) as unknown as Array<{ id: string; app_key: string | null; cs_sheet_key?: string | null }>)
+    const waiting = ((res.data ?? []) as unknown as Array<{ id: string; app_key: string | null; cs_sheet_key?: string | null }>)
       .map((r) => ({ id: r.id, key: r.app_key ?? r.cs_sheet_key ?? '' }))
-      .filter((r) => r.key !== '' && !listKeys.has(r.key))
-      .slice(0, SWEEP_MAX);
+      .filter((r) => r.key !== '' && !listKeys.has(r.key));
+    const targets = waiting.slice(0, SWEEP_MAX);
+    // 밀린 수만 로그(값·열쇠 없음) — 늘 SWEEP_MAX 를 넘으면 보통 창(WINDOW_NORMAL_DAYS)을 다시 잴 때
+    if (waiting.length > SWEEP_MAX) console.info(`[itas-import] 확인 읽기 밀림 ${waiting.length}건(이번 ${targets.length}건)`);
     const deadline = Date.now() + SWEEP_BUDGET_MS;
     for (let i = 0; i < targets.length; i += SWEEP_PARALLEL) {
       if (deadline - Date.now() < 2_000) break;

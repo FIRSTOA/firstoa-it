@@ -156,7 +156,11 @@ export type WindowListResult =
   | { ok: true; rows: ItasWindowRow[]; truncated: boolean; clipped: boolean; badShape: number; ms: number }
   | { ok: false; code: ItasWindowErrorCode; error: string };
 
-/** R1 목록(M10 — 보통 since=오늘−2 & open=1, 그날 첫 번은 since=오늘−90). 실패면 줄 0(아무것도 안 씀은 부르는 쪽) */
+/**
+ * R1 목록(M10 — 보통 since=오늘−n & open=1, 그날 첫 번은 since=오늘−90. n = importer.WINDOW_NORMAL_DAYS, 2026-12-23 부터 7).
+ * `open=1` 은 거르기가 아니라 **확장**(since 범위 + 그 앞 90일 안의 안 끝난 줄도) — 빼면 안 끝난 줄이 목록에서 사라짐.
+ * 실패면 줄 0(아무것도 안 씀은 부르는 쪽)
+ */
 export async function fetchWindowList(q: { since: string; open: boolean }): Promise<WindowListResult> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.since)) return fail('bad_request');
   const query = new URLSearchParams();
