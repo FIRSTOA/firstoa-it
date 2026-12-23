@@ -40,6 +40,8 @@ const SIDEBAR_SECTIONS = [
       { label: 'ITAS 접수·처리', href: '/itas' },
       // 2026-12-16 사용자 요청 — ITAS 접수·처리 바로 아래(업체별 월간·연간 보고서, CLAUDE.md "IT 운영 보고서")
       { label: 'IT 운영 보고서', href: '/ops-report' },
+      // 2026-12-23 사용자 요청 — 접수자·IT 처리자별 통계(오늘·이번 주·이번 달). 위 메뉴 탭은 더하지 않음(1280px 자리 없음)
+      { label: 'ITAS 통계', href: '/itas-stats' },
       { label: '외부AS이관', href: '/external-as' },
     ],
   },

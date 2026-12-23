@@ -443,6 +443,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 화면 `components/itas/ItasCalendarBox.tsx`(+ 따로 CSS `itasCalendar.css`, 접두 `.itas-cal-`) — 열 때 1번 + 🔄, 저장 직후만 3초×60초 우리 표(네이버 0), 제목·설명 글은 안 보임. 액션 `app/itas/calendarActions.ts`(첫 줄 requireUser). 저장 뒤 after() 는 `saveItasTicketWork` 안 CS 보내기와 따로(try/catch, requireUser 안 부름).
 - **필드앱 서비스접수 바로가기 — 2026-12-15 보류**(사용자 "우선 이 작업은 하지말자"): 필드앱은 한 주소 안에서 화면만 바꿔(메뉴별 주소 없음 — 읽은 것은 `?album=` 하나) 밖에서 서비스접수 IT 칸으로 바로 못 감.
   다시 하면: 필드앱 주소는 저장소에 안 적고 환경값(이름 예 `CS_FIELD_APP_URL`, 비면 단추 숨김) → 새 탭 링크, IT 칸 바로 열기는 CS 쪽이 `?screen=…&type=IT` 를 읽게 해 줘야 함. 우리 화면 안에 끼워 넣기(iframe)·우리가 접수 쓰기는 안 함(로그인 따로 놂·CS 쓰기 창구 없음).
+- **접수 종류 원문 담기**(2026-12-23 — ITAS 통계가 원격 ↔ IT 를 가르려고): 창구(R1)가 `type` 을 **보내 주고 있었는데 우리가 버리고** 있었음(`cs_type` 을 앱 `'IT'` / 시트 `''` 로 덮어씀). 이제 `feedRow.parseWindowRow` 가 `type: text(raw.type).slice(0,200)` 으로 읽고 `normalize.ticketFromWindow` 가 **`cs_type: line(row.type, 50) || (isApp ? 'IT' : '')`** — **창구가 안 주거나 빈 값이면 예전과 글자까지 같음**(Node 실측). `ItasTicketDetail.csType` → 상세 `접수 종류` 한 줄(원문 그대로, 비면 `-`).
+  **SQL 0**(`cs_type` 칸은 원래 있음) · 창구 호출·select 변화 0 · `csRow.ts`(direct 길)·`isItTab` **diff 0**(무엇을 가져올지는 안 바뀜). **`cs_type` 이 `windowHashInput` 재료**라 배포 뒤 첫 받기에서 `changed` 가 한 번 크게 남(**90일 창 안만** — 그보다 옛 줄은 영영 옛 값이라 통계가 `hanjo` 로 어림). `changed_at` 을 읽는 ITAS 코드 없음. integration-rules 통과.
 - **로그인 붙일 때 같이 막을 곳(추가)**: `/api/itas/ai`·`/api/itas/photo`·`app/itas/aiActions.ts`·`app/itas/reportActions.ts`·`app/itas/stallActions.ts`(`/album` 은 예외 — 공개 링크) · `getItasSimilar`(③-a)·`saveItasTicketWork`(이제 CS 에 씀)·`pushItasTicketNow`·`getItasTicketPush`·`/api/itas/import`(진단이 CS 창구를 부름) · `app/itas/calendarActions.ts`(네이버에 씀).
 
 ## 공지 (/notice — 글·사진을 카톡방에 바로 또는 매일·평일·요일·한 번 예약) — 2026-12-14 카톡 켬 · 2026-12-15 예약 켬
@@ -576,6 +578,29 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 코드: 순수 `lib/customerEnv/{types,rules}.ts` · 서버 `store.ts`(우리 표 한 곳)·`photos.ts`·`sources.ts`(works·계약 읽기만 — 계약은 상품·매입처·이용 형태·수량·날짜·상태만, 비밀 칸·관리자 주소·메모 안 읽음) · 액션 `app/customer-env/actions.ts` · 화면 `components/customerEnv/*`(CSS 는 `customerEnv.css`, 접두 `.ce-`) · 설명서 `customer-env`.
 - **로그인 붙일 때 같이 막을 곳**: `app/customer-env/actions.ts` 전부 · `/customer-env` · `/api/customer-env/photo`. 지금은 로그인 시험 모드라 주소를 아는 사람은 이 화면에서 사진을 볼 수 있음(저장소 자체는 비공개). 이름 = 로그인 이름 → 없으면 '쓰는 분'(localStorage `it_customer_env_by`).
 
+## ITAS 통계 (/itas-stats — 접수자·IT 처리자별, 오늘·이번 주·이번 달) — 2026-12-23, 1차
+
+설계 `docs/tasks/2026-12-23-itas-stats.md`(**맨 위 §0 결정 표 U1~U13·D1~D15 → §13 "★ 2026-12-23 답" 상자가 본문보다 우선**). 사용자 요청 "원격 부분과 it 부분 접수,처리 각 처리자 접수자 별로 통계 · 페이지 따로 · 업체 등급 S 이상은 한번더".
+**읽기만**(우리 표 `it_itas_tickets`·`it_itas_work` 둘) · **SQL 0 · 새 표·새 칸 0 · 새 환경값 0** · 바깥(FIRSTOA CS 창구·구글시트·네이버·카톡·works·영업웹) 호출 **0** · `revalidatePath` 0 · **폴링 0**(열 때 1번 + 🔄, 접은 `기간을 직접 골라 보기`를 쓸 때만 1번 더).
+- **★ 용어(사용자 2026-12-23 "앞으로 cs 라고 하지말고 원격이라고 해")**: **팀·처리자·건**을 가리킬 때는 `CS` 대신 **`원격`**. 다만 **앱 이름은 `FIRSTOA CS` 그대로**(사용자 답 "그냥 FIRSTOA CS")이고 그 앱 탭 이름 `CS 접수` 도 그대로(그 화면 글자라 바꾸면 사람이 못 찾음). **코드 식별자(`cs_type`·`cs_author`·`csDone`·`isOpenForIt` …)는 안 바꿈** — 바꾸면 받기 길이 흔들림. 새 화면 글자에 `CS 처리자`·`CS 쪽`·`CS 앱` 을 쓰지 말 것.
+  다른 화면(ITAS 접수·처리 등)에 남은 `CS` 글자는 **이번 범위 밖**(사용자 답 — 다음에 한 번에).
+- **무엇을 세나(사용자 결정)**: 사람 = **접수자 + IT 처리자만**(원격팀 처리자 표는 **뺌** — "cs as 는 필요없어") · 묶음 = **AS**(`IT` 탭 + 나중에 `CS 접수` 탭) / **원격**(`원격` 탭) · 유입 = **전화 / 카카오** · **경영지원·운영지원·전략영업은 접수 세기에만**(완료율·처리자에 안 넣음 — `countsToward` 가 false).
+- **★ 지금 들어오는 것은 `IT` 탭 전부 + `원격` 탭 중 한조처리에 `IT` 가 적힌 것뿐**(창구가 IT 줄만 줌 — `fetchWindowList`). `CS 접수`·경영지원·운영지원·전략영업 네 탭은 **0건**이라 FIRSTOA CS 화면 숫자와 다른 것이 정상 → 화면 **세 군데**(맨 위 띠·카드 옆·맨 아래 상자)로 알림. 받으려면 FIRSTOA CS 가 창구를 넓혀 줘야 함 — **부탁 글은 설계 §10 에 그대로 복사해 보낼 수 있게** 써 둠(세기 전용 칸 일곱만 · 연락처·주소·증상 안 받음).
+- **AS ↔ 원격 가름 = `kindOf` 한 곳**(`lib/itas/stats.ts`, 순수). **차례를 바꾸지 말 것** — "누적 시트만 줄"을 거르는 갈래가 **`hanjo` 어림보다 앞**에 있어야 함(`lib/itas/sheetRow.ts` 가 누적 시트에서 `hanjo` 를 아예 안 읽어, 뒤로 옮기면 누적 줄이 전부 `AS` 로 잘못 셈).
+  근거는 **접수 종류 원문 `cs_type`**(2026-12-23 같이 담기 시작 — 위 ITAS 절). **배포 90일 밖 옛 줄은 비어 있어 `hanjo` 로 어림** → 어림 건수를 `view.guessed` 로 화면 한 줄(0 이면 숨김). 90일 지나면 저절로 사라짐.
+- **등급 "S 이상" = 목록 판정**(사용자 2026-12-23 "s ,ss,v,vv 이것만 s이상이야"): `ITAS_TOP_GRADES = ['S','SS','V','VV']` 한 곳 + `isTopGrade`(NFKC→trim→대문자→목록에 드나). **순서·"이상" 비교를 코드에 넣지 말 것.** 목록 밖·빈 값은 `등급 없음` 으로 따로(“못 읽음”과 “낮음”을 안 섞음), 접은 `등급 글자별 건수` 표로 실제 글자가 보임.
+- **★ 끝남 판정은 `lib/itas/rules.ts isOpenForIt` 를 그대로 import**(사본 금지 — 목록 칩·홈과 숫자가 갈라짐). `humanSaved`(= `updated_by` 가 비지 않음)를 **꼭 같이 넘길 것**.
+- **'열어만 본 건'**: ITAS 는 상세를 **열기만 해도** 처리자가 채워짐(`openItasWork` — 12-17 F3) → `updated_by` 가 빈 줄은 실적에서 빼고 `openedOnly` 로 따로. 그냥 세면 **구경만 한 건이 실적**이 됨.
+- **★ 완료한 날짜 칸이 없음**(`it_itas_work` 에 완료 시각 없음) → 흐름·완료율은 전부 **접수한 달 기준**. "그달에 몇 건 끝냈나"는 셀 수 없음 — 화면에 그대로 적음. 끝낸 날짜로 세는 코드를 만들지 말 것.
+- **`total` 과 `rate` 의 분모가 다름**: `total` = 접수 수 · `rate` = `done ÷ 처리 대상 수`(countOnly 뺀 것). 1차엔 countOnly 가 0건이라 같음. 묶음별 기준 = `byKind`·`byRoute`·`byAuthor`·`top` 은 접수 기준 / `all`·`byHandler`·`noWork` 은 처리 대상 기준.
+- **업체명(`vendor`)은 주요 업체 줄에만** 담고 나머지는 서버가 `''` 로 버림(+9KB). 주소·연락처·접수자 성함·증상·메모·처리내용·사진·`cs_handling`·`sheet_handling` 은 **읽지도 내보내지도 않음**. 로그 `[itas-stats]` code·건수·ms 만.
+- 전송량: 최근 12개월을 **한 번만** 읽고 세 덩이는 그 안에서 걸러 셈(서버 세 번 금지) · 1000줄 페이지 · **5,000줄 넘으면 서버가 `too_many` 로 거절**(틀린 숫자가 뜨지 않게 — 화면 `truncated` 는 사실상 늘 false).
+- 파일: 순수 `lib/itas/stats.ts`(`node --experimental-strip-types` 로 바로 시험 — 값 import 는 `isOpenForIt` 하나) · server-only `lib/itas/statsQuery.ts`(읽기 한 곳) · 액션 `app/itas-stats/actions.ts`(둘 다 첫 줄 `requireUser` + 같은 사이트) · `app/itas-stats/{page,ItasStatsClient}.tsx` · 화면 `components/itasStats/*` + **CSS 따로 파일** `itasStats.css`(접두 `.ist-` — `app/globals.css` 안 건드림) · 설명서 `itas-stats`.
+  `components/itasStats/types.ts` 는 **`lib/itas/stats.ts` re-export 한 줄** — 거기에 새 타입 선언을 만들지 말 것.
+- 메뉴 = `Shell.tsx SIDEBAR_SECTIONS` ITAS 묶음 'IT 운영 보고서' 다음 한 줄. **`tabForPath` 는 안 고쳐도 됨**(`p.startsWith('/itas')` 가 `/itas-stats` 도 잡음). 주소를 `/itas/stats` 로 하지 않은 까닭 = `/itas/[id]` 를 가리지 않게. 위 메뉴 탭은 **안 더함**(1280px 자리 없음).
+- 숫자 어긋남(정상): FIRSTOA CS 탭(네 탭이 안 옴·기준 다름) · ITAS 목록 칩·홈(기간 창·깃발) · IT 운영 보고서(창구 live·CS_FROM 이후·누적 시트 줄 제외). 화면 맨 아래 상자에 적음.
+- 안 한 것: 업체별 통계(사용자가 안 고름 — `vendor` 를 주요 업체 밖에선 읽지도 않음) · 처리여부별 표 · 엑셀 내려받기 · 그래프 · 인쇄 · 처리 시간 통계(start/end 가 거의 빔) · 집계 표·뷰.
+- **로그인 붙일 때 같이 막을 곳**: `app/itas-stats/actions.ts` 전부(이미 `requireUser`) · `/itas-stats` 화면(업체명·접수자·처리자 이름이 나감).
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 
 설계 `docs/tasks/2026-12-11-external-as-transfer.md`(맨 위 사용자 답 → 「복합기 창구 실제 모양」 → 「구현 작업 분해」 K1~K18 이 §6·§8·§9 보다 우선). 사용자 요청: 복합기 백오피스 외부AS이관을 IT 웹앱에도 그대로 + 서로 쓴 건이 서로 보이게.
