@@ -7,10 +7,11 @@
  *
  * ── 지우는 것(§6-1) ──
  *  ⓐ 비고의 `새기기` 토막 하나 — lib/inventory/history.ts stripNewTag(지금 쓰는 비고 칸에 묻어감, 시트 호출 추가 0)
- *  ⓑ 시트 예약자·예약일 — lib/stockReserve/apply.ts applyReservation(action 'release') **한 길**로만(시트를 직접 안 씀)
+ *  ⓑ 예약자·예약일 — lib/stockReserve/apply.ts applyReservation(action 'release') **한 길**로만(직접 안 씀).
  *  ⓒ `✅ 실재고체크완료` 배지 — **화면에서만**(Supabase 조사 기록은 안 지움, §6-3 · 사용자 답 Q2)
  */
 import { historySegments, kstDateOf } from '@/lib/overhaulSpec/judge';
+import { inventoryWritesToDb } from '@/lib/inventory/config';
 import { RESERVE_CATEGORIES, RESERVE_NO_COLUMN_CATEGORIES } from '@/lib/stockReserve/types';
 
 /**
@@ -19,8 +20,13 @@ import { RESERVE_CATEGORIES, RESERVE_NO_COLUMN_CATEGORIES } from '@/lib/stockRes
  */
 /** 비고에서 `새기기` 토막 지우기(되돌릴 수 없음 — 사람이 다시 적어야 함) */
 export const OUTBOUND_CLEAR_NEW_TAG = true;
-/** 시트 예약자·예약일 비우기(영업웹 화면의 그 예약도 같이 사라짐 — 사용자 답 Q2) */
-export const OUTBOUND_CLEAR_RESERVATION = false;
+/**
+ * 출고되면 그 기기 예약 비우기 — **2026-12-22 켬**(사용자 "확인서에서 출고작업 마처서 임대중으로 바뀔때 예약기록은 지워줘").
+ * 영업웹 화면의 그 예약도 같이 사라짐(사용자 답 Q2 — 2026-12-15) → 영업웹에 알림.
+ * 쓰는 곳은 앱 DB `it_stock_assets.reserved_by`·`reserved_at`(③ W-C 뒤 — 구글시트 예약 칸은 2026-12-19부터 안 씀).
+ * 비상 끄기 = 이 줄 false(이미 풀린 예약은 안 되돌아감 — 사람이 다시 검).
+ */
+export const OUTBOUND_CLEAR_RESERVATION = true;
 
 /** 나간 기기의 위치 글자 */
 export const OUT_LOCATION = '임대중';
@@ -75,14 +81,14 @@ export function showNewTag(x: { isNew?: boolean | null; location?: string | null
  * ⓑ 이 기기의 예약을 풀어 볼지(시트 호출을 괜히 늘리지 않게 — §7 분당 60회).
  *  - 스위치가 꺼져 있으면 false(= 시트 호출 0)
  *  - 예약자(또는 끊긴 쓰기로 남은 예약일)가 있을 때만
- *  - 예약 칸이 있는 품목만(기타주변기기는 **구글시트에** 칸이 없음 — 부르기 전에 우리가 거름).
- *    ★ OUTBOUND_CLEAR_RESERVATION 을 켤 때 다시 볼 것: 예약 쓰기가 앱 DB 면(③ W-C) 기타주변기기 예약도 풀 수 있음
- *    (2026-12-21 apply.ts ③ 을 그렇게 고침). 지금은 스위치가 꺼져 있어 이 함수가 아예 안 돌아 그대로 둠.
+ *  - 예약 칸이 있는 품목만 — **구글시트에 쓸 때만** 기타주변기기를 거름(그 탭에 `예약자`·`예약일` 칸이 없음).
+ *    예약 쓰기가 앱 DB 면(③ W-C) `it_stock_assets` 가 품목을 안 가려 **기타주변기기도 풀림**
+ *    — `apply.ts` ③ 의 `!toDb &&` 와 **같은 모양**(2026-12-21·2026-12-22). 시트로 되돌리면 이 거절도 저절로 돌아옴.
  */
 export function shouldReleaseReservation(x: { category?: string | null; reservedBy?: string | null; reservedAt?: string | null }): boolean {
   if (!OUTBOUND_CLEAR_RESERVATION) return false;
   const category = String(x.category ?? '').trim();
   if (!(RESERVE_CATEGORIES as readonly string[]).includes(category)) return false;
-  if (RESERVE_NO_COLUMN_CATEGORIES.includes(category)) return false;
+  if (!inventoryWritesToDb('reserve') && RESERVE_NO_COLUMN_CATEGORIES.includes(category)) return false;
   return String(x.reservedBy ?? '').trim() !== '' || String(x.reservedAt ?? '').trim() !== '';
 }
