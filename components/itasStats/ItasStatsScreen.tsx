@@ -210,6 +210,7 @@ export default function ItasStatsScreen({
               <ValueTable title="한조처리 글자별" rows={view.values.hanjo} />
               <ValueTable title="유입 글자별" rows={view.values.route} />
               <ValueTable title="등급 글자별" rows={view.values.grade} />
+              <ValueTable title="추가대수 글자별" rows={view.values.extra} />
             </div>
           </details>
 

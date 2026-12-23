@@ -21,7 +21,7 @@ import type { ItasStatus } from './types';
  * ITAS 통계 읽기 한 곳 — 읽기만. 설계 docs/tasks/2026-12-23-itas-stats.md §7(D2·D3·D4).
  *  - 우리 Supabase 두 표(it_itas_tickets·it_itas_work)만. **창구(R1)·구글시트·네이버·카톡·works·영업웹 호출 0**(D3)
  *  - 쓰기 0 · revalidatePath 0 · 폴링 0(화면이 열 때 1번 + 🔄, §7-4)
- *  - select 는 §7-2 칸만(`select('*')` 금지) — 주소·연락처·접수자 성함·증상·메모·처리내용·사진·cs_handling 은 **안 읽음**
+ *  - select 는 §7-2 칸만(`select('*')` 금지) — 주소·연락처·접수자 성함·증상·메모·처리내용·사진은 **안 읽음**(cs_handling 은 통째로 안 읽고 extraCount 키 하나만)
  *  - 업체명(vendor)은 **주요 업체(S·SS·V·VV) 줄에만** 담고 나머지는 '' 로 버림(D10·§7-3)
  *  - 1000줄 페이지로 끝까지 + 5,000줄 상한 → 넘으면 숫자를 아예 안 보여 줌('too_many', R6)
  *  - 로그는 [itas-stats] + code·건수·ms 만(값 금지, Supabase 오류는 code 만 — details 에 줄 값이 통째로 들어감)
@@ -101,10 +101,11 @@ type TicketDbRow = {
   cs_not_it: boolean | null;
   sheet_gone: boolean | null;
   has_work: boolean | null;
+  extra: string | number | null;
 };
-// 주소·연락처·증상·메모·처리내용·사진·cs_handling·sheet_handling 은 **없음**(D13)
+// 주소·연락처·증상·메모·처리내용·사진·sheet_handling 은 **없음**(D13) — cs_handling 은 jsonb 키 extraCount 하나만 `extra` 로
 const TICKET_COLS =
-  'id, receipt_date, cs_type, hanjo, app_key, sheet_key, route, grade, vendor, cs_author, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work';
+  'id, receipt_date, cs_type, hanjo, app_key, sheet_key, route, grade, vendor, cs_author, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, extra:cs_handling->>extraCount';
 
 type WorkDbRow = { ticket_id: string; status: string | null; handler: string | null; result: string | null; updated_by: string | null };
 /** result 는 설계 §7-2 목록 그대로 읽되 세기에는 안 씀(끝남은 status + humanSaved — isOpenForIt) */
@@ -177,6 +178,7 @@ async function readRows(sb: Supa, from: string, to: string): Promise<{ rows: Ita
       csDeleted: t.cs_deleted === true,
       csNotIt: t.cs_not_it === true,
       sheetGone: t.sheet_gone === true,
+      extraCount: typeof t.extra === 'number' ? String(t.extra).slice(0, 20) : text(t.extra, 20),
       work: w ? { status: statusOf(w.status), handler: text(w.handler, 20), humanSaved: text(w.updated_by, 20).trim() !== '' } : null,
     };
   });

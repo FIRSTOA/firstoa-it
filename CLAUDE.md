@@ -389,6 +389,8 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   애매하면 두 줄 + "같은 건일 수 있어요"(계산값, 저장 안 함). 잘못 합친 것 되돌리기 = SQL 파일 머리 주석 예시(**실행 금지 예시** — 팀장이 두 줄 id 확인 뒤).
 - 받기: 화면 열 때·`useAttentivePolling` 2분·🔄, 홈은 앱 받기 성공이 10분 넘었을 때 `after()`(상태 표 없으면 안 함). 차지 간격 앱 'main' 100초(🔄 10초)·'one' 3초·시트 'sheet' 280초(🔄 30초).
   라우트 `POST /api/itas/import`(maxDuration 60, 시트 호출 8초씩). 목록은 받기 결과의 새/바뀜/합침 > 0 일 때만 다시 읽음, 보기·처리자 칩은 화면에서 거름. revalidatePath 금지.
+  **★ 창구 `open=1` 은 "안 끝난 줄만"이 아니라 "안 끝난 줄도 더 줘"(확장)** — `receipt_date >= since` **또는** (안 끝남 + 90일 안). 빼면 안 끝난 줄이 목록에서 사라져 확인 읽기(5개/회) 몫이 됨 — **빼지 말 것**(`lib/itas/source.ts fetchItasWindow` 의 `or(...)` 가 같은 뜻).
+  그래서 받기가 못 따라오는 구멍은 **"보통 창보다 옛 접수가 오늘 완료로 바뀐 것"** 하나 — 보통 창 `WINDOW_NORMAL_DAYS`(**2026-12-23 2 → 7일**, 창구 호출 수는 그대로)로 메우고 남은 것은 확인 읽기. 늘 밀리면 로그 `확인 읽기 밀림 n건` 을 보고 창을 다시 잴 것.
 - 연락처·주소·증상 원문·사진 = **상세만**(`ItasListRow` 타입에 칸 없음), 목록 요약은 전화 꼴 가림(`rules.maskPhones`). 로그·응답·상태 표엔 값 금지(code 만).
 - 처리 비교 = `rules.compareHandling`(✓ 같음·✎ 안 적음·↔ 바뀜·⚠ 둘 다), 붙일 값 글 = `rules.copyFields` 한 곳. 처리여부 9개 = CS 대기열 고르기 그대로(`ITAS_RESULT_OPTIONS` — CS 가 바꾸면 상수만).
   시트 처리여부가 목록 밖 글이면 처리 줄 처리여부는 비우고 cs_base 에 원문 → "안 적음"으로 셀 수 있음(첫 배포 뒤 실데이터로 볼 것). 동시 수정은 DB `updated_at` 문자열 그대로 `.eq`.
@@ -601,6 +603,11 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **★ 끝남 판정은 `lib/itas/rules.ts isOpenForIt` 를 그대로 import**(사본 금지 — 목록 칩·홈과 숫자가 갈라짐). `humanSaved`(= `updated_by` 가 비지 않음)를 **꼭 같이 넘길 것**.
 - **'열어만 본 건'**: ITAS 는 상세를 **열기만 해도** 처리자가 채워짐(`openItasWork` — 12-17 F3) → `updated_by` 가 빈 줄은 실적에서 빼고 `openedOnly` 로 따로. 그냥 세면 **구경만 한 건이 실적**이 됨.
 - **★ 완료한 날짜 칸이 없음**(`it_itas_work` 에 완료 시각 없음) → 흐름·완료율은 전부 **접수한 달 기준**. "그달에 몇 건 끝냈나"는 셀 수 없음 — 화면에 그대로 적음. 끝낸 날짜로 세는 코드를 만들지 말 것.
+- **추가대수**(2026-12-23 사용자 "완료된것중에도 한번에 여러건 처리한것도 카운트 올라가야해"): `cs_handling.extraCount` 는 **원래부터 들어오고 있었는데**(`csRow.ts:46` `remote_meta->>extraCount` · 창구 handling) 통계가 그 칸을 안 읽고 있었음. 이제 `statsQuery` 가 **jsonb 키 하나만** 읽음(`extra:cs_handling->>extraCount` — `cs_handling` 통째 금지).
+  - 세는 법 = 끝낸 줄마다 **`1 + extraOf()`**(= 추가분으로 봄 — `extraCount` 가 "총 대수"로 밝혀지면 `unitsOf` 한 줄만 `Math.max(1, extra)`). `extraOf` 는 NFKC → `-`·`.` 들어가면 0 → 첫 숫자 덩이 0~99(`ITAS_EXTRA_MAX`), 그 밖 0.
+  - **접수 건수·완료율은 건수 그대로** — 새 칸 `StatRow.doneUnits`·`HandlerRow.topUnits`·`StatBlock.extraUnits` 로 따로 담음(`done`·`rate` 본문 안 바꿈). 추가대수가 전부 0 이면 **기존 판과 JSON 글자까지 같음**(Node 대조).
+  - 화면: 처리 그래프 막대 길이·S급 조각이 **대수**, `끝남` 카드와 제목 줄은 건수 + 추가대수가 있을 때만 `대수 k`. 접힌 표에 `추가대수 글자별` 추가(실제 글자를 아직 아무도 못 봄 — 배포 뒤 확인할 것). CS 로 **보내는** 칸은 그대로(`ITAS_PUSH_FIELDS` — Q3 "추가대수·연동완료 안 함" 유지).
+- **★ `오늘` 덩이는 "오늘 **접수**된 건"** — `it_itas_work` 에 완료 시각 칸이 없어서(D7). "오늘 **처리**한 n건"은 며칠 전 접수면 `오늘` 칸에 안 뜨고 `이번 주`·`이번 달` 에 들어감. 처리한 날로 세려면 **SQL(새 칸)** 이 필요 — 사용자에게 먼저 물을 것.
 - **`total` 과 `rate` 의 분모가 다름**: `total` = 접수 수 · `rate` = `done ÷ 처리 대상 수`(countOnly 뺀 것). 1차엔 countOnly 가 0건이라 같음. 묶음별 기준 = `byKind`·`byRoute`·`byAuthor`·`top` 은 접수 기준 / `all`·`byHandler`·`noWork` 은 처리 대상 기준.
 - **업체명(`vendor`)은 주요 업체 줄에만** 담고 나머지는 서버가 `''` 로 버림(+9KB). 주소·연락처·접수자 성함·증상·메모·처리내용·사진·`cs_handling`·`sheet_handling` 은 **읽지도 내보내지도 않음**. 로그 `[itas-stats]` code·건수·ms 만.
 - 전송량: 최근 12개월을 **한 번만** 읽고 세 덩이는 그 안에서 걸러 셈(서버 세 번 금지) · 1000줄 페이지 · **5,000줄 넘으면 서버가 `too_many` 로 거절**(틀린 숫자가 뜨지 않게 — 화면 `truncated` 는 사실상 늘 false).

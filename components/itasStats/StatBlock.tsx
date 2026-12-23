@@ -57,7 +57,7 @@ function authorBars(rows: PersonRow[]): BarRow[] {
   );
 }
 
-const EMPTY_HANDLER = { done: 0, top: 0, total: 0, open: 0, openedOnly: 0 };
+const EMPTY_HANDLER = { done: 0, doneUnits: 0, top: 0, topUnits: 0, total: 0, open: 0, openedOnly: 0 };
 
 /**
  * 원격·IT 두 배열을 사람 열쇠(key)로 합쳐 한 사람 = 막대 둘. 한쪽에만 있으면 없는 쪽은 0.
@@ -78,15 +78,16 @@ function pairRows(as: HandlerRow[], remote: HandlerRow[]): PairRow[] {
       rm: v.rm ?? EMPTY_HANDLER,
       as: v.as ?? EMPTY_HANDLER,
     }))
-    .filter((p) => p.rm.done + p.as.done > 0)
+    .filter((p) => p.rm.doneUnits + p.as.doneUnits > 0)
     .sort((x, y) => {
-      const dx = x.rm.done + x.as.done;
-      const dy = y.rm.done + y.as.done;
+      const dx = x.rm.doneUnits + x.as.doneUnits;
+      const dy = y.rm.doneUnits + y.as.doneUnits;
       return dy !== dx ? dy - dx : x.label.localeCompare(y.label, 'ko');
     });
-  const mk = (rm: { done: number; top: number }, a: { done: number; top: number }): PairBar[] => [
-    { name: '원격', icon: '📡', done: rm.done, top: rm.top, topColor: C_SECOND },
-    { name: 'IT(AS)', icon: '🛠', done: a.done, top: a.top, topColor: C_MAIN },
+  // 막대 길이 = 끝낸 건의 대수(건마다 1 + 추가대수), S급 조각도 같은 대수. 추가대수가 없으면 건수와 같음
+  const mk = (rm: { doneUnits: number; topUnits: number }, a: { doneUnits: number; topUnits: number }): PairBar[] => [
+    { name: '원격', icon: '📡', done: rm.doneUnits, top: rm.topUnits, topColor: C_SECOND },
+    { name: 'IT(AS)', icon: '🛠', done: a.doneUnits, top: a.topUnits, topColor: C_MAIN },
   ];
   const rows: PairRow[] = people.map((p) => ({
     key: p.key,
@@ -107,8 +108,8 @@ function pairRows(as: HandlerRow[], remote: HandlerRow[]): PairRow[] {
       key: '__others',
       label: `그 밖 ${rest.length}명`,
       bars: mk(
-        { done: sum((p) => p.rm.done), top: sum((p) => Math.min(p.rm.top, p.rm.done)) },
-        { done: sum((p) => p.as.done), top: sum((p) => Math.min(p.as.top, p.as.done)) },
+        { doneUnits: sum((p) => p.rm.doneUnits), topUnits: sum((p) => Math.min(p.rm.topUnits, p.rm.doneUnits)) },
+        { doneUnits: sum((p) => p.as.doneUnits), topUnits: sum((p) => Math.min(p.as.topUnits, p.as.doneUnits)) },
       ),
     },
   ];
@@ -120,6 +121,16 @@ function pairRows(as: HandlerRow[], remote: HandlerRow[]): PairRow[] {
  * 처리 그래프만 S급을 아래에 쌓음. 접수자는 한 색이라 범례 없음.
  * 처리 두 그래프 세로 축 최댓값은 같게 — 다만 한쪽이 다른 쪽의 1/4 도 안 되면 작은 쪽이 안 보이므로 각자 눈금.
  */
+/** 추가대수가 있을 때만 ` (대수 k)` — 없으면 아무것도 안 그림 */
+function unitNote(r: { done: number; doneUnits: number } | undefined) {
+  return r && r.doneUnits > r.done ? (
+    <>
+      {' '}
+      (대수 <b>{r.doneUnits}</b>)
+    </>
+  ) : null;
+}
+
 function PeopleCharts({ data }: { data: StatBlockData }) {
   const a = authorBars(data.byAuthor);
   const pairs = pairRows(data.byHandlerKind.as, data.byHandlerKind.remote);
@@ -144,11 +155,11 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
         <p className="ist-kindsum">
           <span>
             <i className="ist-dot" style={{ background: C_SECOND }} aria-hidden="true" />
-            📡 원격 — 접수 <b>{kRemote?.total ?? 0}</b> · 끝남 <b>{kRemote?.done ?? 0}</b>
+            📡 원격 — 접수 <b>{kRemote?.total ?? 0}</b> · 끝남 <b>{kRemote?.done ?? 0}</b>{unitNote(kRemote)}
           </span>
           <span>
             <i className="ist-dot" style={{ background: C_MAIN }} aria-hidden="true" />
-            🛠 IT(AS) — 접수 <b>{kAs?.total ?? 0}</b> · 끝남 <b>{kAs?.done ?? 0}</b>
+            🛠 IT(AS) — 접수 <b>{kAs?.total ?? 0}</b> · 끝남 <b>{kAs?.done ?? 0}</b>{unitNote(kAs)}
           </span>
         </p>
         <Legend
@@ -209,6 +220,7 @@ export default function StatBlock({
             <div className="ist-card ist-good">
               <span>끝남</span>
               <b>{a.done}</b>
+              {data.extraUnits > 0 ? <small>대수 {a.doneUnits}</small> : null}
             </div>
             <div className={`ist-card${a.open > 0 ? ' ist-warn' : ''}`}>
               <span>남은 건</span>

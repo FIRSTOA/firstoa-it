@@ -42,8 +42,31 @@ export type ItasStatSource = {
   csDeleted: boolean;
   csNotIt: boolean;
   sheetGone: boolean;
+  /** 추가대수 원문(cs_handling.extraCount — 글자, 20자) — 끝낸 건의 '대수' 계산에만 씀 */
+  extraCount: string;
   work: ItasStatWork | null;
 };
+
+/** 추가대수 상한 — 넘으면 오타로 보고 0 */
+export const ITAS_EXTRA_MAX = 99;
+
+/**
+ * 추가대수 글자 → 숫자. 숫자만 뽑아 읽음('2'·'2대'·' 2 ' → 2). 못 읽음·음수·소수·상한 초과·빈 값 → 0.
+ * 음수('-1')·소수('1.5')는 부호·소수점이 있어 통째로 0(숫자만 뽑아 1 로 읽지 않음).
+ */
+export function extraOf(raw: string | null | undefined): number {
+  const s = (raw ?? '').normalize('NFKC').trim();
+  if (s === '' || /[-.]/.test(s)) return 0;
+  const m = s.match(/\d+/);
+  if (!m) return 0;
+  const n = Number(m[0]);
+  return Number.isInteger(n) && n >= 0 && n <= ITAS_EXTRA_MAX ? n : 0;
+}
+
+/** 끝낸 한 건이 세는 대수 = 1 + 추가대수 */
+function unitsOf(r: Pick<ItasStatSource, 'extraCount'>): number {
+  return 1 + extraOf(r.extraCount);
+}
 
 // ───────── 종류(U9·D5) ─────────
 
@@ -254,6 +277,8 @@ export type StatRow = {
   /** 접수 수 */
   total: number;
   done: number;
+  /** 끝낸 건의 대수 합(건마다 1 + 추가대수) — 추가대수가 없으면 done 과 같음 */
+  doneUnits: number;
   open: number;
   /** done ÷ 처리 대상 수(정수 %) — 처리 대상이 0 이면 null → 화면 '-'(0% 아님, §8-6) */
   rate: number | null;
@@ -270,7 +295,12 @@ export type PersonRow = StatRow & { top: number };
  * 처리자 한 줄 — total = 맡음(사람이 [저장]한 건) · done = 끝남 · openedOnly = 열어만 본 건(§8-5 · U13).
  * ★ top = **끝낸 것 중** 주요 업체 건수 = done 에 든 일부. 늘 `top <= done`.
  */
-export type HandlerRow = StatRow & { openedOnly: number; top: number };
+export type HandlerRow = StatRow & {
+  openedOnly: number;
+  top: number;
+  /** 끝낸 것 중 주요 업체의 대수 합(topUnits <= doneUnits) */
+  topUnits: number;
+};
 
 export type StatBlock = {
   label: string;
@@ -280,6 +310,8 @@ export type StatBlock = {
   all: StatRow;
   /** 접수 세기(countOnly 포함 — U10) */
   received: number;
+  /** 끝낸 건의 추가대수 합(= all.doneUnits − all.done) — 0 이면 화면이 예전 그대로 */
+  extraUnits: number;
   byKind: StatRow[];
   byRoute: StatRow[];
   byAuthor: PersonRow[];
@@ -297,7 +329,14 @@ export type StatBlock = {
 
 export type FlowRow = { key: string; label: string; total: number; as: number; remote: number; done: number; rate: number | null };
 export type ValueCount = { value: string; label: string; count: number; top: boolean };
-export type ItasStatValues = { csType: ValueCount[]; hanjo: ValueCount[]; route: ValueCount[]; grade: ValueCount[] };
+export type ItasStatValues = {
+  csType: ValueCount[];
+  hanjo: ValueCount[];
+  route: ValueCount[];
+  grade: ValueCount[];
+  /** 추가대수 원문 글자별(실제로 어떤 글자로 오는지 눈으로 보려고) */
+  extra: ValueCount[];
+};
 
 export type ItasStatsView = {
   today: string;
@@ -325,12 +364,14 @@ const TOP_VENDOR_MAX = 100;
 /** 접수 수 = members.length · 끝남/완료율 = countOnly 를 뺀 처리 대상에서만(U10) */
 function statOf(key: string, label: string, members: readonly ItasStatSource[]): StatRow {
   const target = members.filter((r) => countsToward(kindOf(r)));
-  const done = target.filter(isDoneRow).length;
+  const doneRows = target.filter(isDoneRow);
+  const done = doneRows.length;
   return {
     key,
     label,
     total: members.length,
     done,
+    doneUnits: doneRows.reduce((n, r) => n + unitsOf(r), 0),
     open: target.length - done,
     rate: target.length === 0 ? null : Math.round((done / target.length) * 100),
   };
@@ -356,6 +397,13 @@ function topOfMembers(members: readonly ItasStatSource[]): number {
  */
 function topOfDone(members: readonly ItasStatSource[]): number {
   return members.filter((r) => countsToward(kindOf(r)) && isDoneRow(r) && isTopGrade(r.grade)).length;
+}
+
+/** topOfDone 의 대수판 — 늘 `topUnits <= doneUnits` */
+function topUnitsOfDone(members: readonly ItasStatSource[]): number {
+  return members
+    .filter((r) => countsToward(kindOf(r)) && isDoneRow(r) && isTopGrade(r.grade))
+    .reduce((n, r) => n + unitsOf(r), 0);
 }
 
 /**
@@ -389,7 +437,7 @@ function handlerRowsOf(target: readonly ItasStatSource[]): HandlerRow[] {
     handlers.set(name, cur);
   }
   return [...handlers.entries()]
-    .map(([name, v]) => ({ ...statOf(name, name, v.saved), openedOnly: v.opened, top: topOfDone(v.saved) }))
+    .map(([name, v]) => ({ ...statOf(name, name, v.saved), openedOnly: v.opened, top: topOfDone(v.saved), topUnits: topUnitsOfDone(v.saved) }))
     .sort((a, b) => (b.total !== a.total ? b.total - a.total : b.openedOnly !== a.openedOnly ? b.openedOnly - a.openedOnly : a.label.localeCompare(b.label, 'ko')));
 }
 
@@ -414,6 +462,7 @@ export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange
     ),
   );
 
+  const allStat = statOf('all', '처리 대상', target);
   const byAuthor = authorRowsOf(counted);
   // IT 처리자 — 사람이 [저장]한 줄만 '맡은 건', 열기만 한 줄은 openedOnly(§8-5 · U13)
   const byHandler = handlerRowsOf(target);
@@ -444,8 +493,9 @@ export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange
     label: range.label,
     from: range.from,
     to: range.to,
-    all: statOf('all', '처리 대상', target),
+    all: allStat,
     received: counted.length,
+    extraUnits: allStat.doneUnits - allStat.done,
     byKind,
     byRoute,
     byAuthor,
@@ -558,6 +608,7 @@ export function buildItasStats(rows: readonly ItasStatSource[], opts: { today: s
         (r) => r.grade,
         (v) => isTopGrade(v),
       ),
+      extra: valueCounts(counted, (r) => r.extraCount),
     },
     guessed: counted.filter((r) => kindGuessed(r)).length,
     excluded,
