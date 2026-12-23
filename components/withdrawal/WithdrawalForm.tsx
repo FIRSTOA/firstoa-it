@@ -47,6 +47,7 @@ import {
   resolveLineRef,
   resolveMissing,
 } from '@/lib/withdrawal/confirmMatch';
+import { companyAckSig, companyOtherLabel, companyOthers, type CompanyOther } from '@/lib/withdrawal/companyCheck';
 import { confirmNoLines, itLines } from '@/lib/withdrawal/confirmLines';
 import { entriesFromResponse, idsToLookup, specCellFor, type SpecEntry } from '@/lib/withdrawal/specView';
 import { checkUnitAgainstRecord, duplicateUnitProblems, normalizeAssetId, sameAssetId } from '@/lib/withdrawal/matchRules';
@@ -628,6 +629,8 @@ export default function WithdrawalForm({
   const [autoTick, setAutoTick] = useState(0);
   /** 머리 칸을 사진으로 이은 기록에서 채웠음 */
   const [headAutoNote, setHeadAutoNote] = useState(false);
+  /** (2026-12-23) '업체가 달라도 맞아요' ☑ — 체크한 때의 업체명·다른 업체 지문(companyAckSig). 둘 중 하나라도 바뀌면 다시 체크 */
+  const [companyAckAt, setCompanyAckAt] = useState('');
   /** 기기 카드가 다 차서 못 넣은 사진 기기 안내 */
   const [placeNote, setPlaceNote] = useState('');
   const batchCtrls = useRef(new Set<AbortController>());
@@ -1537,6 +1540,67 @@ export default function WithdrawalForm({
   }
 
   /**
+   * (2026-12-23) 확인서를 뺐을 때 — 그 확인서가 채운 값과 **글자가 같은** 위 칸만 비우고(사람이 고친 칸은 그대로), 남은 확인서로 빈 칸을 다시 채움.
+   * 예전엔 빼도 위 칸이 남아, 다른 업체 확인서를 붙이면 업체·요청자·사유가 앞 업체 것인 채로 보내졌음(12/21 보고).
+   */
+  function clearHeadFrom(gone: readonly ReturnConfirm[], rest: readonly ReturnConfirm[]) {
+    const norm = (v: string) => v.replace(/\s+/g, ' ').trim();
+    const next = { ...head };
+    let cleared = false;
+    for (const c of gone) {
+      const vals = { company: c.company, companyFull: c.company, region: c.region, leaseNo: c.leaseNo, requester: c.requester };
+      for (const k of Object.keys(vals) as (keyof typeof vals)[]) {
+        const v = norm(vals[k]).slice(0, WITHDRAWAL_FIELD_MAX[k]);
+        if (v && norm(next[k]) === v) {
+          next[k] = '';
+          cleared = true;
+        }
+      }
+      if (c.reasonLabel && (next.reasonChip || next.reasonText.trim())) {
+        const r = reasonFromLabel(c.reasonLabel);
+        const text = r.text.slice(0, Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (r.chip ? r.chip.length + 3 : 0)));
+        if (next.reasonChip === r.chip && norm(next.reasonText) === norm(text)) {
+          next.reasonChip = '';
+          next.reasonText = '';
+          cleared = true;
+        }
+      }
+    }
+    if (!cleared) return;
+    setHead(next);
+    for (const c of rest) fillHeadFrom(c);
+    setFlash({ tone: 'info', text: rest.length ? '뺀 확인서에서 채운 위 칸(업체·요청자·사유 등)을 남은 확인서 값으로 바꿨어요 — ③ 업체·사람을 확인해 주세요.' : '뺀 확인서에서 채운 위 칸(업체·요청자·사유 등)을 비웠어요 — ③ 업체·사람을 다시 적어 주세요.' });
+  }
+
+  /** (2026-12-23) 위 칸을 그 확인서·기록 값으로 바꾸기(업체가 다를 때 경고의 단추) — 비어 있지 않아도 덮음, 작성자·회수일·특이사항은 그대로 */
+  function replaceHeadFrom(o: CompanyOther) {
+    if (o.from === 'confirm') {
+      const c = confirms.find((x) => x.id === o.confirmId);
+      if (!c) return;
+      const cut = (v: string, k: 'company' | 'companyFull' | 'region' | 'leaseNo' | 'requester') => v.replace(/\s+/g, ' ').trim().slice(0, WITHDRAWAL_FIELD_MAX[k]);
+      const r = c.reasonLabel ? reasonFromLabel(c.reasonLabel) : { chip: '', text: '' };
+      setH({
+        company: cut(c.company, 'company'),
+        companyFull: cut(c.company, 'companyFull'),
+        region: cut(c.region, 'region'),
+        leaseNo: cut(c.leaseNo, 'leaseNo'),
+        requester: cut(c.requester, 'requester'),
+        reasonChip: r.chip,
+        reasonText: r.text.slice(0, Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (r.chip ? r.chip.length + 3 : 0))),
+      });
+      setFlash({ tone: 'info', text: `위 칸을 확인서 ${c.docNo || ''} 값(업체·지역·순번·요청자·사유)으로 바꿨어요 — 확인해 주세요.` });
+    } else {
+      setH({
+        company: o.name.slice(0, WITHDRAWAL_FIELD_MAX.company),
+        companyFull: o.name.slice(0, WITHDRAWAL_FIELD_MAX.companyFull),
+        region: o.region.slice(0, WITHDRAWAL_FIELD_MAX.region),
+        leaseNo: o.seq.slice(0, WITHDRAWAL_FIELD_MAX.leaseNo),
+      });
+    }
+    setCompanyAckAt('');
+  }
+
+  /**
    * 확인서 하나 붙이기 — 체크표로, 머리 칸 채움, 확인서 밖 기기 중 번호가 맞는 기기는 그 줄로(§8-1 끝 "불러오면 그 기기가 ✅로 옮겨 감").
    * 지금 값은 ref 로 읽음(늦게 온 응답에서 불러도 맞게).
    */
@@ -1744,6 +1808,7 @@ export default function WithdrawalForm({
       on.map((u) => u.uid),
       '',
     );
+    clearHeadFrom([c], rest);
     if (!rest.length) {
       setFlow('none');
       if (on.length === 0 && !units.some((u) => !u.confirmLine)) setUnits((prev) => [...prev, blankUnit()]);
@@ -1768,6 +1833,7 @@ export default function WithdrawalForm({
       on.map((u) => u.uid),
       '',
     );
+    clearHeadFrom(confirms, []);
     if (!on.length && !units.some((u) => !u.confirmLine)) setUnits((prev) => [...prev, blankUnit()]);
   }
 
@@ -2097,6 +2163,17 @@ export default function WithdrawalForm({
   const reason = composeReason(head);
   const reasonTextMax = Math.max(0, WITHDRAWAL_FIELD_MAX.reason - (head.reasonChip ? head.reasonChip.length + 3 : 0));
   const companyMismatch = new Set(confirms.map((c) => c.company.replace(/\s+/g, '')).filter(Boolean)).size > 1;
+  // (2026-12-23) 위 칸 업체명 ↔ 붙인 확인서 업체·확인서 밖 기기의 임대 기록 거래처(companyCheck.ts — 서버도 같은 함수로 다시 봄)
+  const companyOthersNow = useMemo(
+    () =>
+      companyOthers(
+        { company: head.company, companyFull: head.companyFull },
+        flow === 'confirm' ? confirms : [],
+        manualUnits.flatMap((u) => (u.chosen ? [{ vendor: u.chosen.vendor, region: u.chosen.region, seq: u.chosen.seq }] : [])),
+      ),
+    [head.company, head.companyFull, flow, confirms, manualUnits],
+  );
+  const companyAcked = companyOthersNow.length > 0 && companyAckAt === companyAckSig(head, companyOthersNow);
 
   // ── 사진으로 기기 채우기 — 화면에 보일 것(확인서 없이 쓰기만, 그릴 때마다 계산 — 저장 안 함) ──
   const photoFlow = flow === 'none';
@@ -2273,6 +2350,12 @@ export default function WithdrawalForm({
   if (reason.length > WITHDRAWAL_FIELD_MAX.reason)
     problems.push({ sec: 'people', text: `회수사유가 너무 길어요(칩 포함 ${WITHDRAWAL_FIELD_MAX.reason}자까지).` });
   if (head.note.trim().length > WITHDRAWAL_NOTE_MAX) problems.push({ sec: 'people', text: `특이사항은 ${WITHDRAWAL_NOTE_MAX}자까지예요.` });
+  if (companyOthersNow.length && !companyAcked)
+    problems.push({
+      sec: 'people',
+      target: 'wd-company-check',
+      text: `업체명이 ${companyOthersNow.map(companyOtherLabel).join(', ')} 업체와 달라요 — 위 칸을 고치거나 '업체가 달라도 맞아요'를 체크해 주세요.`,
+    });
 
   /** 화면의 "안 들어옴" = 체크표 상태가 missing 인 줄만(들어온 줄·잠긴 줄의 옛 이유는 안 보냄), 열쇠는 지금 것 */
   const draftMissing = useMemo((): MissingUnit[] => {
@@ -2490,6 +2573,8 @@ export default function WithdrawalForm({
       note: head.note.trim(),
       // (2026-12-02 V11) 대신 쓰기 — id 하나만(정정 줄 값·취소됨 확인은 서버가 옛 보고 줄에서). 없으면 칸 자체가 없음(예전 본문 그대로)
       ...(replacesId ? { replacesId } : {}),
+      // (2026-12-23) 업체가 다른데 ☑ 했을 때만(같으면 칸 자체가 없음)
+      ...(companyOthersNow.length && companyAcked ? { companyAck: true } : {}),
     };
 
     setSubmitting(true);
@@ -3096,6 +3181,32 @@ export default function WithdrawalForm({
                 <button type="button" className="btn btn-ghost wd-btn" disabled={busy} onClick={() => setH(fillFromRecord)}>
                   채우기
                 </button>
+              </div>
+            )}
+            {companyOthersNow.length > 0 && (
+              <div className="wd-error" id="wd-company-check" role="alert">
+                <b>⚠ 업체명 &apos;{head.company || head.companyFull}&apos;이(가) 아래 업체와 달라요</b>
+                {'\n'}한 보고에는 한 현장만 넣어요. 다른 현장 확인서를 붙였거나, 확인서를 바꾸면서 위 칸이 앞 업체로 남았을 수 있어요.
+                {companyOthersNow.map((o) => (
+                  <div key={`${o.from}:${o.name}`} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6, whiteSpace: 'normal' }}>
+                    <span>· {companyOtherLabel(o)}</span>
+                    <button type="button" className="btn btn-ghost wd-btn" disabled={busy} onClick={() => replaceHeadFrom(o)}>
+                      {o.from === 'confirm' ? '이 확인서 값으로 위 칸 바꾸기' : '이 기록 업체로 바꾸기'}
+                    </button>
+                  </div>
+                ))}
+                <label className="wd-check" style={{ marginTop: 6, whiteSpace: 'normal' }}>
+                  <input
+                    type="checkbox"
+                    checked={companyAcked}
+                    disabled={busy}
+                    onChange={(e) => setCompanyAckAt(e.target.checked ? companyAckSig(head, companyOthersNow) : '')}
+                  />
+                  <span>
+                    업체가 달라도 맞아요
+                    <small>같은 업체를 다른 이름(영문·약칭)으로 적은 것일 때만 체크해 주세요.</small>
+                  </span>
+                </label>
               </div>
             )}
             <div className="wd-fields">

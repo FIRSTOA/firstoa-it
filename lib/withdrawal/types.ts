@@ -196,6 +196,11 @@ export type WithdrawalDraft = {
    * 없으면(옛 화면·보통 보고) 지금과 같음.
    */
   replacesId?: string | null;
+  /**
+   * (2026-12-23) 위 칸 업체명이 붙인 확인서·이은 임대 기록 업체와 다른데 사람이 '업체가 달라도 맞아요'를 체크함(companyCheck.ts).
+   * 다른데 이게 없으면 서버가 거절. 같으면 칸 자체가 없음(예전 본문 그대로).
+   */
+  companyAck?: boolean;
 };
 
 /**
@@ -453,6 +458,11 @@ export type WithdrawalListItem = {
    * 시험·취소 보고는 0(셈에서 뺌). confirmSummary.missingCount 는 그 보고 때 기록(그대로).
    */
   unreturnedCount: number;
+  /**
+   * (2026-12-23) 업체명과 다른 확인서·임대 기록 업체(companyCheck.ts companyOtherLabel 글 — '확인서 R-…(B 업체)'). 같으면 [].
+   * 저장된 확인서 사본·기기 칸으로만 셈(추가 읽기 0) — 목록 `업체 다름` 표시.
+   */
+  companyOthers: string[];
 };
 
 /**

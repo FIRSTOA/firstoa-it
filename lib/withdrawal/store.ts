@@ -26,6 +26,7 @@ import { enqueueOutbox } from '@/lib/messengerOutbox';
 import { createAdminClient, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
 import { WITHDRAWAL_KAKAO_ROOM } from './config';
 import { CONFIRM_IMAGE_MAX_PAGES } from './confirmImageRules';
+import { companyOtherLabel, storedCompanyOthers } from './companyCheck';
 import { readStoredConfirms, readStoredMissing } from './confirmLines';
 import { confirmSummaryOf, unitCondition } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
@@ -354,7 +355,8 @@ type ListRow = Pick<
 /** 목록 한 줄. unreturnedCount 는 목록 전체를 본 뒤(readWithdrawalList — unreturnedLines) 넘겨 줌 */
 function toListItem(r: ListRow, unreturnedCount = 0): WithdrawalListItem {
   const units = toUnits(r.units);
-  const confirmSummary = confirmSummaryOf(readStoredConfirms(r.confirms), units, readStoredMissing(r.missing_units));
+  const storedConfirms = readStoredConfirms(r.confirms);
+  const confirmSummary = confirmSummaryOf(storedConfirms, units, readStoredMissing(r.missing_units));
   const keys = new Set(units.map((u) => u.key));
   const applied = arr(r.stock_applied).filter((k) => typeof k === 'string' && keys.has(k)).length;
   const issues = Object.keys(obj(r.stock_issues)).filter((k) => keys.has(k)).length;
@@ -388,6 +390,7 @@ function toListItem(r: ListRow, unreturnedCount = 0): WithdrawalListItem {
     voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
     replacesId: typeof r.replaces_id === 'string' && r.replaces_id ? r.replaces_id : null,
     unreturnedCount,
+    companyOthers: storedCompanyOthers({ company: r.company, companyFull: r.company_full, confirms: storedConfirms, units }).map(companyOtherLabel),
   };
 }
 

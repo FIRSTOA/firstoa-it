@@ -12,7 +12,10 @@ import { listDrafts, removeDraft, type StoredDraft } from './draftStorage';
 import { TestModeBand } from './ui/SendPreview';
 import { KAKAO_BADGE, confirmSummaryText, kstStamp } from './wdFormat';
 
-type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'unreturned' | 'voided';
+type Filter = 'all' | 'kakao' | 'stock' | 'notInList' | 'test' | 'confirm' | 'noConfirm' | 'unreturned' | 'company' | 'voided';
+
+/** (2026-12-23) 업체명과 다른 확인서·임대 기록 업체가 있는 보고(companyCheck.ts — 옛 응답엔 칸이 없을 수 있음) */
+const companyOthersOf = (i: WithdrawalListItem): string[] => i.companyOthers ?? [];
 
 /** (2026-12-01) 확인서 요약 — 확인서 없는 보고·블록 C 전은 null */
 const confirmOf = (i: WithdrawalListItem) => (i.confirmSummary && i.confirmSummary.docNos.length ? i.confirmSummary : null);
@@ -136,6 +139,7 @@ export default function WithdrawalListPage({
       confirm: live.filter((i) => confirmOf(i)).length,
       noConfirm: live.filter((i) => !confirmOf(i)).length,
       unreturned: unreturned.length,
+      company: live.filter((i) => companyOthersOf(i).length > 0).length,
       voided: voidedItems.length,
     }),
     [live, voidedItems, unreturned],
@@ -150,6 +154,7 @@ export default function WithdrawalListPage({
       if (filter === 'test' && !i.isTest) return false;
       if (filter === 'confirm' && !confirmOf(i)) return false;
       if (filter === 'noConfirm' && confirmOf(i)) return false;
+      if (filter === 'company' && companyOthersOf(i).length === 0) return false;
       if (!term) return true;
       return [i.company, i.companyFull, i.requester, i.author, i.reason, i.region, ...i.assetIds, ...(confirmOf(i)?.docNos ?? [])].some((v) =>
         v.toLowerCase().includes(term),
@@ -171,6 +176,7 @@ export default function WithdrawalListPage({
     { key: 'noConfirm', label: '확인서 없음', n: counts.noConfirm },
     { key: 'unreturned', label: '미회수 남음', n: counts.unreturned },
     { key: 'notInList', label: '임대리스트 없음', n: counts.notInList },
+    ...(counts.company > 0 || filter === 'company' ? [{ key: 'company' as const, label: '⚠ 업체 다름', n: counts.company }] : []),
     { key: 'test', label: '시험', n: counts.test },
     ...(counts.voided > 0 || filter === 'voided' ? [{ key: 'voided' as const, label: '취소', n: counts.voided }] : []),
   ];
@@ -374,6 +380,11 @@ export default function WithdrawalListPage({
                     </Link>
                     {i.region && <span className="wd-row-region">{i.region}</span>}
                     {i.replacesId && <span className="wd-badge tone-cat wd-row-tag">정정</span>}
+                    {!voided && companyOthersOf(i).length > 0 && (
+                      <span className="wd-badge tone-bad wd-row-tag" title={`업체명과 다른 업체: ${companyOthersOf(i).join(', ')}`}>
+                        업체 다름
+                      </span>
+                    )}
                   </td>
                   <td>
                     {devicesText(i)}

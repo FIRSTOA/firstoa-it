@@ -22,6 +22,7 @@ import {
 import PhotoLightbox from '@/components/PhotoLightbox';
 import { WITHDRAWAL_KAKAO_ROOM, WITHDRAWAL_STOCK_ENABLED } from '@/lib/withdrawal/config';
 import { confirmLineStatuses, confirmProgress, lineLabel, resolveLineRef, unitCondition } from '@/lib/withdrawal/confirmMatch';
+import { companyMismatchText, storedCompanyOthers } from '@/lib/withdrawal/companyCheck';
 import { reportDateLabel } from '@/lib/withdrawal/message';
 import { handoverOf, VOID_BY_MAX, voidNoticeText } from '@/lib/withdrawal/voidRules';
 import type {
@@ -577,6 +578,8 @@ export default function WithdrawalDetail({
   const voidItems = voided ? handoverOf({ units: r.units, stockApplied: r.stockApplied }, r.replacement) : [];
   const withConfirm = savedConfirms.length > 0;
   const outsideCount = withConfirm ? r.units.filter((u) => !resolveLineRef(savedConfirms, u.confirmLine)).length : 0;
+  // (2026-12-23) 업체명 ↔ 확인서 사본 업체·확인서 밖 기기의 임대 기록 거래처(companyCheck.ts — 목록 `업체 다름` 과 같은 함수)
+  const companyOthers = storedCompanyOthers({ company: r.company, companyFull: r.companyFull, confirms: savedConfirms, units: r.units });
 
   return (
     <div className="app wd-page wd-detail">
@@ -635,6 +638,19 @@ export default function WithdrawalDetail({
         </div>
       )}
 
+      {!voided && companyOthers.length > 0 && (
+        <div className="wd-match-warn" role="alert" style={{ marginBottom: 10 }}>
+          ⚠ {companyMismatchText(r.company, companyOthers)}.{' '}
+          {canVoid ? (
+            <>
+              잘못 올린 보고면 아래 <b>🚫 이 보고 취소하기</b>에서 이유 <b>다른 현장·업체를 잘못 고름</b>을 고른 뒤 <b>✍ 같은 사진으로 다시 쓰기</b>로 바로잡아 주세요(카톡에 정정 줄이 붙어요).
+              같은 업체가 맞으면 그대로 두세요.
+            </>
+          ) : (
+            '같은 업체가 맞는지 확인해 주세요.'
+          )}
+        </div>
+      )}
       {voided && (
         <VoidBanner
           voidedAt={r.voidedAt}

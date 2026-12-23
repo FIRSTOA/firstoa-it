@@ -45,6 +45,7 @@ import {
   type ConfirmImageBatch,
 } from '@/lib/withdrawal/confirmImageRules';
 import { confirmPickable, confirmSnapshot, findLineByKey, itLines, seqKey } from '@/lib/withdrawal/confirmLines';
+import { companyMismatchText, storedCompanyOthers } from '@/lib/withdrawal/companyCheck';
 import {
   accessoriesFor,
   checkUnitLines,
@@ -334,6 +335,8 @@ type CleanDraft = {
   confirmIds: string[];
   missing: MissingUnit[];
   note: string;
+  /** (2026-12-23) 업체가 달라도 맞아요 ☑(companyCheck.ts) */
+  companyAck: boolean;
 };
 
 /** 화면이 보내는 줄 열쇠 길이 상한(confirmLines lineKey 는 20자 안쪽) */
@@ -524,7 +527,7 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
     badUnits.sort((a, b) => a.index - b.index);
     return { ok: false, error: badUnits.map((b) => b.message).join('\n'), badUnits };
   }
-  return { ok: true, value: { reportDate, ...head, units, photoPaths, confirmIds, missing, note } };
+  return { ok: true, value: { reportDate, ...head, units, photoPaths, confirmIds, missing, note, companyAck: d.companyAck === true } };
 }
 
 /** 저장소 폴더를 서버가 다시 읽음 — 사진·확인서 그림 한 번에(§6-3 — 목록 1번) */
@@ -876,6 +879,14 @@ export async function submitWithdrawalReport(id: string, draft: WithdrawalDraft)
         ok: false,
         error: '임대리스트 기록과 맞지 않는 기기가 있어서 보내지 않았어요 — 표시된 기기를 다시 찾아 골라 주세요.',
         needRecheck,
+      };
+    }
+    // 4-3) (2026-12-23) 위 칸 업체명 ↔ 다시 읽은 확인서 업체·확인서 밖 기기의 임대 기록 거래처(companyCheck.ts). 다른데 ☑ 없으면 아무것도 안 쓰고 거절
+    const others = storedCompanyOthers({ company: d.company, companyFull: d.companyFull, confirms: ctx ? ctx.confirms : [], units });
+    if (others.length && !d.companyAck) {
+      return {
+        ok: false,
+        error: `${companyMismatchText(d.company, others)} — 업체명을 고치거나, 같은 업체가 맞으면 '업체가 달라도 맞아요'를 체크해 주세요(화면이 예전 것이면 새로 고친 뒤). 아무것도 안 보냈어요.`,
       };
     }
     if (differCount) {
