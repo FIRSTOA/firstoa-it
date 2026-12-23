@@ -3,6 +3,54 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "28218a9f2f",
+    "date": "2026-12-23",
+    "time": "11:59",
+    "subject": "업데이트 기록·CLAUDE.md — 구분 칸 · PC 모델 사양 · 확인서 출고 사양 · ChatGPT 칸",
+    "crew": []
+  },
+  {
+    "hash": "117e1105df",
+    "date": "2026-12-23",
+    "time": "11:59",
+    "subject": "AI 구독 결제 — ChatGPT 결제 화면 칸은 밀린 날을 한 번에",
+    "crew": [
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "2a9b02973f",
+    "date": "2026-12-23",
+    "time": "11:59",
+    "subject": "영업 확인서 출력 — 출고 사양은 그 자산번호의 IT재고 값, 모델명 뒤 (구분)",
+    "crew": [
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "37120774a9",
+    "date": "2026-12-23",
+    "time": "11:59",
+    "subject": "IT 재고 리스트 구분 칸 · 품목항목 PC 모델 사양 탭",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "ded5075e3d",
+    "date": "2026-12-23",
+    "time": "11:53",
+    "subject": "ITAS 통계 (/itas-stats) — 오늘·이번 주·이번 달, 접수자·IT 처리자별",
+    "crew": [
+      "developer",
+      "ui-designer",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "a3d944b19c",
     "date": "2026-12-23",
     "time": "11:28",
