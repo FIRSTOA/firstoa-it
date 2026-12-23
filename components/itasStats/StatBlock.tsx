@@ -128,14 +128,29 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
   const doneAll = data.byHandler.reduce((n, r) => n + r.done, 0);
   const doneKind = [...data.byHandlerKind.as, ...data.byHandlerKind.remote].reduce((n, r) => n + r.done, 0);
   const offKind = Math.max(0, doneAll - doneKind);
+  // 종류별 막대는 사용자가 빼라고 했지만(2026-12-23 "전체 종류별 유입경로별은 필요없어"),
+  // 그 뒤 "원격처리 건수가 안보여" — 끝낸 건이 0 이면 막대가 안 서서 접수 건수까지 화면에서 사라졌음.
+  // 그래서 **숫자 한 줄**로만 되살림(막대 아님). 값은 서버 byKind 그대로 — 새 계산 0.
+  const kRemote = data.byKind.find((r) => r.key === 'remote');
+  const kAs = data.byKind.find((r) => r.key === 'as');
   return (
     <div className="ist-stack">
       {offKind > 0 ? (
         <p className="ist-kindnote">
-          끝낸 {doneAll}건 가운데 <b>{offKind}건</b>은 AS·원격 어느 쪽인지 몰라 아래 두 그래프에 안 들어가요(대부분 종류를 담기 전의 옛 접수예요 — 시간이 지나면 줄어들어요).
+          끝낸 {doneAll}건 가운데 <b>{offKind}건</b>은 AS·원격 어느 쪽인지 몰라 아래 그래프에 안 들어가요(접수 종류 글자가 없거나 알아볼 수 없는 줄이에요 — 맨 아래 `값 글자별 건수` 표에서 실제 글자를 볼 수 있어요).
         </p>
       ) : null}
       <Panel title="📊 처리한 사람별 끝낸 건수">
+        <p className="ist-kindsum">
+          <span>
+            <i className="ist-dot" style={{ background: C_SECOND }} aria-hidden="true" />
+            📡 원격 — 접수 <b>{kRemote?.total ?? 0}</b> · 끝남 <b>{kRemote?.done ?? 0}</b>
+          </span>
+          <span>
+            <i className="ist-dot" style={{ background: C_MAIN }} aria-hidden="true" />
+            🛠 IT(AS) — 접수 <b>{kAs?.total ?? 0}</b> · 끝남 <b>{kAs?.done ?? 0}</b>
+          </span>
+        </p>
         <Legend
           items={[
             { name: '📡 원격', color: C_SECOND },

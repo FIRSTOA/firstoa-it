@@ -144,3 +144,8 @@
   .ist-hbars li{grid-template-columns:minmax(64px,96px) minmax(0,1fr) 44px; gap:8px;}
   .ist-fold{padding:8px 12px;}
 }
+
+/* 처리 그래프 제목 아래 한 줄 — 원격·IT 의 접수/끝남 숫자(막대가 0 이어도 보이게) */
+.ist-kindsum{margin:0 0 2px; display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; color:var(--ink-500); min-width:0;}
+.ist-kindsum span{display:inline-flex; align-items:center; gap:5px; white-space:nowrap;}
+.ist-kindsum b{color:var(--ink-900); font-weight:800;}
