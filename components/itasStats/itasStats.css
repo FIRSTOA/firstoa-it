@@ -96,6 +96,18 @@
 .ist-vtip-note{color:var(--ink-500); font-size:11.5px;}
 .ist-mobile-only{display:none;}
 
+/* 사람별 세로 막대 — 이름은 칸 폭에서 줄임표(전체 이름은 올림 상자), 숫자는 막대 위 */
+.ist-vplot.is-names{padding-top:22px;}
+.ist-vplot.is-names .ist-varea{flex-direction:column; justify-content:flex-end; align-items:center;}
+.ist-vplot.is-names .ist-vname{left:0; right:0; text-align:center; overflow:hidden; text-overflow:ellipsis; color:var(--ink-700);}
+.ist-vval{font-size:11.5px; font-weight:800; color:var(--ink-900); line-height:1; margin-bottom:2px; font-variant-numeric:tabular-nums;}
+.ist-cmp{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px; min-width:0;}
+/* 두 처리 그래프 위 한 줄 — 종류를 모르는 끝낸 건이 그래프에 안 든다는 안내 */
+.ist-kindnote{margin:0; font-size:12px; line-height:1.5; color:var(--ink-500); background:var(--ink-100); border:1px solid var(--ink-200); border-radius:8px; padding:7px 10px;}
+.ist-kindnote b{color:var(--ink-700);}
+.ist-stack{display:flex; flex-direction:column; gap:14px; min-width:0;}
+.ist-who-title{font-size:13.5px; font-weight:800; margin:4px 0 0; color:var(--ink-900);}
+
 .ist-pick{display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:8px;}
 .ist-pick label{display:flex; flex-direction:column; gap:3px; font-size:12px; font-weight:600; color:var(--ink-500);}
 .ist-pick input{border:1px solid var(--ink-200); border-radius:8px; padding:7px 10px; font-size:14px; font-family:inherit; min-height:38px;}
@@ -114,6 +126,7 @@
   .ist-line-label{flex:0 0 100%;}
   .ist-pc-only{display:none;}
   .ist-mobile-only{display:block;}
+  .ist-cmp{grid-template-columns:minmax(0,1fr);}
   .ist-hbars li{grid-template-columns:minmax(64px,96px) minmax(0,1fr) 44px; gap:8px;}
   .ist-fold{padding:8px 12px;}
 }

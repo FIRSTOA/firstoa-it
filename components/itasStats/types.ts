@@ -6,6 +6,8 @@
  */
 export type {
   StatRow,
+  PersonRow,
+  HandlerRow,
   TopVendor,
   FlowRow,
   ValueCount,

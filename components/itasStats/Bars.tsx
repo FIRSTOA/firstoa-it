@@ -75,7 +75,7 @@ export function HBars({ rows, emptyText, unit = '건' }: { rows: BarRow[]; empty
 
 const PLOT_H = 160;
 
-function niceTop(max: number): number {
+export function niceTop(max: number): number {
   if (max <= 4) return 4;
   const p = Math.pow(10, Math.floor(Math.log10(max)));
   for (const m of [1, 2, 4, 5, 10]) if (m * p >= max) return m * p;
@@ -86,18 +86,32 @@ function niceTop(max: number): number {
  * 세로 막대(PC) — 칸마다 쌓인 조각 + 마우스 올림 상자.
  * 핸드폰(≤640px)에서는 같은 값이 가로 막대 목록(숫자 글자 포함)으로 바뀜(CSS 로 둘 중 하나만 보임).
  */
-export function VBars({ rows, emptyText, mobileFirstNewest = true }: { rows: BarRow[]; emptyText: string; mobileFirstNewest?: boolean }) {
+export function VBars({
+  rows,
+  emptyText,
+  mobileFirstNewest = true,
+  names = false,
+  axisTop,
+}: {
+  rows: BarRow[];
+  emptyText: string;
+  mobileFirstNewest?: boolean;
+  /** 사람 이름 막대 — 라벨은 칸 폭에서 줄임표, 막대 위에 숫자 */
+  names?: boolean;
+  /** 두 그래프를 같은 눈금으로 맞출 때 넘기는 세로 축 최댓값 */
+  axisTop?: number;
+}) {
   const max = Math.max(0, ...rows.map((r) => r.total));
   if (rows.length === 0 || max === 0) return <p className="ist-empty">{emptyText}</p>;
-  const top = niceTop(max);
+  const top = axisTop && axisTop >= max ? axisTop : niceTop(max);
   const ticks = [0, top / 2, top];
-  const step = rows.length > 14 ? 5 : 1;
-  const short = (l: string) => l.replace(/^\d{4}[-./]/, '');
+  const step = !names && rows.length > 14 ? 5 : 1;
+  const short = (l: string) => (names ? l : l.replace(/^\d{4}[-./]/, ''));
   const mobileRows = mobileFirstNewest ? [...rows].reverse() : rows;
 
   return (
     <>
-      <div className="ist-vplot ist-pc-only">
+      <div className={`ist-vplot ist-pc-only${names ? ' is-names' : ''}`}>
         <div className="ist-vaxis" aria-hidden="true">
           {ticks.map((t) => (
             <span key={t} style={{ bottom: `${(t / top) * PLOT_H}px` }}>
@@ -118,6 +132,7 @@ export function VBars({ rows, emptyText, mobileFirstNewest = true }: { rows: Bar
             return (
               <div key={r.key} className={`ist-vcol${i >= rows.length / 2 ? ' is-right' : ''}`} tabIndex={0} aria-label={r.tip ?? `${r.label} ${r.total}건`}>
                 <span className="ist-varea">
+                  {names ? <span className="ist-vval">{r.total}</span> : null}
                   {h > 0 ? (
                     <span className="ist-vbar" style={{ height: `${h}px`, gap: `${gap}px` }}>
                       {drawn.map((s) => (

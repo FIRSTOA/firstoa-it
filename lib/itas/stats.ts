@@ -9,6 +9,8 @@
  *  - isTopGrade: 주요 업체(S·SS·V·VV — U3, 순서로 계산하지 않고 목록에 드는지만)
  *  - 기간(D8·D9): 한국 날짜 글자만 씀 — Date.now() 를 안 봄(오늘은 부르는 쪽이 kstYmd 로 넘김), 주 시작은 월요일
  *  - buildStatBlock / buildFlowRows / buildItasStats: 덩이 셋 + 흐름 + 글자별 표 + 뺀 것
+ *  - 사람별(접수자·IT 처리자)은 authorRowsOf·handlerRowsOf **두 함수뿐** — 전체와 종류별(as·remote)이
+ *    같은 함수를 인자만 달리해 씀(사본을 만들면 두 숫자가 갈라짐). 줄마다 top = **그 수에 이미 든** 주요 업체 몫(쌓기 막대)
  *
  * ★ 안 하는 것: DB·시트·창구 읽기, 저장, 완료한 날짜로 세기(그 칸이 없음 — D7: 접수한 달 기준 완료율).
  */
@@ -258,6 +260,18 @@ export type StatRow = {
 };
 export type TopVendor = { vendor: string; grade: string; total: number; done: number };
 
+/**
+ * 사람별 한 줄 — top = 그중 주요 업체(S·SS·V·VV) 건수.
+ * ★ top 은 **total 에 이미 든 일부**(따로 더하는 수가 아님 — 화면이 쌓기 막대로 그림). 늘 `top <= total`.
+ */
+export type PersonRow = StatRow & { top: number };
+
+/**
+ * 처리자 한 줄 — total = 맡음(사람이 [저장]한 건) · done = 끝남 · openedOnly = 열어만 본 건(§8-5 · U13).
+ * ★ top = **끝낸 것 중** 주요 업체 건수 = done 에 든 일부. 늘 `top <= done`.
+ */
+export type HandlerRow = StatRow & { openedOnly: number; top: number };
+
 export type StatBlock = {
   label: string;
   from: string;
@@ -268,8 +282,11 @@ export type StatBlock = {
   received: number;
   byKind: StatRow[];
   byRoute: StatRow[];
-  byAuthor: StatRow[];
-  byHandler: (StatRow & { openedOnly: number })[];
+  byAuthor: PersonRow[];
+  /** IT 처리자별 — 종류를 안 가린 전체(예전 그대로 + top 한 칸) */
+  byHandler: HandlerRow[];
+  /** IT 처리자별을 종류로 쪼갠 것 — as = AS 접수만 · remote = 원격 접수만(누적 시트만·모름은 어느 쪽에도 안 듦) */
+  byHandlerKind: { as: HandlerRow[]; remote: HandlerRow[] };
   /** 아직 아무도 안 맡음(처리 줄 없음) */
   noWork: number;
   /** 열어만 본 건 합계(§8-5) */
@@ -328,6 +345,54 @@ function byDescThenName(a: StatRow, b: StatRow): number {
   return a.label.localeCompare(b.label, 'ko');
 }
 
+/** 접수 중 주요 업체 수 — statOf 의 total(= members.length)에 든 일부라 늘 `top <= total` */
+function topOfMembers(members: readonly ItasStatSource[]): number {
+  return members.filter((r) => isTopGrade(r.grade)).length;
+}
+
+/**
+ * 끝낸 것 중 주요 업체 수 — ★ statOf 의 done 과 **같은 차례**(countsToward → isDoneRow)에 isTopGrade 만 더한 것이라
+ * 늘 `top <= done`. 차례를 바꾸거나 countsToward 를 빼면 쌓기 막대가 전체보다 길어짐.
+ */
+function topOfDone(members: readonly ItasStatSource[]): number {
+  return members.filter((r) => countsToward(kindOf(r)) && isDoneRow(r) && isTopGrade(r.grade)).length;
+}
+
+/**
+ * 접수자별 — 넘긴 줄을 사람 이름으로 묶기만 함(countOnly 포함 — 접수 세기라서, U10).
+ * ★ 사람별을 세는 곳은 **이 함수 하나** — 사본을 만들지 말 것. 업체명은 안 담음(D10 — 숫자뿐).
+ */
+function authorRowsOf(members: readonly ItasStatSource[]): PersonRow[] {
+  const authors = new Map<string, ItasStatSource[]>();
+  for (const r of members) {
+    const name = personOf(r.csAuthor);
+    const arr = authors.get(name);
+    if (arr) arr.push(r);
+    else authors.set(name, [r]);
+  }
+  return [...authors.entries()].map(([name, ms]) => ({ ...statOf(name, name, ms), top: topOfMembers(ms) })).sort(byDescThenName);
+}
+
+/**
+ * IT 처리자별 — 사람이 [저장]한 줄만 '맡은 건', 열기만 한 줄은 openedOnly(§8-5 · U13).
+ * ★ 넘기는 줄은 **처리 대상**(countsToward 로 거른 것)이어야 함.
+ * 전체(byHandler)와 종류별(byHandlerKind.as·remote)이 **이 함수 하나**를 인자만 달리해 씀 — 사본 금지.
+ */
+function handlerRowsOf(target: readonly ItasStatSource[]): HandlerRow[] {
+  const handlers = new Map<string, { saved: ItasStatSource[]; opened: number }>();
+  for (const r of target) {
+    if (!r.work) continue;
+    const name = personOf(r.work.handler);
+    const cur = handlers.get(name) ?? { saved: [], opened: 0 };
+    if (r.work.humanSaved) cur.saved.push(r);
+    else cur.opened += 1;
+    handlers.set(name, cur);
+  }
+  return [...handlers.entries()]
+    .map(([name, v]) => ({ ...statOf(name, name, v.saved), openedOnly: v.opened, top: topOfDone(v.saved) }))
+    .sort((a, b) => (b.total !== a.total ? b.total - a.total : b.openedOnly !== a.openedOnly ? b.openedOnly - a.openedOnly : a.label.localeCompare(b.label, 'ko')));
+}
+
 /** 덩이 하나 — 오늘·이번 주·이번 달이 **같은 함수**(§5-1) */
 export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange): StatBlock {
   const counted = countedIn(rows, range.from, range.to);
@@ -349,29 +414,15 @@ export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange
     ),
   );
 
-  const authors = new Map<string, ItasStatSource[]>();
-  for (const r of counted) {
-    const name = personOf(r.csAuthor);
-    const arr = authors.get(name);
-    if (arr) arr.push(r);
-    else authors.set(name, [r]);
-  }
-  const byAuthor = [...authors.entries()].map(([name, members]) => statOf(name, name, members)).sort(byDescThenName);
-
+  const byAuthor = authorRowsOf(counted);
   // IT 처리자 — 사람이 [저장]한 줄만 '맡은 건', 열기만 한 줄은 openedOnly(§8-5 · U13)
-  const handlers = new Map<string, { saved: ItasStatSource[]; opened: number }>();
-  for (const r of target) {
-    if (!r.work) continue;
-    const name = personOf(r.work.handler);
-    const cur = handlers.get(name) ?? { saved: [], opened: 0 };
-    if (r.work.humanSaved) cur.saved.push(r);
-    else cur.opened += 1;
-    handlers.set(name, cur);
-  }
-  const byHandler = [...handlers.entries()]
-    .map(([name, v]) => ({ ...statOf(name, name, v.saved), openedOnly: v.opened }))
-    .sort((a, b) => (b.total !== a.total ? b.total - a.total : b.openedOnly !== a.openedOnly ? b.openedOnly - a.openedOnly : a.label.localeCompare(b.label, 'ko')));
+  const byHandler = handlerRowsOf(target);
   const openedOnly = byHandler.reduce((n, h) => n + h.openedOnly, 0);
+  // 처리 건수 막대를 AS·원격 두 개로 — 같은 함수에 그 종류 줄만 넘김(누적 시트만·모름은 어느 쪽에도 안 듦)
+  const byHandlerKind = {
+    as: handlerRowsOf(target.filter((r) => kindOf(r) === 'as')),
+    remote: handlerRowsOf(target.filter((r) => kindOf(r) === 'remote')),
+  };
 
   const tops = counted.filter((r) => isTopGrade(r.grade));
   const topStat = statOf('top', '주요 업체', tops);
@@ -399,6 +450,7 @@ export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange
     byRoute,
     byAuthor,
     byHandler,
+    byHandlerKind,
     noWork: target.filter((r) => r.work === null).length,
     openedOnly,
     top: {
