@@ -3,6 +3,30 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "d8483a2dc9",
+    "date": "2026-12-23",
+    "time": "10:43",
+    "subject": "CLAUDE.md — 어사이드 루틴은 '남는 대화'에서 만들 것(AI 구독 결제)",
+    "crew": [
+      "qa-checker",
+      "deploy-check"
+    ]
+  },
+  {
+    "hash": "8bcc8e9635",
+    "date": "2026-12-23",
+    "time": "10:31",
+    "subject": "메모 — MSI 시리얼은 PC 안에 없음(실측 결론) · 쓰는 법 한 줄",
+    "crew": []
+  },
+  {
+    "hash": "ed71256d80",
+    "date": "2026-12-23",
+    "time": "10:12",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "298396a757",
     "date": "2026-12-23",
     "time": "10:09",
