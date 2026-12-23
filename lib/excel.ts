@@ -1,4 +1,5 @@
 import { CATEGORIES, SPECS, STATUSES, type Asset } from './types';
+import { gubunLabelOf } from './inventory/gubunLabel';
 
 /** 엑셀 다운로드/업로드가 공유하는 컬럼 순서. 다운로드한 파일을 그대로 업로드용 템플릿으로 쓸 수 있습니다. */
 export const EXCEL_HEADERS = [
@@ -17,6 +18,19 @@ export const EXCEL_HEADERS = [
   '새기기',
   '악성',
   '시리얼번호',
+] as const;
+
+/**
+ * 내려받기 전용 머리줄 — 모델명 뒤에 '구분'이 하나 더 있음. 템플릿·올리기는 위 EXCEL_HEADERS 그대로
+ * (올리기 파서 parseExcelRows 는 머리 글자 이름으로 칸을 찾으므로 '구분' 칸은 무시됨).
+ */
+export const EXCEL_DOWNLOAD_HEADERS = [
+  '자산번호',
+  '품목',
+  '브랜드',
+  '모델명',
+  '구분',
+  ...EXCEL_HEADERS.slice(4),
 ] as const;
 
 type ExcelRow = Record<(typeof EXCEL_HEADERS)[number], string>;
@@ -90,6 +104,12 @@ export function assetToExcelRow(asset: Asset): ExcelRow {
     악성: asset.malicious ? 'Y' : 'N',
     시리얼번호: asset.serialNo,
   };
+}
+
+/** 내려받기용 한 줄 — assetToExcelRow + 구분(구분 없는 PC 는 '구분 없음') */
+export function assetToDownloadRow(asset: Asset): ExcelRow & { 구분: string } {
+  const g = gubunLabelOf(asset);
+  return { ...assetToExcelRow(asset), 구분: g.kind === 'none' ? '구분 없음' : g.text };
 }
 
 function truthy(value: unknown): boolean {

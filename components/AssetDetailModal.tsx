@@ -10,6 +10,7 @@ import type { AsRecord } from '@/lib/as/sheet';
 import { computeRecoveryRate, computeRentalTerm, type BillingLine, type RentalHistoryEntry } from '@/lib/billing';
 import { formatWon, parseKoreanWon } from '@/lib/currency';
 import { parseHistoryEntries } from '@/lib/inventory/history';
+import { gubunLabelOf } from '@/lib/inventory/gubunLabel';
 import type { Asset } from '@/lib/types';
 import { ymdFromSheetText } from '@/lib/stockReserve/due';
 import SpecChangeDialog from './inventory/SpecChangeDialog';
@@ -337,6 +338,7 @@ export default function AssetDetailModal({
 
         <div className="detail-grid">
           <Field label="제조사" value={item.brand} />
+          <Field label="구분" value={gubunLabelOf(item).kind === 'none' ? '구분 없음' : gubunLabelOf(item).text} />
           <Field label="구입처" value={item.vendor} />
           <Field label="구매단가" value={item.purchasePrice} />
           <Field label="위치" value={item.location} />

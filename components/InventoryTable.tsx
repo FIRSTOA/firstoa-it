@@ -10,6 +10,21 @@ import { dupAssetKey } from '@/lib/inventory/assetIdDup';
 import type { Asset, RepairPendingMark } from '@/lib/types';
 import './inventory/statusIcon.css';
 import './inventory/dupAsset.css';
+import './inventory/gubunCol.css';
+import { gubunLabelOf } from '@/lib/inventory/gubunLabel';
+
+/** 구분 칸 — 노트북·데스크탑은 저장된 구분 코드, 코드가 없으면 흐린 `구분 없음` */
+function GubunCell({ item }: { item: Asset }) {
+  const g = gubunLabelOf(item);
+  if (g.kind === 'none') {
+    return (
+      <span className="gbc-none" title="사양을 적으면 저절로 정해져요">
+        구분 없음
+      </span>
+    );
+  }
+  return <>{g.text}</>;
+}
 
 // 2,800줄 가까이를 한 번에 그리면 화면이 1초쯤 멈춰서, 처음엔 앞부분만 그려 바로 보여 주고
 // 나머지는 이어서(startTransition — 그리는 동안에도 스크롤·클릭이 막히지 않게) 그립니다.
@@ -281,10 +296,11 @@ export default function InventoryTable({
               <input type="checkbox" checked={allSelected} onChange={onToggleSelectAll} aria-label="전체 선택" />
             </th>
             <th style={{ width: '78px' }} data-m="badge">예약</th>
-            <th style={{ width: '30%' }} data-m="full nolabel">사양</th>
+            <th style={{ width: '27%' }} data-m="full nolabel">사양</th>
             <th data-m="title">자산번호</th>
             <th data-m="inline">브랜드</th>
             <th data-m="inline">모델명</th>
+            <th data-m="inline">구분</th>
             {/* 좁으면 `오버홀대기` 가 한 글자씩 세로로 쪼개져서 최소 폭을 줍니다(2026-12-18) */}
             <th style={{ minWidth: '76px' }}>위치</th>
             {/* 아이콘 둘(상·✓)이 한 줄에 들어갈 만큼 — 악성·수리 배지가 있는 줄만 아래로 접힙니다 */}
@@ -332,6 +348,9 @@ export default function InventoryTable({
               </td>
               <td>{item.brand}</td>
               <td>{item.model}</td>
+              <td className="gbc-cell">
+                <GubunCell item={item} />
+              </td>
               <td>{item.location || '-'}</td>
               <td>
                 <StatusCell item={item} stocktakeConfirmations={stocktakeConfirmations} onToast={onToast} />

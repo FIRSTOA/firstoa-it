@@ -10,6 +10,7 @@ import {
   type CatalogLine,
 } from '@/lib/inventory/modelCatalogView';
 import ScreenCompareBox from './ScreenCompareBox';
+import PcModelSpecBox from './PcModelSpecBox';
 import './modelCatalog.css';
 
 const SHOW_STEP = 200;
@@ -36,6 +37,9 @@ export default function ModelCatalogPage() {
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<CatalogChip>('all');
   const [limit, setLimit] = useState(SHOW_STEP);
+  const [tab, setTab] = useState<'dict' | 'pc'>('dict');
+  // PC 모델 사양은 처음 누를 때 그리기 시작(그때 1번 읽음) — 그 뒤엔 숨기기만 해서 상태 유지
+  const [pcOpened, setPcOpened] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -80,6 +84,29 @@ export default function ModelCatalogPage() {
 
   return (
     <div className="mc-page">
+      <div className="mc-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'dict'} className={`mc-tab${tab === 'dict' ? ' on' : ''}`} onClick={() => setTab('dict')}>
+          모델 사전(인치)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'pc'}
+          className={`mc-tab${tab === 'pc' ? ' on' : ''}`}
+          onClick={() => {
+            setTab('pc');
+            setPcOpened(true);
+          }}
+        >
+          PC 모델 사양
+        </button>
+      </div>
+      {pcOpened ? (
+        <div hidden={tab !== 'pc'}>
+          <PcModelSpecBox />
+        </div>
+      ) : null}
+      <div hidden={tab !== 'dict'} className="mc-page">
       <div className="mc-intro">
         <p>
           <b>모델 이름으로 인치를 찾아 주는 사전</b>이에요. IT재고의 <b>모니터 화면크기·사양</b>과 <b>노트북 화면크기</b>가 여기서 계산돼요.
@@ -188,6 +215,7 @@ export default function ModelCatalogPage() {
           ) : null}
         </>
       )}
+      </div>
     </div>
   );
 }

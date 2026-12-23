@@ -4,9 +4,10 @@ import { useRef, useTransition, type ChangeEvent } from 'react';
 import * as XLSX from 'xlsx';
 import { bulkUpsertAssets } from '@/app/actions';
 import {
-  assetToExcelRow,
+  assetToDownloadRow,
   buildTemplateExampleRows,
   EXCEL_COLUMN_GUIDE,
+  EXCEL_DOWNLOAD_HEADERS,
   EXCEL_HEADERS,
   parseExcelRows,
 } from '@/lib/excel';
@@ -23,8 +24,8 @@ export default function ExcelActions({ items, disabled, onToast }: Props) {
   const [pending, startTransition] = useTransition();
 
   function handleDownload() {
-    const rows = items.map(assetToExcelRow);
-    const sheet = XLSX.utils.json_to_sheet(rows, { header: [...EXCEL_HEADERS] });
+    const rows = items.map(assetToDownloadRow);
+    const sheet = XLSX.utils.json_to_sheet(rows, { header: [...EXCEL_DOWNLOAD_HEADERS] });
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, 'IT재고');
     const stamp = new Date().toISOString().slice(0, 10);

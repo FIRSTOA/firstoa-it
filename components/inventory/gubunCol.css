@@ -1,0 +1,8 @@
+/* IT 재고 표 '구분' 칸 (PC) — 줄바꿈 없이 한 줄 */
+.gbc-cell {
+  white-space: nowrap;
+}
+.gbc-none {
+  color: #9ca3af;
+  font-size: 12px;
+}
