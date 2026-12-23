@@ -532,7 +532,8 @@ export function ticketFromWindow(row: ItasWindowRow): WindowTicket | null {
       via: 'feed',
       received_at: row.receivedAt,
       receipt_date: row.receiptDate,
-      cs_type: isApp ? 'IT' : '',
+      // 창구가 준 접수 종류 원문('IT'·'원격이관' 등). 안 주거나 빈 값이면 예전 그대로(앱 'IT' / 시트 '')
+      cs_type: line(row.type, 50) || (isApp ? 'IT' : ''),
       hanjo: line(row.hanjo, 100),
       paid: line(row.paid, 50),
       notes: isApp ? clean(row.notes, 4000) : '',

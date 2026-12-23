@@ -175,6 +175,11 @@ export default function CsTicketPanel({ ticket: t, hasWork }: { ticket: ItasTick
           <dd>{[t.assetNo, t.serial, t.model].filter(Boolean).join(' · ') || '-'}</dd>
         </div>
         <div>
+          {/* CS 가 준 종류 글자 그대로(다듬지 않음) — 원격 ↔ IT 를 가르는 근거라 빈 값이면 '-' 로 보여 줌 */}
+          <dt>접수 종류</dt>
+          <dd>{t.csType || '-'}</dd>
+        </div>
+        <div>
           <dt>지역 · 등급 · 한조처리{t.paid ? ' · 유무상' : ''}</dt>
           <dd>{[t.region, t.grade, t.hanjo, t.paid].filter(Boolean).join(' · ') || '-'}</dd>
         </div>

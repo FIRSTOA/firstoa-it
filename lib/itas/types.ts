@@ -176,10 +176,12 @@ export type StoredCsHandling = WindowHandling & {
   _h: string;
 };
 
-/** R1 rows[] 한 줄 중 우리가 쓰는 칸(이름 그대로 — CS _shared/itas-bridge.ts ItasFeedRow). type·itasTransfer 는 안 씀 */
+/** R1 rows[] 한 줄 중 우리가 쓰는 칸(이름 그대로 — CS _shared/itas-bridge.ts ItasFeedRow). itasTransfer 는 안 씀(이관 요청은 ③) */
 export type ItasWindowRow = {
   key: string;
   kind: 'app' | 'sheet';
+  /** 접수 종류 원문(CS 가 준 글자 — 'IT'·'원격이관' 등). 창구가 안 주면 '' → 그때는 예전처럼 cs_type 을 앱 'IT' / 시트 '' 로 씀 */
+  type: string;
   deleted: boolean;
   receivedAt: string; // ISO(UTC)
   receiptDate: string; // 'YYYY-MM-DD'
@@ -268,6 +270,7 @@ export type ItasTicketDetail = ItasListRow & {
   paid: string;
   serial: string;
   grade: string;
+  csType: string; // 접수 종류 원문(CS 가 준 글자 — 'IT'·'원격이관' 등). 창구가 안 주던 때 줄은 'IT' 또는 ''
   hanjo: string;
   route: string;
   address: string;

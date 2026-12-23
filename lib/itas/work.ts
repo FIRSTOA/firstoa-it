@@ -353,6 +353,7 @@ export async function loadItasDetail(
       paid: t.paid ?? '',
       serial: t.serial ?? '',
       grade: t.grade ?? '',
+      csType: t.cs_type ?? '',
       hanjo: t.hanjo ?? '',
       route: t.route ?? '',
       address: t.address ?? '',

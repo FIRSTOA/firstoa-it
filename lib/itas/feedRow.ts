@@ -5,7 +5,9 @@
  *  - parseHandlingReply: R2 응답 → 상태·결과 칸만. **CS 의 error·message·sheetError.message 글은 여기서 버림**(code 만 정리해 남김 — C10)
  *  - describeShape: 첫 연결 진단(M30) — 칸 이름·종류·건수만(값 0)
  *  - normHm: 시각 '9:30' → '09:30'(비교용 — M32)
- * 줄 칸 이름은 CS _shared/itas-bridge.ts ItasFeedRow 그대로(FEED_ROW_KEYS). type·itasTransfer 는 읽지 않음(창구는 IT 줄만 주고, 이관 요청은 ③).
+ * 줄 칸 이름은 CS _shared/itas-bridge.ts ItasFeedRow 그대로(FEED_ROW_KEYS). itasTransfer 는 읽지 않음(이관 요청은 ③).
+ * type(접수 종류 원문 — 'IT'·'원격이관' 등)은 읽어 ItasWindowRow.type 으로 담음: 창구는 IT 줄만 주지만 원격 ↔ IT 를 가르려면 종류 글자가 있어야 함.
+ *   값을 믿지 않고 글자 칸 규칙(text)만 거쳐 넘김 — DB 칸 길이에 맞춰 자르는 것은 normalize.ts 의 line(…, 50).
  */
 import type { HandlingField, ItasWindowRow, WindowHandling } from './types';
 
@@ -144,6 +146,8 @@ export function parseWindowRow(raw: unknown): ItasWindowRow | null {
   return {
     key,
     kind,
+    // 접수 종류 원문. 글자가 아니면 ''(= 안 준 것과 같게), 아주 긴 값만 넉넉히 자름(DB 칸 길이는 normalize 의 line(…, 50))
+    type: text(raw.type).slice(0, 200),
     deleted,
     receivedAt,
     receiptDate,
