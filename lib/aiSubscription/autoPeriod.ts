@@ -54,18 +54,27 @@ export function recentPeriod(today: string): AiAutoPeriod {
   return { from: addDaysYmd(today, 1 - AI_AUTO_RECENT_DAYS), to: today };
 }
 
-/** 밀린 날 — 최근 기간 앞 60일 안에서 처음으로 안 읽은 날부터 13일 안의 마지막 안 읽은 날까지. 없으면 null */
-export function latePeriod(read: ReadonlySet<string>, today: string): AiAutoPeriod | null {
+/** 밀린 날 — 최근 기간 앞 60일 안에서 처음으로 안 읽은 날부터 maxDays(기본 13일) 안의 마지막 안 읽은 날까지. 없으면 null */
+export function latePeriod(read: ReadonlySet<string>, today: string, maxDays: number = AI_AUTO_LATE_DAYS): AiAutoPeriod | null {
   const last = addDaysYmd(today, -AI_AUTO_RECENT_DAYS);
   let from: string | null = null;
   let to = '';
   for (let d = addDaysYmd(today, -AI_AUTO_LOOKBACK_DAYS); d <= last; d = addDaysYmd(d, 1)) {
     if (read.has(d)) continue;
     from ??= d;
-    if (d > addDaysYmd(from, AI_AUTO_LATE_DAYS - 1)) break;
+    if (d > addDaysYmd(from, maxDays - 1)) break;
     to = d;
   }
   return from ? { from, to } : null;
+}
+
+/**
+ * 메일함마다 밀린 날(2026-12-23) — ChatGPT 결제 화면은 날짜로 검색하는 메일함이 아니라 **청구서 목록 한 장**이라
+ * 한 번 열면 밀린 기간이 다 보임 → 13일씩 나누지 않고 60일 안 밀린 날 전체를 한 번에 맡김(사용자 "밀린날을 메우는중 계속 뜨네").
+ * 메일함(지메일·다음메일)은 검색 결과가 잘려 빠지지 않게 예전처럼 13일씩.
+ */
+export function lateFor(box: AiAutoBox, read: ReadonlySet<string>, today: string): AiAutoPeriod | null {
+  return latePeriod(read, today, box === AI_BOX_CHATGPT ? AI_AUTO_LOOKBACK_DAYS : AI_AUTO_LATE_DAYS);
 }
 
 /** 이 날까지 빈 날 없이 읽음(어제가 가장 늦음). 60일 앞부터 이미 비었으면 null */

@@ -6,7 +6,7 @@ import 'server-only';
  */
 import { AI_AUTO_LOOKBACK_DAYS, AI_AUTO_MODE, AI_DAILY_PROMPT_VERSION, type AiAutoMode } from './autoConfig';
 import { autoHealth, daysMissedOf } from './autoHealth';
-import { knownBoxes, lastFinished, latePeriod, overdueServices, readDaysOf, readThrough } from './autoPeriod';
+import { knownBoxes, lastFinished, lateFor, overdueServices, readDaysOf, readThrough } from './autoPeriod';
 import { countOpenHolds, listBoxes, listHolds, listRuns, readLastFinished, readSignalsSince, type AiBoxRow, type AiHoldRow } from './autoStore';
 import { AI_AUTO_BOXES } from './autoTypes';
 import type { AiAutoBox, AiAutoBoxView, AiAutoHold, AiAutoRun, AiAutoStatus, AiAutoSummary } from './autoTypes';
@@ -46,7 +46,7 @@ function viewBoxes(today: string, mode: 'test' | 'on', runs: readonly AiAutoRun[
       done: seen ? seen.done : null,
       why: seen?.why ?? '',
       readTo: read ? readThrough(read, today) : null,
-      late: read ? latePeriod(read, today) : null,
+      late: read ? lateFor(box, read, today) : null,
       daysMissed: daysMissedOf(box, runs, mode, today),
       updatedAt: row?.updatedAt ?? '',
     };

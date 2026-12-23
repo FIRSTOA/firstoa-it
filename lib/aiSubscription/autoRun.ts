@@ -10,7 +10,7 @@ import 'server-only';
  */
 import { AI_AUTO_BY, AI_AUTO_LOOKBACK_DAYS } from './autoConfig';
 import { collapseCopies, placeRows } from './autoCopies';
-import { chatgptDay, extraSearches, knownBoxes, lastFinished, latePeriod, overdueServices, readDaysOf, recentPeriod, type AiOverdueService } from './autoPeriod';
+import { chatgptDay, extraSearches, knownBoxes, lastFinished, lateFor, overdueServices, readDaysOf, recentPeriod, type AiOverdueService } from './autoPeriod';
 import { decideRows, type AiPolicyRow } from './autoPolicy';
 import { addBoxes, emptyCounts, finishRun, insertHolds, insertRun, listBoxes, listRuns, readHeldKeys, type AiBoxRow } from './autoStore';
 import { AI_BOX_CHATGPT, AI_BOX_NEW, mailboxOfBox } from './autoTypes';
@@ -64,7 +64,7 @@ export async function loadAutoPlan(today: string, mode: 'test' | 'on'): Promise<
     mode,
     key: `${today}.${lastFinished(runs, mode)?.id ?? '0'}`,
     recent: recentPeriod(today),
-    boxes: due.map((box) => ({ box, late: latePeriod(readDaysOf(box, runs, batches, today), today) })),
+    boxes: due.map((box) => ({ box, late: lateFor(box, readDaysOf(box, runs, batches, today), today) })),
     extra: extraSearches(overdue, runs, mode),
     overdue,
     runs,
@@ -206,7 +206,7 @@ export async function runAuto(input: { text: string; planKey: string | null; tod
       if (!b.done) return false;
       if (b.box === AI_BOX_NEW) return true;
       const me: AiAutoRun = { id: 'now', day: today, createdAt: '', mode: 'on', status: 'saved', complete: true, promptVersion: null, boxes, missed: 0, counts, holdReasons: [], code: '', batchId: null };
-      return latePeriod(readDaysOf(b.box, [...plan.runs, me], plan.batches, today), today) === null;
+      return lateFor(b.box, readDaysOf(b.box, [...plan.runs, me], plan.batches, today), today) === null;
     });
   }
 }
