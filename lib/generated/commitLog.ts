@@ -3,6 +3,39 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "098ea83b35",
+    "date": "2026-12-23",
+    "time": "12:40",
+    "subject": "예약 — 같이 예약한 기기 한 번에 고르기 · 출고예상일 묶음 고치기",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "b93f163b83",
+    "date": "2026-12-23",
+    "time": "12:40",
+    "subject": "ITAS 통계 — 처리 건수를 IT(AS)·원격 두 그래프로, S급 이상은 쌓아서",
+    "crew": [
+      "developer",
+      "ui-designer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "f4138f1d0f",
+    "date": "2026-12-23",
+    "time": "12:10",
+    "subject": "설계 — 예약 묶음 한 번에 고르기 · 출고예상일 묶음 고치기",
+    "crew": [
+      "feature-planner"
+    ]
+  },
+  {
     "hash": "248df36eeb",
     "date": "2026-12-23",
     "time": "12:10",
