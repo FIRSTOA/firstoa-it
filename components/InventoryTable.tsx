@@ -115,12 +115,17 @@ function ReserveCell({
   onReserve,
   onCancelReservation,
   onEditReserve,
+  batchSize,
+  onSelectBatch,
 }: {
   item: Asset;
   disabled: boolean;
   onReserve: (item: Asset) => void;
   onCancelReservation: (item: Asset) => void;
   onEditReserve: (item: Asset) => void;
+  /** 같은 업체·출고일로 예약된 대수(이 줄 포함) — 2 이상일 때만 셋째 칩 */
+  batchSize: number;
+  onSelectBatch?: (item: Asset) => void;
 }) {
   if (!item.reservedBy) {
     return (
@@ -152,6 +157,17 @@ function ReserveCell({
         <button type="button" className="chip" title="업체명·출고일 고치기" disabled={disabled} onClick={() => onEditReserve(item)}>
           ✎
         </button>
+        {batchSize >= 2 && onSelectBatch && (
+          <button
+            type="button"
+            className="chip rsv-chip-batch"
+            title={`같은 업체·출고일로 예약된 ${batchSize}대를 한 번에 고릅니다`}
+            disabled={disabled}
+            onClick={() => onSelectBatch(item)}
+          >
+            같은 업체·출고일 {batchSize}대
+          </button>
+        )}
       </div>
     </div>
   );
@@ -238,6 +254,9 @@ type Props = {
   onReserve: (item: Asset) => void;
   onCancelReservation: (item: Asset) => void;
   onEditReserve: (item: Asset) => void;
+  /** 이 줄이 속한 "같은 업체·출고일" 예약 묶음 대수(전체 목록 기준, 없으면 0) */
+  reserveBatchSize?: (item: Asset) => number;
+  onSelectReserveBatch?: (item: Asset) => void;
   onViewDetail: (item: Asset) => void;
   onRequestRepair: (item: Asset) => void;
   stocktakeConfirmations: Record<string, StocktakeConfirmation>;
@@ -260,6 +279,8 @@ export default function InventoryTable({
   onReserve,
   onCancelReservation,
   onEditReserve,
+  reserveBatchSize,
+  onSelectReserveBatch,
   onViewDetail,
   onRequestRepair,
   stocktakeConfirmations,
@@ -365,6 +386,8 @@ export default function InventoryTable({
                   onReserve={onReserve}
                   onCancelReservation={onCancelReservation}
                   onEditReserve={onEditReserve}
+                  batchSize={item.reservedBy ? (reserveBatchSize?.(item) ?? 0) : 0}
+                  onSelectBatch={onSelectReserveBatch}
                 />
               </td>
               <td>

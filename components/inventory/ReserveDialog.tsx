@@ -16,7 +16,8 @@ import './reserveDialog.css';
  */
 export type ReserveDialogState =
   | { mode: 'reserve' | 'bulk'; items: Asset[] }
-  | { mode: 'edit'; item: Asset };
+  // edit 는 한 대(`✎`)나 같은 업체·출고일 묶음 여러 대 — 설계 2026-12-23-reserve-batch §4-5
+  | { mode: 'edit'; items: Asset[] };
 
 export type ReserveDialogValues = { by: string; client: string; due: string };
 export type ReserveDialogResult = { done: boolean; note?: string };
@@ -63,11 +64,11 @@ function itemsLabel(items: Asset[]): string {
 
 export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
   const isEdit = state.mode === 'edit';
-  const editItem = state.mode === 'edit' ? state.item : null;
+  const editFirst = state.mode === 'edit' ? (state.items[0] ?? null) : null;
   const [mounted, setMounted] = useState(false);
-  const [client, setClient] = useState(editItem?.reserveDue?.client ?? '');
+  const [client, setClient] = useState(editFirst?.reserveDue?.client ?? '');
   const [by, setBy] = useState('');
-  const [due, setDue] = useState(editItem?.reserveDue?.due ?? '');
+  const [due, setDue] = useState(editFirst?.reserveDue?.due ?? '');
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -94,8 +95,34 @@ export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
 
   if (!mounted) return null;
 
-  const items = state.mode === 'edit' ? [state.item] : state.items;
-  const title = isEdit ? '✎ 예약 고치기' : state.mode === 'bulk' ? `${items.length}대 예약` : '기기 예약';
+  const items = state.items;
+  const multiEdit = isEdit && items.length > 1;
+  const title = isEdit
+    ? multiEdit
+      ? `✎ ${items.length}대 예약 고치기`
+      : '✎ 예약 고치기'
+    : state.mode === 'bulk'
+      ? `${items.length}대 예약`
+      : '기기 예약';
+  // 예약자(읽기 전용) — 여럿이면 `예약자 2명 (홍길동 · 김철수)`
+  const reserverNames: string[] = [];
+  if (isEdit) {
+    const seenNames = new Set<string>();
+    for (const it of items) {
+      const n = (it.reservedBy ?? '').trim();
+      const k = n.replace(/\s+/g, '').toLowerCase();
+      if (!n || seenNames.has(k)) continue;
+      seenNames.add(k);
+      reserverNames.push(n);
+    }
+  }
+  const reserverText =
+    reserverNames.length > 1 ? `예약자 ${reserverNames.length}명 (${reserverNames.join(' · ')})` : (reserverNames[0] ?? '');
+  // 묶음 안에 글자가 조금 다른 업체명·출고일이 섞였나(띄어쓰기 등) — 저장하면 위 칸 글자로 통일됨
+  const mixedValues =
+    multiEdit &&
+    (new Set(items.map((it) => (it.reserveDue?.client ?? '').trim())).size > 1 ||
+      new Set(items.map((it) => (it.reserveDue?.due ?? '').trim())).size > 1);
 
   async function submit() {
     if (busy) return;
@@ -168,8 +195,8 @@ export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
         {isEdit ? (
           <div className="rsv-field rsv-fixed">
             <span>예약자</span>
-            <b>{editItem?.reservedBy}</b>
-            <small>예약자는 시트 칸이라 여기서 못 고쳐요 — 바꾸려면 예약을 취소하고 다시 걸어 주세요.</small>
+            <b>{reserverText}</b>
+            <small>예약자는 여기서 못 고쳐요 — 바꾸려면 예약을 취소하고 다시 걸어 주세요.</small>
           </div>
         ) : (
           <label className="rsv-field">
@@ -204,19 +231,27 @@ export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
               disabled={busy}
               onChange={(e) => setBy(e.target.value)}
             />
-            {editItem?.reserveDue?.by && (
+            {!multiEdit && editFirst?.reserveDue?.by && (
               <small>
-                마지막으로 적은 사람: {editItem.reserveDue.by}
-                {editItem.reserveDue.at ? ` · ${editItem.reserveDue.at.slice(0, 16).replace('T', ' ')}` : ''}
+                마지막으로 적은 사람: {editFirst.reserveDue.by}
+                {editFirst.reserveDue.at ? ` · ${editFirst.reserveDue.at.slice(0, 16).replace('T', ' ')}` : ''}
               </small>
             )}
           </label>
         )}
 
+        {mixedValues && (
+          <div className="rsv-note">
+            묶음 안에 글자가 조금 다른 업체명·출고일이 있어요 — 저장하면 위에 적힌 글자로 모두 똑같이 바뀌어요.
+          </div>
+        )}
+
         <div className="rsv-note">
-          {isEdit
-            ? '구글시트는 안 건드리고 이 앱에만 저장해요.'
-            : '업체명·출고일은 이 앱에만 저장돼요(구글시트에는 예약자·예약일만 적혀요).'}
+          {multiEdit
+            ? `업체명을 바꾸면 이 ${items.length}대가 모두 바뀌어요. 일부만 저장되면 그 줄만 옛 업체명으로 남아 묶음이 둘로 갈라져요. 이 앱에만 저장해요.`
+            : isEdit
+              ? '구글시트는 안 건드리고 이 앱에만 저장해요.'
+              : '업체명·출고일은 이 앱에만 저장돼요(구글시트에는 예약자·예약일만 적혀요).'}
         </div>
 
         {error && (

@@ -281,6 +281,12 @@
   `outboundClear.shouldReleaseReservation` 의 같은 제한은 **2026-12-22 `OUTBOUND_CLEAR_RESERVATION` 을 켜면서 같이 고침**(`!inventoryWritesToDb('reserve') &&` — `apply.ts` ③ 과 같은 모양, 시트로 되돌리면 두 거절이 같이 돌아옴).
   설명서 `docs/inventory.ts` 는 원래 "다섯 품목"이라고 적고 있었음 — **코드가 설명서와 어긋나 있던 것**이라 고칠 글 없음. 영업웹에는 알릴 것(형식은 그대로, 전에 409 이던 요청이 이제 성공).
 - IT 화면 일괄 예약 = 서버 액션 한 번 **최대 10대**(`RESERVE_IT_BATCH_MAX` — 쓰기 분당 한도), 차례로, quota 면 남은 건 멈춤. `app/page.tsx maxDuration 60`.
+- **같이 예약한 기기 한 번에 고르기 · 묶음 출고일 고치기**(2026-12-23, 설계 `docs/tasks/2026-12-23-reserve-batch.md` **두 번째 판 §0 결정 표가 본문보다 우선**. 사용자 "예약도 입고처럼 같이 예약한거 한번에 선택할수있게" + 답: 묶는 기준 **업체명·출고일이 같은 것** · 출고일 묶음 고치기도 같이). **SQL 0 · 새 표·새 칸 0 · 구글시트 호출 0 · 바깥 쓰기 0.**
+  - 묶는 규칙은 순수 `lib/stockReserve/reserveBatch.ts` **한 곳**(값 import 는 `rules.nameKey` 하나): `batchKeyOf` = `nameKey(업체명) + '\n' + 출고일`, **업체명이 비면 `''`**(칩 숨김 — 업체명 없는 예약이 한 덩이로 뭉치지 않게). `countReserveBatches(items)` → `Map<string, number>` — **반드시 거른 `visibleItems` 가 아니라 전체 `items`**(입고 `countBatchSizes` 와 같은 규칙, 서버 질의 0). 칩은 2대 이상일 때만.
+  - 칩은 **고르기만** 함(서버 호출 0 — 바로 취소하지 않음). 취소 확인 창은 한 묶음을 통째로 골랐을 때만 업체명·출고일을 보여 주고, 섞였으면 예전 글 그대로.
+  - **묶음 출고일·업체명 고치기 = `setReserveDues`**(`app/inventoryReserveActions.ts` — 첫 줄 `requireUser` + 같은 사이트, `revalidatePath` 0). 쓰는 곳은 표식 `it_stock_reserve_marks` 뿐(`store.writeDueMark` — **구글시트·`applyReservation`·`listAllAssets` 안 부름**). 줄마다 **조건부**(화면이 본 `seenUpdatedAt`·예약자·예약일과 같을 때만), 0줄이면 `changed`(남의 예약 안 덮음), 한 요청 **20대**(`RESERVE_DUE_BATCH_MAX`), `no_column`(SQL 64번 전)·`no_table` 이면 **루프 중단**. 기존 `setReserveDue`(단건)·`reserveAssets`·`cancelReservations`·`applyReservation` **diff 0**.
+  - 창은 기존 `ReserveDialog` 를 넓힘(`edit` 가 `{item}` → `{items: Asset[]}`) — **다섯째 창을 만들지 말 것**. 부르는 네 자리 중 `✎` 한 곳만 바뀜, 한 대면 예전 단건 길 그대로. `askBatch` 에 `'출고일 고치기'` + 최대 대수 인자(기본값 10 유지).
+  - 알고 감: 영업웹은 표식을 **최대 60초 뒤**에 봄(단건 `✎` 와 같은 성질 — 12-21 메모 그대로) · 20대면 Supabase 왕복 최대 40번(구글 0) · 같은 자산번호가 두 줄이면 뒤 줄은 `changed` 로 실패(안 덮음) · 부분 실패하면 **못 한 줄만 창에 남음**(다시 [저장]) · ☑ 로 업체명을 같이 바꾸면 묶음이 안 흩어짐. integration-rules 통과 · qa-checker 통과(2026-12-23).
 - 읽기 창구 serve.ts 는 표식(`readMarks`)을 같이 읽고, 60초 재사용 전에 `lastChangedAt()` 이 읽기 시작보다 새로우면(10초 바닥) 다시 읽음.
 
 #### 예약에 업체명·출고예상일 더하기 — 2026-12-18
@@ -599,7 +605,13 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   `components/itasStats/types.ts` 는 **`lib/itas/stats.ts` re-export 한 줄** — 거기에 새 타입 선언을 만들지 말 것.
 - 메뉴 = `Shell.tsx SIDEBAR_SECTIONS` ITAS 묶음 'IT 운영 보고서' 다음 한 줄. **`tabForPath` 는 안 고쳐도 됨**(`p.startsWith('/itas')` 가 `/itas-stats` 도 잡음). 주소를 `/itas/stats` 로 하지 않은 까닭 = `/itas/[id]` 를 가리지 않게. 위 메뉴 탭은 **안 더함**(1280px 자리 없음).
 - 숫자 어긋남(정상): FIRSTOA CS 탭(네 탭이 안 옴·기준 다름) · ITAS 목록 칩·홈(기간 창·깃발) · IT 운영 보고서(창구 live·CS_FROM 이후·누적 시트 줄 제외). 화면 맨 아래 상자에 적음.
-- 안 한 것: 업체별 통계(사용자가 안 고름 — `vendor` 를 주요 업체 밖에선 읽지도 않음) · 처리여부별 표 · 엑셀 내려받기 · 그래프 · 인쇄 · 처리 시간 통계(start/end 가 거의 빔) · 집계 표·뷰.
+- **그래프**(2026-12-23 같은 날 두 번 바뀜 — 사용자 "전부 그래프로" → "접수자 처리자 위주로 세로 막대" → "**원격, it 두개로 나누고 각각 그래프에서 s급이상은 다른색막대로 같이**"): 순수 CSS div 막대 `components/itasStats/Bars.tsx`(차트 라이브러리 **안 씀** — 묶음 크기). 접수자 그래프 하나 + 처리자 그래프 둘(`byHandlerKind.as`·`.remote`) 나란히.
+  - **S급은 쌓기(stacked)** — `top` 은 `total`(접수자)·`done`(처리자)에 **든 일부**라 나란히 두면 두 번 세어짐. 아래 조각 `min(max(top,0), 전체)` · 위 조각 `max(전체 − 아래, 0)` → 합이 늘 전체. `그 밖 n명` 칸도 조각별로 따로 합산.
+  - 색 = **IT(AS) `--indigo-600` · 원격 `--amber-600` · 그 밖 `--ink-400`**(dataviz validator 로 색각이상 검사 — indigo↔ink-400 ΔE 25.0 · amber↔ink-400 ΔE 17.8 전 유형 PASS, 회색은 흰 배경 대비 2.56 이라 **막대 위 숫자 라벨이 면제 조건** — 라벨을 지우지 말 것). 그래프마다 범례 필수. 흐름 그래프의 AS=indigo·원격=amber 는 그대로.
+  - 회색 칠하는 줄은 **열쇠로 판정**(`GREY_KEYS` — `kindLabel`·`routeLabel` **글자로 보지 말 것**). PC 세로(`VBars`) ↔ 핸드폰 가로(`HBars`)는 `.ist-pc-only`/`.ist-mobile-only`.
+  - **두 처리 그래프 done 합 < 기존 `byHandler` done** 이 정상 — `ledger`(누적 시트만)·`unknown`(종류 모름 = 배포 90일 전 옛 줄)은 어느 쪽에도 안 듦. 끝낸 건 0 인 사람은 그 그래프에서 빠짐. 설명서 FAQ 에 적어 둠.
+  - **종류별·유입별 막대는 사용자가 빼라고 함**(2026-12-23 "전체 종류별 유입경로별은 필요없어") — 서버 `byKind`·`byRoute` 값은 그대로 두고 화면만 지움. 되살리지 말 것.
+- 안 한 것: 업체별 통계(사용자가 안 고름 — `vendor` 를 주요 업체 밖에선 읽지도 않음) · 처리여부별 표 · 엑셀 내려받기 · 인쇄 · 처리 시간 통계(start/end 가 거의 빔) · 집계 표·뷰.
 - **로그인 붙일 때 같이 막을 곳**: `app/itas-stats/actions.ts` 전부(이미 `requireUser`) · `/itas-stats` 화면(업체명·접수자·처리자 이름이 나감).
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)
 

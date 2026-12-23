@@ -7,15 +7,18 @@
  * 'use server' 파일이라 async 함수만 export(타입은 허용).
  */
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { applyReservation, type ApplyReservationFail } from '@/lib/stockReserve/apply';
 import { cleanClientName, dueStateOf, kstTodayNow, parseDueDate, ymdFromSheetText } from '@/lib/stockReserve/due';
+import { RESERVE_DUE_BATCH_MAX } from '@/lib/stockReserve/reserveBatch';
 import { assetKeyOf } from '@/lib/stockReserve/rules';
 import { writeDueMark } from '@/lib/stockReserve/store';
 import { RESERVE_BY_MAX_IT, RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import type { ReserveDueMark } from '@/lib/types';
 import { requireUser } from '@/lib/auth/session';
+import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 
 export type ReserveItemFailure = { assetId: string; message: string };
 
@@ -247,4 +250,135 @@ export async function setReserveDue(input: SetReserveDueInput): Promise<SetReser
     return { ok: false, code: 'no_due_column', message: '업체명·출고일을 담을 칸이 아직 없어요 — SQL 순서표 64번 실행 뒤에 쓸 수 있어요.' };
   }
   return { ok: false, code: 'error', message: '저장하지 못했어요 — 잠시 뒤 다시 해 주세요.' };
+}
+
+// ───────── 업체명·출고예상일 **묶음**으로 고치기 (설계 docs/tasks/2026-12-23-reserve-batch.md §4-5 · D16~D18) ─────────
+
+/** 묶음 고치기에 넘길 기기 하나 — 칸은 단건 `SetReserveDueInput` 에서 바꾸는 값(client·due·by)만 뺀 것 */
+export type SetReserveDuesItem = {
+  assetId: string;
+  category: string;
+  /** 화면이 본 시트 예약자 · 예약일(시트에 보이는 글자 그대로) · 표식 줄의 updated_at 글자 그대로(줄이 없으면 '') */
+  seenBy: string;
+  seenReservedOn: string;
+  seenUpdatedAt: string;
+};
+
+/** 묶음 전체에 똑같이 들어가는 값 */
+export type SetReserveDuesValues = {
+  client: string;
+  /** 'YYYY-MM-DD' 또는 '' (비우면 출고일 없음으로) */
+  due: string;
+  /** 바꾸는 분 이름 */
+  by: string;
+};
+
+/**
+ * 성공한 줄의 새 표식. 화면이 `selectionKeyOf(category, assetId)` 로 열쇠를 만들어 `dueOverrides` 에 넣습니다 —
+ * 선택 열쇠 꼴을 서버에 사본으로 두지 않으려고 설계 §4-5 의 `marks[{key, mark}]` 를 **두 칸으로** 줍니다(값은 같음).
+ */
+export type ReserveDueMarkRef = ReserveItemRef & { mark: ReserveDueMark };
+
+export type SetReserveDuesResult = {
+  /** 하나도 안 틀리고 끝까지 갔나 */
+  ok: boolean;
+  /** 실제로 저장된 건수 */
+  done: number;
+  /**
+   * 지금은 **늘 0** — 표식 줄은 저장할 때마다 고친 사람·때(due_by·due_at)를 다시 쓰므로 "이미 그 상태"가 없습니다.
+   * 예약 걸기·풀기 결과(`ReserveBatchResult`)와 같은 모양으로 화면이 다룰 수 있게 칸만 둡니다.
+   */
+  unchanged: number;
+  failed: ReserveItemFailure[];
+  /** 끝난 기기 — 화면이 **이것만** 선택·창 목록에서 뺍니다(실패·시도 못 한 기기는 남아 다시 누를 수 있게) */
+  handled: ReserveItemRef[];
+  marks: ReserveDueMarkRef[];
+  /** 요청 자체를 거절했거나, 더 해 봐야 다 같은 까닭으로 막힐 때(칸 없음·표 없음) 멈춘 이유 */
+  error?: string;
+};
+
+function duesError(error: string): SetReserveDuesResult {
+  return { ok: false, done: 0, unchanged: 0, failed: [], handled: [], marks: [], error };
+}
+
+/**
+ * 예약의 업체명·출고예상일을 **여러 대 한 번에** 바꾸기 — 단건 `setReserveDue` 와 **같은 길**(`store.writeDueMark`)을 차례로 부릅니다.
+ * **구글시트를 전혀 안 읽고 안 씀**(sheets.ts·applyReservation·writeReservation·잠금·enqueueOutbox import 0) · `revalidatePath` 0
+ * (화면이 돌려받은 표식으로 덮음 — 단건과 같음).
+ *
+ * 줄마다 **그 줄이 본 값**(seenUpdatedAt·seenBy·seenReservedOn)을 보내므로, 그 사이 바뀐 줄만 따로 실패합니다.
+ * 아래 실패 문구는 단건 `setReserveDue` 와 **글자가 같아야 합니다**(한쪽만 고치지 말 것).
+ *
+ * 알고 감: 같은 자산번호가 두 줄이면 표식은 자산번호 하나당 한 줄이라 뒤 줄이 `changed` 로 실패합니다(덮어쓰지는 않음 — 단건과 같은 성질).
+ */
+export async function setReserveDues(items: SetReserveDuesItem[], values: SetReserveDuesValues): Promise<SetReserveDuesResult> {
+  await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return duesError('이 앱 화면에서만 할 수 있어요.');
+  if (DATA_SOURCE !== 'sheets' || !isSupabaseConfigured()) return duesError('지금은 예약 기능이 꺼져 있어요.');
+  if (!Array.isArray(items) || items.length === 0) return duesError('고칠 예약이 없어요.');
+  if (items.length > RESERVE_DUE_BATCH_MAX) return duesError(`한 번에 ${RESERVE_DUE_BATCH_MAX}대까지 — 나눠서 눌러 주세요.`);
+
+  const by = textOf(values?.by).trim();
+  if (!by || by.length > RESERVE_BY_MAX_IT) return duesError('바꾸는 분 이름을 적어 주세요(50자까지).');
+  const client = cleanClientName(values?.client);
+  if (!client.ok) return duesError('업체명을 입력해 주세요(60자까지, 줄바꿈 없이).');
+  // 고치기는 이미 지난 날짜도 그대로 둘 수 있게 과거 허용(업체명만 고칠 때) — 단건과 같은 규칙
+  const due = parseDueDate(values?.due, kstTodayNow(), { allowPast: true });
+  if (!due.ok) return duesError('출고예상일은 1년 안의 날짜로 적어 주세요(비워도 돼요).');
+
+  const failed: ReserveItemFailure[] = [];
+  const handled: ReserveItemRef[] = [];
+  const marks: ReserveDueMarkRef[] = [];
+  let done = 0;
+  let error: string | undefined;
+
+  for (const item of items) {
+    const assetId = textOf(item?.assetId).trim();
+    const category = textOf(item?.category).trim();
+    const seenBy = textOf(item?.seenBy).trim();
+    if (!assetId || !category || !seenBy) {
+      failed.push({ assetId, message: '예약 정보를 알 수 없어요 — 🔄 뒤 다시 해 주세요.' });
+      continue;
+    }
+    const reservedOn = ymdFromSheetText(item?.seenReservedOn);
+    const r = await writeDueMark(
+      {
+        assetKey: assetKeyOf(assetId),
+        assetId,
+        category,
+        byName: seenBy,
+        reservedOn,
+        clientName: client.value,
+        dueDate: due.value,
+        dueBy: by,
+      },
+      textOf(item?.seenUpdatedAt),
+      reservedOn !== '',
+    );
+    if (r.kind === 'ok') {
+      done++;
+      handled.push({ assetId, category });
+      marks.push({ assetId, category, mark: dueMarkOf(r.row) });
+      continue;
+    }
+    if (r.kind === 'changed') {
+      failed.push({ assetId, message: '그 사이 예약이 바뀌었어요 — 🔄 뒤 다시 해 주세요.' });
+      continue;
+    }
+    if (r.kind === 'no_reserved_on') {
+      failed.push({ assetId, message: '이 예약은 예약일을 알 수 없어요. 예약을 취소하고 다시 걸어 주세요.' });
+      continue;
+    }
+    if (r.kind === 'no_column' || r.kind === 'no_table') {
+      // 남은 줄도 다 같은 까닭으로 막힙니다 — 헛된 DB 왕복을 안 하려고 멈춤(시도 안 한 줄은 선택에 그대로 남음)
+      error = '업체명·출고일을 담을 칸이 아직 없어요 — SQL 순서표 64번 실행 뒤에 쓸 수 있어요.';
+      break;
+    }
+    failed.push({ assetId, message: '저장하지 못했어요 — 잠시 뒤 다시 해 주세요.' });
+  }
+
+  const out: SetReserveDuesResult = { ok: !error && failed.length === 0, done, unchanged: 0, failed, handled, marks };
+  if (error) out.error = error;
+  return out;
 }

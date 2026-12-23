@@ -15,9 +15,18 @@ import {
   cancelReservations,
   reserveAssets,
   setReserveDue,
+  setReserveDues,
   type ReserveBatchResult,
 } from '@/app/inventoryReserveActions';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
+import {
+  batchKeyOf,
+  batchLabelOf,
+  countReserveBatches,
+  pickReserveBatch,
+  RESERVE_DUE_BATCH_MAX,
+  type ReserveBatchLabel,
+} from '@/lib/stockReserve/reserveBatch';
 import type { DataSource } from '@/lib/dataSource';
 import {
   filterAssets,
@@ -84,6 +93,16 @@ function selectionKey(item: Asset): string {
   return selectionKeyOf(item.category, item.assetId);
 }
 
+/** 묶음 한 줄 — `OO상사 · 2026-12-26` (출고일이 없으면 `출고일 없음`) */
+function batchHead(l: ReserveBatchLabel): string {
+  return `${l.client} · ${l.due || '출고일 없음'}`;
+}
+
+/** 예약자가 둘 이상이면 ` · 예약자 2명 (홍길동 · 김철수)`, 한 명이면 빈 글자 */
+function batchReservers(l: ReserveBatchLabel): string {
+  return l.reservers.length > 1 ? ` · 예약자 ${l.reservers.length}명 (${l.reservers.join(' · ')})` : '';
+}
+
 /** 예약·취소 결과 → 알림 문구(설계 §6-2). verb = '예약' | '취소' */
 function reserveResultToast(r: ReserveBatchResult, verb: '예약' | '취소'): { text: string; kind: 'default' | 'warn' | 'error' } {
   if (r.error) return { text: r.error, kind: 'error' };
@@ -144,6 +163,8 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
 
   // 자산번호가 겹친 줄 — 전체 목록으로 한 번만 셈(서버 질의 0). 규칙은 lib/inventory/assetIdDup 한 곳.
   const dupKeys = useMemo(() => dupAssetKeySet(items), [items]);
+  // 같은 업체·출고일로 예약된 대수 — **전체 items** 로 셈(거른 목록 아님 — 거르기를 걸어도 숫자가 안 바뀌게). 서버 질의 0.
+  const reserveBatchSizes = useMemo(() => countReserveBatches(items), [items]);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -254,7 +275,7 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
 
   /** 예약된 줄의 ✎ — 업체명·출고예상일 고치기(구글시트는 안 건드림) */
   function handleEditReserve(item: Asset) {
-    setReserveDialog({ mode: 'edit', item });
+    setReserveDialog({ mode: 'edit', items: [item] });
   }
 
   /** 예약 창의 [예약]·[저장] — 끝나야(성공) 창이 닫힘. 실패가 있으면 창에 남고, 끝난 기기는 창 목록에서 빠져 다시 눌러도 실패한 것만 보냄 */
@@ -264,9 +285,52 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
     return new Promise((resolve) => {
       startTransition(async () => {
         try {
+          if (st.mode === 'edit' && st.items.length > 1) {
+            // 묶음 고치기 — 줄마다 지금 화면이 본 값(seen)을 보냄. 서버가 20대까지, 그 사이 바뀐 줄만 따로 실패시킴
+            const lives = st.items.map((it) => items.find((x) => selectionKey(x) === selectionKey(it)) ?? it);
+            const r = await setReserveDues(
+              lives.map((live) => ({
+                assetId: live.assetId,
+                category: live.category,
+                seenBy: live.reservedBy ?? '',
+                seenReservedOn: live.reservedAt ?? '',
+                seenUpdatedAt: live.reserveDue?.seenUpdatedAt ?? '',
+              })),
+              { client: values.client, due: values.due, by: values.by },
+            );
+            if (r.marks.length > 0) {
+              setDueOverrides((prev) => {
+                const next = new Map(prev);
+                for (const m of r.marks) next.set(selectionKeyOf(m.category, m.assetId), m.mark);
+                return next;
+              });
+            }
+            dropHandled(r.handled); // 끝난 것만 선택에서 뺌
+            if (r.error) {
+              showToast(r.error, 'error');
+              resolve({ done: false, note: r.error });
+              return;
+            }
+            if (r.failed.length === 0) {
+              showToast(`${r.done}대의 업체명·출고일을 고쳤어요.`);
+              resolve({ done: true });
+              return;
+            }
+            const first = r.failed
+              .slice(0, 2)
+              .map((f) => `${f.assetId}: ${f.message}`)
+              .join(' / ');
+            const msg = `${r.done}대 고쳤고 ${r.failed.length}대는 못 했어요 — 못 한 줄만 옛 업체명·출고일로 남아 묶음이 둘로 갈라졌어요. 다시 [저장]을 누르면 못 한 줄만 보내요. ${first}`;
+            showToast(msg, 'warn');
+            const doneKeys = new Set(r.handled.map((h) => selectionKeyOf(h.category, h.assetId)));
+            setReserveDialog({ mode: 'edit', items: st.items.filter((it) => !doneKeys.has(selectionKey(it))) });
+            resolve({ done: false, note: msg });
+            return;
+          }
           if (st.mode === 'edit') {
             // 가장 새 값으로(방금 ✎ 로 고쳤거나 그 사이 바뀐 표식) — 창을 열 때의 사본이 아니라 지금 화면의 줄
-            const live = items.find((it) => selectionKey(it) === selectionKey(st.item)) ?? st.item;
+            const one = st.items[0];
+            const live = items.find((it) => selectionKey(it) === selectionKey(one)) ?? one;
             const r = await setReserveDue({
               assetId: live.assetId,
               category: live.category,
@@ -444,12 +508,12 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
   }
 
   /** 한 번에 보낼 수 있는 만큼만 자르고, 넘치면 먼저 물어봅니다(나머지는 선택에 남음) */
-  function askBatch(all: Asset[], what: '예약' | '예약 취소'): Asset[] | null {
-    const batch = all.slice(0, RESERVE_IT_BATCH_MAX);
+  function askBatch(all: Asset[], what: '예약' | '예약 취소' | '출고일 고치기', max: number = RESERVE_IT_BATCH_MAX): Asset[] | null {
+    const batch = all.slice(0, max);
     if (all.length === batch.length) return batch;
     const rest = all.length - batch.length;
     const yes = confirm(
-      `고른 ${all.length}대 가운데 한 번에 ${RESERVE_IT_BATCH_MAX}대까지만 할 수 있어요.\n\n` +
+      `고른 ${all.length}대 가운데 한 번에 ${max}대까지만 할 수 있어요.\n\n` +
         `앞 ${batch.length}대를 먼저 ${what}할까요? 나머지 ${rest}대는 선택에 남아 있어요.`,
     );
     return yes ? batch : null;
@@ -477,7 +541,16 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
     }
     const batch = askBatch(selectedReserved, '예약 취소');
     if (!batch) return;
-    if (batch.length === selectedReserved.length && !confirm(`고른 ${batch.length}대의 예약을 취소할까요?`)) return;
+    // 확인 창 글 — 보낼 것이 모두 한 묶음이면 업체명·출고일·대수(+예약자가 여럿이면 그것)를 보여 줌(D15)
+    const keys = new Set(batch.map((it) => batchKeyOf(it)));
+    const oneKey = keys.size === 1 ? [...keys][0] : '';
+    const sentence = oneKey
+      ? (() => {
+          const l = batchLabelOf(batch);
+          return `${batchHead(l)} · ${batch.length}대의 예약을 취소할까요?${batchReservers(l)}`;
+        })()
+      : `고른 ${batch.length}대의 예약을 취소할까요?`;
+    if (batch.length === selectedReserved.length && !confirm(sentence)) return;
     startTransition(async () => {
       const result = await cancelReservations(
         batch.map((it) => ({ assetId: it.assetId, category: it.category, expectBy: it.reservedBy ?? '' })),
@@ -491,6 +564,51 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
       showToast(m.text, m.kind);
     });
   }
+
+  /** 선택 막대 `✎ 출고일 바꾸기 n대` — 기존 예약 창을 묶음 모드로 엶(20대까지, 넘으면 앞 20대 먼저 물음) */
+  function handleBulkEditDue() {
+    if (selectedReserved.length === 0 || selectedUnreserved.length > 0) {
+      showToast('예약된 기기만 골라야 출고일을 바꿀 수 있어요.');
+      return;
+    }
+    const batch = askBatch(selectedReserved, '출고일 고치기', RESERVE_DUE_BATCH_MAX);
+    if (!batch) return;
+    setReserveDialog({ mode: 'edit', items: batch });
+  }
+
+  /** 줄의 `같은 업체·출고일 n대` 칩 — 선택에 더하기만(서버 호출 0, 바로 취소하지 않음) + 무엇이 골라졌는지 알림 */
+  function handleSelectReserveBatch(item: Asset) {
+    const key = batchKeyOf(item);
+    if (!key) return;
+    const batch = pickReserveBatch(items, key);
+    if (batch.length === 0) return;
+    const l = batchLabelOf(batch);
+    const alreadyAll = batch.every((it) => selectedKeys.has(selectionKey(it)));
+    if (alreadyAll) {
+      showToast(`이미 ${batch.length}대를 다 골랐어요.`);
+      return;
+    }
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const it of batch) next.add(selectionKey(it));
+      return next;
+    });
+    const dueText = l.due ? `${l.due} 로` : '출고일 없음 으로';
+    // 예약자가 여럿이면 저절로 안 닫는 주황 알림(꼭 읽게)
+    showToast(
+      `${l.client} · ${dueText} 예약된 ${batch.length}대를 골랐어요${batchReservers(l)}`,
+      l.reservers.length > 1 ? 'warn' : 'default',
+    );
+  }
+
+  /** 고른 것이 모두 한 묶음이면 그 글 재료(선택 막대 회색 한 줄) — 섞였으면 null */
+  const selectedBatchLabel = useMemo<ReserveBatchLabel | null>(() => {
+    if (selectedItems.length === 0) return null;
+    const first = batchKeyOf(selectedItems[0]);
+    if (!first) return null;
+    for (const it of selectedItems) if (batchKeyOf(it) !== first) return null;
+    return batchLabelOf(selectedItems);
+  }, [selectedItems]);
 
   /**
    * 목록 줄의 `예약` 칩 — **그 줄을 체크해 뒀으면 체크한 것 전부**, 아니면 그 한 대만(2026-12-17 사용자 요청
@@ -696,6 +814,12 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
           style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' }}
         >
           <span style={{ fontSize: '13px', fontWeight: 700 }}>{selectedItems.length}건 선택됨</span>
+          {selectedBatchLabel && selectedItems.length >= 2 && (
+            <span className="rsv-barline">
+              {batchHead(selectedBatchLabel)}
+              {batchReservers(selectedBatchLabel)}
+            </span>
+          )}
           {hiddenSelectedCount > 0 && (
             <span style={{ fontSize: '12px', color: '#6b7280' }}>
               지금 화면에 안 보이는 {hiddenSelectedCount}건도 같이 처리돼요
@@ -716,6 +840,15 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
             onClick={handleBulkCancelReservation}
           >
             예약 취소 {selectedReserved.length}대
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={pending || selectedReserved.length === 0 || selectedUnreserved.length > 0}
+            title={selectedUnreserved.length > 0 ? '예약된 기기만 골랐을 때 쓸 수 있어요' : '고른 예약의 업체명·출고일을 한 번에 고쳐요'}
+            onClick={handleBulkEditDue}
+          >
+            ✎ 출고일 바꾸기 {selectedReserved.length}대
           </button>
           <button type="button" className="btn btn-ghost" onClick={() => handlePrint(selectedItems)}>
             🖨 선택 인쇄
@@ -741,6 +874,8 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
         onReserve={handleReserveFromRow}
         onCancelReservation={handleCancelFromRow}
         onEditReserve={handleEditReserve}
+        reserveBatchSize={(it) => reserveBatchSizes.get(batchKeyOf(it)) ?? 0}
+        onSelectReserveBatch={handleSelectReserveBatch}
         onViewDetail={setDetailAsset}
         onRequestRepair={handleRequestRepair}
         stocktakeConfirmations={stocktakeConfirmations}
