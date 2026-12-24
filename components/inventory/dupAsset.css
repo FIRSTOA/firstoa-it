@@ -16,3 +16,20 @@
   .dup-btn{min-height:44px;}
   .dup-row{font-size:13.5px;}
 }
+
+/* 2026-12-24 세 덩이로 나눔 — ① 둘 이상 임대 중 ② 보통 겹침 ③ 번호 꼴이 아닌 값 */
+.dup-hot-chip{display:inline-block; margin-left:8px; font-size:11.5px; font-weight:800;
+  padding:2px 9px; border-radius:999px; background:#fee2e2; color:#b91c1c; white-space:nowrap;}
+.dup-secs{margin-top:10px; display:flex; flex-direction:column; gap:14px;}
+.dup-sec-title{font-size:12.5px; font-weight:800; color:var(--ink-700); margin-bottom:4px;}
+.dup-sec-hot .dup-sec-title{color:var(--red-600, #dc2626);}
+.dup-sec-text{font-size:12px; color:var(--ink-600, #475569); line-height:1.55; margin-bottom:8px;}
+.dup-sec-hot .dup-row{background:#fef2f2;}
+.dup-fold > summary{font-size:12.5px; font-weight:700; color:var(--ink-600, #475569);
+  cursor:pointer; padding:6px 0; min-height:32px; display:flex; align-items:center;}
+.dup-fold > summary::marker{color:var(--ink-400, #94a3b8);}
+.dup-fold code{font-size:11.5px; padding:1px 5px; border-radius:4px; background:var(--ink-100);}
+@media (max-width: 640px){
+  .dup-hot-chip{margin-left:0; margin-top:4px;}
+  .dup-fold > summary{min-height:44px;}
+}

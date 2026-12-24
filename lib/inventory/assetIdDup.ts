@@ -36,6 +36,21 @@ export function isNoAssetIdText(v: unknown): boolean {
   return t !== '' && !/[A-Z0-9]/.test(t);
 }
 
+/**
+ * 자산번호 자리에 **영문이 하나도 없는** 글자인가 — `0`·`00`·`1234`·`미부착1` 처럼.
+ *
+ * IT재고 자산번호는 `A0001`·`P1024` 처럼 **영문 + 숫자** 꼴이라, 영문이 없는 값은 번호를
+ * 아직 안 붙였거나 임시로 적어 둔 것일 때가 많습니다(2026-12-24 사용자: "미부착이나 0
+ * 같은값이 아닌 정상적인 자산번호인데 중복으로 임대중인것").
+ *
+ * ★ **겹침에서 빼지는 않습니다** — 영문 없는 진짜 자산번호가 있을 수 있어서, 화면이 이
+ * 판정으로 **따로 묶어** 보여 주기만 합니다(조용히 숨기면 진짜 겹침을 놓칩니다).
+ * `isNoAssetIdText`(영문·숫자가 **둘 다** 없는 글자)와 다릅니다 — 그쪽은 아예 안 셉니다.
+ */
+export function isOddAssetId(v: unknown): boolean {
+  const t = dupAssetKey(v);
+  return t !== '' && !/[A-Z]/.test(t);
+}
 /** 겹침·빈칸 어느 쪽으로도 세지 않을 줄 — 번호가 원래 없는 기기 */
 export function skipAssetIdCheck(v: unknown): boolean {
   return isNoAssetIdText(v);
