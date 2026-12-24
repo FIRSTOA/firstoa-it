@@ -1580,11 +1580,11 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - 알고 감: 로그인 전이라 주소를 알면 누구나 뽑을 수 있음(막는 것 = 이름 적기·확인 창·한 번 500개·기록이 다 남음·줄을 `쉼` 으로) · `label`(쓰임)에 거래처 이름이 들어갈 수 있어 **화면·카톡 글에만**(로그·창구 응답 금지, Supabase 오류의 `details` 에 줄 값이 통째로 들어감 → **code 만**).
 - **로그인 붙일 때 같이 막을 곳**: `app/asset-no/actions.ts` 전부(이미 `requireUser`) · `/asset-no` 화면.
 
-## 품목항목(모델 사전)을 앱으로 (/model-catalog) — 2026-12-17, 0단계(보기만)
+## 품목항목(모델 사전)을 앱으로 (/model-catalog) — 2026-12-17 시작 · **2026-12-24 ③단계(앱 DB 가 원본)**
 
 설계 `docs/tasks/2026-12-17-item-catalog-to-app.md`(맨 위 §0 사용자 답 → §3 "끊는다"의 세 뜻 → §7 단계 → §8 위험 순으로 우선). 사용자 요청 "품목항목도 웹으로 가져와 시트는 더이상 연결안할꺼야" → 답 **"보기 + 고치기까지"**(Q1) · **주사율 S·사진 T 는 시트에 그대로**(Q2).
 - **품목항목 = "모델 → 인치" 사전**이고 IT재고 **모니터 A(화면크기)·B(사양)·노트북 D** 세 칸 수식의 재료. 다른 탭·다른 시트가 이 표를 보는 곳은 **없음**. 그래서 **IT재고 이사 ②(`INVENTORY_READ_SOURCE='db'`) 전에 시트를 끊으면** 새 모니터·노트북 구분이 `(미상)` 이 되고 재고 현황판·출고 예정·엑셀·입고 📊·**영업웹 `it-device/1` 인치**까지 빔. **탭을 지우면 기존 1,600여 대가 `#REF!` — 절대 금지.**
-- 단계: **0 보기**(지금) → 1 앱에서 고치기(스위치 `ITEM_CATALOG_EDIT_ENABLED`, integration-rules 필수) → 2 읽기를 앱 DB 로 → 3 앱 DB 가 원본 + 시트 거울(SQL 새 번호 — 만들 때 pull 뒤 마지막+1) → **4 진짜 끊기 = 이사 ② 뒤에만**.
+- 단계: 0 보기 → 1·2 → **3 앱 DB 가 원본(2026-12-24 끝 — 아래 ③ 절)** → **4 거울 끊기(남음)**. 1단계 스위치로 적어 뒀던 `ITEM_CATALOG_EDIT_ENABLED` 는 **안 만들었음**(③에서 `MODEL_DICT_APP_ROWS` 로 대신).
 - **0단계는 읽기만** — 구글시트 호출 **0회** · SQL 0 · `revalidatePath` 0 · 폴링 0(열 때 1번 + `🔄`). 읽는 것은 `it_stock_model_screen`(SQL 57번으로 하루 한 번 담김, 실측 287줄) 한 표뿐.
 - 파일: 순수 `lib/inventory/modelCatalogView.ts`(겹친 모델 묶기·인치 없음·글자 인치·앞뒤 공백·집계·검색 — 열쇠는 `itemCatalog.catalogModelKey` 를 **import**, 사본 금지) · 액션 `app/model-catalog/actions.ts`(`requireUser` + 같은 사이트, **`itemCatalogSheet.ts` 를 import 하지 말 것**) · 화면 `components/modelCatalog/*` + **CSS 따로 파일** `modelCatalog.css`(접두 `.mc-*` — `app/globals.css` 안 건드림) · 메뉴 `Shell.tsx` 두 줄(위 메뉴 탭 없음).
 - **Supabase 오류 글(message·details)을 화면에 그대로 내보내지 말 것** — 표의 줄 값이 섞여 옴. code 로 갈라 고정 문구만.
@@ -1592,6 +1592,24 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - 알고 감: 겹친 모델 26건은 **앱이 아예 못 고침**(`itemCatalogSheet` 가 `duplicate` 로 거절) → 1단계에서 가장 먼저 쓸모 있는 일 · 글자 인치 36줄은 **저절로 안 고침**(일부러 적은 줄일 수 있음) · `T칸 =IMAGE()` 182줄 때문에 **줄을 넣거나 지우면 자리가 틀어짐**(`appendDimension` 만, 진짜 지우기 없음).
 - **`PC 모델 사양` 탭**(2026-12-23 — 사용자 "품목항목에서는 스펙까지 표시 … 데스크탑이랑 노트북의 모델에서 CPU, RAM, SSD, HDD / 인치 / 조립PC일 경우에는 표시안해도됨" → 답 "추천대로"): 화면 위 탭 `[모델 사전(인치)] [PC 모델 사양]`. 값은 **IT재고 기기 사양을 모델마다 모은 것**(품목항목 시트 사양 칸 아님) — 계산 순수 `lib/inventory/pcModelSpec.ts`(판매·폐기 빼고 임대중 포함 `창고 n · 임대중 m`, 같은 모델 여러 사양은 많은 것 먼저 + `외 n가지`, 조립PC = 제조사 조립 또는 모델이 종류 이름뿐 → 표에서 빼고 대수만), 읽기 `app/model-catalog/pcSpecActions.ts loadPcModelSpec`(requireUser + 같은 사이트, 앱 DB 7칸만·구글시트 0, 탭을 **처음 누를 때 1번** + 🔄).
 - **재고 리스트 `구분` 칸**(같은 날 같은 요청): 글자는 `lib/inventory/gubunLabel.ts gubunLabelOf` **한 곳**(노트북·데스크탑 = 저장된 `gubunCode` 가 `isGubunCode` 꼴일 때만, 아니면 흐린 `구분 없음` · 모니터 = `whatOf` 화면크기+부가기능 · 기타주변기기 = 세부 품목 · 빔 = 빈칸 — **다시 계산하지 않음**). 표·상세 창·엑셀 내려받기(`EXCEL_DOWNLOAD_HEADERS` — 올리기·템플릿은 그대로)·확인서 종이 괄호(`gubunSuffix`)가 같은 함수.
+
+### ③단계 — 앱 DB 가 사전의 원본 (2026-12-24, 켠 채 배포)
+
+사용자 요청 "웹앱 품목항목에 새로 추가하는것도 넣어줘 그리고 **인치 적기가 안먹혀**" + 답 **"지금 같이"**(추천 "다음 SQL 때"를 뒤집음) · **"한 번에 다"**(영업웹 견적 화면까지).
+**표 = SQL 순서표 72번**(`supabase/model_dict_schema.sql` — `it_model_dict`, 2026-12-24 실행함). **그 파일 머리 주석이 앱이 지킬 약속의 원본**.
+- **스위치 `lib/inventory/itemCatalogConfig.ts`**: `MODEL_DICT_APP_ROWS`(true — 앱 줄을 볼지·쓸지, 비상 끄기 한 줄. 끄면 시트 사본만 보고 **이미 적은 앱 줄은 안 지워짐**) · `MODEL_DICT_USE_MIRROR`(true — ④에서 false) · `MODEL_DICT_TABLE`·`MODEL_DICT_READ_MAX`·`MODEL_DICT_WHY_MAX`·`MODEL_DICT_LOG_TAG`.
+  **`ITEM_CATALOG_WRITE_ENABLED` 는 2026-12-24 `false`** — 시트 쓰기 두 함수(`registerModelInchInSheet`·`fixModelInchInSheet`)를 **부르는 곳이 0곳**이 됐음(integration-rules 통과). 파일은 **안 지움**(되돌릴 때 필요) — 이 스위치는 이제 **안전핀**.
+- **읽고 쓰는 곳**: 앱 표 DB 접근 = `assetStore.ts`(`readModelDictRows`·`upsertModelDictRow`) · 조립·검사·쓰기 규칙 = `modelDict.ts`(`readModelDict`·`saveModelDictRow`) **한 곳** · 액션 `app/model-catalog/dictActions.ts`·`app/inventoryScreenActions.ts` · 화면 `components/modelCatalog/ModelDictDialog.tsx`(새) + `ScreenInchFix.tsx`.
+  **`modelDict.ts` 가 `itemCatalogSheet.ts` 를 import 하지 말 것**(구글시트에 한 글자도 안 씀).
+- **★ 앱 줄은 목록 맨 앞** — `readModelScreenEntries` 가 `[...앱 줄, ...시트 사본]` 으로 돌려주고 `derive.deriveScreenInch` 가 `find`(처음 맞는 줄)로 찾음. **순서를 뒤집으면 사람이 앱에서 정한 인치가 조용히 시트 값으로 되돌아감**(Node 실측 — 뒤에 두면 실제로 시트가 이김). 앱 줄 열쇠는 `match_key`, `state=off` 면 값이 `` 라 `checkInch` 가 떨어뜨려 빈칸.
+- **★ 앱 표를 못 읽으면 `failed`** — 시트 사본만으로 계산하면 앱이 정한 인치가 **조용히 사라짐**. 스위치 꺼짐·SQL 72번 전(`no_table`)만 `ok` + 빈 목록(= 예전과 같은 값).
+- **★ 시트 수식 찌꺼기 `인치`·`0인치` 도 빈 칸으로 봄**(`itemCatalog.EMPTY_INCH_TEXTS`·`isEmptyInchText` **한 곳** — `derive.blankScreen`·`screenFixStateOf` 가 같이 씀, 사본 금지). 안 그러면 그 기기는 **영영 안 채워짐**: 시트 D 에 더는 안 쓰니 담기도 못 고치고 읽기 보정이 "빈 칸이 아니다"로 거름. **`modelScreen.isBlankScreen` 은 고치지 말 것**(그쪽 2번 갈래는 모니터 품목 글자 지키기라 뜻이 다름).
+- **★ 모델명은 `tidySpace` 로 다듬어 두 열쇠를 만듦** — 담기·조회가 `sheetMatchKey(tidySpace(모델))` 라, trim 만 하면 **가운데 공백이 두 칸인 모델**의 `match_key` 가 조회 열쇠와 영영 안 맞음.
+- 쓰기 = `model_key` 유일 열쇠. 고치기는 **방금 읽은 `updated_at` 이 같을 때만**(`changed`), 새 줄은 insert → 23505 면 `exists`. **진짜 삭제 없음**(안 쓰는 줄은 `state=off` = 이 모델은 인치 없음). 열쇠·인치·품목은 **서버가 다시 만들고 검사**(화면 값을 안 믿음).
+- 화면: `/model-catalog` 줄 `✎`·`＋ 새 모델`·숫자 카드 `🖊 앱에서 정한 줄`(시트 사본에 없는 새 모델을 찾는 유일한 길) · IT 재고 리스트 `📐 인치 적기` 도 같은 앱 사전에. **핸드폰(≤640)은 보기·검색만**(`.mc-pc-only` + `data-m="hide"` 두 겹 — 1920·1280·390 실측 넘침 0).
+- **알고 감**: ⓐ 목록 칩·숫자 카드는 **시트 사본 기준 그대로** — 앱에서 24인치로 정해도 사본이 비었으면 `인치 비었음` 칩에 남음(배지 `앱에서 고침` 으로 구분) ⓑ 겹친 모델(시트 2줄 이상)은 `📐 인치 적기` 에서 못 함 — `/model-catalog` 에서 `✎` 로 ⓒ `✎` 는 **모니터·노트북 줄에만**(사전이 그 둘만 씀) ⓓ `app/inventoryScreenActions.ts` 는 **등록 창을 열 때 시트를 1회 읽음**(`readItemCatalogView` — 겹침·이미 있음 경고용). 그래서 시트 읽기가 실패하면 등록 단추가 꺼짐 — **④에서 거울을 끊을 때 같이 풀 것** ⓔ `checkModelName` 은 **안 풀었음**(모델명 앞뒤 공백·`* ? ~` 는 여전히 등록 거절 — 앱 열쇠는 안전하지만 모델명 자체를 고치는 게 맞는 해결, 화면이 그렇게 안내) ⓕ 이제 안 오는 결과 code = `uncertain`·`duplicate`·`similar`·`has_value`·`formula`·`row_missing`·`cannot_fix`(타입·글자는 `ScreenInchFix.CODE_TEXT` 에 남겨 둠).
+- **④(남음)**: 거울 → 앱 표 한 번 옮기기 SQL(`insert … select … on conflict (model_key) do nothing` + "이미 옮겼으면 멈춤" 블록) → `MODEL_DICT_USE_MIRROR = false` → 담기가 '품목항목' 탭을 안 읽음.
+
 - **로그인 붙일 때 같이 막을 곳**: `app/model-catalog/actions.ts`(이미 `requireUser`) · `/model-catalog` 화면.
 
 ## 자산번호 바꾸기 (자산 상세 창 `🔢 자산번호 바꾸기`) — 2026-12-17, ①②③ 한 번에

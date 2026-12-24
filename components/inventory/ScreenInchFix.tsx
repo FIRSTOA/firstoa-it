@@ -14,7 +14,6 @@ import { INTERNAL_STOCK_STATUSES } from '@/lib/filters';
 import { inchLabel } from '@/lib/receivingDetail';
 import type { Asset } from '@/lib/types';
 import {
-  buildCatalogValues,
   checkInch,
   formatInch,
   pickScreenFixRows,
@@ -33,26 +32,35 @@ const STATE_LABEL: Record<ScreenFixGroup['state'], string> = {
   empty_inch: '인치 비었음',
 };
 
-/** 실패·모름 code → 사람 말 한 줄 */
+/**
+ * 실패·모름 code → 사람 말 한 줄.
+ * 2026-12-24 ③ — 등록은 **앱 사전**에 넣습니다(구글시트에 안 씀). 아래 “시트에 쓰던 때만” 묶음은
+ * 이제 안 오는 값인데, 되돌릴 때를 위해 타입에 남겨 둔 것이라 글자도 같이 둡니다.
+ */
 const CODE_TEXT: Record<ScreenActionCode, string> = {
   not_same_site: '이 앱 화면에서만 할 수 있어요.',
-  off: '지금은 구글시트 연동 중이 아니라 이 기능을 쓸 수 없어요.',
-  not_configured: '구글시트 설정이 없어 모델 표를 읽지 못해요. 개발 담당에게 알려 주세요.',
+  off: '지금은 구글시트 연동 중이 아니라 지금 적혀 있는 값을 보여 주지 못해요.',
+  not_configured: '구글시트 설정이 없어 지금 적혀 있는 값을 읽지 못해요. 개발 담당에게 알려 주세요.',
   bad_category: '모니터·노트북만 인치를 넣을 수 있어요.',
   bad_model: '모델명에 문제가 있어요. 기기 수정 창에서 모델명을 고친 뒤 다시 해 주세요.',
   bad_inch: '인치 값이 올바르지 않아요. 10~110 사이 숫자(소수 한 자리까지)로 적어 주세요.',
-  write_off: '지금은 시트에 쓰기가 꺼져 있어요. 보기만 돼요.',
-  bad_header: "시트 '품목항목' 표 모양이 바뀌었어요 — 개발 담당에게 알려 주세요.",
-  duplicate: "'품목항목' 표에 같은 모델 줄이 둘 이상이에요. 시트에서 하나만 남겨 주세요.",
-  similar: '표에 글자만 조금 다른 같은 모델이 이미 있어요(띄어쓰기·대소문자 등). 시트에서 그 줄의 모델명을 맞춰 주세요.',
-  has_value: '그 모델 줄에 이미 인치 값이 적혀 있어요. 사람이 적은 줄은 앱이 바꾸지 않아요 — 시트에서 고쳐 주세요.',
-  formula: '그 줄의 인치 칸이 수식이라 앱이 쓰지 않았어요. 시트에서 확인해 주세요.',
-  row_missing: '시트에서 그 모델 줄을 찾지 못했어요. 창을 닫고 다시 열어 확인해 주세요.',
-  cannot_fix: '앱이 넣은 줄이 아니라서 앱이 고칠 수 없어요. 시트에서 직접 고쳐 주세요.',
-  invalid: '값이 맞지 않아 아무것도 쓰지 않았어요. 창을 닫고 다시 열어 주세요.',
-  quota: '지금 구글시트가 바빠요 — 아무것도 쓰지 않았어요. 1분쯤 뒤에 다시 눌러 주세요.',
-  uncertain: '시트에 썼는지 알 수 없어요. 시트 ‘품목항목’ 탭을 열어 그 모델 줄이 생겼는지 확인해 주세요.',
-  sheet: '시트에 쓰지 못했어요 — 아무것도 쓰지 않았어요. 잠시 뒤 다시 해 주세요.',
+  write_off: '지금은 인치 등록이 꺼져 있어요. 보기만 돼요.',
+  no_table: '아직 앱 사전 표가 없어요 — 담당자가 SQL 순서표 72번을 먼저 실행해야 해요.',
+  exists: '이미 있는 모델이에요 — 품목항목 화면에서 고쳐 주세요.',
+  changed: '그 사이 누가 이 모델을 고쳤어요. 창을 닫고 다시 열어 주세요.',
+  db_error: '앱 사전에 저장하지 못했어요 — 아무것도 안 바뀌었어요. 잠시 뒤 다시 눌러 주세요.',
+  bad_header: "시트 ‘품목항목’ 표 모양이 바뀌었어요 — 지금 적혀 있는 값을 못 봐요. 개발 담당에게 알려 주세요.",
+  invalid: '값이 맞지 않아 아무것도 저장하지 않았어요. 창을 닫고 다시 열어 주세요.',
+  quota: '지금 구글시트가 바빠요(읽기 한도) — 1분쯤 뒤에 다시 열어 주세요.',
+  sheet: '지금 적혀 있는 값을 읽지 못했어요 — 잠시 뒤 다시 해 주세요.',
+  // ↓ 여기부터 여섯은 **시트에 쓰던 때(③ 전)만** 나던 값 — 지금은 안 옵니다(되돌릴 때를 위해 남겨 둠)
+  duplicate: "시트 ‘품목항목’ 에 같은 모델 줄이 둘 이상이에요 — 품목항목 화면에서 정해 주세요.",
+  similar: '시트에 글자만 조금 다른 같은 모델이 있어요 — 품목항목 화면에서 확인해 주세요.',
+  has_value: '그 모델 줄에 이미 인치 값이 적혀 있어요 — 품목항목 화면에서 고쳐 주세요.',
+  formula: '그 줄의 인치 칸이 수식이에요 — 품목항목 화면에서 확인해 주세요.',
+  row_missing: '그 모델 줄을 찾지 못했어요. 창을 닫고 다시 열어 확인해 주세요.',
+  cannot_fix: '앱이 넣은 줄이 아니라서 앱이 고칠 수 없어요.',
+  uncertain: '저장됐는지 알 수 없어요. 창을 닫고 다시 열어 확인해 주세요.',
 };
 
 type Target = {
@@ -89,9 +97,9 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   const headerBad = Boolean(view?.headerError);
   const suggest = view?.suggestInch ?? target.suggestInch;
 
-  // IT재고 모델명 앞뒤에 빈칸이 있으면 시트 인치 수식(MATCH, 정확 일치)이 못 찾습니다 —
-  // 품목항목에 줄을 넣어도 **이 기기는 영영 안 채워져요**(2026-12-17 실제로 겪음: 앞 빈칸 한 칸).
-  // 앱의 모델 열쇠는 빈칸을 무시해서 "이미 적혀 있어요"로만 보여 사람이 까닭을 알 수 없었습니다.
+  // 모델명 앞뒤에 빈칸이 있으면 서버가 `checkModelName` 으로 **등록을 거절**합니다(bad_model).
+  // 시트 인치 수식(MATCH, 정확 일치)이 빈칸까지 가려서 생긴 규칙이고, 시트 사본이 아직 같이 도는 동안은 그대로 둡니다
+  // (2026-12-17 실제로 겪음: 앞 빈칸 한 칸 때문에 그 기기만 영영 안 채워졌음).
   const modelHasEdgeSpace = target.model !== target.model.trim();
 
   // 그 모델 줄 상태 — 새 줄 / 빈 인치 칸 채우기 / 이미 값 있음 / 줄 둘 이상 / 글자만 다른 줄
@@ -100,18 +108,18 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   let fillRow: number | null = null;
   if (view) {
     if (view.rows.length > 1) {
-      rowNote = "'품목항목' 표에 같은 모델 줄이 둘 이상이에요. 시트에서 하나만 남겨 주세요.";
+      rowNote = "시트 ‘품목항목’ 에 같은 모델 줄이 둘 이상이에요 — 어느 줄이 맞는지는 품목항목 화면에서 정해 주세요.";
       canWrite = false;
     } else if (view.rows.length === 0 && view.similar.length > 0) {
-      rowNote = `표에 글자만 조금 다른 같은 모델(줄 ${view.similar[0].rowNumber})이 있어요. 시트에서 모델명을 맞춰 주세요.`;
+      rowNote = `시트에 글자만 조금 다른 같은 모델(줄 ${view.similar[0].rowNumber})이 있어요 — 품목항목 화면에서 확인해 주세요.`;
       canWrite = false;
     } else if (view.rows.length === 1) {
       const r = view.rows[0];
       if (r.inchFormula) {
-        rowNote = '그 줄의 인치 칸이 수식이에요. 시트에서 확인해 주세요.';
+        rowNote = '시트 그 줄의 인치 칸이 수식이에요 — 품목항목 화면에서 확인해 주세요.';
         canWrite = false;
       } else if (r.inchText.trim() !== '') {
-        rowNote = `그 모델 줄에 이미 인치(${r.inchText})가 적혀 있어요 — 넣을 게 없어요. 앱은 사람이 적은 값을 바꾸지 않아요(바꾸려면 시트에서요).`;
+        rowNote = `시트에 이미 인치(${r.inchText})가 적혀 있어요 — 여기서 넣을 게 없어요. 바꾸려면 품목항목 화면에서 고쳐 주세요.`;
         canWrite = false;
       } else {
         fillRow = r.rowNumber;
@@ -120,17 +128,10 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   }
 
   const parsed = checkInch(inchText);
-  const values =
-    parsed.ok && load && load.ok
-      ? buildCatalogValues({
-          category: target.category,
-          model: target.model,
-          maker,
-          inch: parsed.inch,
-          assetId: target.assetId,
-          todayShort: load.todayShort,
-        })
-      : null;
+  // 앱 사전 한 줄에 들어갈 값 — 적는 분·까닭은 서버가 붙입니다(미리 보기 아래 한 줄로 알려 줌)
+  const preview = parsed.ok
+    ? { item: target.category, maker: maker.trim(), inch: formatInch(parsed.inch), model: target.model }
+    : null;
 
   const disabled = busy || done || !load || !load.ok || writeOff || headerBad || !canWrite || !parsed.ok;
 
@@ -160,7 +161,7 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
       <div className="modal si-modal" role="dialog" aria-label="인치 넣기" onClick={(e) => e.stopPropagation()}>
         <h2>📐 인치 넣기</h2>
         <div className="sub">
-          인치는 기기 줄에 적는 값이 아니라, 모델 이름으로 시트 ‘품목항목’ 표에서 찾아오는 값이에요. 그래서 기기를 고치는 게 아니라 표에 모델 한 줄을 넣는 일이에요.
+          인치는 기기 줄에 적는 값이 아니라, 모델 이름으로 <b>모델 사전</b>에서 찾아오는 값이에요. 그래서 기기를 고치는 게 아니라 <b>앱 사전</b>에 모델 한 줄을 넣는 일이에요(구글시트에는 안 적어요).
         </div>
 
         <div className="si-kv">
@@ -178,21 +179,26 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
           </div>
         </div>
 
-        {!load && <div className="si-note">시트 표를 읽는 중이에요…</div>}
+        {!load && <div className="si-note">지금 적혀 있는 값을 읽는 중이에요…</div>}
         {load && !load.ok && (
           <div className={load.code === 'quota' ? 'si-note si-warn' : 'si-note si-bad'}>{CODE_TEXT[load.code]}</div>
         )}
-        {headerBad && <div className="si-note si-bad">시트 ‘품목항목’ 표 모양이 바뀌었어요 — 개발 담당에게 알려 주세요.</div>}
-        {writeOff && <div className="si-note si-off">지금은 쓰기가 꺼져 있어요. 보기만 돼요.</div>}
+        {headerBad && (
+          <div className="si-note si-bad">시트 ‘품목항목’ 표 모양이 바뀌었어요 — 지금 적혀 있는 값을 못 봐요. 개발 담당에게 알려 주세요.</div>
+        )}
+        {writeOff && <div className="si-note si-off">지금은 인치 등록이 꺼져 있어요. 보기만 돼요.</div>}
         {rowNote && <div className="si-note si-warn">{rowNote}</div>}
         {modelHasEdgeSpace && (
           <div className="si-note si-bad">
-            <b>이 기기들은 모델명 앞뒤에 빈칸이 있어요.</b> 시트의 인치 수식은 모델명이 <b>글자 하나까지 같아야</b> 찾아서, 여기에 인치를 넣어도
-            <b> 이 기기는 안 채워져요.</b> 먼저 그 기기 <b>수정</b> 창을 열어 모델명 앞뒤 빈칸을 지우고 저장해 주세요.
+            <b>이 기기들은 모델명 앞뒤에 빈칸이 있어요.</b> 이대로는 <b>등록할 수 없어요.</b> 먼저 그 기기
+            <b> 수정</b> 창을 열어 모델명 앞뒤 빈칸을 지우고 저장한 뒤 다시 해 주세요.
           </div>
         )}
         {fillRow !== null && !rowNote && (
-          <div className="si-note">표에 이 모델 줄(줄 {fillRow})이 이미 있고 인치 칸만 비어 있어요. 인치 칸만 채워요.</div>
+          <div className="si-note">
+            시트 ‘품목항목’ 에 이 모델 줄(줄 {fillRow})이 있고 인치 칸만 비어 있어요 — 앱 사전에 넣어도 <b>시트 줄은 그대로</b>예요.
+            기기 화면크기에 ‘인치’ 만 남아 있는 기기는 바로 안 바뀔 수 있어요.
+          </div>
         )}
 
         <div className="si-label">인치 고르기</div>
@@ -233,39 +239,37 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
         {suggest !== null && <div className="si-hint">모델 이름으로 보면 {formatInch(suggest)}인치일 수 있어요(추천은 참고만 — 직접 눌러야 들어가요).</div>}
         {inchText.trim() !== '' && !parsed.ok && <div className="si-hint si-hint-bad">{CODE_TEXT.bad_inch}</div>}
 
-        <div className="si-label">시트에 적을 값 미리 보기</div>
-        {values ? (
-          <table className="si-preview">
-            <tbody>
-              <tr><th>품목</th><td>{values.item}</td></tr>
-              <tr><th>제조사</th><td>{values.maker || '(비움)'}</td></tr>
-              <tr><th>구분</th><td>{values.gubun || '(비움)'}</td></tr>
-              <tr><th>인치</th><td>{formatInch(values.inch)}</td></tr>
-              <tr><th>모델명</th><td>{values.model}</td></tr>
-              <tr><th>출처</th><td>{values.source}</td></tr>
-              <tr><th>비고</th><td>{values.note}</td></tr>
-            </tbody>
-          </table>
+        <div className="si-label">앱 사전에 적을 값 미리 보기</div>
+        {preview ? (
+          <>
+            <table className="si-preview">
+              <tbody>
+                <tr><th>품목</th><td>{preview.item}</td></tr>
+                <tr><th>제조사</th><td>{preview.maker || '(비움)'}</td></tr>
+                <tr><th>인치</th><td>{preview.inch}</td></tr>
+                <tr><th>모델명</th><td>{preview.model}</td></tr>
+              </tbody>
+            </table>
+            <div className="si-hint">적는 분과 까닭(이 화면에서 등록 · 보기 자산번호)은 앱 사전에 저절로 남아요.</div>
+          </>
         ) : (
-          <div className="si-hint">인치를 고르면 여기에 시트에 적힐 값이 보여요.</div>
+          <div className="si-hint">인치를 고르면 여기에 앱 사전에 적힐 값이 보여요.</div>
         )}
 
         <div className="si-warnbox">
           이 모델의 <b>모든 기기</b>(지금 {target.total}대 + 앞으로 들어올 기기) 인치가 바뀌어요.
-          {target.category === '모니터' ? ' 모니터는 사양 칸과 재고 구분 글자도 같이 바뀌어요.' : ''} 되돌리려면 시트에서 그 줄을 지워야 해요.
+          {target.category === '모니터' ? ' 모니터는 사양 칸과 재고 구분 글자도 같이 바뀌어요.' : ''} 되돌리려면 <b>품목항목</b> 화면에서 그 줄을 고쳐 주세요.
         </div>
 
         {result && result.ok && (
           <div className="si-note si-good">
-            <b>넣었어요</b>(줄 {result.rowNumber}). 기기 화면에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요.
-            {!result.verified && !result.verifyFailed && <div>다시 읽어 봤더니 값이 조금 달라 보여요. 시트 ‘품목항목’ 탭에서 그 줄을 확인해 주세요.</div>}
-            {result.verifyFailed && <div>넣은 뒤 확인 읽기는 못 했어요. 시트에서 그 줄을 한 번 봐 주세요.</div>}
+            <b>앱 사전에 넣었어요</b>(인치 {result.inch}). 기기 목록에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요.
             {result.device && result.device.found && !result.device.tabsFailed && (
               <div>
                 기기 {result.device.assetId}:{' '}
                 {result.device.screen && result.device.screen !== '-'
                   ? `${result.device.screen} 로 보여요`
-                  : '아직 인치가 안 보여요(모델 사전을 앱에 담는 데 10초쯤 걸려요 — 잠시 뒤 🔄 다시 읽기)'}
+                  : '아직 인치가 안 보여요 — 그 기기 화면크기 칸에 다른 글자가 남아 있거나 모델명 글자가 달라서일 수 있어요.'}
               </div>
             )}
           </div>
@@ -354,7 +358,7 @@ export default function ScreenInchFix({ items }: { items: Asset[] }) {
       {open && (
         <div className="si-body">
           <div className="si-lead">
-            인치는 모델 이름으로 시트 ‘품목항목’ 표에서 찾아오는 값이라, 표에 모델이 없으면 계속 빈칸이에요. 모델 하나에 인치를 넣으면 그 모델 기기 전부가 한 번에 채워져요.
+            인치는 모델 이름으로 <b>모델 사전</b>에서 찾아오는 값이라, 사전에 모델이 없으면 계속 빈칸이에요. 모델 하나에 인치를 넣으면 그 모델 기기 전부가 한 번에 채워져요(구글시트에는 안 적어요).
           </div>
           {groups.length > 0 && (
             <table className="si-table m-cards">
@@ -377,9 +381,13 @@ export default function ScreenInchFix({ items }: { items: Asset[] }) {
                       <td>
                         {g.model.trim() || g.model}
                         {g.model !== g.model.trim() && (
-                          <div className="si-mismatch">모델명 앞뒤에 빈칸이 있어요 — 인치를 넣어도 안 채워져요. 기기 수정 창에서 빈칸을 지워 주세요</div>
+                          <div className="si-mismatch">모델명 앞뒤에 빈칸이 있어요 — 이대로는 등록할 수 없어요. 기기 수정 창에서 빈칸을 지워 주세요</div>
                         )}
-                        {g.mismatch > 0 && <div className="si-mismatch">글자가 다른 모델명 {g.mismatch}대는 등록해도 안 채워져요(모델명을 맞춰야 해요)</div>}
+                        {g.mismatch > 0 && (
+                          <div className="si-mismatch">
+                            모델명 글자가 조금 다른 기기 {g.mismatch}대 — 띄어쓰기·대소문자 차이는 앱 사전이 가려 주지만, 그래도 안 채워지면 모델명을 맞춰 주세요
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span className={`si-tag ${g.state === 'empty_inch' ? 'si-tag-warn' : 'si-tag-muted'}`}>{done ? '넣었어요' : STATE_LABEL[g.state]}</span>
@@ -421,7 +429,7 @@ export default function ScreenInchFix({ items }: { items: Asset[] }) {
               </div>
             </div>
           )}
-          <div className="si-after">넣은 뒤 기기 화면에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요.</div>
+          <div className="si-after">넣은 뒤 기기 목록에 보이려면 <b>🔄 다시 읽기</b> 를 눌러 주세요(담기를 기다릴 것 없어요).</div>
         </div>
       )}
 

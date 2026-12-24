@@ -1,8 +1,8 @@
 'use server';
 
 /**
- * 모델 사전으로 계산한 화면크기와 지금 값을 **견주기만** 합니다(①단계).
- * 읽기만 · 구글시트 호출 0 · revalidatePath 0 · throw 대신 { ok:false, code }.
+ * 모델 사전 — ① 계산값과 지금 값 견주기(loadScreenCompare, 읽기만) + ③ 앱 사전 줄 보기·고치기(loadModelDictRows·saveModelDict).
+ * **구글시트에는 한 글자도 쓰지 않습니다**(쓰는 곳은 앱 DB it_model_dict 한 표) · revalidatePath 0 · throw 대신 { ok:false, code }.
  * 브라우저로 가는 값 = 숫자 + 예시 20줄(자산번호·모델명·지금 값·계산값·까닭) — 업체명·시리얼·비고·금액은 안 읽음.
  * 로그인 붙일 때: 이 파일 전부(첫 줄 requireUser 는 이미 있음).
  */
@@ -10,8 +10,15 @@ import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
-import { isStockStoreError, readStockAssetsFields, readSyncState } from '@/lib/inventory/assetStore';
-import { readModelDict } from '@/lib/inventory/modelDict';
+import {
+  isStockStoreError,
+  readModelDictRows,
+  readStockAssetsFields,
+  readSyncState,
+  type ModelDictRow,
+} from '@/lib/inventory/assetStore';
+import { MODEL_DICT_LOG_TAG } from '@/lib/inventory/itemCatalogConfig';
+import { readModelDict, saveModelDictRow, type SaveModelDictResult } from '@/lib/inventory/modelDict';
 import {
   diffScreen,
   sameSpec,
@@ -166,5 +173,107 @@ export async function loadScreenCompare(): Promise<ScreenCompareResult> {
         ? '아직 담기 표가 없어요 — 담당자가 SQL 순서표 57번을 먼저 실행해야 해요.'
         : '견주지 못했어요 — 잠시 뒤 다시 눌러 주세요.',
     };
+  }
+}
+
+// ───────── 앱 사전 줄(it_model_dict · SQL 순서표 72번) — 보기 · 고치기(③단계) ─────────
+//
+// 구글시트·works·영업웹 호출 0 · revalidatePath 0 · throw 대신 { ok:false, code }.
+// 브라우저로 가는 값 = 모델명·품목·인치·제조사·까닭·적은 사람 이름(그 표에 든 것 그대로).
+// Supabase 오류 글(message·details)에는 줄 값이 섞여 올 수 있어 **고정 문구만** 내보냅니다.
+
+const DICT_TAG = MODEL_DICT_LOG_TAG;
+
+function txt(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+function intOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+}
+
+export type ModelDictRowsResult =
+  | {
+      ok: true;
+      rows: ModelDictRow[];
+      /** 아직 SQL 순서표 72번 전(표 없음) — 화면은 고치기 단추 자리에 안내만 */
+      noTable: boolean;
+      /** 스위치 MODEL_DICT_APP_ROWS 가 꺼져 있음 — 보기만 */
+      off: boolean;
+    }
+  | { ok: false; code: 'not_same_site' | 'not_configured' | 'db_error'; message: string };
+
+/**
+ * 앱 사전 줄 목록 — 목록 배지·고치기 창이 씁니다.
+ * `readModelDict()`(시트 사본까지 합쳐 읽음)를 부르지 않고 **앱 표 한 번만** 읽습니다.
+ */
+export async function loadModelDictRows(): Promise<ModelDictRowsResult> {
+  await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return { ok: false, code: 'not_same_site', message: '이 앱 화면에서만 할 수 있어요.' };
+  if (!isSupabaseConfigured()) {
+    return { ok: false, code: 'not_configured', message: '앱 DB 설정이 없어 앱 사전을 읽지 못해요.' };
+  }
+  const t0 = Date.now();
+  // readModelDictRows 는 예외를 안 던집니다(스위치 꺼짐·표 없음·읽기 실패를 kind 로 돌려줌)
+  const r = await readModelDictRows();
+  const ms = Date.now() - t0;
+  if (r.kind === 'ok') {
+    console.info(`${DICT_TAG} code=ok rows=${r.rows.length} ms=${ms}`);
+    return { ok: true, rows: r.rows, noTable: false, off: false };
+  }
+  if (r.kind === 'off' || r.kind === 'no_table') {
+    console.info(`${DICT_TAG} code=${r.kind} rows=0 ms=${ms}`);
+    return { ok: true, rows: [], noTable: r.kind === 'no_table', off: r.kind === 'off' };
+  }
+  console.warn(`${DICT_TAG} code=db_error rows=0 ms=${ms}`);
+  return { ok: false, code: 'db_error', message: '앱 사전 줄을 읽지 못했어요 — 잠시 뒤 🔄 다시 읽기를 눌러 주세요.' };
+}
+
+/** 화면이 보내는 값 — 열쇠·인치·품목은 **서버(modelDict.saveModelDictRow)가 다시 만들고 검사**합니다 */
+export type ModelDictSaveInput = {
+  model: string;
+  item: string;
+  /** '24'·'23.8' 처럼 글자 그대로 — state 가 'off' 면 안 봅니다 */
+  inch: string;
+  maker: string;
+  state: 'use' | 'off';
+  why: string;
+  /** 겹친 모델에서 고른 '품목항목' 시트 줄 번호(근거) — 없으면 null */
+  decidedFrom: number | null;
+  /** 화면 '쓰는 분 이름' — 로그인 이름이 있으면 서버가 그것을 씁니다 */
+  by: string;
+  /** 고치기면 화면이 본 updated_at(새 줄이면 빈 글자) */
+  seenUpdatedAt?: string;
+};
+
+export type ModelDictSaveResult =
+  | SaveModelDictResult
+  | { ok: false; code: 'not_same_site' | 'not_configured'; message: string };
+
+/** 앱 사전 한 줄 넣기·고치기 — 구글시트에는 한 글자도 쓰지 않습니다 */
+export async function saveModelDict(input: ModelDictSaveInput): Promise<ModelDictSaveResult> {
+  const user = await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return { ok: false, code: 'not_same_site', message: '이 앱 화면에서만 할 수 있어요.' };
+  if (!isSupabaseConfigured()) {
+    return { ok: false, code: 'not_configured', message: '앱 DB 설정이 없어 저장하지 못해요.' };
+  }
+  // 이름 = 로그인 이름 → 없으면 화면 '쓰는 분 이름'(본인 확인이 아닙니다 — 권한 판단에 쓰지 말 것)
+  const by = txt(user?.name).trim() || txt(input?.by);
+  try {
+    return await saveModelDictRow({
+      model: txt(input?.model),
+      item: txt(input?.item),
+      inch: txt(input?.inch),
+      maker: txt(input?.maker),
+      state: input?.state === 'off' ? 'off' : 'use',
+      why: txt(input?.why),
+      decidedFrom: intOrNull(input?.decidedFrom),
+      by,
+      seenUpdatedAt: txt(input?.seenUpdatedAt),
+    });
+  } catch {
+    console.warn(`${DICT_TAG} code=db_error rows=0 step=save`);
+    return { ok: false, code: 'db_error', message: '저장하지 못했어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
 }

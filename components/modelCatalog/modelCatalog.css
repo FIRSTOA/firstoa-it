@@ -57,3 +57,38 @@
 @media (max-width: 640px) { .mc-tab { flex: 1; } }
 .mc-page .mc-page { padding: 0; }
 .mc-page[hidden], .mc-pc-box[hidden] { display: none; }
+
+/* 앱 사전 고치기(③단계 — 값은 앱 DB it_model_dict 에만, 구글시트 호출 0) */
+.mc-tag-a { background: #ede9fe; color: #5b21b6; }
+.mc-apps { background: #fff; border: 1px solid #ddd6fe; border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.mc-apps-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13.5px; }
+.mc-warnbox { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 8px; padding: 7px 11px; font-size: 12.5px; }
+.mc-nosql { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; }
+.mc-edit { padding: 3px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 7px; font-size: 13px; line-height: 1.5; cursor: pointer; }
+.mc-edit:hover { background: #f5f3ff; border-color: #ddd6fe; }
+/* 핸드폰(≤640)은 보기·검색만 — 고치기 단추는 숨김(설계 §5-3 · 사용자 답 Q3) */
+@media (max-width: 640px) { .mc-pc-only { display: none !important; } }
+
+/* 모델 인치 고치기 창 (접두 .mcd- · app/globals.css 는 안 건드림)
+   폭 가정: PC 창 520px(1920·1280 모두 들어감) · 핸드폰은 여는 단추를 숨겨 안 열림(그래도 100% 폭) */
+.mcd-overlay { z-index: 80; }
+.mcd-modal { width: 520px; max-width: 100%; max-height: calc(100% - 32px); overflow-y: auto; }
+.mcd-lead { font-size: 12.5px; color: #4b5563; line-height: 1.55; margin-bottom: 6px; word-break: keep-all; }
+.mcd-label { display: block; margin: 12px 0 5px; font-size: 12px; font-weight: 700; color: #374151; }
+.mcd-input { width: 100%; box-sizing: border-box; border: 1px solid #d1d5db; border-radius: 9px; padding: 8px 10px; min-height: 40px; font-size: 16px; font-family: inherit; background: #fff; }
+.mcd-input:disabled { background: #f3f4f6; color: #9ca3af; }
+.mcd-fixed { padding: 8px 10px; border-radius: 9px; background: #f8fafc; border: 1px solid #e5e7eb; font-size: 13.5px; overflow-wrap: anywhere; }
+.mcd-hint { margin-top: 5px; font-size: 12px; color: #6b7280; overflow-wrap: anywhere; }
+.mcd-check { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 13px; cursor: pointer; }
+.mcd-check input { width: 17px; height: 17px; }
+.mcd-note { margin-top: 10px; padding: 9px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.55; background: #f3f4f6; color: #374151; word-break: keep-all; overflow-wrap: anywhere; }
+.mcd-note.mcd-warn { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
+.mcd-note.mcd-bad { background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+.mcd-note.mcd-good { background: #ecfdf5; color: #166534; border: 1px solid #86efac; font-weight: 700; }
+.mcd-sub { margin-top: 4px; font-size: 12px; font-weight: 400; }
+/* 덜 적은 칸 알림 — [저장] 단추 바로 위에 늘 보임(단추는 늘 눌림) */
+.mcd-need { margin-top: 10px; padding: 7px 11px; border-radius: 8px; font-size: 12.5px; background: #f9fafb; border: 1px dashed #d1d5db; color: #6b7280; }
+.mcd-need.on { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; font-weight: 600; }
+
+/* 고치기 칸은 내용만큼만 — 칸을 하나 늘려도 모델명·비고가 밀리지 않게 */
+.mc-act { width: 1%; white-space: nowrap; }

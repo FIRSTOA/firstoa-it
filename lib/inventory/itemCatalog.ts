@@ -465,6 +465,18 @@ export type ScreenFixOptions = {
   internalStockStatuses: readonly string[];
 };
 
+/**
+ * 시트 수식이 **D칸이 빌 때** 만들어 둔 찌꺼기 글자 — 사람이 적은 값이 아닙니다(`=INDEX(D:D)&"인치"` 의 결과).
+ * 앱이 인치를 계산할 때는 **빈 칸과 같게** 봅니다(안 그러면 그 기기는 영영 안 채워집니다 — 시트 D 에 더는 안 쓰므로).
+ * 글자 목록은 **여기 한 곳** — `derive.blankScreen`·`screenFixStateOf` 가 같이 씁니다(사본 금지).
+ */
+export const EMPTY_INCH_TEXTS = ['인치', '0인치'] as const;
+
+export function isEmptyInchText(v: unknown): boolean {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return (EMPTY_INCH_TEXTS as readonly string[]).includes(t);
+}
+
 export type ScreenFixState = 'ok' | 'no_row' | 'empty_inch' | 'no_model' | 'skip';
 
 /**
@@ -485,7 +497,7 @@ export function screenFixStateOf(
   const model = String(a.model ?? '').trim();
   const blank = screen === '' || screen === '-';
   if (blank) return model ? 'no_row' : 'no_model';
-  if (screen === '인치' || screen === '0인치') return model ? 'empty_inch' : 'no_model';
+  if (isEmptyInchText(screen)) return model ? 'empty_inch' : 'no_model';
   return 'skip';
 }
 

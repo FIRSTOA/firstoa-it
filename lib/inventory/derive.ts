@@ -20,7 +20,7 @@
  *   예외를 던지지 않습니다.
  */
 import { gubunFromLabel, type GubunCategory } from './gubunRule';
-import { checkInch, inchGubunText, sheetMatchKey } from './itemCatalog';
+import { checkInch, inchGubunText, isEmptyInchText, sheetMatchKey } from './itemCatalog';
 
 // ───────── 공백 정리 ─────────
 
@@ -173,9 +173,16 @@ export function deriveMonitorSpec(brand: string, screen: string): string {
 //   · 모니터 사양(B)은 **인치를 채운 줄에서만** 다시 계산합니다(`제조사 + 화면크기` — 시트 수식 자리).
 
 /** 화면크기 칸이 비었나 — 앱 DB 는 빈 칸을 `'-'` 로 담습니다(`rowCells.dbText` · `dbAsset` 이 그대로 되읽음) */
+/**
+ * 읽기 보정이 "채워도 되는 빈 칸"으로 보는 글자 — `''`·`'-'` 와 **시트 수식 찌꺼기 `인치`·`0인치`**.
+ * ★ `인치`·`0인치` 를 빼면 그 기기는 **영영 안 채워집니다**: 시트 D 칸에는 2026-12-24 부터 더는 쓰지 않아
+ *   담기도 못 고치고, 앱 사전에 인치를 넣어도 이 함수가 "빈 칸이 아니다" 로 걸러 버립니다.
+ * 글자 목록은 `itemCatalog.EMPTY_INCH_TEXTS` 한 곳(사본 금지) — `screenFixStateOf` 의 'empty_inch' 와 같은 눈입니다.
+ * `modelScreen.isBlankScreen` 은 **고치지 말 것** — 그쪽 2번 갈래는 뜻이 다릅니다(모니터 품목 글자 지키기).
+ */
 function blankScreen(v: unknown): boolean {
   const t = typeof v === 'string' ? v.trim() : '';
-  return t === '' || t === '-';
+  return t === '' || t === '-' || isEmptyInchText(t);
 }
 
 /** 읽을 때 화면크기를 채우는 데 쓰는 칸만(Asset 통째로 안 받음) */

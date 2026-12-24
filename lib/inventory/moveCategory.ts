@@ -155,7 +155,9 @@ export async function moveCategoryInDb(
     const dict = await readModelScreenEntries();
     if (dict.kind === 'ok') entries = dict.entries as readonly ModelScreenEntry[];
     else {
-      warnings.push('모델 사전(품목항목)을 못 읽어 화면크기를 비워 뒀어요 — 기기 수정에서 모델명을 다시 저장하면 채워져요.');
+      // ★ "모델명을 다시 저장하면 채워져요" 는 거짓말입니다(2026-12-24 — `createRow.ts` 와 같은 글로 맞춤):
+      //   `rowUpdate` 는 모델명이 **실제로 바뀐 때**만 다시 계산하므로 같은 글자를 저장하면 아무 일도 안 납니다.
+      warnings.push('모델 사전(품목항목)을 못 읽어 화면크기를 비워 뒀어요 — 목록을 다시 읽을 때 사전에서 채워 보여 줘요.');
     }
   }
   const derived = deriveMovedCells({

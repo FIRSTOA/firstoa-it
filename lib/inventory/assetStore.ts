@@ -27,6 +27,15 @@ import { CATEGORIES } from '@/lib/types';
 // 느슨한 자산번호 열쇠(NFKC·공백 전부 뗌·대문자) — 규칙은 그 파일 **한 곳**(정규식 사본 금지)
 import { dupAssetKey } from './assetIdDup';
 import type { ModelScreenEntry } from './derive';
+// 인치 글자 만들기 — 규칙은 itemCatalog.ts 한 곳(사본 금지). 검사(checkInch)는 modelDict.ts 가 합니다.
+import { formatInch } from './itemCatalog';
+import {
+  MODEL_DICT_APP_ROWS,
+  MODEL_DICT_LOG_TAG,
+  MODEL_DICT_READ_MAX,
+  MODEL_DICT_TABLE,
+  MODEL_DICT_USE_MIRROR,
+} from './itemCatalogConfig';
 import {
   INVENTORY_IMPORT_CHUNK,
   INVENTORY_LOG_TAG,
@@ -1881,14 +1890,218 @@ export async function readStockAssetCarryValues(id: string): Promise<CarryValues
   return { kind: 'ok', values, updatedAt: String(r.updated_at ?? '') };
 }
 
+// ───────── 모델 사전 앱 줄(`it_model_dict` · SQL 순서표 72번) ─────────
+//
+// 시트 사본(it_stock_model_screen)과 **다른 표**입니다. 사본은 담기가 계속 덮어쓰고,
+// 이 표에는 **사람이 앱에서 정하거나 새로 넣은 줄**만 들어갑니다. 앱 줄이 사본을 이깁니다.
+// 구글시트에는 한 글자도 쓰지 않습니다.
+
+/** 화면이 보는 앱 사전 한 줄 — 칸 이름을 적어 옮겨 담습니다(펼치기 금지) */
+export type ModelDictRow = {
+  id: string;
+  /** catalogModelKey(모델명) — 유일 열쇠 */
+  modelKey: string;
+  /** sheetMatchKey(모델명) — 쓰기 길이 찾는 열쇠(유일 아님) */
+  matchKey: string;
+  modelRaw: string;
+  item: string;
+  /** state==="use" 일 때만 값이 있음 */
+  inch: number | null;
+  maker: string;
+  state: 'use' | 'off';
+  why: string;
+  decidedFrom: number | null;
+  createdBy: string;
+  updatedBy: string;
+  updatedAt: string;
+};
+
+/** 저장할 값 — 두 열쇠는 **서버가 모델명 원문에서 다시 만들어** 넘깁니다(화면 값을 안 믿음) */
+export type ModelDictWrite = {
+  modelKey: string;
+  matchKey: string;
+  modelRaw: string;
+  item: string;
+  inch: number | null;
+  maker: string;
+  state: 'use' | 'off';
+  why: string;
+  decidedFrom: number | null;
+  by: string;
+};
+
+const MODEL_DICT_COLS =
+  'id,model_key,match_key,model_raw,item,inch,maker,state,why,decided_from,created_by,updated_by,updated_at';
+
+function dictRowOf(r: Record<string, unknown>): ModelDictRow {
+  // numeric 은 Supabase 가 글자로 줄 수 있어 숫자로 바꿔 담습니다
+  const raw = r.inch;
+  const n = raw == null || raw === '' ? null : Number(raw);
+  return {
+    id: String(r.id ?? ''),
+    modelKey: String(r.model_key ?? ''),
+    matchKey: String(r.match_key ?? ''),
+    modelRaw: String(r.model_raw ?? ''),
+    item: String(r.item ?? ''),
+    inch: n != null && Number.isFinite(n) ? n : null,
+    maker: String(r.maker ?? ''),
+    state: r.state === 'off' ? 'off' : 'use',
+    why: String(r.why ?? ''),
+    decidedFrom: r.decided_from == null ? null : Number(r.decided_from),
+    createdBy: String(r.created_by ?? ''),
+    updatedBy: String(r.updated_by ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
 /**
- * 모델 사전(`it_stock_model_screen`)에서 **열쇠·인치 두 칸만** — ③ 화면크기 계산용(약 290줄).
+ * 앱 사전 전체(화면·계산 공용) — **예외를 안 던집니다**.
+ * 스위치가 꺼져 있으면 'off', SQL 72번 전이면 'no_table'(둘 다 "앱 줄이 없다" = 시트 사본만 씁니다).
+ */
+export async function readModelDictRows(): Promise<
+  | { kind: 'ok'; rows: ModelDictRow[] }
+  | { kind: 'off' }
+  | { kind: 'no_table' }
+  | { kind: 'failed'; code: string }
+> {
+  if (!MODEL_DICT_APP_ROWS) return { kind: 'off' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  let data: unknown;
+  let error: PgErr;
+  try {
+    const res = await sb
+      .from(MODEL_DICT_TABLE)
+      .select(MODEL_DICT_COLS)
+      .order('model_key', { ascending: true })
+      .limit(MODEL_DICT_READ_MAX);
+    data = res.data;
+    error = res.error;
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    console.warn(`${MODEL_DICT_LOG_TAG} code=db_error step=readModelDictRows pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
+  return { kind: 'ok', rows: rows.map(dictRowOf) };
+}
+
+/**
+ * 앱 사전 한 줄 넣기·고치기 — `model_key` 하나 = 한 줄.
+ *  - `seenUpdatedAt` 을 넘기면 **그 값이 같을 때만** 고칩니다(동시 수정은 DB 가 준 글자 그대로 `.eq`).
+ *  - 안 넘기면 새 줄로 넣고, 같은 열쇠가 이미 있으면 'exists'(화면이 다시 읽어 고치기로 가야 함).
+ * 두 열쇠·인치·품목 검사는 **부르는 쪽(modelDict.ts)** 이 끝낸 값이어야 합니다.
+ */
+export async function upsertModelDictRow(
+  input: ModelDictWrite,
+  seenUpdatedAt?: string,
+): Promise<
+  | { kind: 'ok'; row: ModelDictRow }
+  | { kind: 'off' }
+  | { kind: 'no_table' }
+  | { kind: 'exists' }
+  | { kind: 'changed' }
+  | { kind: 'failed'; code: string }
+> {
+  if (!MODEL_DICT_APP_ROWS) return { kind: 'off' };
+  let sb: ReturnType<typeof createAdminClient>;
+  try {
+    sb = admin();
+  } catch {
+    return { kind: 'failed', code: 'no_config' };
+  }
+  const values = {
+    model_key: input.modelKey,
+    match_key: input.matchKey,
+    model_raw: input.modelRaw,
+    item: input.item,
+    inch: input.state === 'use' ? input.inch : null,
+    maker: input.maker,
+    state: input.state,
+    why: input.why,
+    decided_from: input.decidedFrom,
+    updated_by: input.by,
+  };
+  let data: unknown;
+  let error: PgErr;
+  try {
+    if (typeof seenUpdatedAt === 'string' && seenUpdatedAt !== '') {
+      const res = await sb
+        .from(MODEL_DICT_TABLE)
+        .update(values)
+        .eq('model_key', input.modelKey)
+        .eq('updated_at', seenUpdatedAt)
+        .select(MODEL_DICT_COLS);
+      data = res.data;
+      error = res.error;
+    } else {
+      const res = await sb
+        .from(MODEL_DICT_TABLE)
+        .insert({ ...values, created_by: input.by })
+        .select(MODEL_DICT_COLS);
+      data = res.data;
+      error = res.error;
+    }
+  } catch {
+    return { kind: 'failed', code: 'network' };
+  }
+  if (error) {
+    if (isMissingStockTable(error)) return { kind: 'no_table' };
+    const code = String(error?.code ?? 'unknown');
+    if (code === '23505') return { kind: 'exists' };
+    // 23514(검사) 등 — details 에 줄 값이 통째로 들어오므로 **code 만** 남깁니다
+    console.warn(`${MODEL_DICT_LOG_TAG} code=db_error step=upsertModelDictRow pg=${code}`);
+    return { kind: 'failed', code };
+  }
+  const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
+  if (rows.length === 0) return { kind: 'changed' };
+  return { kind: 'ok', row: dictRowOf(rows[0]) };
+}
+
+/**
+ * 쓰기 길·읽기 보정이 쓰는 모양(`{model_key, screen}`)으로 앱 줄만.
+ * 열쇠 자리에 `match_key`(시트 사본과 같은 눈), 값 자리에 state='use' 면 인치 글자·'off' 면 ''.
+ */
+async function readModelDictEntries(): Promise<
+  { kind: 'ok'; entries: ModelScreenEntry[] } | { kind: 'failed'; code: string }
+> {
+  const r = await readModelDictRows();
+  if (r.kind === 'off' || r.kind === 'no_table') return { kind: 'ok', entries: [] };
+  if (r.kind === 'failed') return r;
+  return {
+    kind: 'ok',
+    entries: r.rows.map((x) => ({
+      model_key: x.matchKey,
+      screen: x.state === 'use' && x.inch != null ? formatInch(x.inch) : '',
+    })),
+  };
+}
+
+/**
+ * 모델 사전에서 **열쇠·인치 두 칸만** — 화면크기 계산용(앱 줄 + 시트 사본 약 290줄).
  * `readModelScreenRows` 와 달리 **예외를 안 던집니다**(쓰기 길에서 부르므로 — 못 읽으면 사양·인치를 안 바꾸고 멈춰야 함).
- * 시트 MATCH 처럼 **위 줄이 이김** → 줄 차례(sheet_row)로 돌려줍니다.
+ *
+ * ★ **앱 줄이 맨 앞** — `derive.deriveScreenInch` 가 `find` 로 처음 맞는 줄을 쓰므로 앱이 이깁니다.
+ *   앱 줄이 `off`(이 모델은 인치 없음)면 값이 `` 라 `checkInch` 가 떨어뜨려 빈칸이 됩니다.
+ * ★ **앱 표를 못 읽으면 `failed`** — 시트 사본만으로 계산하면 앱에서 정한 인치가 **조용히 시트 값으로 되돌아갑니다**
+ *   (SQL 72번 전이나 스위치 꺼짐은 'ok' + 빈 목록 = 지금까지와 같은 값).
+ * 시트 사본은 MATCH 처럼 **위 줄이 이김** → 줄 차례(sheet_row)로 돌려줍니다.
  */
 export async function readModelScreenEntries(): Promise<
   { kind: 'ok'; entries: ModelScreenEntry[] } | { kind: 'failed'; code: string }
 > {
+  const app = await readModelDictEntries();
+  if (app.kind === 'failed') return app;
+  if (!MODEL_DICT_USE_MIRROR) return { kind: 'ok', entries: app.entries };
+
   let sb: ReturnType<typeof createAdminClient>;
   try {
     sb = admin();
@@ -1917,7 +2130,10 @@ export async function readModelScreenEntries(): Promise<
   const rows = (Array.isArray(data) ? data : []) as { model_key?: string | null; screen?: string | null }[];
   return {
     kind: 'ok',
-    entries: rows.map((r) => ({ model_key: String(r.model_key ?? ''), screen: String(r.screen ?? '') })),
+    entries: [
+      ...app.entries,
+      ...rows.map((r) => ({ model_key: String(r.model_key ?? ''), screen: String(r.screen ?? '') })),
+    ],
   };
 }
 
