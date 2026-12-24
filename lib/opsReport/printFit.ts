@@ -30,7 +30,7 @@ export const OPS_FIT_ZMIN = 0.82;
 /**
  * 간격 표 — 0단계(예전 인쇄 간격, opsReport.css 의 .opr-pr 기본값과 같아야 함) ~ 3단계(가장 촘촘). 값은 px(단위 없는 줄 간격 lh·tl·hl·bnl 은 배수).
  * 뜻: g 상자 사이 · bt 본문 위 · hy 머리 위아래 · imin/ip 고객사 줄 · cmin/cp 운영 결론 · kmin/kp/vh 카드 · row/cell/th/pill 7대 영역 표 · sh 소제목 아래 ·
- * pp/pb 운영 성과 · np/nh/nmin 관리 필요사항·조치 계획 · bp/bh/hint/hl 상자 · lab/inbox/sum/sp 절감 산정 · li 개선 제안 · bn/bnl 회사 띠 · lh 결론·항목 줄 간격 · tl 제목 줄 간격.
+ * pp 운영 성과 · pb 운영 성과·자산 변동 숫자 높이 · np/nh/nmin 관리 필요사항·조치 계획(운영 성과·관리 필요사항·조치 계획은 2026-12-24 본문에서 뺌 — 값은 남겨 둠, 그 상자가 없으면 안 쓰임) · bp/bh/hint/hl 상자 · lab/inbox/sum/sp 절감 산정 · li 개선 제안 · bn/bnl 회사 띠 · lh 결론·항목 줄 간격 · tl 제목 줄 간격.
  * 단계가 커질수록 모든 값이 같거나 작아짐(높이가 단계에 따라 늘지 않게 — 찾기가 이것을 믿음).
  */
 const STEPS = [

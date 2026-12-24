@@ -352,9 +352,9 @@ export type OpsManual = {
   conclusion?: string;
   /** status 없음 = 점검 결과 따름 · note = 이번 달 확인 내용(자동 숫자 뒤에 붙음) · next = 다음 조치 */
   areas?: Partial<Record<OpsAreaKey, { status?: OpsAreaStatus; note?: string; next?: string }>>;
-  /** 관리 필요 사항 — 한 줄 = 한 항목, '-'로 시작하는 줄 = 바로 위 항목의 설명(paperText.parseItems) */
+  /** 관리 필요 사항 — 한 줄 = 한 항목, '-'로 시작하는 줄 = 바로 위 항목의 설명(paperText.parseItems). 2026-12-24 부터 종이·수정 화면에 안 나옴 — 저장 값은 그대로 둠(지우지 말 것) */
   issues?: string;
-  /** 다음 달 조치 계획 — 관리 필요 사항과 같은 꼴 */
+  /** 다음 달 조치 계획 — 관리 필요 사항과 같은 꼴(2026-12-24 부터 종이·수정 화면에 안 나옴 — 저장 값은 그대로) */
   plan?: string;
   /** 관리 자산 변동 메모 */
   assetNote?: string;
@@ -372,7 +372,7 @@ export type OpsManual = {
   hourlyWage?: number | null;
   /** 업무시간 절감 기준 — 건당 절감시간(분, 담당자 입력). 예전 산정에서도 같은 칸(건당 절감시간) */
   saveMinutes?: number | null;
-  /** 원격지원 건수·방문지원 횟수(운영 성과의 원격처리·방문처리와 같은 값) — 없으면 처리 기록에서 센 수(saving.ts) */
+  /** 원격지원 건수·방문지원 횟수(2026-12-24 전엔 운영 성과의 원격처리·방문처리에도 나옴) — 없으면 처리 기록에서 센 수(saving.ts) */
   remoteCount?: number | null;
   visitCount?: number | null;
   /** 현장 작업시간(시간, 0.01 단위 · 0 = 실제 0시간) — 없으면 처리 기록의 방문 작업시간 합계(미기록이면 null) */
@@ -384,7 +384,7 @@ export type OpsManual = {
   /** 2 = 지금 절감 산정(원격·방문·현장 단가). 확정할 때·절감 칸을 고칠 때 붙음. 없는 확정본 = 예전 산정 그대로 보임 */
   savingV?: 2;
   /**
-   * 빈 양식 보고서만(auto.blank) — 담당자가 적은 기술지원 접수·완료·진행 건수(0 = 실제 0건, 칸 없음 = 부록 1 에 적은 줄로 셈 → 줄도 없으면 '미입력').
+   * 빈 양식 보고서만(auto.blank) — 담당자가 적은 기술지원 접수·완료·진행 건수(완료·진행 입력칸은 2026-12-24 본문에서 뺌 — 저장된 값은 그대로 씀. 0 = 실제 0건, 칸 없음 = 부록 1 에 적은 줄로 셈 → 줄도 없으면 '미입력').
    * 본문 [수정]에서 적음. ITAS 로 만든 보고서에는 서버가 안 받음(숫자는 ITAS·상세 이력 보정으로만).
    */
   ticketTotal?: number | null;

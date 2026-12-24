@@ -61,7 +61,7 @@ import './opsReport.css';
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
  * - 빈 양식(2026-12-24): 보고서가 없으면 [빈 양식으로 작성](월간 · ITAS 없이 같은 디자인). 빈 양식 보고서는 [자동 집계 다시 하기]가 없고,
- *   [수정] 때 기술지원·완료·진행 건수 입력칸(비우면 '미입력', 0 = 0건)이 생기며, 부록은 [상세 내역 입력]에서 한 줄씩 적음.
+ *   [수정] 때 기술지원 건수 입력칸(비우면 '미입력', 0 = 0건)이 생기며, 부록은 [상세 내역 입력]에서 한 줄씩 적음.
  *   손으로 등록한 업체(manualCompany)에 보고서가 없으면 [수정]이 자동 취합 초안을 몰래 만들지 않고 둘 중 고르라고 알림.
  */
 
@@ -473,10 +473,9 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       );
     }
 
-    const oneItem = "한 줄 = 한 항목 · 설명은 다음 줄을 '-'로 시작";
-    // 빈 양식 — 기술지원 접수·완료·진행 건수(비우면 '미입력' → 부록 1 에 적은 줄이 있으면 그 줄로 셈)
+    // 빈 양식 — 기술지원 건수(비우면 '미입력' → 부록 1 에 적은 줄이 있으면 그 줄로 셈). 완료·진행 칸은 운영 성과와 같이 본문에서 뺌(2026-12-24 — 저장된 값은 그대로)
     const counted = blank ? blankTickets(auto, {}) : null;
-    const numBox = (k: 'ticketTotal' | 'ticketDone' | 'ticketOpen', label: string, from: number | null) => (
+    const numBox = (k: 'ticketTotal', label: string, from: number | null) => (
       <input
         className="opr-edit-input opr-edit-num"
         inputMode="numeric"
@@ -491,11 +490,6 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     const tickets = counted
       ? {
           ticketTotal: <span className="opr-num-wrap">{numBox('ticketTotal', '기술지원 건수', counted.received)}건</span>,
-          ticketDoneOpen: (
-            <span className="opr-num-wrap">
-              {numBox('ticketDone', '완료 건수', counted.done)} / {numBox('ticketOpen', '진행 건수', counted.open)}
-            </span>
-          ),
         }
       : {};
     return {
@@ -519,8 +513,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       areaStatus,
       areaNote,
       areaNext,
-      issues: textBox('issues', { label: '관리 필요사항', placeholder: '예:\nPC-05 SSD 상태 추가 점검 필요\nNAS 복구 시험 결과 확인 필요', hint: oneItem }),
-      plan: textBox('plan', { label: '조치 계획', placeholder: '예:\nSSD 상태 재점검\n백업 복원 시험 일정 협의', hint: oneItem }),
+      // 관리 필요사항·조치 계획 입력칸은 본문에서 뺌(2026-12-24) — draft 에 든 저장 값은 손대지 않고 그대로 다시 저장됨
       assetNote: (
         <textarea
           className="opr-textarea short"

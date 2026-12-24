@@ -47,7 +47,6 @@ export default function OpsPrintFit({ children }: { children: ReactNode }) {
       const rows = [...paper.querySelectorAll('.opr-st-table tbody tr')].reduce((n, tr) => n + Math.max(0, h(tr) - 48), 0);
       const parts: [string, number][] = [
         [`고객 맞춤 IT 개선 제안 ${paper.querySelectorAll('.opr-prop li').length}개`, h(paper.querySelector('.opr-prop')?.closest('.opr-box'))],
-        ['관리 필요사항·다음 달 조치 계획', more('.opr-pair .opr-items', 61)],
         ['이번 달 운영 결론', more('.opr-concl', 106)],
         ['7대 IT 관리영역의 확인 내용·다음 조치', rows],
         ['관리 자산 변동 메모', h(paper.querySelector('.opr-box-note'))],

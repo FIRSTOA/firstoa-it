@@ -20,30 +20,31 @@ import {
   envDates,
   fmtNum,
   noCheckText,
-  parseItems,
   periodText,
   proposalDetails,
   proposalLine,
   proposalsOf,
   textOf,
-  type PaperItem,
 } from '@/lib/opsReport/paperText';
 import { costFormula, hoursFormula, SAVING_NOTICE, savingOf, savingText, wonOf, type Saving } from '@/lib/opsReport/saving';
 import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, type OpsAuto, type OpsManual, type OpsSavingKey } from '@/lib/opsReport/types';
 
 /**
  * 고객 제출용 IT 운영 보고서 종이 — 사용자 견본(2026-12-16 5차 — "월간 보고서 디자인 및 수정 기능 개선" 이미지 22·23) 모양. hook 없음(서버 인쇄 페이지·화면 상세 둘 다 씀).
- * 순서: 남색 머리 → 고객사·보고일 → 이번 달 운영 결론 → 카드 4개 → 7대 IT 관리영역 상태 → 운영 성과 → 관리 필요사항 | 다음 달 조치 계획
+ * 순서: 남색 머리 → 고객사·보고일 → 이번 달 운영 결론 → 카드 4개 → 7대 IT 관리영역 상태
  *   → 관리 자산 변동 현황 → 업무시간·비용 절감 추정 산정 → 고객 맞춤 IT 개선 제안 → 회사 띠 → 부록 1 기술지원 상세 내역 · 부록 2 관리 자산 상세 목록.
  * - 부록은 **가로 종이 따로**(2026-12-17 — 칸이 여덟이라 세로면 글자가 잘림. 본문은 세로 그대로). 부록을 나누기 전에 취합한 사본(auto.detail 없음)은 예전 부록 그대로(OldAppendix) — 확정 전 보고서는 열 때 새로 취합하므로(query.renewAuto) 확정본만 이 모양.
- * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css). 보통 첫 장 = 머리~조치 계획.
+ * - 운영 성과 · 관리 필요사항 | 다음 달 조치 계획 상자는 **본문에서 뺌**(2026-12-24 — 인쇄 때 한 장을 넘겨 잘림). 화면·PDF 모두 안 그림.
+ *   저장 값(manual.issues·plan·ticketDone·ticketOpen)과 만드는 함수(paperText.textOf·parseItems, aggregate.autoIssues·autoPlan, lines.supportOf)는 그대로 둠 — 지우지 않음.
+ *   원격·방문은 절감 산정 상자, 자산 변동은 관리 자산 변동 현황, 지원 방식별 건수·시간은 부록 1 위에 그대로 나옴.
+ * - 한 장씩 나누지 않고 이어 그림 — 인쇄 때 상자·표 줄이 쪽 사이에서 안 갈라지게만 막음(opsReport.css).
  * - 저절로 나오는 글·숫자와 담당자 글의 앞뒤는 lib/opsReport/paperText.ts 한 곳(여기선 그리기만).
  * - slots: 상세 수정 모드가 칸 자리에 입력칸을 끼움(없으면 글자).
  * - 통합 보고서(auto.branches — 2026-12-21): 고객사 옆 '지점 n곳 통합', 부록 1 위 지점별 표, 부록 1·2 에 '지점' 칸(부록 2 는 지점 순). 보통 보고서는 전과 같음.
  * - tools: 화면 상세만 — 자산 변동·개선 제안 제목 옆 [수정](오른쪽 편집 창)과 손으로 적은 수의 '수동' 표시. 인쇄·PDF 에는 안 나옴.
  * - auto·lines = 상세 이력 보정까지 반영한 최종 값(lines.finalOf) — 카드 숫자와 부록 줄이 같은 곳에서 나옴. 제외한 줄·'취합 상태' 칸·보류한 조치 글 안내는 화면 상세(tools)에만.
  * - 업무시간·비용 절감(2026-12-22): 원격지원 건수·방문지원 횟수·현장 작업시간 → 예상 비용 절감(단가 환산), 업무시간 절감(자동 또는 담당자 확정) — 계산은 lib/opsReport/saving.ts 한 곳.
- *   카드·운영 성과·산정 상자가 같은 값(savingOf). 예전 산정으로 확정한 보고서(final + savingV 없음)는 그때 모양 그대로.
+ *   카드·산정 상자가 같은 값(savingOf). 예전 산정으로 확정한 보고서(final + savingV 없음)는 그때 모양 그대로.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
  * - 빈 양식 보고서(auto.blank — 2026-12-24): 같은 디자인. 담당자가 안 적은 숫자·글은 '미입력'(0 을 적으면 0건) — ITAS 문장·숫자를 안 씀(blank.ts · paperText).
  *   부록 1 은 손으로 적은 지점이 있으면 '지점' 칸, 부록 2 안내는 '담당자가 직접 적은 목록'.
@@ -55,15 +56,12 @@ export type OpsPaperSlots = {
   areaNote?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaStatus?: Partial<Record<OpsAreaKey, ReactNode>>;
   areaNext?: Partial<Record<OpsAreaKey, ReactNode>>;
-  issues?: ReactNode;
-  plan?: ReactNode;
   assetNote?: ReactNode;
-  /** 빈 양식만 — 기술지원 카드 · 운영 성과 '완료 / 진행' 자리에 숫자 입력칸 */
+  /** 빈 양식만 — 기술지원 카드 자리에 숫자 입력칸 */
   ticketTotal?: ReactNode;
-  ticketDoneOpen?: ReactNode;
 };
-/** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·운영 성과·자산 변동 세 곳 — 같은 값이라 한 창에서 고침) */
-/** saving = 절감 산정 제목 옆 [수정] · editSaving = 본문 수정 중에 절감 숫자 자리(카드·운영 성과·산정 상자)를 누르면 절감 편집 창이 열리는 단추로 */
+/** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·자산 변동 두 곳 — 같은 값이라 한 창에서 고침) */
+/** saving = 절감 산정 제목 옆 [수정] · editSaving = 본문 수정 중에 절감 숫자 자리(카드·산정 상자)를 누르면 절감 편집 창이 열리는 단추로 */
 export type OpsPaperTools = {
   assets: ReactNode;
   proposals: ReactNode;
@@ -91,24 +89,6 @@ type Props = {
   /** 확정한 보고서인가 — 예전 절감 산정으로 확정한 것을 그때 모양 그대로 보이려고(saving.isLegacySaving) */
   final?: boolean;
 };
-
-/** 관리 필요사항·조치 계획의 하얀 칸 — 한 항목이면 점 없이, 여럿이면 점 목록 */
-function Items({ items }: { items: PaperItem[] }) {
-  return (
-    <ul className={`opr-items${items.length > 1 ? ' many' : ''}`}>
-      {items.map((it, i) => (
-        <li key={i}>
-          {it.title}
-          {it.details.map((d, j) => (
-            <span key={j} className="d">
-              {d}
-            </span>
-          ))}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** 회사 띠의 노트북 그림(선 그림 — 글꼴·이모지에 기대지 않음) */
 function Laptop() {
@@ -620,15 +600,13 @@ function SavingBox({
 export default function OpsReportPaper({ auto, lines, manual, companyName, period, writtenOn, slots, tools, forPrint = false, draftMark = false, final = false }: Props) {
   const month = isMonthPeriod(period);
   const thisWord = month ? '이번 달' : '올해';
-  const nextWord = month ? '다음 달' : '다음 해';
   const c = auto.counts;
   // 빈 양식 — 기술지원 건수는 담당자가 적은 수(→ 부록 1 줄로 센 수 → '미입력'), 안 적은 칸은 '미입력'(0 과 다름)
   const blank = isBlank(auto);
   const bt = blank ? blankTickets(auto, manual) : null;
   const unk = blank ? BLANK_NONE : '확인 필요';
-  const nOr = (v: number | null): string => (v === null ? BLANK_NONE : fmtNum(v));
   const svText = (k: OpsSavingKey, v: number | null): string => (blank && v === null ? BLANK_NONE : savingText(k, v));
-  const noText = (k: 'conclusion' | 'issues' | 'plan'): boolean => blank && manual[k] === undefined && !textOf(k, auto, manual).trim();
+  const noText = (k: 'conclusion'): boolean => blank && manual[k] === undefined && !textOf(k, auto, manual).trim();
   const unkText = <span className="opr-unk">{BLANK_NONE}</span>;
 
   const now = assetsNow(auto, manual);
@@ -645,11 +623,9 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const listed = seen.filter((x) => x.kind === 'now' && !isOut(x)).reduce((n, x) => n + x.vals.qty, 0);
   const appendix: AppendixProps = { auto, lines: seen, listed, total: now.total, hand: now.manual, tools, bt };
   const detail = canFix(auto);
-  // 원격·방문 건수 — 담당자가 적은 수 → 처리 기록에 방식이 적힌 접수만 센 수(미확인 건수는 아래 글에 같이) → 하나도 없으면 '미집계'
-  const sup = supportOf(auto, seen);
   /** 손으로 적은 수 표시(화면만) */
   const own = (v: number | null | undefined) => (tools && typeof v === 'number' ? <em className="opr-own opr-noprint">수동</em> : null);
-  // 업무시간·비용 절감 — 카드·운영 성과·산정 상자가 같은 값(예전 산정 확정본은 그때 산식)
+  // 업무시간·비용 절감 — 카드·산정 상자가 같은 값(예전 산정 확정본은 그때 산식)
   const sv = savingOf(auto, seen, manual, final);
   const hours = sv.legacy ? count(sv.hours, '시간', '산정 전') : savingText('saveHours', sv.hours);
   const cost = sv.cost === null ? '산정 전' : wonOf(sv.cost);
@@ -750,43 +726,7 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             {dates ? <p className="opr-hint">※ 관리영역 상태는 고객 환경 점검({dates}) 기준입니다.</p> : null}
           </section>
 
-          <section className="opr-keep">
-            <h2 className="opr-sh">운영 성과</h2>
-            <div className="opr-perf">
-              <div>
-                <span>원격처리</span>
-                <b>{svEdit('remoteCount', count(sv.rows.remoteCount.shown, '건', blank ? BLANK_NONE : '미집계'))}</b>
-              </div>
-              <div>
-                <span>방문처리</span>
-                <b>{svEdit('visitCount', count(sv.rows.visitCount.shown, '건', blank ? BLANK_NONE : '미집계'))}</b>
-              </div>
-              <div>
-                <span>완료 / 진행</span>
-                <b>{slots?.ticketDoneOpen ?? ticket(bt ? (bt.done === null && bt.open === null ? BLANK_NONE : `${nOr(bt.done)} / ${nOr(bt.open)}`) : `${fmtNum(c.done)} / ${fmtNum(c.open)}`)}</b>
-              </div>
-              <div>
-                <span>자산 변동</span>
-                <b>{asset('assetDiff', change)}</b>
-              </div>
-            </div>
-            {sup.notes.map((t) => (
-              <p key={t} className="opr-hint opr-perf-n">
-                ※ {t}
-              </p>
-            ))}
-          </section>
-
-          <div className="opr-pair">
-            <section className="opr-need">
-              <h3>관리 필요사항</h3>
-              {slots?.issues ?? (noText('issues') ? unkText : <Items items={parseItems(textOf('issues', auto, manual))} />)}
-            </section>
-            <section className="opr-next">
-              <h3>{nextWord} 조치 계획</h3>
-              {slots?.plan ?? (noText('plan') ? unkText : <Items items={parseItems(textOf('plan', auto, manual))} />)}
-            </section>
-          </div>
+          {/* 운영 성과 · 관리 필요사항 | 다음 달 조치 계획 — 2026-12-24 본문에서 뺌(저장 값은 그대로, 위 머리 주석) */}
 
           <section className="opr-box">
             <div className="opr-box-top">

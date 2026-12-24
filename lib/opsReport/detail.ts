@@ -306,7 +306,7 @@ export function sumText(min: number, count: number, miss: number): string {
   return min ? `기록된 시간 ${minText(min)} · 미기록 ${miss}건` : `${NO_TIME} ${miss}건`;
 }
 
-/** 운영 성과 아래 한두 줄 — 처리 기록에 방식이나 시간이 하나라도 적혀 있을 때만(없으면 빈 목록). 미확인·미기록 건수를 늘 같이 밝힘 */
+/** (2026-12-24 전) 운영 성과 아래 한두 줄 — 지금 종이엔 안 그림, 함수는 남김.  처리 기록에 방식이나 시간이 하나라도 적혀 있을 때만(없으면 빈 목록). 미확인·미기록 건수를 늘 같이 밝힘 */
 export function supportNotes(s: SupportSum): string[] {
   const known = s.total - s.unknown;
   const min = s.remoteMin + s.visitMin + s.otherMin;

@@ -122,7 +122,7 @@ export function hasGap(x: OpsLine, g: OpsGap): boolean {
 }
 
 /**
- * 지원 방식·시간 집계 — 부록 1 표와 운영 성과가 같은 값을 씀. remote·visit = 운영 성과의 원격·방문 처리 건수(혼합은 양쪽에) —
+ * 지원 방식·시간 집계 — 부록 1 표와 절감 산정이 같은 값을 씀. remote·visit = 원격·방문 처리 건수(혼합은 양쪽에 — 2026-12-24 전엔 운영 성과에도 나옴) —
  * 방식이 적힌 접수가 하나도 없거나 줄로 다 못 담았으면 null(미집계), notes = 그 아래 글(미확인·미기록 건수를 같이 밝힘).
  */
 export function supportOf(a: OpsAuto, lines: readonly OpsLine[]): { sum: SupportSum; remote: number | null; visit: number | null; notes: string[] } {
