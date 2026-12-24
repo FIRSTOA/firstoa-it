@@ -8,6 +8,7 @@ import 'server-only';
  *   글자로 돌려주는 것은 확인서 번호·종류(이름표 "R-… 철수 확인서")뿐 — 연락처·임대료·주소 글자는 여전히 안 보냄(P4).
  *   confirms 칸이 아직 없으면(블록 C 전 — 42703/PGRST204) 옛 칸으로 다시 읽음(앨범이 안 죽게, 그림만 없음).
  * 표가 없거나(SQL 전) 읽기 실패면 null("앨범을 찾을 수 없어요") — 앨범 화면이 죽지 않게. 실패는 code 로그.
+ * ★ 나가는 사진 칸은 **path·url·at 셋뿐**(아래 map — 2026-12-24). photos 원소에 묻은 addedAt·notice 는 사내 값이라 공개 화면에 싣지 않음.
  * + (2026-12-02 보낸 보고 취소 V8 — docs/tasks/2026-12-02-withdrawal-edit-sent.md) 취소된 보고면 voided(맨 위 "취소된 보고" 띠 + 대신 쓴 보고 앨범 링크),
  *   **영업 확인서 그림은 숨김**(잘못 고른 확인서 — 파일은 저장소에 남김), 현장 사진은 그대로. 칸 순서 D+C → C → 옛 칸(블록 D 전이면 취소 없음으로).
  *   대신 쓴 보고를 못 읽으면 링크만 빼고 띠는 그대로(앨범이 안 죽게 — code 로그).
@@ -91,9 +92,12 @@ export async function getWithdrawalAlbum(rawId: string): Promise<WithdrawalAlbum
   if (!data) return null;
   const r = data as unknown as AlbumRow;
   const count = Array.isArray(r.units) ? r.units.length : 0;
-  const photos = (Array.isArray(r.photos) ? r.photos : []).filter(
-    (p): p is WithdrawalPhoto => !!p && typeof (p as WithdrawalPhoto).path === 'string' && typeof (p as WithdrawalPhoto).url === 'string',
-  );
+  // ★ 공개 화면으로 나가는 칸은 path·url·at **셋뿐** — filter 가 아니라 map 으로 적어 옮겨 담음(펼치기 금지).
+  //   photos 원소에는 보낸 뒤 더 넣은 사진 표시(addedAt)·카톡 알림 상태(notice{round,state,at,why})가 묻어 있는데(2026-12-24),
+  //   filter 로 거르면 그 칸이 그대로 살아남아 로그인 없는 /album 의 AlbumGallery props(RSC 본문)로 나감.
+  const photos: WithdrawalPhoto[] = (Array.isArray(r.photos) ? r.photos : [])
+    .filter((p): p is WithdrawalPhoto => !!p && typeof (p as WithdrawalPhoto).path === 'string' && typeof (p as WithdrawalPhoto).url === 'string')
+    .map((p) => ({ path: p.path, url: p.url, at: typeof p.at === 'string' ? p.at : '' }));
   const label = `반출 보고${count ? `(${count}대)` : ''}`;
   const isVoided = typeof r.voided_at === 'string' && r.voided_at !== '';
   return {

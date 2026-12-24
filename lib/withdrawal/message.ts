@@ -6,7 +6,7 @@
  * + 2026-12-02 보낸 보고 취소·다시 쓰기(docs/tasks/2026-12-02-withdrawal-edit-sent.md V12·C1~C4): 선택 입력 replaces 가 있으면 머리 두 줄(정정).
  *   **replaces 가 없으면 글자까지 예전과 같음**(Node 비교함).
  */
-import type { WithdrawalCondition, WithdrawalKakaoState } from './types';
+import type { WithdrawalCondition, WithdrawalKakaoState, WithdrawalPhoto, WithdrawalPhotoNotice } from './types';
 
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 export const EMPTY_MARK = '(미입력)';
@@ -204,6 +204,127 @@ export function buildWithdrawalMessage(input: WithdrawalMessageInput): string {
   const cfImages = typeof input.confirmImageCount === 'number' && input.confirmImageCount > 0 ? Math.trunc(input.confirmImageCount) : 0;
   lines.push('', `📷 현장사진 ${input.photoCount}장${cfImages > 0 ? ` · 확인서 ${cfImages}장` : ''} 모아보기:`, input.albumUrl);
   return lines.join('\n');
+}
+
+// ── 2026-12-24 보낸 뒤 사진 더 올리기(docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §3-1·§3-3) ──
+// buildWithdrawalMessage 는 **한 글자도 안 바꿈**(원글·🔁 다시 보내기 글이 그대로여야 함). 아래는 더하기만.
+
+/** 사진 추가 알림 글 상한(§3-1 — 업체명은 company 칸이 100자라 사실상 안 걸림) */
+const PHOTO_NOTICE_MAX_CHARS = 1000;
+
+/** 보내는 중(sending) 표시가 이보다 오래되면 끊긴 것으로 보고 '확인 필요'처럼 다룸(§3-3) — 서버·화면 공용 */
+export const PHOTO_NOTICE_STALE_MS = 2 * 60_000;
+
+/** 사진 추가 알림 글 재료 — 값은 **서버가 DB 에서 읽은 것만**(화면이 보낸 숫자·글자 금지) */
+export type WithdrawalPhotoNoticeInput = {
+  /** 회수일 'YYYY-MM-DD'(원글 머리와 같은 날짜) */
+  date: string;
+  company: string;
+  /** 이번에 더 넣어 아직 안 알린 사진 수 */
+  addedCount: number;
+  /** 지금 보고의 현장사진 전체 수 */
+  totalCount: number;
+  /** 몇 번째 알림(1부터) */
+  round: number;
+  /** 공개 앨범 주소(원글과 글자까지 같은 주소) */
+  albumUrl: string;
+};
+
+const countOf = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0);
+
+/**
+ * 사진 추가 알림 글(§3-1) — 원글(`message` 칸)은 안 건드리고 같은 방에 짧은 한 줄을 따로 보냄.
+ *
+ * [IT 반출 보고 · 사진 추가] 12/24(수)
+ * 업체명 : OO상사
+ * ※ 앞서 보낸 반출 보고에 현장사진 5장을 더 올렸어요(모두 12장).
+ *
+ * 📷 현장사진 12장 모아보기:
+ * https://<앱 주소>/album?id=<보고 id>
+ *
+ * 두 번째부터는 셋째 줄 끝이 `(모두 15장 · 2번째 알림).`. 기기 목록·요청자·사유·확인서 줄은 안 넣음(원글에 있음).
+ */
+export function buildWithdrawalPhotoNotice(input: WithdrawalPhotoNoticeInput): string {
+  const added = countOf(input.addedCount);
+  const total = countOf(input.totalCount);
+  const round = Math.max(1, countOf(input.round));
+  const tail = round >= 2 ? `모두 ${total}장 · ${round}번째 알림` : `모두 ${total}장`;
+  const text = [
+    `[IT 반출 보고 · 사진 추가] ${reportDateLabel(input.date)}`,
+    `업체명 : ${one(input.company)}`,
+    `※ 앞서 보낸 반출 보고에 현장사진 ${added}장을 더 올렸어요(${tail}).`,
+    '',
+    `📷 현장사진 ${total}장 모아보기:`,
+    input.albumUrl,
+  ].join('\n');
+  return text.length > PHOTO_NOTICE_MAX_CHARS ? text.slice(0, PHOTO_NOTICE_MAX_CHARS) : text;
+}
+
+/**
+ * 사진 원소에 notice 칸이 **있는지**(모양은 안 봄) — 두 번 보내지 않으려는 판정은 늘 이것(§3-3 1겹).
+ * 모양이 깨진 notice 를 "없음"으로 보면 같은 사진을 또 알리게 되므로 **있음** 쪽으로 봄.
+ */
+export function hasPhotoNotice(p: { notice?: unknown }): boolean {
+  return p.notice !== undefined && p.notice !== null;
+}
+
+/** 사진 원소의 notice 칸 읽기(모양이 다르면 null) — 보여 주기·상태 판정용. 서버·화면 공용 */
+export function photoNoticeOf(p: { notice?: unknown }): WithdrawalPhotoNotice | null {
+  const n = p.notice;
+  if (!n || typeof n !== 'object' || Array.isArray(n)) return null;
+  const o = n as Record<string, unknown>;
+  const state = o.state;
+  if (state !== 'sending' && state !== 'sent' && state !== 'uncertain') return null;
+  const round = typeof o.round === 'number' && Number.isFinite(o.round) ? Math.trunc(o.round) : 0;
+  return {
+    round,
+    state,
+    at: typeof o.at === 'string' ? o.at : '',
+    ...(typeof o.why === 'string' && o.why ? { why: o.why } : {}),
+  };
+}
+
+/** 사진 추가 알림 상태 요약(상세 화면 노란 줄·[확인함]·🔁) — photos 칸만 보고 계산(저장 안 함) */
+export type WithdrawalPhotoNoticeView = {
+  /** 보낸 뒤 더 넣은 사진(알림 여부와 상관없이) */
+  added: number;
+  /** 아직 카톡에 안 알린 사진 */
+  pending: number;
+  /** 지금 보내는 중(2분 안) — 단추를 잠시 막음 */
+  sendingNow: boolean;
+  /** 갔는지 모름(uncertain 또는 2분 지난 sending) 사진 수 */
+  needCheck: number;
+  /** 모름인 까닭(짧은 글 — 없으면 '') */
+  why: string;
+  /** 지금까지 보낸 묶음 수(= notice.round 가장 큰 값) */
+  rounds: number;
+};
+
+export function withdrawalPhotoNoticeView(photos: readonly WithdrawalPhoto[], nowMs: number = Date.now()): WithdrawalPhotoNoticeView {
+  let added = 0;
+  let pending = 0;
+  let sendingNow = false;
+  let needCheck = 0;
+  let why = '';
+  let rounds = 0;
+  for (const p of photos) {
+    if (typeof p.addedAt !== 'string' || !p.addedAt) continue;
+    added += 1;
+    if (!hasPhotoNotice(p)) {
+      pending += 1;
+      continue;
+    }
+    const n = photoNoticeOf(p);
+    if (!n) continue;
+    if (n.round > rounds) rounds = n.round;
+    const fresh = nowMs - Date.parse(n.at) < PHOTO_NOTICE_STALE_MS; // at 이 이상하면 NaN → false(오래된 것으로)
+    if (n.state === 'sending' && fresh) sendingNow = true;
+    else if (n.state === 'sending' || n.state === 'uncertain') {
+      needCheck += 1;
+      if (!why && n.why) why = n.why;
+    }
+  }
+  return { added, pending, sendingNow, needCheck, why, rounds };
 }
 
 /** 카톡 상태(types.ts WithdrawalKakaoState 설명) — 줄의 is_test·sent_at·kakao_error 로만 계산 */

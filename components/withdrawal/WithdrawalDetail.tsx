@@ -6,13 +6,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { listPrepPeople } from '@/app/shipment-prep/actions';
 import {
   attachWithdrawalConfirmImage,
+  attachWithdrawalPhotos,
   confirmWithdrawalKakao,
+  confirmWithdrawalPhotoNoticeSent,
   deleteWithdrawalReport,
   getWithdrawalReport,
   getWithdrawalStock,
   getWithdrawalVoidStock,
   handoffWithdrawalToReceiving,
   listWithdrawalLocations,
+  notifyWithdrawalPhotos,
   restoreWithdrawalReport,
   retryWithdrawalKakao,
   retryWithdrawalStock,
@@ -35,6 +38,7 @@ import type {
   WithdrawalUnit,
 } from '@/lib/withdrawal/types';
 import { draftFromCarry, loadAuthor, loadDraft, saveDraft } from './draftStorage';
+import AddPhotosBox from './ui/AddPhotosBox';
 import ConfirmImageCard from './ui/ConfirmImageCard';
 import ConfirmSummaryBox, { type SummaryRow } from './ui/ConfirmSummaryBox';
 import { ymdShort } from './ui/cfFormat';
@@ -93,6 +97,8 @@ function confirmLineText(confirms: readonly ReturnConfirm[], u: WithdrawalUnit):
 /**
  * 반출 보고 상세(/withdrawal/<id>) — 내용·사진·카톡 상태. 카톡 다시 보내기·확인함·지우기는 서버 액션(서버가 다시 확인).
  * 사진은 못 지움(보낸 보고 — W15). 지우기는 카톡으로 안 보낸 보고(시험 포함)만.
+ * (2026-12-24 docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md) 보낸(취소 안 된) 보고는 사진 칸에 `📷 사진 더 올리기`(AddPhotosBox) —
+ * 올린 뒤 `보고에 넣기` → 노란 줄의 `📨 카톡에 알리기`(저절로 안 감). 원글(message)·sent_at 은 안 바뀌고, 모아보기 링크도 그대로.
  * (2026-12-02 docs/tasks/2026-12-02-withdrawal-edit-sent.md) 보낸(시험 아님) 보고 = `🚫 이 보고 취소하기`(VoidSheet → voidWithdrawalReport).
  * 취소된 보고 = 맨 위 회색 띠(VoidBanner — ✍ 같은 사진으로 다시 쓰기·📋 취소 안내 글 복사·↩ 취소 되돌리기) + "📦 IT재고에서 바뀐 기기"(VoidStockBox),
  * 카톡 상자는 나간 글 기록만(단추 없음)·재고 반영 상자·확인서 그림 붙이기·나머지 보고 쓰기 숨김, 확인서 상자는 사본을 "그때 고른 확인서(취소됨)"로 읽기만.
@@ -404,6 +410,53 @@ export default function WithdrawalDetail({
     setInfo('카톡 보냄으로 표시했어요.');
   }
 
+  // ── 보낸 뒤 사진 더 올리기(2026-12-24) — 사진·카톡 알림만, 보고 내용·원글은 안 바뀜 ──
+
+  /** 올려 둔 사진을 보고에 넣기(서버가 경로·장 수를 다시 검사). 넣으면 모아보기에 바로 보임 */
+  async function onAddPhotos(paths: string[]): Promise<boolean> {
+    const res = await run(() => attachWithdrawalPhotos(report.id, paths));
+    if (!res) return false;
+    if (!res.ok) {
+      setError(failText(res, '사진을 보고에 넣지 못했어요 — 다시 해 주세요.'));
+      return false;
+    }
+    setReport(res.report);
+    if (res.added === 0) setInfo('이미 보고에 들어 있는 사진이에요.');
+    return true;
+  }
+
+  /** 📨 카톡에 알리기 / 🔁 다시 알리기 — 원글은 그대로, 같은 방에 짧은 한 줄 */
+  async function onNotifyPhotos(retry: boolean) {
+    const ask = retry
+      ? `카톡방 ${room} 에 사진 추가 알림을 다시 보낼까요?\n(앞서 간 글이 있으면 두 번 보일 수 있어요 — 먼저 카톡방을 봐 주세요)`
+      : `카톡방 ${room} 에 "현장사진을 더 올렸어요" 한 줄을 보낼까요?\n(처음 보낸 보고 글은 그대로예요)`;
+    if (!confirm(ask)) return;
+    const res = await run(() => notifyWithdrawalPhotos(report.id, { retry }));
+    if (!res) return;
+    if (!res.ok) {
+      setError(failText(res, '사진 알림을 보내지 못했어요 — 다시 해 주세요.'));
+      return;
+    }
+    setReport(res.report);
+    if (res.message) setError(res.message);
+    else if (res.state === 'sent') setInfo(`카톡방 ${room} 에 사진 추가 알림을 보냈어요.`);
+    else if (res.state === 'already') setInfo('새로 알릴 사진이 없어요.');
+    else if (res.state === 'test') setInfo('시험 보고라 카톡은 보내지 않았어요.');
+  }
+
+  /** 사진 알림 [확인함] — 카톡방을 보고 "왔어요"(카톡을 새로 보내지 않음) */
+  async function onConfirmPhotoNotice() {
+    if (!confirm(`카톡방 ${room} 에 사진 추가 알림이 온 걸 확인했나요?`)) return;
+    const res = await run(() => confirmWithdrawalPhotoNoticeSent(report.id, report.updatedAt));
+    if (!res) return;
+    if (!res.ok) {
+      setError(failText(res, '표시를 못 바꿨어요 — 화면을 새로 고쳐 주세요.'));
+      return;
+    }
+    setReport(res.report);
+    setInfo('사진 알림을 보냄으로 표시했어요.');
+  }
+
   async function onDelete() {
     const what = report.isTest ? '시험 보고' : '카톡으로 안 보낸 보고';
     if (!confirm(`이 ${what}를 지울까요?\n올린 사진 ${report.photos.length}장도 같이 지워지고, 되돌릴 수 없어요.`)) return;
@@ -576,6 +629,8 @@ export default function WithdrawalDetail({
   const canVoid = !canDelete && !r.isTest && !voided && !r.voidColumnsMissing;
   const voidNeedsSql = !canDelete && !r.isTest && !voided && !!r.voidColumnsMissing;
   const voidItems = voided ? handoverOf({ units: r.units, stockApplied: r.stockApplied }, r.replacement) : [];
+  /** (2026-12-24) 📷 사진 더 올리기 — 저장돼 **보낸** 보고(시험 보고도 됨)이고 취소 안 된 것만. 서버도 같은 조건을 다시 봄 */
+  const canAddPhotos = !canDelete && !voided;
   const withConfirm = savedConfirms.length > 0;
   const outsideCount = withConfirm ? r.units.filter((u) => !resolveLineRef(savedConfirms, u.confirmLine)).length : 0;
   // (2026-12-23) 업체명 ↔ 확인서 사본 업체·확인서 밖 기기의 임대 기록 거래처(companyCheck.ts — 목록 `업체 다름` 과 같은 함수)
@@ -928,7 +983,21 @@ export default function WithdrawalDetail({
           </a>
         </h3>
         <PhotoStrip photos={r.photos} onZoom={setZoom} />
-        <div className="wd-match-sub">보낸 보고의 사진은 지울 수 없어요(카톡의 사진 주소가 깨지지 않게).</div>
+        <div className="wd-match-sub">
+          사진은 <b>더 올릴 수 있어요</b>(카톡방에도 &lsquo;사진 n장 더 올렸어요&rsquo; 한 줄이 가요). 한 번 넣은 사진은 지울 수 없어요(카톡의 사진 주소가
+          깨지지 않게).
+        </div>
+        {/* (2026-12-24) 보낸 뒤 사진 더 올리기 — 보낸(시험 포함)·취소 안 된 보고만. 핸드폰이 주 사용처 */}
+        {canAddPhotos && (
+          <AddPhotosBox
+            reportId={r.id}
+            photos={r.photos}
+            busy={busy}
+            onAttach={onAddPhotos}
+            onNotify={onNotifyPhotos}
+            onConfirmNotice={onConfirmPhotoNotice}
+          />
+        )}
       </section>
 
       {canDelete && (
@@ -945,7 +1014,8 @@ export default function WithdrawalDetail({
             🚫 이 보고 취소하기
           </button>
           <span>
-            카톡으로 보낸 보고는 지울 수 없어요 — 잘못 보냈으면 취소하고 같은 사진으로 다시 써요(목록에서 숨겨지고, 카톡의 사진 링크는 그대로 열려요).
+            카톡으로 보낸 보고는 지울 수 없어요 — 잘못 보냈으면 취소하고 같은 사진으로 다시 써요(목록에서 숨겨지고, 카톡의 사진 링크는 그대로 열려요).{' '}
+            <b>사진만 더 넣고 싶으면 취소하지 말고</b> 위 사진 칸의 <b>📷 사진 더 올리기</b> 를 써 주세요.
           </span>
         </section>
       )}

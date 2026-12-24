@@ -215,7 +215,7 @@
   새 보고 📌 = `/api/withdrawal/confirms` mode 'open'(`confirmSource.listPendingReturnConfirms` — confirm_ids·missing_units 두 칸만, `pendingConfirmIds` 후보 → 같은 요청 progress 로 partial 만, 고르기 단계 열 때 1번).
   목록 '미회수 남음' = `readWithdrawalList` 의 `unreturnedLines`(이미 읽은 칸만, 최근 500건 안, 시험·취소 제외). 체크표 지난 이유(`earlierMissing`)는 **보여 주기만 — 상태·보내기·카톡에 넣지 말 것**. 기기 없이 미회수 줄을 정리하는 길은 없음(필요해지면 따로).
   DB check 가 시험 보고의 sent_at·stock_started_at 을 막음(코드 실수 방지).
-- **카톡** = `lib/withdrawal/store.ts` `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
+- **카톡** = `lib/withdrawal/store.ts` **두 함수**(2026-12-24 — 보고 글 `deliverWithdrawalKakao` + 사진 추가 알림 `deliverWithdrawalPhotoNotice`, 부르는 **파일**은 그대로 하나라 `messengerOutbox.ts` 머리 목록 안 바뀜). `deliverWithdrawalKakao` 한 길(보내기·🔁 다시 보내기 둘 다): 줄 읽기(is_test 면 끝) → `sent_at` 조건부 차지(`kakao_error` 에 처리 중 표시) → `lib/messengerOutbox.ts`(server-only, 8초, 재시도 없음, 본문 안 읽음)
   → 확실한 거절(408 뺀 4xx·키 없음)만 내가 차지한 값일 때 되돌림, 시간 초과·끊김·5xx 는 안 되돌리고 "발송 여부 확인"(uncertain) → 사람이 카톡방 보고 [확인함](`confirmWithdrawalKakao`, outbox 안 부름).
   차지 성공 뒤 sent_at 다시 안 씀. 다시 보내기는 저장된 message 그대로. `enqueueOutbox` import 는 store.ts 한 곳. 출고 준비 카톡 코드(reportActions 의 비공개 enqueueOutbox·'! IT 출고')는 안 바뀜.
 - **사진**: 공개 버킷 `prep-photos` 의 `withdrawal/<보고 id>/`(경로는 서버가 정함, JPEG 2MB·40장), 보낼 때 서버가 폴더를 다시 읽음. 초안만 사진 지우기, 보고 지우기는 sent_at 빈 것(시험·안 보냄)만 — **보낸 보고 사진은 못 지움**(카톡 링크).

@@ -81,6 +81,7 @@ import {
 import { checkStockLocation, findStockRow } from '@/lib/withdrawal/stockRules';
 import {
   copyWithdrawalPhotos,
+  isWithdrawalPhotoPath,
   listWithdrawalFolder,
   removeConfirmImageFiles,
   type ConfirmImageFile,
@@ -88,21 +89,26 @@ import {
 } from '@/lib/withdrawal/storage';
 import {
   confirmWithdrawalKakaoManually,
+  confirmWithdrawalPhotoNotice,
   createWithdrawalId,
   deleteUnsentWithdrawalReport,
   deliverWithdrawalKakao,
+  deliverWithdrawalPhotoNotice,
   insertWithdrawalReport,
   isConfirmColumnsMissingError,
   isMissingTableError,
   isVoidColumnsMissingError,
   newUnitKeys,
+  PHOTO_ADD_EDIT_FIELD,
   readConfirmImageTarget,
+  readPhotoAddTarget,
   readWithdrawalList,
   readWithdrawalReport,
   readWithdrawalStockSource,
   readWithdrawalStockView,
   restoreWithdrawalReportRow,
   updateWithdrawalConfirms,
+  updateWithdrawalPhotos,
   voidWithdrawalReportRow,
   withdrawalKakaoInFlight,
   type KakaoDelivery,
@@ -1196,6 +1202,149 @@ export async function attachWithdrawalConfirmImage(
     return { ok: false, error: '그 사이 보고가 바뀌었어요 — 화면을 다시 읽어 주세요(올린 그림은 남아 있어요 — 다시 붙이면 돼요).' };
   } catch (err) {
     return failFrom(err, '확인서 그림을 붙이지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+// ── 보낸 뒤 사진 더 올리기 + 사진 추가 알림(2026-12-24 — docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §6 ①) ──
+// photos·edits 두 칸만 **더하기**(폴더 목록으로 통째 교체 금지 — 사람이 일부러 뺀 사진이 되살아남, §7-3).
+// 카톡 원글(message)·sent_at·kakao_error 는 안 건드림 · revalidatePath 안 부름(상세 재고 폴링·확인서 읽기가 같이 돎).
+
+/** 기록(edits)·알림에 남길 이름 = 로그인 이름(20자 — 취소 쪽과 같은 상한). 없으면 '' */
+function loginEditorName(user: { name?: string } | null): string {
+  return String(user?.name ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, VOID_BY_MAX);
+}
+
+/** 보낸 보고의 사진 추가 결과 */
+export type WithdrawalPhotoAddOk = {
+  ok: true;
+  report: WithdrawalReport;
+  /** 이번에 보고에 들어간 사진 수(0 = 이미 다 들어 있었음) */
+  added: number;
+};
+
+/**
+ * 📷 사진 더 올리기 — 저장소에 올려 둔 사진 경로를 저장된 보고 사본(photos)에 **더하기만**.
+ * 서버가 ⓐ 경로를 다시 검사(isWithdrawalPhotoPath — cf-·남의 폴더가 못 들어감) ⓑ 저장소 폴더를 다시 읽어 **정말 있는 파일만**
+ * ⓒ 이미 든 경로는 건너뜀 ⓓ 40장을 넘으면 **자르지 않고 거절**. 넣은 사진에는 addedAt(보낸 뒤 더 넣음)을 찍음.
+ * 취소된 보고·아직 안 보낸 보고는 거절. 카톡은 안 보냄(사람이 `📨 카톡에 알리기` 를 따로 누름 — §3-5).
+ */
+export async function attachWithdrawalPhotos(id: string, paths: string[]): Promise<WithdrawalPhotoAddOk | WithdrawalFail> {
+  const user = await requireUser();
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  const wanted = [...new Set(Array.isArray(paths) ? paths : [])];
+  if (!wanted.length) return { ok: false, error: '넣을 사진이 없어요 — 사진을 먼저 올려 주세요.' };
+  if (wanted.length > WITHDRAWAL_PHOTO_MAX_COUNT) return { ok: false, error: `한 번에 ${WITHDRAWAL_PHOTO_MAX_COUNT}장까지 넣을 수 있어요.` };
+  if (!wanted.every((p) => isWithdrawalPhotoPath(rid, p))) return { ok: false, error: '이 보고의 사진이 아닌 경로가 있어요 — 화면을 새로 고쳐 주세요.' };
+  const by = loginEditorName(user);
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const t = await readPhotoAddTarget(rid);
+      if (!t.exists) return { ok: false, notFound: true, error: '보고를 찾지 못했어요 — 화면을 새로 고쳐 주세요.' };
+      if (t.voidedAt) return { ok: false, error: '취소한 보고에는 사진을 더 넣지 않아요 — 다시 쓴 보고에 넣어 주세요.' };
+      if (!t.sentAt) return { ok: false, error: '아직 카톡으로 안 보낸 보고예요 — 쓰는 화면에서 사진을 올려 주세요.' };
+
+      const fr = await readFolder(rid);
+      if (!fr.ok) return { ok: false, error: fr.error };
+      const inFolder = new Map(fr.folder.photos.map((p) => [p.path, p] as const));
+      const already = new Set(t.photos.map((p) => p.path));
+      const gone = wanted.filter((p) => !inFolder.has(p) && !already.has(p));
+      if (gone.length) return { ok: false, error: `사진 ${gone.length}장이 저장소에 없어요 — 화면을 새로 고쳐 다시 올려 주세요.` };
+      const fresh = wanted.filter((p) => !already.has(p));
+      if (!fresh.length) {
+        const report = await readWithdrawalReport(rid);
+        if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+        return { ok: true, report, added: 0 };
+      }
+      if (t.photos.length + fresh.length > WITHDRAWAL_PHOTO_MAX_COUNT) {
+        return {
+          ok: false,
+          error: `사진은 한 보고에 ${WITHDRAWAL_PHOTO_MAX_COUNT}장까지예요(지금 ${t.photos.length}장) — ${t.photos.length + fresh.length - WITHDRAWAL_PHOTO_MAX_COUNT}장을 빼 주세요.`,
+        };
+      }
+      const addedAt = new Date().toISOString();
+      const nextPhotos: WithdrawalPhoto[] = [
+        ...t.photos,
+        ...fresh.map((p) => {
+          const f = inFolder.get(p)!;
+          return { path: f.path, url: f.url, at: f.at, addedAt };
+        }),
+      ];
+      if (!(await updateWithdrawalPhotos(rid, nextPhotos, withEdit(t.edits, by, PHOTO_ADD_EDIT_FIELD), t.updatedAt))) continue;
+      const report = await readWithdrawalReport(rid);
+      if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+      return { ok: true, report, added: fresh.length };
+    }
+    return { ok: false, error: '그 사이 보고가 바뀌었어요 — 화면을 새로 고쳐 다시 눌러 주세요(올린 사진은 저장소에 남아 있어요).' };
+  } catch (err) {
+    return failFrom(err, '사진을 보고에 넣지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/** 사진 추가 알림 결과 — 원글 카톡 상태(report.kakao)와 **따로**(이 값은 사진 알림만) */
+export type WithdrawalPhotoNoticeOk = {
+  ok: true;
+  report: WithdrawalReport;
+  state: KakaoDelivery['kakao'];
+  message?: string;
+};
+
+/**
+ * 📨 카톡에 알리기 — 더 넣은 사진을 같은 방(`! IT 반출`)에 짧은 한 줄로. 보내는 길은 store 의 deliverWithdrawalPhotoNotice 하나.
+ * retry = `🔁 다시 알리기`(모름으로 남은 묶음을 다시 — 두 번 갈 수 있음). 원글·sent_at 은 안 건드림.
+ */
+export async function notifyWithdrawalPhotos(id: string, opts: { retry?: boolean } = {}): Promise<WithdrawalPhotoNoticeOk | WithdrawalFail> {
+  const user = await requireUser();
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  try {
+    const albumUrl = `${await siteOrigin()}/album?id=${rid}`;
+    let d: KakaoDelivery;
+    try {
+      d = await deliverWithdrawalPhotoNotice(rid, loginEditorName(user), albumUrl, { retry: opts?.retry === true });
+    } catch (err) {
+      if (isMissingTableError(err)) throw err;
+      console.warn('[withdrawal] 사진 추가 알림 중단', (err as { code?: string } | null)?.code ?? 'unknown');
+      d = { kakao: 'not_started', message: '보고를 못 읽어서 카톡을 보내지 않았어요 — 잠시 뒤 다시 눌러 주세요.' };
+    }
+    const report = await readWithdrawalReport(rid);
+    if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    const msg = deliveryMessage(d);
+    return { ok: true, report, state: d.kakao, ...(msg ? { message: msg } : {}) };
+  } catch (err) {
+    return failFrom(err, '사진 알림을 보내지 못했어요 — 잠시 뒤 다시 눌러 주세요.');
+  }
+}
+
+/**
+ * 사진 알림 [확인함] — 사람이 카톡방을 보고 "왔어요" 를 누름. **outbox 를 부르지 않음**(카톡이 새로 가는 길 없음).
+ * expectedUpdatedAt = 화면이 본 report.updatedAt(DB 가 준 문자열 그대로).
+ */
+export async function confirmWithdrawalPhotoNoticeSent(
+  id: string,
+  expectedUpdatedAt: string,
+): Promise<{ ok: true; report: WithdrawalReport } | WithdrawalFail> {
+  await requireUser();
+  if (!isSupabaseConfigured()) return { ok: false, error: MSG_NO_SUPABASE };
+  const rid = parseWithdrawalId(id);
+  if (!rid) return { ok: false, error: MSG_BAD_ID };
+  const seen = cleanUpdatedAt(expectedUpdatedAt);
+  if (!seen) return { ok: false, error: '화면의 보고 시각이 이상해요 — 새로 고쳐 주세요.' };
+  try {
+    const r = await confirmWithdrawalPhotoNotice(rid, seen);
+    if (r === 'not_found') return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    if (r === 'changed') return { ok: false, error: MSG_CHANGED };
+    if (r === 'nothing') return { ok: false, error: '확인할 사진 알림이 없어요 — 화면을 새로 고쳐 주세요.' };
+    const report = await readWithdrawalReport(rid);
+    if (!report) return { ok: false, notFound: true, error: '보고를 찾지 못했어요.' };
+    return { ok: true, report };
+  } catch (err) {
+    return failFrom(err, '표시를 못 바꿨어요 — 잠시 뒤 다시 눌러 주세요.');
   }
 }
 

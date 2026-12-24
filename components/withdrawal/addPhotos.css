@@ -1,0 +1,91 @@
+/*
+ * 보낸 보고에 사진 더 올리기 상자(2026-12-24) — 접두 `.wda-` 만 씀. app/globals.css 는 **한 글자도 안 건드림**(두 PC 가 늘 같이 고치는 파일).
+ * ★ `.wd-photo-btns` 를 다시 쓰지 말 것 — globals.css 가 PC(≥641px)에서 `display:none` 이라 PC 에서 단추가 사라짐.
+ *   그래서 찍기·앨범 단추(.wda-cam)는 **핸드폰에서만**, 붙여넣기 칸(.wda-paste)은 **PC 에서만** 보이게 여기서 따로 정함.
+ * 미리 보기 줄은 globals.css 의 `.wd-photos`(PC·핸드폰 둘 다 보이는 규칙)를 그대로 씀 — PhotoStrip 재사용.
+ */
+
+.wda-box {
+  margin-top: 10px;
+  border: 1px solid var(--ink-200);
+  border-radius: 10px;
+  background: var(--ink-50, #f8fafc);
+  padding: 10px 12px;
+}
+.wda-box[hidden] { display: none; }
+
+.wda-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--ink-500);
+  line-height: 1.5;
+}
+
+.wda-note { font-size: 12.5px; color: var(--ink-500); line-height: 1.5; margin: 6px 0 0; }
+.wda-progress { margin-top: 8px; font-size: 13.5px; font-weight: 700; color: var(--indigo-600); }
+
+.wda-err {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+.wda-err ul { margin: 4px 0 0; padding-left: 18px; }
+
+.wda-ok {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+/* 아직 카톡에 안 알린 사진 — 노란 줄 */
+.wda-pending {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+.wda-pending.tone-check {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+}
+.wda-pending .btn { margin-left: auto; }
+.wda-pending-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+
+/* 찍기·앨범 단추 — 핸드폰에서만(PC 는 붙여넣기 칸) */
+.wda-cam { display: none; gap: 8px; margin-top: 8px; }
+.wda-paste { margin-top: 8px; }
+/* `보고에 넣기` — PC·핸드폰 둘 다 보임(.wda-cam 과 달리 숨기지 않음) */
+.wda-attach { display: flex; gap: 8px; margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .wda-cam { display: flex; }
+  .wda-cam .btn,
+  .wda-attach .btn { flex: 1 1 0; min-height: 48px; font-size: 15px; }
+  .wda-paste { display: none; }
+  .wda-head .btn { min-height: 44px; }
+  .wda-pending { font-size: 13.5px; }
+  .wda-pending-btns { width: 100%; margin-left: 0; }
+  .wda-pending-btns .btn { flex: 1 1 0; min-height: 44px; }
+}

@@ -39,6 +39,20 @@ export const WITHDRAWAL_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
 /** 보고 하나 사진 상한 */
 export const WITHDRAWAL_PHOTO_MAX_COUNT = 40;
 
+// ── 2026-12-24 보낸 뒤 사진 더 올리기(docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §3-4·§3-6) ──
+
+/**
+ * 사진을 더 넣은 뒤 카톡방 `! IT 반출`(WITHDRAWAL_KAKAO_ROOM 그대로 — 새 방·새 상수 없음)에 한 줄 알리기.
+ * **사진 알림만 끄는 비상 스위치** — false 면 사진 넣기·앨범은 그대로 돌고 알림만 멈춤(설명서·릴리스 글도 같이 되돌릴 것).
+ * 위에 기존 WITHDRAWAL_KAKAO_ENABLED 가 한 겹 더 — **둘 다 켜져야** 알림이 감(둘 다 차지(DB 쓰기) 전에 봄).
+ */
+export const WITHDRAWAL_PHOTO_NOTICE_ENABLED = true;
+
+/**
+ * 보고 하나에 사진 추가 알림 최대 번 수(폭주 막기). 세는 법 = 지금 photos 의 notice.round 가장 큰 값 — 넘으면 **알림만** 거절(사진 넣기는 계속 됨).
+ */
+export const WITHDRAWAL_PHOTO_NOTICE_MAX = 5;
+
 /** S/N 으로 찾을 때 serialKey 최소 글자(W5·§5-2) — 짧으면 찾지 않음("S/N 을 더 적어 주세요") */
 export const SERIAL_KEY_MIN_LENGTH = 5;
 

@@ -22,7 +22,13 @@ import {
   storeWithdrawalPhoto,
   withdrawalPublicUrl,
 } from '@/lib/withdrawal/storage';
-import { isMissingTableError, readConfirmImageTarget, withdrawalReportExists } from '@/lib/withdrawal/store';
+import {
+  isMissingTableError,
+  readConfirmImageTarget,
+  readWithdrawalPhotoAddState,
+  readWithdrawalPhotoPaths,
+  withdrawalReportExists,
+} from '@/lib/withdrawal/store';
 import { requireApiUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
@@ -31,7 +37,7 @@ export const maxDuration = 60;
 /**
  * 반출 보고 사진(설계 W12·W13·§3-4) — 저장소 prep-photos 의 withdrawal/<보고 id>/ 폴더만.
  *   GET    ?id=<보고 id>                      → { ok, photos, saved, maxCount, confirmImages }  (저장소 목록 — 새로 고침해도 이어 쓰기)
- *   POST   { id, base64, mediaType?, read? }   → { ok, photo, read? }               (한 장 — 화면이 3장씩 동시에)
+ *   POST   { id, base64, mediaType?, read?, add? } → { ok, photo, read? }           (한 장 — 화면이 3장씩 동시에)
  *     read:true 면(2026-12-02 사진으로 기기 채우기 L3) 저장한 바로 그 JPEG 를 판독해 read(PhotoReadResult)에 실음 — 한도·표 오류·판독 실패여도 사진은 저장됨(ok:true).
  *     read 가 없으면 응답에도 read 칸이 없음(예전 모양 그대로).
  *   DELETE { id, paths: string[] }             → { ok, photos }                     (안 보낸 보고의 사진만)
@@ -46,6 +52,10 @@ export const maxDuration = 60;
  * - 보고 줄이 이미 있으면(보낸 뒤 — 시험 보고 포함) 올리기·지우기 거절: 저장된 보고의 사진 목록은 안 바뀜(W15).
  *   **좁은 예외(I14)**: 확인서 그림 올리기만 — 그 보고 confirm_ids 에 있고 사본 confirms[i].image 가 아직 없는 확인서일 때(그 밖 409).
  *   붙이기(사본에 넣기)는 서버 액션 attachWithdrawalConfirmImage 가 함. 저장된 보고의 cf- 지우기는 여전히 거절.
+ * + (2026-12-24 보낸 뒤 사진 더 올리기 — docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §6) **좁은 예외 둘**:
+ *   POST 는 `add:true` 일 때만 저장된(보낸·취소 안 된) 보고를 받음 — `add` 가 없으면 **지금 글자 그대로 409**. `read:true` 와 같이 오면 400(조용히 무시하지 않음).
+ *   DELETE 는 저장된 보고라도 **그 경로가 보고 사본(photos)에 없을 때만**(= 아직 안 넣은 사진). 들어 있으면 지금 글자 그대로 409.
+ *   저장소에 올리기만 하고 보고 사본에 넣는 것은 서버 액션 attachWithdrawalPhotos(카톡 알림은 notifyWithdrawalPhotos).
  */
 
 type PhotoFail = { ok: false; error: string; missingTable?: true; saved?: true };
@@ -191,6 +201,9 @@ export async function POST(req: Request) {
   if (!body) return fail('사진이 너무 크거나 비어 있어요(한 장 2MB까지).', 413);
   const id = parseWithdrawalId(body.id);
   if (!id) return fail('보고 번호가 이상해요 — 새 보고를 다시 열어 주세요.', 400);
+  // (2026-12-24) 보낸 뒤 사진 더 올리기 — add:true 일 때만 저장된 보고를 받는 좁은 예외. 글자 읽기(OCR)는 이 길에 안 붙임(§1-8 — 조용히 무시하지 않고 400)
+  const add = body.add === true;
+  if (add && body.read === true) return fail('사진을 더 올릴 때는 글자 읽기(기기 채우기)를 쓸 수 없어요.', 400);
   if (body.mediaType !== undefined && body.mediaType !== 'image/jpeg') return fail('사진은 JPEG 로 줄여서 올려 주세요.', 415);
   if (typeof body.base64 !== 'string' || !body.base64) return fail('사진 데이터가 없어요.', 400);
   if (body.base64.length > MAX_BASE64_CHARS) return fail('사진이 너무 커요(한 장 2MB까지).', 413);
@@ -200,7 +213,19 @@ export async function POST(req: Request) {
 
   const st = await savedState(id);
   if ('response' in st) return st.response;
-  if (st.saved) return fail('이미 저장된 보고라 사진을 더 올릴 수 없어요.', 409, { saved: true });
+  if (st.saved && !add) return fail('이미 저장된 보고라 사진을 더 올릴 수 없어요.', 409, { saved: true });
+  if (st.saved) {
+    // 좁은 예외 — 보낸(시험 포함) 보고만, 취소된 보고는 거절. 보고 사본(photos)에 넣는 것은 서버 액션 attachWithdrawalPhotos 가 함
+    try {
+      const s = await readWithdrawalPhotoAddState(id);
+      if (!s.exists) return fail('보고를 찾지 못했어요 — 화면을 새로 고쳐 주세요.', 409, { saved: true });
+      if (s.voidedAt) return fail('취소한 보고에는 사진을 더 넣지 않아요 — 다시 쓴 보고에 넣어 주세요.', 409, { saved: true });
+      if (!s.sentAt) return fail('아직 카톡으로 안 보낸 보고예요 — 쓰는 화면에서 사진을 올려 주세요.', 409, { saved: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return fail(MSG_MISSING_TABLE, 503, { missingTable: true });
+      return fail('보고를 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.', 503);
+    }
+  }
   try {
     const now = await listWithdrawalPhotos(id);
     if (now.length >= WITHDRAWAL_PHOTO_MAX_COUNT) return fail(`사진은 한 보고에 ${WITHDRAWAL_PHOTO_MAX_COUNT}장까지예요.`, 409);
@@ -252,7 +277,21 @@ export async function DELETE(req: Request) {
 
   const st = await savedState(id);
   if ('response' in st) return st.response;
-  if (st.saved) return fail('저장된 보고의 사진은 지울 수 없어요(카톡의 사진 링크가 깨지지 않게).', 409, { saved: true });
+  if (st.saved) {
+    // (2026-12-24 A2) 좁은 예외 — **아직 보고에 안 들어간** 사진(폴더에만 있는 경로)만 뺄 수 있음.
+    // 보고 사본(photos)에 든 사진은 카톡 앨범에 보이는 사진이라 지금 글자 그대로 거절(W15).
+    let inReport: string[] | null;
+    try {
+      inReport = await readWithdrawalPhotoPaths(id);
+    } catch (err) {
+      if (isMissingTableError(err)) return fail(MSG_MISSING_TABLE, 503, { missingTable: true });
+      return fail('보고를 확인하지 못했어요 — 잠시 뒤 다시 해 주세요.', 503);
+    }
+    const inAlbum = new Set(inReport ?? []);
+    if (paths.some((p) => inAlbum.has(p as string))) {
+      return fail('저장된 보고의 사진은 지울 수 없어요(카톡의 사진 링크가 깨지지 않게).', 409, { saved: true });
+    }
+  }
   try {
     await removeWithdrawalPhotos(id, paths as string[]);
     return json({ ok: true, photos: await listWithdrawalPhotos(id) });

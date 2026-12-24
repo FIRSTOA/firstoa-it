@@ -12,8 +12,20 @@
 /** 기기 품목(IT재고 탭 이름 그대로 — W3, 사용자 답 Q1) */
 export type WithdrawalCategory = '데스크탑' | '노트북' | '모니터' | '빔프로젝트' | '기타주변기기';
 
-/** 사진 한 장 — path 는 늘 'withdrawal/<보고 id>/<시각>-<난수>.jpg'(서버가 정함) */
-export type WithdrawalPhoto = { path: string; url: string; at: string };
+/**
+ * (2026-12-24 보낸 뒤 사진 더 올리기 — docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §2)
+ * 그 사진이 **몇 번째 알림**으로 카톡에 알려졌는지와 그 상태. SQL 0 — photos jsonb 원소에 묻어감(칸 검사는 배열인지만 봄).
+ * sending 이 2분 넘게 그대로면 uncertain 처럼 다룸(끊긴 것). why 는 짧은 까닭(HTTP 500·시간 초과 — 값·업체명 금지).
+ */
+export type WithdrawalPhotoNoticeState = 'sending' | 'sent' | 'uncertain';
+export type WithdrawalPhotoNotice = { round: number; state: WithdrawalPhotoNoticeState; at: string; why?: string };
+
+/**
+ * 사진 한 장 — path 는 늘 'withdrawal/<보고 id>/<시각>-<난수>.jpg'(서버가 정함).
+ * (2026-12-24) addedAt = **보낸 뒤 더 넣은 사진**(ISO). 원래 보고와 같이 간 사진에는 **없음** — 그래서 둘이 구분됨.
+ * **공개 앨범(/album)에는 path·url·at 세 칸만 나감**(lib/withdrawal/album.ts 가 적어 옮겨 담음 — 두 칸을 거기로 흘리지 말 것).
+ */
+export type WithdrawalPhoto = { path: string; url: string; at: string; addedAt?: string; notice?: WithdrawalPhotoNotice };
 
 /** 임대리스트 기록을 어디서 읽었나 — works 실시간 / it_rental_list 사본(works 를 못 읽었을 때, W4) */
 export type RentalSource = 'works' | 'rental_copy';

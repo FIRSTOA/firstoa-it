@@ -3,10 +3,15 @@ import 'server-only';
 /**
  * 반출 보고 표(it_withdrawal_reports) 읽기·쓰기 한 곳 + 카톡 넣기 한 길(설계 W8·W9·§5-3·§5-4·§8 A 보강).
  * - 보고 저장 = INSERT 한 줄(같은 id 두 번 = 23505 → "이미 저장됨"). id 는 서버가 정함(createWithdrawalId).
- * - 카톡 = deliverWithdrawalKakao 하나(보내기·다시 보내기가 둘 다 이 함수) — enqueueOutbox 를 import 하는 곳은 여기뿐.
+ * - 카톡 = 이 파일 안 **두 함수**(보고 글 deliverWithdrawalKakao · 사진 추가 알림 deliverWithdrawalPhotoNotice) — enqueueOutbox 를 import 하는 **파일**은 여기뿐.
+ *   보고 글(deliverWithdrawalKakao, 보내기·다시 보내기가 둘 다 이 함수):
  *   줄 읽기 → 시험이면 안 감 → sent_at 이 빈 줄만 조건부 update 로 차지(DB 가 준 sent_at 문자열 기억) → outbox 1줄 →
  *   확실한 거절(설정 없음·4xx)만 "내가 차지한 값일 때" 되돌림, 시간 초과·연결 끊김·5xx 는 되돌리지 않고 "발송 여부 확인 필요".
  *   차지한 뒤엔 sent_at 을 다시 쓰지 않음(kakao_error·kakao_tried_at 만).
+ *   사진 추가 알림(deliverWithdrawalPhotoNotice, 2026-12-24 — docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §3):
+ *   차지 자리가 **photos[].notice**(SQL 0 — 그 사진들에 {round,state:'sending',at} 를 updated_at 조건부 한 문장으로 찍음),
+ *   보고당 WITHDRAWAL_PHOTO_NOTICE_MAX(5)번, 스위치 두 겹(WITHDRAWAL_KAKAO_ENABLED + WITHDRAWAL_PHOTO_NOTICE_ENABLED)을 **차지 전에** 봄.
+ *   **message·sent_at·kakao_error·kakao_tried_at 은 한 글자도 안 건드림**(🔁 다시 보내기가 저장된 글을 그대로 보냄).
  * - 표가 없으면(42P01/PGRST205 만) missingTable 오류. 그 밖 오류는 오류. 로그·오류 문구엔 code 만(details 에 행 값이 들어감).
  * - (2026-12-01 블록 C — 설계 docs/tasks/2026-12-01-withdrawal-pull-confirm.md §5-1) 칸 confirm_ids·confirms·missing_units·note.
  *   칸이 아직 없으면(42703/PGRST204 + 그 칸 이름 — isMissingConfirmColumns) 읽기는 옛 칸으로 한 번 더 읽고 confirmColumnsMissing 표시,
@@ -24,19 +29,26 @@ import 'server-only';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { enqueueOutbox } from '@/lib/messengerOutbox';
 import { createAdminClient, WITHDRAWAL_REPORTS_TABLE } from '@/lib/supabase/server';
-import { WITHDRAWAL_KAKAO_ROOM } from './config';
+import { WITHDRAWAL_KAKAO_ENABLED, WITHDRAWAL_KAKAO_ROOM, WITHDRAWAL_PHOTO_NOTICE_ENABLED, WITHDRAWAL_PHOTO_NOTICE_MAX } from './config';
 import { CONFIRM_IMAGE_MAX_PAGES } from './confirmImageRules';
 import { companyOtherLabel, storedCompanyOthers } from './companyCheck';
 import { readStoredConfirms, readStoredMissing } from './confirmLines';
 import { confirmSummaryOf, unitCondition } from './confirmMatch';
 import { isWithdrawalCategory } from './matchRules';
-import { withdrawalKakaoState } from './message';
+import {
+  buildWithdrawalPhotoNotice,
+  hasPhotoNotice,
+  PHOTO_NOTICE_STALE_MS,
+  photoNoticeOf,
+  withdrawalKakaoState,
+} from './message';
 import { unreturnedLines } from './returnProgress';
 import { isConfirmImagePath, removeWithdrawalFolder, withdrawalPublicUrl } from './storage';
 import type {
   ConfirmImageStored,
   MissingUnit,
   ReturnConfirm,
+  WithdrawalPhotoNotice,
   WithdrawalCategory,
   WithdrawalCondition,
   WithdrawalConfirmImage,
@@ -923,6 +935,368 @@ export async function deliverWithdrawalKakao(id: string): Promise<KakaoDelivery>
     return { kakao: 'sent', note: "카톡은 넣었는데 표시를 정리하지 못해 '확인 필요'로 보일 수 있어요 — 카톡방을 보고 [확인함]을 눌러 주세요." };
   }
   return { kakao: 'sent' };
+}
+
+// ── 보낸 뒤 사진 더 올리기 + 사진 추가 알림(2026-12-24 — docs/tasks/2026-12-24-withdrawal-add-photos-after-send.md §2·§3) ──
+// SQL 0: 쓰는 칸은 이미 있는 photos·edits 두 칸뿐. message·sent_at·kakao_error·kakao_tried_at·units·confirms 는 **안 건드림**.
+
+/** edits 기록 이름(§4) — 원소 모양은 withEdit 그대로(바꾸면 취소·되돌림과 어긋남) */
+export const PHOTO_ADD_EDIT_FIELD = '사진 추가';
+export const PHOTO_NOTICE_EDIT_FIELD = '사진 카톡';
+
+const PHOTO_TARGET_COLS = 'id,report_date,company,photos,edits,is_test,sent_at,updated_at';
+const PHOTO_TARGET_VOID_COLS = `${PHOTO_TARGET_COLS},voided_at`;
+
+type PhotoRow = Pick<Row, 'id' | 'report_date' | 'company' | 'photos' | 'edits' | 'is_test' | 'sent_at' | 'updated_at' | 'voided_at'>;
+
+/** 사진 더 넣기·알리기가 읽는 줄(작게 — 카톡 글·기기·확인서 칸 없음). 블록 D 전이면 취소 칸 없이 다시 읽음(voidedAt null) */
+export type PhotoAddTarget =
+  | { exists: false }
+  | {
+      exists: true;
+      id: string;
+      reportDate: string;
+      company: string;
+      photos: WithdrawalPhoto[];
+      edits: WithdrawalEdit[];
+      isTest: boolean;
+      sentAt: string | null;
+      voidedAt: string | null;
+      /** DB 가 준 문자열 그대로(조건부 update 에 .eq — Date 로 바꾸지 말 것) */
+      updatedAt: string;
+    };
+
+export async function readPhotoAddTarget(id: string): Promise<PhotoAddTarget> {
+  const supabase = createAdminClient();
+  const read = async (cols: string): Promise<{ data: unknown; error: PgErrFull }> => {
+    const { data, error } = await supabase.from(T).select(cols).eq('id', id).maybeSingle();
+    return { data, error };
+  };
+  let res = await read(PHOTO_TARGET_VOID_COLS);
+  if (res.error && isMissingVoidColumns(res.error)) res = await read(PHOTO_TARGET_COLS);
+  if (res.error) {
+    logCode('사진 더 넣기 대상 읽기 실패', res.error);
+    throw storeError('보고를 못 읽었어요', res.error);
+  }
+  if (!res.data) return { exists: false };
+  const r = res.data as unknown as PhotoRow;
+  return {
+    exists: true,
+    id: r.id,
+    reportDate: r.report_date,
+    company: r.company,
+    photos: toPhotos(r.photos),
+    edits: arr(r.edits) as WithdrawalEdit[],
+    isTest: r.is_test,
+    sentAt: r.sent_at,
+    voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** 라우트 좁은 예외(add:true)가 보는 상태만 — 줄 있음·취소됨·보냄(photos·edits 는 안 읽음). 실패는 throw */
+export type WithdrawalPhotoAddState = { exists: false } | { exists: true; voidedAt: string | null; sentAt: string | null; isTest: boolean };
+
+export async function readWithdrawalPhotoAddState(id: string): Promise<WithdrawalPhotoAddState> {
+  const supabase = createAdminClient();
+  const read = async (cols: string): Promise<{ data: unknown; error: PgErrFull }> => {
+    const { data, error } = await supabase.from(T).select(cols).eq('id', id).maybeSingle();
+    return { data, error };
+  };
+  let res = await read('id,sent_at,is_test,voided_at');
+  if (res.error && isMissingVoidColumns(res.error)) res = await read('id,sent_at,is_test');
+  if (res.error) {
+    logCode('사진 더 넣기 상태 읽기 실패', res.error);
+    throw storeError('보고를 못 읽었어요', res.error);
+  }
+  if (!res.data) return { exists: false };
+  const r = res.data as unknown as Pick<Row, 'is_test' | 'sent_at' | 'voided_at'>;
+  return {
+    exists: true,
+    voidedAt: typeof r.voided_at === 'string' && r.voided_at ? r.voided_at : null,
+    sentAt: r.sent_at,
+    isTest: r.is_test,
+  };
+}
+
+/** 저장된 보고의 사진 경로만(라우트 DELETE 좁은 예외 — 보고에 **든** 사진이면 거절). 줄이 없으면 null. 실패는 throw */
+export async function readWithdrawalPhotoPaths(id: string): Promise<string[] | null> {
+  const { data, error } = await createAdminClient().from(T).select('photos').eq('id', id).maybeSingle();
+  if (error) {
+    logCode('보고 사진 경로 읽기 실패', error);
+    throw storeError('보고를 못 읽었어요', error);
+  }
+  if (!data) return null;
+  return toPhotos((data as { photos: unknown }).photos).map((p) => p.path);
+}
+
+/**
+ * photos(+edits) 두 칸만 조건부로 다시 씀 — expectedUpdatedAt 은 DB 가 준 문자열 그대로(Date 로 바꾸지 말 것).
+ * 조건에 `.is('voided_at', null)` 을 거는데 **블록 D 전 DB 에서는 42703** 이라 그때는 그 조건만 빼고 한 번 더(취소 없음으로 — 읽기와 같은 결).
+ * 0줄이면 null(그 사이 바뀜 — 재고 반영·카톡 표시도 updated_at 을 바꿈). 실패는 throw(storeError). 돌려주는 값 = 새 updated_at.
+ */
+async function writePhotoCells(
+  id: string,
+  patch: { photos: unknown[]; edits?: unknown[] },
+  expectedUpdatedAt: string,
+  opts: { what: string; requireSent?: boolean },
+): Promise<string | null> {
+  const supabase = createAdminClient();
+  const run = async (withVoid: boolean) => {
+    const base = supabase.from(T).update(patch).eq('id', id).eq('updated_at', expectedUpdatedAt);
+    const v = withVoid ? base.is('voided_at', null) : base;
+    const s = opts.requireSent ? v.eq('is_test', false).not('sent_at', 'is', null) : v;
+    return s.select('updated_at');
+  };
+  let res = await run(true);
+  if (res.error && isMissingVoidColumns(res.error)) res = await run(false);
+  if (res.error) {
+    logCode(opts.what, res.error);
+    throw storeError('사진을 저장하지 못했어요', res.error);
+  }
+  const at = ((res.data ?? []) as { updated_at?: unknown }[])[0]?.updated_at;
+  return typeof at === 'string' ? at : null;
+}
+
+/**
+ * 사진 더 넣기 저장(§6 ①) — photos·edits 두 칸만, **더하기만**(부르는 쪽이 지금 값 + 새 경로로 배열을 만들어 넘김).
+ * 폴더 목록으로 통째 교체하지 말 것(사람이 일부러 뺀 사진이 되살아남 — §7-3). 0줄이면 false.
+ */
+export async function updateWithdrawalPhotos(id: string, photos: unknown[], edits: unknown[], expectedUpdatedAt: string): Promise<boolean> {
+  return (await writePhotoCells(id, { photos, edits }, expectedUpdatedAt, { what: '사진 더 넣기 저장 실패' })) !== null;
+}
+
+/** 알림 뒤 사진 상태 바꾸기 한 곳(§3-3 ⓑⓒ) — 'revert' 는 notice 를 지워 다시 알릴 수 있게, 기록(edits)은 안 남김 */
+type PhotoNoticeFinish = 'sent' | 'uncertain' | 'revert';
+
+/**
+ * 차지가 준 updated_at 으로 한 번 → 0줄이면 **다시 읽어 내 round 의 'sending' 이 그대로일 때만 한 번 더**(무한 재시도 금지).
+ * 그래도 못 바꾸면 false → 부르는 쪽이 'uncertain'(사람이 카톡방 확인)으로 돌려줌. 조용히 'failed' 로 하지 않음.
+ */
+async function finishPhotoNotice(
+  id: string,
+  v: {
+    round: number;
+    paths: Set<string>;
+    /** 차지 전 그 사진의 notice(없었으면 undefined) — 'revert' 는 **그때 값으로 되돌림**(🔁 다시 알리기로 들어온 '모름'을 지워 없애지 않게) */
+    prior: Map<string, WithdrawalPhotoNotice | undefined>;
+    claimPhotos: readonly WithdrawalPhoto[];
+    claimEdits: readonly WithdrawalEdit[];
+    claimedUpdatedAt: string;
+    kind: PhotoNoticeFinish;
+    why: string;
+    by: string;
+  },
+): Promise<boolean> {
+  const apply = (photos: readonly WithdrawalPhoto[]): WithdrawalPhoto[] =>
+    photos.map((p) => {
+      if (!v.paths.has(p.path)) return p;
+      if (v.kind === 'revert') {
+        const back = v.prior.get(p.path);
+        if (back) return { ...p, notice: back };
+        const { notice: _notice, ...rest } = p;
+        void _notice;
+        return rest;
+      }
+      return { ...p, notice: { round: v.round, state: v.kind, at: new Date().toISOString(), ...(v.why ? { why: v.why } : {}) } };
+    });
+  const patchOf = (photos: readonly WithdrawalPhoto[], edits: readonly WithdrawalEdit[]) => ({
+    photos: apply(photos),
+    // 확실한 거절(되돌림)은 기록을 안 남김(§3-3 ⓑ) — 보냈거나 모름일 때만 한 줄
+    ...(v.kind === 'revert'
+      ? {}
+      : { edits: [...edits, { at: new Date().toISOString(), by: v.by, fields: [PHOTO_NOTICE_EDIT_FIELD] }].slice(-200) }),
+  });
+
+  if ((await writePhotoCells(id, patchOf(v.claimPhotos, v.claimEdits), v.claimedUpdatedAt, { what: '사진 알림 표시 실패' })) !== null) return true;
+  // 0줄 — 그 사이 다른 쓰기(재고 반영 after()·🔁·사진 더 넣기)가 줄을 바꿈. 한 번만 다시 읽어 내 묶음이 그대로일 때만
+  const t = await readPhotoAddTarget(id);
+  if (!t.exists) return false;
+  let mine = 0;
+  for (const p of t.photos) {
+    if (!v.paths.has(p.path)) continue;
+    const n = photoNoticeOf(p);
+    if (!n || n.round !== v.round || n.state !== 'sending') return false;
+    mine += 1;
+  }
+  if (!mine) return false;
+  return (await writePhotoCells(id, patchOf(t.photos, t.edits), t.updatedAt, { what: '사진 알림 표시 실패(2차)' })) !== null;
+}
+
+/**
+ * 보낸 보고에 사진을 더 넣은 뒤 **카톡방 `! IT 반출` 에 한 줄 알리기**(§3 — 사용자 답 A1 ⓑ). 사람이 `📨 카톡에 알리기` 를 누를 때만(저절로 안 감).
+ * 원글(`message`)·`sent_at`·`kakao_error` 는 **한 글자도 안 건드림** — 차지 자리는 `photos[].notice`(SQL 0).
+ * 두 겹으로 중복을 막음: ① 보낼 사진(addedAt 있고 notice 없음)이 0 이면 outbox 를 안 부름 ② 한 문장 조건부 update 로 'sending' 을 찍어 **하나만 이김**.
+ * albumUrl 은 부르는 쪽(액션)이 원글과 **같은 siteOrigin()** 으로 만들어 넘김(화면 값 아님 — store 는 headers() 를 안 읽음).
+ * opts.retry = `🔁 다시 알리기`(모름으로 남은 묶음을 다시 대상으로 — 두 번 갈 수 있음, §8).
+ */
+export async function deliverWithdrawalPhotoNotice(
+  id: string,
+  by: string,
+  albumUrl: string,
+  opts: { retry?: boolean } = {},
+): Promise<KakaoDelivery> {
+  // 스위치 두 겹 — DB 를 한 글자도 안 바꾸고 멈춤(§7-8)
+  if (!WITHDRAWAL_KAKAO_ENABLED) {
+    return { kakao: 'not_started', message: '지금은 카톡 보내기가 꺼져 있어요 — 사진은 보고에 들어갔어요(모아보기 링크로 보여요).' };
+  }
+  if (!WITHDRAWAL_PHOTO_NOTICE_ENABLED) {
+    return { kakao: 'not_started', message: '사진 추가 알림이 꺼져 있어요 — 사진은 보고에 들어갔어요(모아보기 링크로 보여요).' };
+  }
+
+  let t: PhotoAddTarget;
+  try {
+    t = await readPhotoAddTarget(id);
+  } catch (err) {
+    if (isMissingTableError(err)) throw err;
+    const code = (err as { code?: string } | null)?.code ?? 'unknown';
+    return { kakao: 'not_started', message: `보고를 못 읽어서 카톡을 보내지 않았어요(${code}) — 잠시 뒤 다시 눌러 주세요.` };
+  }
+  if (!t.exists) return { kakao: 'not_started', message: '보고를 찾지 못했어요.' };
+  if (t.voidedAt) return { kakao: 'not_started', message: '취소한 보고는 카톡으로 알리지 않아요.' };
+  if (!t.sentAt) return { kakao: 'not_started', message: '아직 카톡으로 안 보낸 보고예요 — 보고를 먼저 보내 주세요.' };
+  if (t.isTest) return { kakao: 'test' };
+
+  const now = Date.now();
+  const fresh = (n: { at: string }) => now - Date.parse(n.at) < PHOTO_NOTICE_STALE_MS; // at 이 이상하면 NaN → false(오래된 것으로)
+  let maxRound = 0;
+  let sendingNow = false;
+  const targets: WithdrawalPhoto[] = [];
+  const prior = new Map<string, WithdrawalPhotoNotice | undefined>();
+  for (const p of t.photos) {
+    if (typeof p.addedAt !== 'string' || !p.addedAt) continue;
+    if (!hasPhotoNotice(p)) {
+      targets.push(p);
+      prior.set(p.path, undefined);
+      continue;
+    }
+    const n = photoNoticeOf(p);
+    if (!n) continue; // 모양이 깨진 notice — 다시 안 보냄(두 번 가지 않게)
+    if (n.round > maxRound) maxRound = n.round;
+    if (n.state === 'sending' && fresh(n)) {
+      sendingNow = true;
+      continue;
+    }
+    if (opts.retry && (n.state === 'uncertain' || n.state === 'sending')) {
+      targets.push(p);
+      prior.set(p.path, n);
+    }
+  }
+  if (sendingNow) return { kakao: 'not_started', message: '지금 사진 알림을 보내는 중이에요 — 2분쯤 뒤에 다시 눌러 주세요.' };
+  if (!targets.length) return { kakao: 'already' };
+
+  const round = maxRound + 1;
+  if (round > WITHDRAWAL_PHOTO_NOTICE_MAX) {
+    return {
+      kakao: 'not_started',
+      message: `카톡 알림은 한 보고에 ${WITHDRAWAL_PHOTO_NOTICE_MAX}번까지예요. 사진은 계속 넣을 수 있고, 모아보기 링크를 열면 다 보여요.`,
+    };
+  }
+
+  // 차지 — 한 문장 조건부 update(두 요청이 동시에 와도 하나만 이김). 취소·시험·안 보낸 보고는 조건에서 걸러짐
+  const paths = new Set(targets.map((p) => p.path));
+  const at = new Date().toISOString();
+  const claimPhotos: WithdrawalPhoto[] = t.photos.map((p) =>
+    paths.has(p.path) ? { ...p, notice: { round, state: 'sending' as const, at } } : p,
+  );
+  let claimedUpdatedAt: string | null;
+  try {
+    claimedUpdatedAt = await writePhotoCells(id, { photos: claimPhotos }, t.updatedAt, { what: '사진 알림 차지 실패', requireSent: true });
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? 'unknown';
+    return { kakao: 'not_started', message: `보낼 표시를 못 해서 카톡을 보내지 않았어요(${code}) — 잠시 뒤 다시 눌러 주세요.` };
+  }
+  if (!claimedUpdatedAt) {
+    return { kakao: 'not_started', message: '그 사이 보고가 바뀌어 카톡을 보내지 않았어요 — 화면을 새로 고쳐 다시 눌러 주세요.' };
+  }
+  // let 변수는 아래 닫힌 함수 안에서 좁혀진 꼴이 유지되지 않음 — const 로 잡아 둠
+  const claimedAt: string = claimedUpdatedAt;
+  const claimEdits: readonly WithdrawalEdit[] = t.edits;
+
+  const text = buildWithdrawalPhotoNotice({
+    date: t.reportDate,
+    company: t.company,
+    addedCount: targets.length,
+    totalCount: t.photos.length,
+    round,
+    albumUrl,
+  });
+  const finish = async (kind: PhotoNoticeFinish, why: string): Promise<boolean> => {
+    try {
+      return await finishPhotoNotice(id, {
+        round,
+        paths,
+        prior,
+        claimPhotos,
+        claimEdits,
+        claimedUpdatedAt: claimedAt,
+        kind,
+        why,
+        by,
+      });
+    } catch (err) {
+      console.warn('[withdrawal] 사진 알림 표시 중단', (err as { code?: string } | null)?.code ?? 'unknown');
+      return false;
+    }
+  };
+
+  // outbox 한 줄(재시도 없음)
+  try {
+    await enqueueOutbox(WITHDRAWAL_KAKAO_ROOM, text);
+  } catch (err) {
+    const f = (err ?? {}) as OutboxFailure;
+    const maybeQueued = f.outboxMaybeQueued !== false; // 모양을 모르면 "들어갔을 수도"(되돌리지 않음)
+    const why = typeof f.outboxStatus === 'number' ? `HTTP ${f.outboxStatus}` : maybeQueued ? (f.message === '시간 초과' ? '시간 초과' : '연결 끊김') : '설정 없음';
+    console.warn('[withdrawal] 사진 추가 알림 넣기 실패', why);
+
+    if (maybeQueued) {
+      const marked = await finish('uncertain', why);
+      return {
+        kakao: 'uncertain',
+        message: `사진 알림이 카톡에 들어갔는지 확실하지 않아요(${why}). 카톡방 ${ROOM_LABEL}에 글이 왔는지 봐 주세요 — 왔으면 [확인함], 안 왔으면 🔁 다시 알리기를 눌러 주세요.${marked ? '' : ' (표시를 정리하지 못했어요 — 화면을 새로 고쳐 주세요.)'}`,
+      };
+    }
+    // 확실한 거절 → 내가 찍은 표시를 지워 다시 알릴 수 있게. 못 지우면 조용히 'failed' 로 하지 않고 'uncertain'
+    if (!(await finish('revert', why))) {
+      return {
+        kakao: 'uncertain',
+        message: `사진 알림은 안 갔는데(${why}) 표시를 되돌리지 못했어요 — 카톡방 ${ROOM_LABEL}을 보고 [확인함]을 누르거나 화면을 새로 고쳐 주세요.`,
+      };
+    }
+    return { kakao: 'failed', message: `사진 알림을 못 보냈어요(${why}) — 사진은 보고에 들어갔어요. 📨 카톡에 알리기를 다시 눌러 주세요.` };
+  }
+
+  if (!(await finish('sent', ''))) {
+    return {
+      kakao: 'uncertain',
+      message: `사진 알림은 카톡에 넣었는데 표시를 정리하지 못했어요 — 카톡방 ${ROOM_LABEL}을 보고 [확인함]을 눌러 주세요.`,
+    };
+  }
+  return { kakao: 'sent' };
+}
+
+/**
+ * 사람이 카톡방을 보고 [확인함](§3-3 ⓒ) — **outbox 를 부르지 않음**. 모름(uncertain·2분 지난 sending)인 사진만 'sent' 로.
+ * expectedUpdatedAt = 화면이 본 updated_at 문자열 그대로.
+ */
+export type PhotoNoticeConfirmResult = 'done' | 'nothing' | 'changed' | 'not_found';
+
+export async function confirmWithdrawalPhotoNotice(id: string, expectedUpdatedAt: string): Promise<PhotoNoticeConfirmResult> {
+  const t = await readPhotoAddTarget(id);
+  if (!t.exists) return 'not_found';
+  if (t.updatedAt !== expectedUpdatedAt) return 'changed';
+  const now = Date.now();
+  let changed = 0;
+  const next = t.photos.map((p) => {
+    const n = photoNoticeOf(p);
+    if (!n) return p;
+    const stale = !(now - Date.parse(n.at) < PHOTO_NOTICE_STALE_MS);
+    if (n.state !== 'uncertain' && !(n.state === 'sending' && stale)) return p;
+    changed += 1;
+    return { ...p, notice: { round: n.round, state: 'sent' as const, at: new Date().toISOString() } };
+  });
+  if (!changed) return 'nothing';
+  return (await writePhotoCells(id, { photos: next }, expectedUpdatedAt, { what: '사진 알림 확인함 실패' })) !== null ? 'done' : 'changed';
 }
 
 /**
