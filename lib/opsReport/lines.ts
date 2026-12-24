@@ -62,6 +62,7 @@ export const LINE_FIELD_LABEL: Record<OpsLineField, string> = {
   sn: '기기 S/N',
   place: '사용자·설치 위치',
   state: '관리 상태',
+  branch: '지점',
 };
 /** 기술지원의 '내용' 은 장애 증상 */
 export const fieldLabel = (kind: OpsLineKind, f: OpsLineField): string => (f === 'text' && kind === 'ticket' ? '장애 증상' : LINE_FIELD_LABEL[f]);
@@ -183,6 +184,8 @@ export function cleanVals(v: unknown, kind: OpsLineKind): Partial<OpsLineVals> {
     if (typeof x.state === 'string') out.state = one(x.state, OPS_LINE_ITEM_MAX);
   } else {
     if (typeof x.act === 'string') out.act = one(flat(x.act), OPS_LINE_ACT_MAX);
+    // 지점(빈 양식 보고서의 부록 1 — 손으로 적음. 통합 보고서의 지점은 줄의 br)
+    if (typeof x.branch === 'string') out.branch = one(x.branch, OPS_LINE_PLACE_MAX);
     if (x.how === '' || OPS_HOWS.includes(x.how as OpsHow)) out.how = x.how as OpsHow | '';
     for (const k of ['remote', 'visit', 'work'] as const) if (isMin(x[k])) out[k] = x[k];
     if (isResult(x.res)) Object.assign(out, { res: x.res, outcome: OPS_RESULTS[x.res] });
@@ -222,7 +225,7 @@ export function cleanFix(v: unknown, cleanName: (s: unknown) => string): OpsFix 
 
 const EMPTY: OpsLineVals = { date: '', item: '', model: '', text: '', qty: 1 };
 /** 고치고 견주는 칸(outcome 은 res 와 짝이라 따로 안 봄, work 는 못 고침) */
-export const LINE_FIELDS: readonly OpsLineField[] = ['date', 'code', 'item', 'maker', 'model', 'how', 'remote', 'visit', 'text', 'act', 'res', 'area', 'sn', 'place', 'state', 'qty'];
+export const LINE_FIELDS: readonly OpsLineField[] = ['date', 'branch', 'code', 'item', 'maker', 'model', 'how', 'remote', 'visit', 'text', 'act', 'res', 'area', 'sn', 'place', 'state', 'qty'];
 /** 이 칸이 달라지면 제외를 다시 확인 — 결과·영역·지원 방식은 처리되면서 바뀌는 것이라 안 봄 */
 const DROP_FIELDS: readonly OpsLineField[] = ['date', 'code', 'item', 'model', 'text', 'qty'];
 /** 보정에 같이 남기는 원본 칸 — 늘 남기는 것 + 고친 칸(긴 글을 다 남기면 담당자 칸 한도가 금방 참) */
@@ -278,7 +281,7 @@ export function lineName(kind: OpsLineKind, v: OpsLineVals): string {
   return cut([LINE_KIND_LABEL[kind], v.date.slice(5), kind === 'ticket' ? '' : v.code, v.item, kind === 'ticket' ? v.text || v.model : v.model || v.text].filter(Boolean).join(' '), OPS_PROPOSAL_TITLE_MAX);
 }
 function lineAll(kind: OpsLineKind, v: OpsLineVals): string {
-  return cut([v.date, v.code, v.item, v.model, v.sn ? `S/N ${v.sn}` : '', v.text, v.act, v.how ? HOW_LABEL[v.how] : '', v.place, fieldText(kind, 'qty', v), v.res].filter(Boolean).join(' · '), OPS_LOG_TEXT_MAX);
+  return cut([v.date, v.branch, v.code, v.item, v.model, v.sn ? `S/N ${v.sn}` : '', v.text, v.act, v.how ? HOW_LABEL[v.how] : '', v.place, fieldText(kind, 'qty', v), v.res].filter(Boolean).join(' · '), OPS_LOG_TEXT_MAX);
 }
 /** 이력 한 줄의 앞뒤 값 글자 수 — 증상·조치 글은 통째로 남김 */
 export const OPS_LOG_TEXT_MAX = OPS_LINE_ACT_MAX;

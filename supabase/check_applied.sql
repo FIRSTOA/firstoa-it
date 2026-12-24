@@ -101,7 +101,8 @@ steps (no, label) as (
     (67, 'stock_assets_schema.sql 블록 A (IT 재고 ③ 준비 — 칸 주인·앱이 만든 줄·지운 줄)'),
     (68, 'consumables_schema.sql (소모품 가격표를 앱 DB 로 — 가격표 줄·머리 안내 글)'),
     (69, 'ops_report_schema.sql 블록 F (IT 운영 보고서 통합 보고서 — 묶은 지점·변경 이력 칸)'),
-    (70, 'pcm_visits_schema.sql (PC 유지보수 점검 기록)')
+    (70, 'pcm_visits_schema.sql (PC 유지보수 점검 기록)'),
+    (71, 'ops_report_schema.sql 블록 G (IT 운영 보고서 신규 업체 수동 등록 — 업체 정보 칸)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -953,7 +954,9 @@ want (no, kind, tbl, item, needle) as (
     (70, 'con',   'it_pcm_visits',           'it_pcm_visits_void_shape',                  null),
     (70, 'idx',   'it_pcm_visits',           'it_pcm_visits_client_visited_idx',          null),
     (70, 'idx',   'it_pcm_visits',           'it_pcm_visits_visited_idx',                 null),
-    (70, 'trg',   'it_pcm_visits',           'it_pcm_visits_set_updated_at',              null)
+    (70, 'trg',   'it_pcm_visits',           'it_pcm_visits_set_updated_at',              null),
+    (71, 'col',   'it_ops_companies',        'profile',                                   null),
+    (71, 'con',   'it_ops_companies',        'it_ops_companies_profile_shape',            null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

@@ -5,6 +5,7 @@ import { getOpsCandidates, registerOpsCompanyList } from '@/app/ops-report/actio
 import { OPS_FLAG_LABEL, type OpsCandidate, type OpsCandidatesResult } from '@/lib/opsReport/types';
 import OpsDrawer, { NameField } from './OpsDrawer';
 import { useGroupForm } from './OpsGroupForm';
+import { useManualForm } from './OpsManualCompanyForm';
 
 /**
  * 업체 등록 창 — ITAS 에 접수 이력이 있는 업체(전체 기간, 읽기만)에서 골라 보고서 관리 대상으로 등록. 업체명을 직접 치지 않음.
@@ -12,6 +13,7 @@ import { useGroupForm } from './OpsGroupForm';
  * - [전체 선택] = 지금 검색 결과에 보이는 **미등록** 업체만. 검색을 바꿔도 고른 것은 남음(밖에 있는 수를 같이 보임).
  * - 등록을 중지한 업체는 골라서 다시 사용(설정·지난 보고서 그대로).
  * - 위 탭 [개별 업체 등록] · [통합 보고서 등록](2026-12-21 — 여러 지점을 대표 계약 업체 하나로, OpsGroupForm). 통합 보고서에 묶인 업체는 개별 탭에서 못 고름.
+ * - [+ 신규 업체 수동 등록](2026-12-24 — ITAS 접수 이력이 없는 신규 유지보수 고객, OpsManualCompanyForm · SQL 71). 손으로 등록한 업체는 목록에 '수동 등록'과 [수정].
  */
 
 const STATE_LABEL: Record<OpsCandidate['state'], string> = { new: '미등록', active: '등록됨', stopped: '등록 중지' };
@@ -25,8 +27,20 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [mode, setMode] = useState<'one' | 'group'>('one');
+  const [mode, setMode] = useState<'one' | 'group' | 'manual'>('one');
+  /** 수동 등록 창에서 고칠 업체(없으면 새로 등록) */
+  const [editKey, setEditKey] = useState<string | null>(null);
   const grp = useGroupForm({ res, by, busy, setBusy, onDone });
+  const man = useManualForm({ res, editKey, by, busy, setBusy, onDone });
+  const openManual = (key: string | null) => {
+    if (mode === 'manual' && man.dirty && !window.confirm('적던 내용을 버릴까요?')) return;
+    setEditKey(key);
+    setMode('manual');
+  };
+  const close = () => {
+    if (mode === 'manual' && man.dirty && !window.confirm('적던 내용을 저장하지 않고 닫을까요?')) return;
+    onClose();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -85,6 +99,14 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
         {r.similar.length ? <small className="warn">확인: 비슷한 이름이 따로 있어요 — {r.similar.join(' · ')}</small> : null}
         {r.flag ? <small className="warn">{OPS_FLAG_LABEL[r.flag]}</small> : null}
         {r.group ? <small className="warn">통합 「{r.group.name}」{r.group.rep ? '의 대표' : '에 묶인 지점'} — [통합 보고서 등록]에서 관리해요</small> : null}
+        {r.manual ? (
+          <small className="opr-mc-tag">
+            수동 등록 ·{' '}
+            <button type="button" className="opr-mini" disabled={busy} onClick={(e) => (e.preventDefault(), openManual(r.key))} aria-label={`${r.name} 업체 정보 수정`}>
+              수정
+            </button>
+          </small>
+        ) : null}
       </span>
       <span className="n">{r.received}건</span>
       <span className={`opr-pill reg-${r.state}`}>{STATE_LABEL[r.state]}</span>
@@ -102,9 +124,18 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
   return (
     <OpsDrawer
       title="업체 등록"
-      sub={mode === 'one' ? 'ITAS 접수 이력이 있는 업체에서 골라요. ITAS 데이터는 바뀌지 않아요.' : '여러 지점을 대표 계약 업체 하나로 묶어 월간 보고서를 1개만 만들어요. ITAS 데이터는 바뀌지 않아요.'}
+      sub={
+        mode === 'one'
+          ? 'ITAS 접수 이력이 있는 업체에서 골라요. ITAS 데이터는 바뀌지 않아요.'
+          : mode === 'group'
+            ? '여러 지점을 대표 계약 업체 하나로 묶어 월간 보고서를 1개만 만들어요. ITAS 데이터는 바뀌지 않아요.'
+            : editKey
+              ? '손으로 등록한 업체의 정보를 고쳐요.'
+              : 'ITAS 에 접수 이력이 없는 신규 유지보수 고객을 직접 적어 등록해요.'
+      }
       busy={busy}
-      onClose={onClose}
+      onClose={close}
+      note={mode === 'manual' ? man.note : null}
       footer={
         <>
           <NameField by={by} onBy={onBy} />
@@ -113,10 +144,12 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
               <button type="button" className="btn btn-primary" disabled={busy || !ready || !picked.size} onClick={() => void onRegister()}>
                 {busy ? '등록 중…' : '선택 업체 등록'}
               </button>
-            ) : (
+            ) : mode === 'group' ? (
               grp.footer
+            ) : (
+              man.footer
             )}
-            <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={close}>
               취소
             </button>
           </span>
@@ -131,8 +164,22 @@ export default function OpsRegisterDrawer({ by, onBy, onClose, onDone }: { by: s
           통합 보고서 등록
           {res?.ok && res.groups.length ? <em>{res.groups.length}</em> : null}
         </button>
+        <button type="button" role="tab" aria-selected={mode === 'manual'} className="opr-reg-manual" disabled={busy} onClick={() => openManual(null)}>
+          + 신규 업체 수동 등록
+        </button>
       </div>
-      {mode === 'group' ? (
+      {mode === 'manual' ? (
+        <>
+          {res && !res.ok ? <div className="opr-band bad">{res.error}</div> : null}
+          {!res ? <p className="opr-dw-wait">업체 목록을 읽는 중…</p> : null}
+          {editKey ? (
+            <button type="button" className="opr-mini opr-mc-new" disabled={busy} onClick={() => openManual(null)}>
+              새 업체 등록으로
+            </button>
+          ) : null}
+          {man.body}
+        </>
+      ) : mode === 'group' ? (
         <>
           {res && !res.ok ? <div className="opr-band bad">{res.error}</div> : null}
           {res?.ok && res.companiesTable !== 'ok' ? <div className="opr-band warn">{res.companiesTable === 'no_table' ? '등록 업체 표가 아직 없어요 — SQL 순서표 55번을 먼저 실행해 주세요.' : '등록 업체를 못 읽어 지금은 저장할 수 없어요 — 잠시 뒤 창을 다시 열어 주세요.'}</div> : null}

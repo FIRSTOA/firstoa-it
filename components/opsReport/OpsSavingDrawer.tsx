@@ -89,6 +89,8 @@ export default function OpsSavingDrawer({ report, company, period, auto, lines, 
   const manual: OpsManual = report?.manual ?? {};
   const final = report?.status === 'final';
   const readOnly = final;
+  /** 빈 양식 — 견줄 자동값이 없어 사유 선택(비운 칸은 '미입력') */
+  const blank = auto.blank === true;
 
   useEffect(() => {
     if (at && !readOnly) document.getElementById(fieldId(at, 'n'))?.focus();
@@ -127,7 +129,7 @@ export default function OpsSavingDrawer({ report, company, period, auto, lines, 
       if (!(e.text ?? '').trim()) return { part: 'n', text: key === 'siteHours' ? '값을 적어 주세요(미기록이면 [자동값으로], 실제로 0시간이면 0)' : '값을 적어 주세요' };
       return { part: 'n', text: savingValueError(key) };
     }
-    if (Array.from(e.reason.trim()).length < 2) return { part: 'why', text: '수정 사유를 2자 이상 적어 주세요' };
+    if (!blank && Array.from(e.reason.trim()).length < 2) return { part: 'why', text: '수정 사유를 2자 이상 적어 주세요' };
     return null;
   };
 
@@ -250,7 +252,7 @@ export default function OpsSavingDrawer({ report, company, period, auto, lines, 
                   />
                 </label>
                 <label className="opr-field">
-                  <span>수정 사유{mine ? '(필수)' : ''}</span>
+                  <span>수정 사유{mine ? (blank ? '(선택)' : '(필수)') : ''}</span>
                   <input
                     className="opr-input"
                     id={fieldId(key, 'why')}
@@ -329,6 +331,8 @@ export default function OpsSavingDrawer({ report, company, period, auto, lines, 
         </div>
       ) : readOnly ? (
         <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div>
+      ) : blank ? (
+        <div className="opr-band info">빈 양식 보고서예요 — 원격지원 건수·방문지원 횟수·현장 작업시간·업무시간 절감을 직접 적어요(사유는 선택). 실제로 0이면 0을 적어 주세요 — 비워 두면 '미입력'으로 나가요. 예상 비용 절감은 적은 값으로 바로 계산돼요.</div>
       ) : (
         <div className="opr-band info">고칠 칸만 값과 사유를 적고 저장하세요. 손으로 적은 값은 이 보고서에만 나가고, ITAS 처리 기록은 바뀌지 않아요.</div>
       )}

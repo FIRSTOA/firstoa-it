@@ -62,6 +62,8 @@ export default function OpsProposalDrawer({ report, company, period, auto, by, o
   const [needName, setNeedName] = useState(0);
 
   const baseOf = (id: string | undefined) => base.find((x) => x.id === id);
+  /** 빈 양식 — 금액을 직접 적어도 사유 선택 */
+  const blank = auto.blank === true;
   const changed = list.filter((p) => !same(p, baseOf(p.id)));
   const dirty = reset || changed.length > 0 || removed.length > 0;
   const priceMode = (p: Item): PriceMode => modes[p.id!] ?? modeOf(p);
@@ -70,7 +72,7 @@ export default function OpsProposalDrawer({ report, company, period, auto, by, o
     if (!p.title.trim()) return '추천 상품명을 적어 주세요';
     if (priceMode(p) === 'own' && !p.price.trim()) return '금액을 적거나 별도 견적으로 두세요';
     if (priceMode(p) === 'list' && !p.priceRef) return '가격표에서 품목을 골라 주세요';
-    if (needsPriceReason(baseOf(p.id), p) && Array.from((p.priceWhy ?? '').trim()).length < 2) return '금액을 바꾼 사유를 적어 주세요';
+    if (!blank && needsPriceReason(baseOf(p.id), p) && Array.from((p.priceWhy ?? '').trim()).length < 2) return '금액을 바꾼 사유를 적어 주세요';
     return '';
   };
   const stuck = changed.find((p) => problemOf(p));
@@ -252,7 +254,7 @@ export default function OpsProposalDrawer({ report, company, period, auto, by, o
         ) : null}
         {needsPriceReason(was, p) && p.price.trim() ? (
           <label className="opr-field">
-            <span>금액을 바꾼 사유(필수)</span>
+            <span>금액을 바꾼 사유{blank ? '(선택)' : '(필수)'}</span>
             <input className="opr-input" aria-label="금액 사유" maxLength={OPS_REASON_MAX} placeholder={`바꾸기 전: ${was?.price ?? OPS_PRICE_QUOTE}`} value={p.priceWhy ?? ''} onChange={(e) => put(p.id!, { priceWhy: e.target.value })} />
           </label>
         ) : null}

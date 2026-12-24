@@ -135,7 +135,7 @@ export async function generateOpsDrafts(input: {
   }
   if (!runId) return { ok: false, code: 'busy', error: '다른 초안 만들기가 돌고 있어요 — 1~2분 뒤 다시 눌러 주세요' };
 
-  const counts: OpsGenerateCounts = { companies: 0, created: 0, refreshed: 0, keptReviewed: 0, keptFinal: 0, skippedOff: chosen.length - usable.length, failed: 0 };
+  const counts: OpsGenerateCounts = { companies: 0, created: 0, refreshed: 0, keptReviewed: 0, keptFinal: 0, skippedOff: chosen.length - usable.length, keptBlank: 0, failed: 0 };
   const errors: string[] = [];
   const assetsState: 'ok' | 'error' = 'ok';
   try {
@@ -176,6 +176,11 @@ export async function generateOpsDrafts(input: {
         counts.keptReviewed += 1;
         continue;
       }
+      // 빈 양식으로 작성한 보고서 — 담당자가 적은 값을 ITAS 자동 취합으로 덮지 않음(초안이어도, 나중에 ITAS 접수가 생겨도)
+      if (cur?.blank) {
+        counts.keptBlank += 1;
+        continue;
+      }
       try {
         const auto = autoFor(period, g, index, '', prev.get(g.key), envFor(envs, g.key), rows);
         if (!cur) {
@@ -202,7 +207,7 @@ export async function generateOpsDrafts(input: {
     const state: 'ok' | 'partial' = counts.failed > 0 || errors.includes('too_many_companies') ? 'partial' : 'ok';
     await finishRun(runId, state, { ...counts }, errors);
     console.log(
-      `[ops-report] generate ${trigger} period=${period} state=${state} companies=${counts.companies} created=${counts.created} refreshed=${counts.refreshed} keptReviewed=${counts.keptReviewed} keptFinal=${counts.keptFinal} off=${counts.skippedOff} failed=${counts.failed} assets=${assetsState} ms=${Date.now() - t0}`,
+      `[ops-report] generate ${trigger} period=${period} state=${state} companies=${counts.companies} created=${counts.created} refreshed=${counts.refreshed} keptReviewed=${counts.keptReviewed} keptFinal=${counts.keptFinal} blank=${counts.keptBlank} off=${counts.skippedOff} failed=${counts.failed} assets=${assetsState} ms=${Date.now() - t0}`,
     );
     return { ok: true, state, period, counts, assetsState };
   } catch (err) {

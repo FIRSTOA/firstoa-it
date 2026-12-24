@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus } from '@/app/ops-report/actions';
+import { createBlankOpsReport, createOneOpsReport, refreshOpsReport, saveOpsReport, setOpsReportStatus } from '@/app/ops-report/actions';
 import { autoConclusion } from '@/lib/opsReport/aggregate';
+import { BLANK_NONE, blankTickets, isBlank } from '@/lib/opsReport/blank';
 import { isCompanyKey } from '@/lib/customerEnv/rules';
 import { NO_NAME_KEY } from '@/lib/opsReport/company';
 import { canFix, finalOf, GAP_LABEL, hasGap, isCurrent, LINE_STATE_LABEL, type OpsGap } from '@/lib/opsReport/lines';
@@ -15,6 +16,7 @@ import {
   OPS_AREA_STATUS_LABEL,
   OPS_AREA_STATUS_ORDER,
   OPS_AREAS,
+  OPS_COUNT_MAX,
   OPS_NOTE_MAX,
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
@@ -58,6 +60,9 @@ import './opsReport.css';
  * - 보고서 표(SQL 49)가 없으면 [수정]은 칸만 써 볼 수 있고 [수정 저장]은 막힘(띠로 알림).
  * - 저장이 겹치면(rev 다름) 내가 쓴 글은 입력칸에 그대로 두고 새 번호만 받아 옴 → 확인 뒤 다시 저장.
  * - 이름: 로그인 이름이 있으면 서버가 그것을, 없으면 이 칸(브라우저에 기억 — it_ops_report_by).
+ * - 빈 양식(2026-12-24): 보고서가 없으면 [빈 양식으로 작성](월간 · ITAS 없이 같은 디자인). 빈 양식 보고서는 [자동 집계 다시 하기]가 없고,
+ *   [수정] 때 기술지원·완료·진행 건수 입력칸(비우면 '미입력', 0 = 0건)이 생기며, 부록은 [상세 내역 입력]에서 한 줄씩 적음.
+ *   손으로 등록한 업체(manualCompany)에 보고서가 없으면 [수정]이 자동 취합 초안을 몰래 만들지 않고 둘 중 고르라고 알림.
  */
 
 type Msg = { kind: 'ok' | 'err'; text: string } | null;
@@ -75,6 +80,10 @@ type Props = {
   /** 통합 보고서에 묶인 지점이면 그 통합 보고서 */
   memberOf: { key: string; name: string } | null;
   reportsTable: 'ok' | 'no_table' | 'error';
+  /** ITAS 이력 없이 손으로 등록한 업체 */
+  manualCompany: boolean;
+  /** 등록·사용 중 — [빈 양식으로 작성]은 이때만(서버도 같은 조건) */
+  activeReg: boolean;
   startEdit: boolean;
   today: string;
 };
@@ -106,12 +115,18 @@ function sameManual(a: OpsManual, b: OpsManual): boolean {
   return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }
 
+/** 빈 양식 숫자 칸 — 숫자만 받음, 비우면 undefined(미입력) */
+const countOf = (s: string): number | undefined => {
+  const d = s.replace(/[^\d]/g, '').slice(0, 6);
+  return d === '' ? undefined : Math.min(OPS_COUNT_MAX, Number(d));
+};
+
 /** 영역 칸 하나 고치기 — undefined 를 주면 그 칸을 빼서 점검 내용을 따름 */
 function withArea(m: OpsManual, key: OpsAreaKey, patch: { status?: OpsAreaStatus; note?: string; next?: string }): OpsManual {
   return { ...m, areas: { ...(m.areas ?? {}), [key]: { ...(m.areas?.[key] ?? {}), ...patch } } };
 }
 
-export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, initialRenewed, group, memberOf, reportsTable, startEdit, today }: Props) {
+export default function OpsReportDetailView({ companyKey, period, initialReport, initialAuto, initialLive, initialEnvNewer, initialRenewed, group, memberOf, reportsTable, manualCompany, activeReg, startEdit, today }: Props) {
   const [report, setReport] = useState<OpsReportRecord | null>(initialReport);
   /** 자동 취합 사본 그대로(보정 전) — 화면에는 아래 auto(보정 반영)를 씀 */
   const [rawAuto, setAuto] = useState<OpsAuto>(initialAuto);
@@ -141,6 +156,10 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
 
   const tableReady = reportsTable === 'ok';
   const noName = companyKey === NO_NAME_KEY;
+  /** 빈 양식으로 작성한 보고서(ITAS 자동 취합 안 함) */
+  const blank = !live && isBlank(rawAuto);
+  /** 빈 양식으로 새로 만들 수 있나 — 월간 · 보고서 없음 · 통합 보고서·묶인 지점 아님 */
+  const canBlank = !report && activeReg && isMonthPeriod(period) && !noName && !memberOf && !group;
   const companyName = report?.companyName || auto.company.name;
   const status: OpsReportStatus | null = report?.status ?? null;
   const dirty = editing && !sameManual(draft, report?.manual ?? {});
@@ -217,7 +236,25 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       if (r) setMsg({ kind: 'ok', text: '초안을 만들었어요' });
     });
 
+  const onCreateBlank = () =>
+    run('blank', async () => {
+      if (!window.confirm(`${companyName} · ${periodLabel(period)} 보고서를 빈 양식으로 만들까요?\n\nITAS 접수·임대리스트·고객 환경 점검을 읽지 않고, 숫자·글·상세 내역을 모두 직접 적어요(안 적은 칸은 '미입력'). 같은 달에는 보고서를 하나만 만들 수 있어요.`)) return;
+      const r = await createBlankOpsReport({ companyKey, period, by });
+      if (!r.ok) {
+        failed(r);
+        return;
+      }
+      takeReport(r.report);
+      setDraft(r.report.manual);
+      setMsg({ kind: 'ok', text: '빈 양식으로 만들었어요 — [수정]으로 숫자·글을, [상세 내역 입력]으로 기술지원·관리 자산 줄을 적어 주세요' });
+    });
+
   const onEdit = () => {
+    // 손으로 등록한 업체에 보고서가 없으면 자동 취합 초안을 몰래 만들지 않음 — 둘 중 고르게
+    if (!report && manualCompany && tableReady) {
+      setMsg({ kind: 'err', text: 'ITAS 이력 없이 등록한 업체예요 — 먼저 [빈 양식으로 작성]이나 [초안 만들기](ITAS 자동 취합)를 골라 주세요' });
+      return;
+    }
     // 보고서 표가 없으면 저장은 못 하지만 칸은 써 볼 수 있게(띠로 알림 — 저장 단추는 막힘)
     if (!tableReady) {
       setDraft(report?.manual ?? {});
@@ -417,7 +454,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
             className="opr-edit-input"
             aria-label={`${a.label} 확인 내용`}
             maxLength={OPS_NOTE_MAX}
-            placeholder={NO_CHECK_TEXT}
+            placeholder={blank ? BLANK_NONE : NO_CHECK_TEXT}
             value={areaNoteOf(auto, draft, a.key)}
             // 점검 글이 있는 칸을 지우면 '일부러 비움', 점검 글이 없으면 안 적은 것으로
             onChange={(e) => setDraft((d) => withArea(d, a.key, { note: e.target.value || (env?.content ? '' : undefined) }))}
@@ -437,7 +474,32 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
     }
 
     const oneItem = "한 줄 = 한 항목 · 설명은 다음 줄을 '-'로 시작";
+    // 빈 양식 — 기술지원 접수·완료·진행 건수(비우면 '미입력' → 부록 1 에 적은 줄이 있으면 그 줄로 셈)
+    const counted = blank ? blankTickets(auto, {}) : null;
+    const numBox = (k: 'ticketTotal' | 'ticketDone' | 'ticketOpen', label: string, from: number | null) => (
+      <input
+        className="opr-edit-input opr-edit-num"
+        inputMode="numeric"
+        aria-label={label}
+        maxLength={6}
+        placeholder={from === null ? BLANK_NONE : String(from)}
+        title={from === null ? `비우면 '${BLANK_NONE}' — 실제로 0건이면 0을 적어 주세요` : `비우면 부록 1 에 적은 줄로 센 ${from}건`}
+        value={draft[k] ?? ''}
+        onChange={(e) => put({ [k]: countOf(e.target.value) })}
+      />
+    );
+    const tickets = counted
+      ? {
+          ticketTotal: <span className="opr-num-wrap">{numBox('ticketTotal', '기술지원 건수', counted.received)}건</span>,
+          ticketDoneOpen: (
+            <span className="opr-num-wrap">
+              {numBox('ticketDone', '완료 건수', counted.done)} / {numBox('ticketOpen', '진행 건수', counted.open)}
+            </span>
+          ),
+        }
+      : {};
     return {
+      ...tickets,
       reportDate: (
         <input
           className="opr-edit-input opr-edit-date"
@@ -452,7 +514,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         label: '운영 결론',
         placeholder: '예: IT 운영은 전반적으로 안정적입니다. SSD 상태와 백업 복구 시험에 추가 확인이 필요합니다.',
         hint: '고객이 가장 먼저 읽는 한두 문장',
-        suggest: autoConclusion(auto),
+        suggest: blank ? undefined : autoConclusion(auto),
       }),
       areaStatus,
       areaNote,
@@ -470,7 +532,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         />
       ),
     };
-  }, [editing, draft, auto, writtenOn]);
+  }, [editing, draft, auto, writtenOn, blank]);
 
   const env = auto.env;
   const envHref = isCompanyKey(companyKey) ? `/customer-env?${new URLSearchParams({ c: companyKey, n: companyName }).toString()}` : '';
@@ -492,11 +554,16 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
       {status === 'final' ? '변경 이력' : '수정'}
     </button>
   );
-  const linesTool = (t: LinesTab, label: string) => (
-    <button type="button" className="opr-mini opr-noprint" aria-label={`${label} 상세 이력 ${status === 'final' ? '보정 내역' : '보정'}`} disabled={isBusy || !canWrite} onClick={() => openLines(t)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : '빠진 이력은 추가하고 틀린 것은 수정·제외해요(원본은 그대로)'}>
-      {status === 'final' ? '보정 내역' : '상세 이력 보정'}
-    </button>
-  );
+  const linesTool = (t: LinesTab, label: string) =>
+    blank ? (
+      <button type="button" className="opr-mini opr-noprint" aria-label={`${label} 상세 내역 ${status === 'final' ? '보기' : '입력'}`} disabled={isBusy || !canWrite} onClick={() => openLines(t)} title="행을 추가·수정·삭제해요(이 보고서에만 저장)">
+        {status === 'final' ? '상세 내역' : '상세 내역 입력'}
+      </button>
+    ) : (
+      <button type="button" className="opr-mini opr-noprint" aria-label={`${label} 상세 이력 ${status === 'final' ? '보정 내역' : '보정'}`} disabled={isBusy || !canWrite} onClick={() => openLines(t)} title={!tableReady ? '보고서 표(SQL 순서표 49)가 생기면 고칠 수 있어요' : '빠진 이력은 추가하고 틀린 것은 수정·제외해요(원본은 그대로)'}>
+        {status === 'final' ? '보정 내역' : '상세 이력 보정'}
+      </button>
+    );
   const editOpen = (label: string, text: string, onClick: () => void, title: string) => (
     <button type="button" className="opr-edit-open" aria-label={`${label} ${text} — 고치기`} disabled={isBusy} onClick={onClick} title={title}>
       {text}
@@ -506,7 +573,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
   const tools: OpsPaperTools = {
     tickets: linesTool('ticket', '기술지원'),
     assetList: linesTool('asset', '관리 자산 목록'),
-    editTickets: editing && canWrite && canEdit ? (text) => editOpen('기술지원', text, () => openLines('ticket'), '눌러서 접수 이력을 추가·수정·제외해요') : undefined,
+    editTickets: editing && canWrite && canEdit && !blank ? (text) => editOpen('기술지원', text, () => openLines('ticket'), '눌러서 접수 이력을 추가·수정·제외해요') : undefined,
     assets: (
       <span className="opr-box-btns">
         {linesTool('asset', '관리 자산')}
@@ -577,8 +644,13 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
         {!editing && (report || canWrite) ? (
           <div className="opr-view-more">
             {!report ? (
-              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCreate}>
-                {busy === 'create' ? '만드는 중…' : '초안 만들기'}
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCreate} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 채운 초안">
+                {busy === 'create' ? '만드는 중…' : canBlank ? '초안 만들기(자동 취합)' : '초안 만들기'}
+              </button>
+            ) : null}
+            {canBlank && canWrite ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onCreateBlank} title="ITAS 없이 같은 디자인의 빈 보고서 — 숫자·글·상세 내역을 직접 적어요">
+                {busy === 'blank' ? '만드는 중…' : '빈 양식으로 작성'}
               </button>
             ) : null}
             {status === 'reviewed' ? (
@@ -591,13 +663,18 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
                 확정 풀기
               </button>
             ) : null}
-            {canWrite ? (
+            {canWrite && blank ? (
+              <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => openLines('ticket')} title="부록 1·2 의 줄을 추가·수정·삭제">
+                {status === 'final' ? '상세 내역' : '상세 내역 입력'}
+              </button>
+            ) : null}
+            {canWrite && !blank ? (
               <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={() => openLines('ticket')} title="자동으로 취합한 접수·자산 이력에 추가·수정·제외·복원 — 원본은 그대로">
                 {status === 'final' ? '상세 이력 보정 내역' : '상세 이력 보정'}
                 {fin.issues && status !== 'final' ? `(확인 ${fin.issues})` : ''}
               </button>
             ) : null}
-            {report && status !== 'final' ? (
+            {report && status !== 'final' && !blank ? (
               <button type="button" className="btn btn-ghost" disabled={isBusy} onClick={onRefresh} title="지금 ITAS 접수·임대리스트·고객 환경 점검으로 다시 채움 — 담당자 글은 그대로">
                 {busy === 'refresh' ? '세는 중…' : '자동 집계 다시 하기'}
               </button>
@@ -628,7 +705,18 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
           <div className="opr-band warn">업체 이름이 짧거나 일반적인 말이라 같은 업체인지 확인이 필요해요. 맞는 업체인지 ITAS 접수를 확인한 뒤 쓰세요.</div>
         ) : null}
         {live && report ? <div className="opr-band warn">저장된 자동 집계를 읽지 못해 지금 데이터로 다시 계산해 보여 줘요 — [자동 집계 다시 하기]를 누르면 저장돼요.</div> : null}
-        {live && !report && tableReady && !noName ? <div className="opr-band info">아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.</div> : null}
+        {live && !report && tableReady && !noName ? (
+          <div className="opr-band info">
+            {manualCompany
+              ? 'ITAS 이력 없이 등록한 업체예요 — 아직 보고서가 없어요. [빈 양식으로 작성]을 누르면 같은 디자인의 빈 보고서에 직접 적을 수 있어요([초안 만들기]는 ITAS 자동 취합).'
+              : `아직 저장하지 않은 미리보기예요(지금 ITAS 데이터로 계산). [초안 만들기]나 [수정]을 누르면 저장돼요.${canBlank ? ' ITAS 데이터 없이 직접 쓰려면 [빈 양식으로 작성].' : ''}`}
+          </div>
+        ) : null}
+        {blank ? (
+          <div className="opr-band info">
+            빈 양식으로 작성한 보고서예요 — ITAS 자동 취합을 하지 않고 담당자가 적은 값만 나가요. 안 적은 칸은 &apos;{BLANK_NONE}&apos;으로 나가고, 실제로 0건·0대면 0을 적어 주세요. 나중에 ITAS 접수가 생겨도 적은 값을 자동으로 덮어쓰지 않아요.
+          </div>
+        ) : null}
         {initialRenewed !== null && !oldForm ? (
           <div className="opr-band good">
             {initialRenewed.why === 'branches' ? '통합 보고서의 지점 구성이 바뀌어 지금 구성으로 다시 취합했어요' : '예전 부록으로 저장돼 있던 보고서라 새 부록으로 다시 취합했어요'}(담당자 글과 보정은 그대로)
@@ -676,7 +764,8 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
             이 보고서를 채운 뒤 고객 환경 파악이 바뀌었어요 — {editing ? '저장한 뒤 ' : ''}[자동 집계 다시 하기]를 누르면 새 점검 내용이 들어와요(담당자 글은 그대로).
           </div>
         ) : null}
-        {!noName ? (
+        {blank ? <div className="opr-detail-meta">빈 양식 — ITAS 접수·임대리스트·고객 환경 점검을 읽지 않았어요. 관리영역 상태·확인 내용·다음 조치는 [수정]에서 직접 적어요.</div> : null}
+        {!noName && !blank ? (
           <div className="opr-detail-meta">
             {env.state === 'ok'
               ? `고객 환경 점검에서 가져옴: ${OPS_AREA_STATUS_ORDER.map((s) => `${OPS_AREA_STATUS_LABEL[s]} ${s === '미확인' ? 6 - env.areas.filter((x) => x.status !== s).length : env.areas.filter((x) => x.status === s).length}`).join(' · ')} (마지막 저장 ${kstWhen(env.updatedAt)})`
@@ -700,7 +789,7 @@ export default function OpsReportDetailView({ companyKey, period, initialReport,
             만든 사람 {report.createdBy || '—'}
             {report.createdVia === 'cron' ? '(매월 자동)' : ''} · 마지막 수정 {report.updatedBy || '—'} {kstWhen(report.updatedAt)}
             {report.reviewedBy ? ` · 검토 ${report.reviewedBy} ${kstWhen(report.reviewedAt)}` : ''}
-            {report.finalizedBy ? ` · 확정 ${report.finalizedBy} ${kstWhen(report.finalizedAt)}` : ''} · 자동 집계 {kstWhen(auto.computedAt)}
+            {report.finalizedBy ? ` · 확정 ${report.finalizedBy} ${kstWhen(report.finalizedAt)}` : ''} · {blank ? '빈 양식으로 만든 때' : '자동 집계'} {kstWhen(auto.computedAt)}
           </div>
         ) : null}
 

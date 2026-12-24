@@ -876,7 +876,7 @@ $$;
 --   새 표·새 권한 없음(블록 C 의 표 권한 그대로). 이미 있는 줄은 빈 목록([])으로 채워질 뿐 한 글자도 안 바뀝니다.
 --   ITAS·FIRSTOA CS·임대리스트·저장된 보고서는 건드리지 않습니다.
 --
--- 실행 방법: 이 블록("-- 블록 F (2026-12-21)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 방법: 이 블록("-- 블록 F (2026-12-21)" 줄부터 아래 "-- 블록 G (2026-12-24)" 머리 줄 앞까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
 -- 실행 전에도 앱이 도나요: 네. 보고서·업체 등록은 예전과 같고, [통합 보고서 등록] 탭만 "SQL 순서표 69번 먼저" 안내와 함께 막혀 있습니다(저장되는 것처럼 보이지 않게).
 -- 여러 번 실행해도 안전합니다(칸은 없을 때만 더하고, 검사는 같은 이름으로 지우고 바로 다시 만듦 — DO 블록 하나 = 한 트랜잭션).
 --   같은 이름의 칸이 다른 모양으로 이미 있으면 아무것도 바꾸지 않고 멈춥니다. Editor 가 "위험한 작업" 창을 띄워도 그대로 실행하세요.
@@ -911,6 +911,53 @@ begin
   alter table public.it_ops_companies drop constraint if exists it_ops_companies_branch_log_shape;
   alter table public.it_ops_companies add constraint it_ops_companies_branch_log_shape
     check (jsonb_typeof(branch_log) = 'array' and char_length(branch_log::text) <= 200000);
+end
+$$;
+
+notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 G (2026-12-24) — 신규 업체 수동 등록: ITAS 접수 이력이 없는 업체의 등록 정보 칸 하나(it_ops_companies.profile)
+--   순서표 71번. 55번(블록 C — 업체 표)이 먼저. 49·50·60·63·69번과는 상관없습니다(69번을 아직 안 했어도 됨).
+--
+-- 목적(쉬운 말):
+--   지금은 ITAS 에 접수 이력이 있는 업체만 보고서 관리에 등록할 수 있습니다. ITAS 에 아직 없는 신규 유지보수 고객도
+--   [+ 업체 등록] → [+ 신규 업체 수동 등록]으로 등록하고 월간 보고서를 빈 양식으로 쓸 수 있게, 등록 줄에 칸 하나를 더합니다.
+--   - profile = 손으로 등록한 업체의 정보(업체명 · 지점명 · 고객 담당자 · 연락처 · 계약 시작일 · 비고 · 등록한 때·사람).
+--               비어 있으면({}) 예전처럼 ITAS 업체 목록에서 등록한 업체입니다.
+--   새 표·새 권한 없음(블록 C 의 표 권한 그대로). 이미 있는 줄은 빈 값({})으로 채워질 뿐 한 글자도 안 바뀝니다.
+--   ITAS·FIRSTOA CS·임대리스트·저장된 보고서는 건드리지 않습니다. 빈 양식 보고서는 이 칸 없이도 저장됩니다(보고서 표 그대로).
+--   연락처에는 전화번호가 들어올 수 있음 → 앱은 목록·로그·오류 문구에 넣지 않습니다(업체 정보 수정 창에서만 봄).
+--
+-- 실행 방법: 이 블록("-- 블록 G (2026-12-24)" 줄부터 파일 끝까지)만 SQL Editor(IT 웹앱 Supabase — 서울)에 붙여넣고 Run, 한 번.
+-- 실행 전에도 앱이 도나요: 네. 보고서·업체 등록·통합 보고서는 예전과 같고, [+ 신규 업체 수동 등록]만 "SQL 순서표 71번 먼저" 안내와 함께 막혀 있습니다(저장되는 것처럼 보이지 않게).
+-- 여러 번 실행해도 안전합니다(칸은 없을 때만 더하고, 검사는 같은 이름으로 지우고 바로 다시 만듦 — DO 블록 하나 = 한 트랜잭션).
+--   같은 이름의 칸이 다른 모양으로 이미 있으면 아무것도 바꾸지 않고 멈춥니다. Editor 가 "위험한 작업" 창을 띄워도 그대로 실행하세요.
+--
+-- 되돌리기(손으로 등록한 업체의 정보가 지워집니다 — 등록 줄과 보고서는 남음): **실행 금지: 예시입니다.**
+--   alter table public.it_ops_companies drop column profile;
+-- ==================================================================
+do $$
+declare
+  t text;
+begin
+  if to_regclass('public.it_ops_companies') is null then
+    raise exception '등록 업체 표(it_ops_companies)가 아직 없어요 — 순서표 55번(이 파일의 블록 C)을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  -- 이미 있으면 멈춤 — 같은 이름인데 jsonb 가 아니면(다른 작업이 만든 칸) 덮지 않음
+  select format_type(a.atttypid, a.atttypmod) into t from pg_attribute a
+   where a.attrelid = 'public.it_ops_companies'::regclass and a.attname = 'profile' and a.attnum > 0 and not a.attisdropped;
+  if t is not null and t <> 'jsonb' then
+    raise exception 'it_ops_companies 에 profile 칸이 다른 모양(%)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', t;
+  end if;
+
+  alter table public.it_ops_companies add column if not exists profile jsonb not null default '{}'::jsonb;
+
+  -- 꼴·크기 검사 — 한 업체의 정보는 4천 자까지(앱은 칸마다 글자 수를 넘으면 저장하지 않음: 업체명 60 · 지점명 30 · 담당자 20 · 연락처 20 · 비고 300)
+  alter table public.it_ops_companies drop constraint if exists it_ops_companies_profile_shape;
+  alter table public.it_ops_companies add constraint it_ops_companies_profile_shape
+    check (jsonb_typeof(profile) = 'object' and char_length(profile::text) <= 4000);
 end
 $$;
 

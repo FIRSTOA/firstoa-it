@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveOpsReportLines } from '@/app/ops-report/actions';
 import { areaLabelOf } from '@/lib/opsReport/aggregate';
+import { isBlank } from '@/lib/opsReport/blank';
 import { assetNoKey, HOW_LABEL, makerModel, minText, NEED_ACTION, NEED_ASSET, NO_TIME, OPS_HOWS, OPS_RESULTS, supportText, supportTime } from '@/lib/opsReport/detail';
 import {
   ADD_FIELDS,
@@ -55,6 +56,8 @@ import OpsDrawer, { kstWhen, NameField, reachFail, type DrawerMsg } from './OpsD
  * - 기술지원은 자산번호·장비명·장애 증상·실제 조치 내용·지원 방식·지원시간·처리 결과를 고침. 사내 이야기가 섞여 저절로 안 실은 처리내용(held)은 여기서만 보이고, 담당자가 고쳐 적어야 나감.
  * - 고친 것은 모았다가 [저장] 한 번에(하나라도 잘못이면 아무것도 저장 안 됨). 저장 전에도 위 비교 칸에 보정 뒤 숫자가 미리 나옴.
  * - ITAS·임대리스트 원본은 안 바뀜. 자동 집계를 다시 해도 보정은 남고, 원본이 바뀐 줄은 '확인 필요'로 떠서 [내 보정 유지]·[원본 따르기]를 골라야 확정할 수 있음.
+ * - 빈 양식 보고서(auto.blank — 2026-12-24): 자동 줄이 없어 담당자가 부록 1·2 를 한 줄씩 적음([+ 행 추가]·[수정]·[삭제]). 사유는 선택(비우면 서버가 '빈 양식 직접 입력'),
+ *   기술지원에는 '지점' 칸, 관리 자산은 '현재 등록 자산'부터. 다시 취합 단추 없음.
  */
 
 export type LinesTab = 'ticket' | 'asset';
@@ -86,6 +89,7 @@ const formOf = (v: Partial<OpsLineVals>): Form => ({
   sn: v.sn ?? '',
   place: v.place ?? '',
   state: v.state ?? '',
+  branch: v.branch ?? '',
   qty: numText(v.qty),
 });
 /** 적은 글자 → 값(숫자 칸에 숫자가 아닌 것을 적으면 NaN — 서버도 거절). 비운 지원시간은 null = 미기록(0분이 아님) */
@@ -104,7 +108,7 @@ function valsOf(f: Form, kind: OpsLineKind): Partial<OpsLineVals> {
     text: f.text.trim(),
     qty: num(f.qty, /[건대]$/),
     ...(kind === 'ticket'
-      ? { act: f.act.trim(), how: f.how as OpsLineVals['how'], remote: min(f.remote), visit: min(f.visit), ...(f.res ? { res: f.res } : {}), ...(f.area ? { area: f.area as OpsLineVals['area'] } : {}) }
+      ? { act: f.act.trim(), how: f.how as OpsLineVals['how'], remote: min(f.remote), visit: min(f.visit), branch: f.branch.trim(), ...(f.res ? { res: f.res } : {}), ...(f.area ? { area: f.area as OpsLineVals['area'] } : {}) }
       : { sn: f.sn.trim(), place: f.place.trim(), state: f.state.trim() }),
   };
 }
@@ -163,6 +167,8 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
   const manual: OpsManual = useMemo(() => report?.manual ?? {}, [report]);
   const readOnly = report?.status === 'final';
   const ready = canFix(auto);
+  /** 빈 양식 — 줄을 손으로 적음(사유 선택) */
+  const blank = isBlank(auto);
   const saved = useMemo(() => finalOf(auto, manual), [auto, manual]);
   const keys = Object.keys(ops);
   const dirty = keys.length > 0;
@@ -189,7 +195,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
       if (bad) return bad;
       if (p.op === 'edit' && !touched.length) return { field: p.kind === 'ticket' ? 'text' : 'code', text: '바꾼 값이 없어요 — 값을 고치거나 [취소]를 눌러 주세요' };
     }
-    return Array.from(p.why.trim()).length < 2 ? { field: 'why', text: `${p.op === 'add' ? '추가' : p.op === 'drop' ? '제외' : '수정'} 사유를 2자 이상 적어 주세요` } : null;
+    return !blank && Array.from(p.why.trim()).length < 2 ? { field: 'why', text: `${p.op === 'add' ? '추가' : p.op === 'drop' ? '제외' : '수정'} 사유를 2자 이상 적어 주세요` } : null;
   };
 
   /** 다 적은 보정만 넣어 본 숫자(화면 미리 보기) */
@@ -220,7 +226,9 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
     const id = newId();
     const last = auto.to < new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10) ? auto.to : '';
     goTo.current = fieldId(id, 'date');
-    put(id, { op: 'add', kind: tab === 'ticket' ? 'ticket' : 'new', form: { ...formOf({ qty: 1, res: tab === 'ticket' ? '완료' : '', state: tab === 'ticket' ? '' : '임대 중' }), date: last }, why: '', twin: false, also: false });
+    // 빈 양식의 관리 자산은 '현재 등록 자산'부터(부록 2 목록) — 관리 상태는 비워 둠(임대 장비가 아닐 수 있음)
+    const kind: OpsLineKind = tab === 'ticket' ? 'ticket' : blank ? 'now' : 'new';
+    put(id, { op: 'add', kind, form: { ...formOf({ qty: 1, res: tab === 'ticket' ? '완료' : '', state: tab === 'ticket' || blank ? '' : '임대 중' }), date: kind === 'now' ? '' : last }, why: '', twin: false, also: false });
   };
 
   const close = () => {
@@ -230,7 +238,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
 
   const save = async () => {
     if (!dirty) {
-      setMsg({ kind: 'err', text: '바꾼 것이 없어요 — 줄의 [수정]·[제외]나 [+ 누락된 이력 추가]를 먼저 눌러 주세요' });
+      setMsg({ kind: 'err', text: blank ? '바꾼 것이 없어요 — [+ 행 추가]나 줄의 [수정]·[삭제]를 먼저 눌러 주세요' : '바꾼 것이 없어요 — 줄의 [수정]·[제외]나 [+ 누락된 이력 추가]를 먼저 눌러 주세요' });
       return;
     }
     const bad = keys.find((id) => problemOf(id));
@@ -264,7 +272,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
         setTried(false);
         const same = first.ok && r.report.rev === first.report.rev;
         const did = [n.add ? `추가 ${n.add}` : '', n.edit ? `수정 ${n.edit}` : '', n.drop ? `제외 ${n.drop}` : '', n.restore ? `복원 ${n.restore}` : '', n.keep ? `원본 변경 확인 ${n.keep}` : ''].filter(Boolean).join(' · ');
-        setMsg({ kind: 'ok', text: same ? '이미 저장된 내용과 같아요' : `저장했어요 — ${did}. 요약 카드와 상세 이력에 반영됐어요` });
+        setMsg({ kind: 'ok', text: same ? '이미 저장된 내용과 같아요' : `저장했어요 — ${blank ? did.replace('복원', '삭제') : did}. 요약 카드와 상세 ${blank ? '내역' : '이력'}에 반영됐어요` });
         return;
       }
       if (r.report) onChanged(r.report);
@@ -317,7 +325,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
     const p0 = problemOf(id);
     const no = p0 && (tried || ('form' in p && (p0.field === 'qty' || p0.field === 'remote' || p0.field === 'visit') && p.form[p0.field].trim() !== '')) ? p0 : null;
     const inv = (f: string) => no?.field === f || undefined;
-    const whyWord = p.op === 'add' ? '추가 사유' : p.op === 'drop' ? '제외 사유' : p.op === 'edit' ? '수정 사유' : '메모(선택)';
+    const whyWord = blank ? '메모(선택)' : p.op === 'add' ? '추가 사유' : p.op === 'drop' ? '제외 사유' : p.op === 'edit' ? '수정 사유' : '메모(선택)';
     const setForm = (f: OpsLineField, v: string) => ('form' in p ? put(id, { ...p, form: { ...p.form, [f]: v } }) : undefined);
     const inp = (f: OpsLineField, label: string, max: number, cls = '', ph = '') =>
       'form' in p ? (
@@ -379,16 +387,17 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
               <span>자산번호{p.kind === 'ticket' ? '' : '(선택)'}</span>
               <input className="opr-input" id={fieldId(id, 'code')} aria-label="자산번호" aria-invalid={inv('code')} disabled={isBusy} maxLength={OPS_LINE_CODE_MAX} list={p.kind === 'ticket' ? 'opr-ln-codes' : undefined} autoComplete="off" placeholder="예: A0001" value={p.form.code} onChange={(e) => setCode(e.target.value)} />
             </label>
+            {blank && p.kind === 'ticket' ? inp('branch', '지점(선택)', OPS_LINE_PLACE_MAX, '', '예: 본사') : null}
             {inp('item', '품목', OPS_LINE_ITEM_MAX, '', '예: 노트북')}
             {inp('maker', '제조사', OPS_LINE_ITEM_MAX)}
             {inp('model', '모델명', OPS_LINE_MODEL_MAX)}
-            {strange ? <p className="opr-ln-tip">이 업체의 임대리스트에 없는 번호예요. 고객 소유 장비면 그대로 저장해도 돼요 — 다른 업체가 쓰는 임대 자산 번호면 저장되지 않아요.</p> : null}
+            {strange && !blank ? <p className="opr-ln-tip">이 업체의 임대리스트에 없는 번호예요. 고객 소유 장비면 그대로 저장해도 돼요 — 다른 업체가 쓰는 임대 자산 번호면 저장되지 않아요.</p> : null}
             {p.kind === 'ticket' ? null : (
               <>
                 {p.kind === 'now' ? inp('sn', '기기 S/N', OPS_LINE_SN_MAX) : null}
                 {p.kind === 'now' ? inp('place', '사용자·설치 위치', OPS_LINE_PLACE_MAX, '', '예: 본사 2층') : null}
                 {p.kind === 'now' ? inp('state', '관리 상태', OPS_LINE_ITEM_MAX, '', '예: 임대 중') : null}
-                {p.kind === 'now' && !p.form.text ? null : inp('text', '내용(선택)', OPS_LINE_TEXT_MAX, 'w', '예: 본사 2층 신규 입사자')}
+                {p.kind === 'now' && (blank || !p.form.text) ? null : inp('text', '내용(선택)', OPS_LINE_TEXT_MAX, 'w', '예: 본사 2층 신규 입사자')}
                 {inp('qty', '수량(대)', 8, 'n')}
               </>
             )}
@@ -453,7 +462,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
                 {inp('qty', '수량(건)', 8, 'n')}
               </>
             ) : null}
-            {p.op === 'add' && p.kind === 'new' ? (
+            {p.op === 'add' && p.kind === 'new' && !blank ? (
               <label className="opr-check">
                 <input type="checkbox" checked={p.also} disabled={isBusy} onChange={(e) => put(id, { ...p, also: e.target.checked })} />
                 <span>
@@ -462,7 +471,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
                 </span>
               </label>
             ) : null}
-            {p.op === 'add' && p.kind === 'out' ? <p>현재 등록 자산에서도 빼려면 아래 목록에서 그 자산을 [제외]해 주세요.</p> : null}
+            {p.op === 'add' && p.kind === 'out' && !blank ? <p>현재 등록 자산에서도 빼려면 아래 목록에서 그 자산을 [제외]해 주세요.</p> : null}
             {twin && p.op === 'add' ? (
               <label className="opr-check opr-ln-twin">
                 <input type="checkbox" checked={p.twin} disabled={isBusy} onChange={(e) => put(id, { ...p, twin: e.target.checked })} />
@@ -482,7 +491,9 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
                 : x?.issue?.kind === 'unit'
                   ? '저장하면 예전 묶음 보정이 지워져요(변경 이력에는 남아요).'
                   : x?.state === 'add'
-                  ? '저장하면 손으로 더한 이 이력이 빠져요.'
+                  ? blank
+                    ? '저장하면 이 줄이 지워져요(변경 이력에는 남아요).'
+                    : '저장하면 손으로 더한 이 이력이 빠져요.'
                   : x?.src
                     ? '저장하면 보정을 지우고 자동 취합한 값으로 돌아가요.'
                     : '원본이 자동 취합에서 사라져, 저장하면 이 이력이 목록에서 빠져요.'}
@@ -528,6 +539,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
             <span className={`opr-src ${x.state}`}>{LINE_STATE_LABEL[x.state]}</span>
             {tab === 'asset' ? <small className="k">{LINE_KIND_LABEL[x.kind]}</small> : null}
             {auto.branches?.length ? <small className="k">{x.br !== undefined && auto.branches[x.br] ? auto.branches[x.br].name : '지점 미지정'}</small> : null}
+            {blank && x.vals.branch ? <small className="k">{x.vals.branch}</small> : null}
             <b>{[x.vals.date, x.vals.code || (x.kind === 'ticket' ? NEED_ASSET : '자산번호 미등록'), deviceOf(x.vals)].filter(Boolean).join(' · ')}</b>
             {p ? <small>저장 전</small> : null}
           </div>
@@ -598,7 +610,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
               <>
                 {x.state !== 'drop' && (x.src || x.state === 'add') ? btn('edit', '수정') : null}
                 {x.state === 'auto' || (x.state === 'edit' && x.src) ? btn('drop', '제외') : null}
-                {x.state !== 'auto' ? btn('restore', x.state === 'add' ? '추가 취소' : '복원') : null}
+                {x.state !== 'auto' ? btn('restore', x.state === 'add' ? (blank ? '삭제' : '추가 취소') : '복원') : null}
               </>
             )}
           </div>
@@ -609,7 +621,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
 
   return (
     <OpsDrawer
-      title={readOnly ? '상세 이력 — 보정 내역' : '상세 이력 보정'}
+      title={blank ? (readOnly ? '상세 내역' : '상세 내역 입력') : readOnly ? '상세 이력 — 보정 내역' : '상세 이력 보정'}
       sub={`${company} · ${periodLabel(period)}`}
       busy={isBusy}
       onClose={close}
@@ -631,7 +643,13 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
         )
       }
     >
-      {readOnly ? <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div> : <div className="opr-band info">자동으로 취합한 이력에서 빠진 것은 추가하고, 비었거나 틀린 것은 수정하거나 제외하세요. 이 보고서에만 반영되고 ITAS·CS·임대리스트 원본은 바뀌지 않아요.</div>}
+      {readOnly ? (
+        <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div>
+      ) : blank ? (
+        <div className="opr-band info">빈 양식 보고서예요 — ITAS 자동 취합 없이 기술지원 내역과 관리 자산을 한 줄씩 적어요. [+ 행 추가]로 더하고 줄의 [수정]·[삭제]로 고쳐요. 이 보고서에만 저장되고 ITAS·CS·임대리스트에는 쓰지 않아요.</div>
+      ) : (
+        <div className="opr-band info">자동으로 취합한 이력에서 빠진 것은 추가하고, 비었거나 틀린 것은 수정하거나 제외하세요. 이 보고서에만 반영되고 ITAS·CS·임대리스트 원본은 바뀌지 않아요.</div>
+      )}
       {!ready ? (
         <div className="opr-band warn opr-ln-old">
           <span>부록을 나누기 전에 취합한 보고서라 줄마다 고칠 수 없어요{readOnly ? '.' : ' — 자동 집계를 한 번 다시 하면 켜져요(담당자가 쓴 글은 그대로예요).'}</span>
@@ -662,6 +680,13 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
         ))}
       </div>
 
+      {blank ? (
+        <div className="opr-ln-sum">
+          <p>
+            적은 줄(저장 전 포함): {TAB_KINDS[tab].map((k) => `${LINE_KIND_LABEL[k]} ${lineCheck(auto, preview, k).listed}${lineUnit(k)}`).join(' · ')} · 추가 {n('add')}
+          </p>
+        </div>
+      ) : (
       <div className="opr-ln-sum">
         <table>
           <thead>
@@ -708,6 +733,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
           ) : null}
         </p>
       </div>
+      )}
       {hand.length ? (
         <div className="opr-band warn">
           {hand.map(([k, key]) => `${LINE_KIND_LABEL[k]}은(는) 손으로 적은 ${assetText(key, manual[key] as number)}가 보고서에 나가고 있어요`).join(' · ')} — 아래 상세 합계로 나가게 하려면 [관리 자산 변동 현황 수정]에서 [자동값으로]를 눌러 주세요.
@@ -716,7 +742,7 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
 
       {readOnly || !ready ? null : (
         <button type="button" className="btn btn-ghost opr-ln-add" disabled={isBusy} onClick={add}>
-          + 누락된 {tab === 'ticket' ? '기술지원 이력' : '자산 이력'} 추가
+          {blank ? `+ 행 추가 — ${tab === 'ticket' ? '기술지원 내역' : '관리 자산'}` : `+ 누락된 ${tab === 'ticket' ? '기술지원 이력' : '자산 이력'} 추가`}
         </button>
       )}
       {adds.length ? (
@@ -756,7 +782,21 @@ export default function OpsLinesDrawer({ report, company, period, auto, tab: fir
         </select>
         <input className="opr-input" type="search" aria-label="이력 찾기" placeholder="날짜·자산번호·장비·내용으로 찾기" value={find} onChange={(e) => setFind(e.target.value)} />
       </div>
-      {rows.length ? <ul className="opr-sec-list">{seen.map(rowView)}</ul> : <p className="opr-dw-wait">{mine.length ? '조건에 맞는 이력이 없어요' : tab === 'ticket' ? '이 기간에 자동으로 취합된 접수가 없어요' : auto.assets.state === 'ok' ? '자산 내역이 없어요' : '임대리스트에서 이 업체의 자산을 찾지 못했어요'}</p>}
+      {rows.length ? (
+        <ul className="opr-sec-list">{seen.map(rowView)}</ul>
+      ) : (
+        <p className="opr-dw-wait">
+          {mine.length
+            ? '조건에 맞는 이력이 없어요'
+            : blank
+              ? '아직 적은 줄이 없어요 — [+ 행 추가]를 눌러 적어 주세요'
+              : tab === 'ticket'
+                ? '이 기간에 자동으로 취합된 접수가 없어요'
+                : auto.assets.state === 'ok'
+                  ? '자산 내역이 없어요'
+                  : '임대리스트에서 이 업체의 자산을 찾지 못했어요'}
+        </p>
+      )}
       {rows.length > seen.length ? (
         <button type="button" className="btn btn-ghost opr-ln-add" onClick={() => setLimit((v) => v + ROWS_STEP)}>
           더 보기({rows.length - seen.length}줄 남음)

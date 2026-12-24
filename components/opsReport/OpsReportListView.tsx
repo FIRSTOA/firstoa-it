@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
 import { checkOpsCompanyDeletable, createOpsReportDrafts, deleteOpsCompanyReg, getOpsReportList, setOpsReportStatus } from '@/app/ops-report/actions';
 import { finalOf } from '@/lib/opsReport/lines';
@@ -18,6 +19,7 @@ import {
   type OpsSendStatus,
 } from '@/lib/opsReport/types';
 import OpsCompanyDrawer from './OpsCompanyDrawer';
+import OpsGenerateDrawer from './OpsGenerateDrawer';
 import { kstWhen, NameField, useRememberedBy } from './OpsDrawer';
 import OpsManageHead from './OpsManageHead';
 import OpsRegisterDrawer from './OpsRegisterDrawer';
@@ -30,10 +32,11 @@ import './opsReport.css';
  * - 연도·월은 [조회]를 눌러야 바뀌고, 업체·전송 상태는 고르면 바로 걸러짐. 카드는 거르기와 상관없이 그 기간 전체.
  * - 작성 상태와 전송 상태는 따로. 전송은 사람이 하고 [전송 기록]에 결과만 적음(이 앱은 안 보냄).
  * - SQL 49·55 실행 전에는 등록·생성·기록 단추를 막고 무엇을 해야 하는지 띠로 알림.
+ * - [월간 보고서 생성] → 자동 취합 보고서(예전 그대로) / 빈 양식으로 작성(업체 하나 — 2026-12-24, OpsGenerateDrawer). 빈 양식 보고서는 '빈 양식' 표시와 담당자가 적은 건수('미입력' 그대로).
  */
 
 type OkList = Extract<OpsListResult, { ok: true }>;
-type Panel = { kind: 'register' } | { kind: 'company'; key: string; name: string } | { kind: 'send'; id: string } | null;
+type Panel = { kind: 'register' } | { kind: 'generate' } | { kind: 'company'; key: string; name: string } | { kind: 'send'; id: string } | null;
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
 const RUN_STATE: Record<OpsRunBrief['state'], string> = { running: '도는 중', ok: '끝남', partial: '일부만 됨', failed: '실패', switch_off: '자동 꺼짐(기록만)' };
@@ -56,6 +59,7 @@ function runLine(r: OpsRunBrief): string {
   if (c.created) bits.push(`새로 ${c.created}`);
   if (c.refreshed) bits.push(`숫자 새로 ${c.refreshed}`);
   if (c.keptReviewed || c.keptFinal) bits.push(`그대로 둠 ${(c.keptReviewed ?? 0) + (c.keptFinal ?? 0)}`);
+  if (c.keptBlank) bits.push(`빈 양식이라 그대로 ${c.keptBlank}`);
   if (c.skippedOff) bits.push(`자동 생성 꺼짐 ${c.skippedOff}`);
   if (c.failed) bits.push(`실패 ${c.failed}`);
   return bits.join(' · ');
@@ -85,6 +89,7 @@ export default function OpsReportListView({
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const router = useRouter();
   const [by, setBy] = useRememberedBy();
 
   const thisMonth = useMemo(() => periodPresets(today).thisMonth, [today]);
@@ -193,7 +198,7 @@ export default function OpsReportListView({
     const target = company ? (data?.rows.find((x) => x.key === company)?.name ?? '고른 업체') : '자동 생성을 켠 등록 업체 전부';
     if (
       !window.confirm(
-        `${periodLabel(period)} 보고서를 만들까요?\n대상: ${target}\n\n· 아직 없는 업체만 새 초안을 만들어요(같은 업체·같은 달은 하나).\n· 이미 있는 초안은 ITAS 숫자만 새로 세요 — 담당자가 쓴 글은 그대로예요.\n· 검토 완료·확정한 보고서는 건드리지 않아요.`,
+        `${periodLabel(period)} 보고서를 자동 취합으로 만들까요?\n대상: ${target}\n\n· 아직 없는 업체만 새 초안을 만들어요(같은 업체·같은 달은 하나).\n· 이미 있는 초안은 ITAS 숫자만 새로 세요 — 담당자가 쓴 글은 그대로예요.\n· 검토 완료·확정한 보고서와 빈 양식으로 작성한 보고서는 건드리지 않아요.`,
       )
     )
       return;
@@ -208,6 +213,7 @@ export default function OpsReportListView({
       const c = r.counts;
       const parts = [`새로 ${c.created}`, `숫자 새로 ${c.refreshed}`];
       if (c.keptReviewed + c.keptFinal) parts.push(`검토 완료·확정이라 그대로 ${c.keptReviewed + c.keptFinal}`);
+      if (c.keptBlank) parts.push(`빈 양식이라 그대로 ${c.keptBlank}`);
       if (c.skippedOff) parts.push(`자동 생성 꺼짐 ${c.skippedOff}`);
       if (c.failed) parts.push(`실패 ${c.failed}`);
       await load(period, company, send);
@@ -238,6 +244,9 @@ export default function OpsReportListView({
     const rep = r.report;
     const status = rep?.status;
     const n = rep?.counts ?? r.live;
+    /** 빈 양식 — 담당자가 적은 수(미입력 그대로) */
+    const bk = rep?.blank;
+    const bn = (v: number | null): string => (v === null ? '미입력' : `${v}건`);
     const nowFrom = data?.cs.state === 'none' ? 'ITAS' : 'CS';
     /** 저장된 숫자와 지금 센 숫자가 다르면(확정 전) 알림 */
     const was = rep?.autoCounts;
@@ -251,16 +260,20 @@ export default function OpsReportListView({
             {r.name}
           </span>
           {r.reg === 'stopped' || (r.reg === 'none' && manageReady) ? <span className="opr-co-sub">{r.reg === 'stopped' ? '등록 중지' : '등록 안 한 업체'}</span> : null}
+          {r.manual ? <span className="opr-co-sub">수동 등록</span> : null}
+          {bk ? <span className="opr-co-sub blank">빈 양식</span> : null}
           {r.branches ? <span className="opr-co-sub grp">통합 보고서 · 지점 {r.branches}곳</span> : null}
           {r.memberOf ? <span className="opr-co-sub warn">통합 「{r.memberOf}」에 묶인 지점 — 따로 저장된 보고서</span> : null}
         </td>
         <td>{periodLabel(loaded)}</td>
         <td>
-          {n.received}건{fixed ? <span className="opr-co-sub">보정 반영</span> : null}
+          {bk ? bn(bk.received) : `${n.received}건`}
+          {fixed ? <span className="opr-co-sub">보정 반영</span> : null}
           {now ? <span className="opr-co-sub warn">지금 {nowFrom} {r.live.received}건</span> : null}
         </td>
         <td>
-          {n.done}건{now ? <span className="opr-co-sub warn">지금 {nowFrom} {r.live.done}건</span> : null}
+          {bk ? bn(bk.done) : `${n.done}건`}
+          {now ? <span className="opr-co-sub warn">지금 {nowFrom} {r.live.done}건</span> : null}
         </td>
         <td>
           <span className={`opr-pill ${status ?? 'none'}`}>{status ? OPS_STATUS_LABEL[status] : '미작성'}</span>
@@ -415,7 +428,16 @@ export default function OpsReportListView({
         >
           {busy === 'load' ? '조회 중…' : '조회'}
         </button>
-        <button type="button" className="btn btn-ghost" disabled={busy !== '' || !!genBlock} title={genBlock} onClick={() => void onGenerate()}>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy !== '' || !!genBlock}
+          title={genBlock || '자동 취합 보고서 또는 빈 양식으로 작성'}
+          onClick={() => {
+            setNote(null);
+            setPanel({ kind: 'generate' });
+          }}
+        >
           {busy === 'gen' ? '만드는 중…' : '월간 보고서 생성'}
         </button>
         <NameField by={by} onBy={setBy} />
@@ -505,6 +527,26 @@ export default function OpsReportListView({
             setPanel(null);
             setNote({ kind: 'ok', text });
             void load(loaded, company, send);
+          }}
+        />
+      ) : null}
+      {panel?.kind === 'generate' ? (
+        <OpsGenerateDrawer
+          period={period}
+          rows={rows}
+          company={company}
+          autoTarget={company ? (rows.find((x) => x.key === company)?.name ?? '고른 업체') : '자동 생성을 켠 등록 업체 전부'}
+          autoBlock={genBlock}
+          by={by}
+          onBy={setBy}
+          onAuto={() => {
+            setPanel(null);
+            void onGenerate();
+          }}
+          onClose={() => setPanel(null)}
+          onBlank={(key) => {
+            setPanel(null);
+            router.push(`/ops-report/view?c=${encodeURIComponent(key)}&p=${encodeURIComponent(period)}&edit=1`);
           }}
         />
       ) : null}

@@ -14,6 +14,7 @@ import { loadPriceList } from '@/lib/opsReport/prices';
 import {
   changeOpsGroup,
   checkOpsCompanyDelete,
+  createOpsBlankReport,
   createOpsReport,
   deleteOpsCompany,
   loadOpsCandidates,
@@ -25,11 +26,13 @@ import {
   recordOpsSend,
   refreshOpsAuto,
   registerOpsCompanies,
+  registerOpsManualCompany,
   saveOpsAssets,
   saveOpsSaving,
   saveOpsCompany,
   saveOpsLines,
   saveOpsManual,
+  saveOpsManualCompany,
   saveOpsProposals,
   setOpsStatus,
   type OpsActor,
@@ -53,6 +56,8 @@ import {
   type OpsGroupResult,
   type OpsHistoryResult,
   type OpsListResult,
+  type OpsManualCompanyResult,
+  type OpsProfileInput,
   type OpsPriceListResult,
   type OpsProposalEdits,
   type OpsRegisterResult,
@@ -121,6 +126,27 @@ export async function getOpsCompany(input: { key: string }): Promise<OpsCompanyR
   return loadOpsCompany(cleanKey(input?.key));
 }
 
+/** 화면이 보낸 신규 업체 정보 — 정해 둔 글 칸만(길이·꼴은 서버 manualCompany.checkProfileInput 이 봄 — 몰래 자르지 않음) */
+const profileOf = (v: unknown): OpsProfileInput => {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const s = (x: unknown): string => str(x).slice(0, 1000);
+  return { base: s(o.base), branch: s(o.branch), contact: s(o.contact), phone: s(o.phone), since: s(o.since), note: s(o.note) };
+};
+
+/** [+ 신규 업체 수동 등록] — ITAS 접수 이력이 없는 업체(SQL 71 전에는 서버가 막고 안내). confirmSimilar = 비슷한 이름이 있어도 등록 */
+export async function registerOpsManualCompanyAction(input: { profile: OpsProfileInput; confirmSimilar?: boolean; by?: string }): Promise<OpsManualCompanyResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return registerOpsManualCompany(profileOf(input?.profile), input?.confirmSimilar === true, by);
+}
+
+/** 손으로 등록한 업체 정보 고치기(업체명·지점명은 보고서가 없을 때만) */
+export async function saveOpsManualCompanyAction(input: { key: string; rev: number; profile: OpsProfileInput; confirmSimilar?: boolean; by?: string }): Promise<OpsManualCompanyResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return saveOpsManualCompany(cleanKey(input?.key), revOf(input?.rev), profileOf(input?.profile), input?.confirmSimilar === true, by);
+}
+
 /** 업체 설정 저장·등록 중지·다시 사용 */
 export async function saveOpsCompanySettings(input: { key: string; rev: number; patch: unknown; by?: string }): Promise<OpsCompanyResult> {
   const by = await actorName(input?.by);
@@ -174,6 +200,13 @@ export async function createOneOpsReport(input: { companyKey: string; period: st
   const by = await actorName(input?.by);
   if (!by) return NO_NAME;
   return createOpsReport(cleanKey(input?.companyKey), typeof input?.period === 'string' ? input.period : '', by);
+}
+
+/** [빈 양식으로 작성] — ITAS 없이 같은 디자인의 빈 보고서(같은 업체·같은 달이 이미 있으면 안 만듦) */
+export async function createBlankOpsReport(input: { companyKey: string; period: string; by?: string }): Promise<OpsWriteResult> {
+  const by = await actorName(input?.by);
+  if (!by) return NO_NAME;
+  return createOpsBlankReport(cleanKey(input?.companyKey), typeof input?.period === 'string' ? input.period : '', by);
 }
 
 /** 담당자 칸 저장 */

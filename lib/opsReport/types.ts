@@ -10,6 +10,8 @@
  *   it_ops_companies      보고서를 만들 업체(등록) + 담당자·자동 생성·발송 설정. 중지해도 줄은 남음.
  *   it_ops_reports.send_* 전송 상태(작성 상태 status 와 따로) — 확정일 때만 '미전송' 밖으로(DB 검사도 같음).
  *   it_ops_report_events  상태·전송·담당자 글 저장 기록(DB 트리거가 남김, 더하기만).
+ * 신규 업체 수동 등록(SQL 순서표 71 — 같은 파일 블록 G, 2026-12-24): it_ops_companies.profile — ITAS 접수 이력이 없는 업체를 손으로 등록한 정보.
+ * 빈 양식 보고서(2026-12-24): auto.blank — ITAS·임대리스트·점검 없이 만든 사본(숫자·글·부록을 담당자가 모두 적음). 자동 취합이 절대 안 덮음. SQL 안 바뀜.
  */
 
 /** 기간 = 'YYYY-MM'(월간) 또는 'YYYY'(연간) */
@@ -76,6 +78,8 @@ export type OpsManageRow = {
   /** 같은 업체로 묶인 접수의 상호 글자들(다르게 적힌 것 — 최대 5) */
   names: string[];
   reg: 'active' | 'stopped' | 'none' | 'unknown';
+  /** 손으로 등록한 업체(ITAS 접수 이력 없이 — SQL 71 profile) */
+  manual?: true;
   /** 통합 보고서면 묶은 지점 수 · 통합 보고서에 묶인 지점의 (예전에 따로 저장된) 보고서면 그 통합 보고서 이름 */
   branches?: number;
   memberOf?: string;
@@ -90,6 +94,8 @@ export type OpsManageRow = {
     /** 보정하기 전 자동 취합 숫자 — 지금 ITAS 와 견줄 때만. 보정이 없으면 counts 와 같음 */
     autoCounts: { received: number; done: number } | null;
     send: { status: OpsSendStatus; at: string | null; tries: number };
+    /** 빈 양식으로 작성한 보고서면 담당자가 적은 접수·완료 수(null = 미입력 — 0 과 다름). 이때 counts 는 정렬용(미입력 = 0), 지금 ITAS 와 안 견줌 */
+    blank?: { received: number | null; done: number | null };
   } | null;
 };
 
@@ -238,6 +244,11 @@ export type OpsAuto = {
   assetOf?: number[];
   /** 통합 보고서(2026-12-21 — 계약은 한 곳인데 ITAS 에 지점마다 다른 업체명) — 묶은 지점들. 없으면 보통 보고서 */
   branches?: OpsAutoBranch[];
+  /**
+   * 빈 양식(2026-12-24 사용자 "신규 업체 수동 등록 및 빈 월간 보고서") — ITAS·임대리스트·점검을 읽지 않고 만든 사본(숫자 0 · 줄 없음).
+   * 숫자·글·부록은 담당자가 적은 것만 나가고 안 적은 칸은 '미입력'(0 과 다름 — blank.ts). 자동 취합(초안 만들기·다시 하기·새 부록)이 **절대 안 덮음**.
+   */
+  blank?: true;
   /** 고객 환경 파악 점검 사본 */
   env: OpsEnv;
   tickets: OpsTicketLine[];
@@ -286,6 +297,7 @@ export type OpsAssetMeta = { by: string; at: string; reason: string; auto: numbe
  * 상세 이력 한 줄의 값 — 기술지원 접수와 자산 내역이 같은 칸을 씀(날짜·자산번호·품목·제조사·모델·내용·수량).
  * 기술지원만: text 장애 증상 · act 실제 조치 내용 · how 지원 방식 · remote·visit 지원시간(분 — null = 미기록) · res 처리 결과 글자(outcome 과 짝) · area 관리영역.
  * 자산만: sn 기기 S/N · place 사용자·설치 위치 · state 관리 상태. work(방식을 모르는 작업 분)는 원본에서만 옴 — 손으로 못 고침.
+ * branch = 지점(기술지원만 — 빈 양식 보고서의 부록 1 '지점' 칸. 통합 보고서의 지점은 줄의 br 로 따로).
  */
 export type OpsLineVals = {
   date: string;
@@ -306,6 +318,7 @@ export type OpsLineVals = {
   sn?: string;
   place?: string;
   state?: string;
+  branch?: string;
 };
 export type OpsLineField = keyof OpsLineVals;
 
@@ -370,6 +383,13 @@ export type OpsManual = {
   savingMeta?: Partial<Record<OpsSavingKey, OpsSavingMeta>>;
   /** 2 = 지금 절감 산정(원격·방문·현장 단가). 확정할 때·절감 칸을 고칠 때 붙음. 없는 확정본 = 예전 산정 그대로 보임 */
   savingV?: 2;
+  /**
+   * 빈 양식 보고서만(auto.blank) — 담당자가 적은 기술지원 접수·완료·진행 건수(0 = 실제 0건, 칸 없음 = 부록 1 에 적은 줄로 셈 → 줄도 없으면 '미입력').
+   * 본문 [수정]에서 적음. ITAS 로 만든 보고서에는 서버가 안 받음(숫자는 ITAS·상세 이력 보정으로만).
+   */
+  ticketTotal?: number | null;
+  ticketDone?: number | null;
+  ticketOpen?: number | null;
   /** 고객 맞춤 IT 개선 제안 — 없으면 후보만(화면에만, 전부 승인 전). 상품마다 ok(담당자 승인)일 때만 PDF 에 나옴 */
   proposals?: OpsProposal[];
   /** 옛 저장(목록 전체 승인 하나) — 읽기만, 새로 저장하면 상품마다 ok 로 바뀜(store.cleanManual) */
@@ -473,7 +493,23 @@ export type OpsCompanyReg = {
   stoppedAt: string | null;
   /** 통합 보고서면 묶은 지점들(대표 자신 포함, 맨 앞이 대표) — 없으면 [](보통 업체). SQL 69 전엔 늘 [] */
   branches: OpsBranch[];
+  /** 손으로 등록한 업체의 정보(SQL 71 — 없으면 null = ITAS 업체 목록에서 등록). 연락처가 들어 있어 목록 응답·로그에는 안 실음 */
+  profile: OpsCompanyProfile | null;
 };
+
+// ───────── 신규 업체 수동 등록(SQL 71 — it_ops_companies.profile, 2026-12-24) ─────────
+
+/**
+ * 손으로 등록한 업체 — base 업체명(필수) · branch 지점명 · contact 고객 담당자 · phone 연락처 · since 계약 시작일(YYYY-MM-DD) · note 비고.
+ * 보고서에 보이는 업체명 = base + ' ' + branch(지점명이 있으면). 업체 열쇠 = 그 이름의 nameCore(보고서가 없을 때만 이름과 같이 바뀜).
+ */
+export type OpsCompanyProfile = { manual: true; base: string; branch: string; contact: string; phone: string; since: string; note: string; at: string; by: string };
+export type OpsProfileInput = { base: string; branch: string; contact: string; phone: string; since: string; note: string };
+export const OPS_PROFILE_MAX = { base: 60, branch: 30, contact: 20, phone: 20, note: 300 } as const;
+/** 수동 등록·수정 결과 — similar = 비슷한 이름이 있어 한 번 더 확인(confirmSimilar 로 다시 보내면 등록) */
+export type OpsManualCompanyResult =
+  | { ok: true; company: OpsCompanyReg; text: string }
+  | { ok: false; code: 'no_table' | 'no_sql' | 'db_error' | 'no_name' | 'invalid' | 'dup' | 'itas' | 'moves' | 'similar' | 'works' | 'not_found' | 'conflict' | 'locked'; error: string; similar?: string[]; company?: OpsCompanyReg };
 
 // ───────── 통합 보고서(SQL 69 — it_ops_companies.branches · branch_log) ─────────
 
@@ -513,11 +549,13 @@ export type OpsCandidate = {
   received: number;
   lastDate: string;
   state: 'new' | 'active' | 'stopped';
+  /** 손으로 등록한 업체(ITAS 접수 이력 없이) */
+  manual?: true;
   /** 통합 보고서에 묶였으면 그 통합 보고서(대표 열쇠·이름) — rep = 이 업체가 대표 */
   group?: { key: string; name: string; rep: boolean };
 };
 export type OpsCandidatesResult =
-  | { ok: true; rows: OpsCandidate[]; truncated: boolean; reportsTable: OpsTableState; companiesTable: OpsTableState; worksNames: 'ok' | 'error'; groups: OpsGroupView[]; branchesReady: boolean }
+  | { ok: true; rows: OpsCandidate[]; truncated: boolean; reportsTable: OpsTableState; companiesTable: OpsTableState; worksNames: 'ok' | 'error'; groups: OpsGroupView[]; branchesReady: boolean; profileReady: boolean }
   | { ok: false; code: 'no_table' | 'db_error'; error: string };
 export type OpsRegisterResult =
   | { ok: true; added: number; resumed: number; already: number; skipped: number }
@@ -605,12 +643,16 @@ export type OpsDetailResult =
       /** 통합 보고서에 묶인 지점이면 그 통합 보고서 — 이 화면은 이 지점 접수만 보여 줌 */
       memberOf: { key: string; name: string } | null;
       reportsTable: 'ok' | 'no_table' | 'error';
+      /** ITAS 접수 이력 없이 손으로 등록한 업체(SQL 71) — 보고서가 없으면 [수정]이 자동 취합 초안을 몰래 만들지 않고 고르게 함 */
+      manualCompany: boolean;
+      /** 등록·사용 중인 업체 — 빈 양식으로 작성은 이때만 */
+      activeReg: boolean;
     }
   | { ok: false; code: 'bad_period' | 'not_found' | 'no_table' | 'db_error'; error: string };
 
 export type OpsWriteResult =
   | { ok: true; report: OpsReportRecord }
-  | { ok: false; code: 'no_table' | 'db_error' | 'conflict' | 'final' | 'not_found' | 'no_name' | 'invalid' | 'no_company' | 'denied'; error: string; report?: OpsReportRecord };
+  | { ok: false; code: 'no_table' | 'db_error' | 'conflict' | 'final' | 'not_found' | 'no_name' | 'invalid' | 'no_company' | 'denied' | 'exists'; error: string; report?: OpsReportRecord };
 
 export type OpsGenerateCounts = {
   companies: number;
@@ -620,6 +662,8 @@ export type OpsGenerateCounts = {
   keptFinal: number;
   /** 자동 생성을 꺼 둔 등록 업체 */
   skippedOff: number;
+  /** 빈 양식으로 작성한 보고서라 자동 취합을 안 한 것 */
+  keptBlank: number;
   failed: number;
 };
 

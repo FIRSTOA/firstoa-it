@@ -40,6 +40,8 @@ async function Body({ companyKey, period, edit }: { companyKey: string; period: 
       group={d.group}
       memberOf={d.memberOf}
       reportsTable={d.reportsTable}
+      manualCompany={d.manualCompany}
+      activeReg={d.activeReg}
       startEdit={edit}
       today={kstYmd(Date.now())}
     />

@@ -4,18 +4,35 @@ import 'server-only';
  * IT 운영 보고서 — 관리 목록·상세·기록 읽기 + 사람이 하는 쓰기(업체 등록·설정 · 초안 하나 만들기 · 담당자 칸 저장 · 상태·전송 상태 바꾸기 · 자동 집계 다시 하기).
  * 읽기는 ITAS(읽기만)·works(읽기만)·고객 환경 파악(읽기만)·우리 표. 쓰기는 우리 표만(store.ts · registry.ts). 화면 액션은 app/ops-report/actions.ts.
  * 이 앱은 카카오톡·이메일을 보내지 않음 — 전송 결과는 사람이 보낸 뒤 적음(recordOpsSend).
+ * 신규 업체 수동 등록(registerOpsManualCompany·saveOpsManualCompany — SQL 71) · 빈 양식 보고서(createOpsBlankReport — ITAS 없이, 자동 취합이 절대 안 덮음): 2026-12-24.
  */
 import { emptyGroup, groupByCompany } from './aggregate';
 import { codesOfOthers, loadLinkRows, loadOpsAssetIndex, type OpsAssetIndex } from './assets';
 import { branchKnown, branchStamp, groupDefsOf, mergeBranches, ownerOf, ownersOf } from './branches';
+import { blankAuto, blankFixOps, blankReasons, blankWhy, dropTicketNums, isBlank } from './blank';
 import { assetNoKey } from './detail';
 import { latestOf } from './env';
 import { autoFor, envFor, readEnvs } from './generate';
 import { applyFixes, finalOf, isCurrent } from './lines';
 import { canDeleteCompany, canUnlock, isoToKstLocal, kstLocalToIso, OPS_NEXT_SEND, OPS_NEXT_STATUS, sendTimeProblem } from './manageRules';
-import { isValidPeriod, prevPeriod } from './period';
+import { checkProfileInput, similarTo } from './manualCompany';
+import { isMonthPeriod, isValidPeriod, periodLabel, prevPeriod } from './period';
 import { loadPriceList } from './prices';
-import { canRegister, cleanPatch, companiesOrNone, deleteCompany, loadCandidates, readCompany, registerCompanies, updateCompany, writeGroup, type Candidates } from './registry';
+import {
+  canRegister,
+  cleanPatch,
+  companiesOrNone,
+  deleteCompany,
+  insertManualCompany,
+  isMissingColumn,
+  loadCandidates,
+  readCompany,
+  registerCompanies,
+  updateCompany,
+  updateManualCompany,
+  writeGroup,
+  type Candidates,
+} from './registry';
 import { applySaving } from './saving';
 import { applyAssets, applyProposals, keepSections, MANUAL_CHARS_BIG, manualTooBig, wonText, type SectionResult } from './sections';
 import { readOpsTickets } from './source';
@@ -48,7 +65,10 @@ import {
   OPS_BRANCHES_MAX,
   OPS_REASON_MAX,
   OPS_SEND_LABEL,
+  OPS_STATUS_LABEL,
   type OpsAssetEdits,
+  type OpsCompanyProfile,
+  type OpsManualCompanyResult,
   type OpsSavingEdits,
   type OpsAuto,
   type OpsBranch,
@@ -148,10 +168,11 @@ export async function loadOpsList(period: string): Promise<OpsListResult> {
       name: r?.name || g?.name || rep?.companyName || key,
       names: g?.names ?? [],
       reg: regs.state !== 'ok' ? 'unknown' : !r ? 'none' : r.active ? 'active' : 'stopped',
+      ...(r?.profile ? { manual: true as const } : {}),
       ...(r?.branches.length && !under ? { branches: r.branches.length } : {}),
       ...(under ? { memberOf: regOf.get(under)?.name ?? under } : {}),
       live: { received: g?.received ?? 0, done: g?.done ?? 0, open: g?.open ?? 0 },
-      report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, autoCounts: rep.autoCounts, send: rep.send } : null,
+      report: rep ? { id: rep.id, status: rep.status, rev: rep.rev, counts: rep.counts, autoCounts: rep.autoCounts, send: rep.send, ...(rep.blank ? { blank: rep.blank } : {}) } : null,
     };
   });
   rows.sort((x, y) => (y.report?.counts ?? y.live).received - (x.report?.counts ?? x.live).received || x.name.localeCompare(y.name, 'ko'));
@@ -183,7 +204,17 @@ export async function loadOpsCandidates(): Promise<OpsCandidatesResult> {
     ),
   ]);
   if (!c.ok) return c;
-  return { ok: true, rows: c.rows, truncated: c.truncated, reportsTable, companiesTable: c.companiesTable, worksNames: c.worksNames, groups: c.groups, branchesReady: c.branchesReady };
+  return {
+    ok: true,
+    rows: c.rows,
+    truncated: c.truncated,
+    reportsTable,
+    companiesTable: c.companiesTable,
+    worksNames: c.worksNames,
+    groups: c.groups,
+    branchesReady: c.branchesReady,
+    profileReady: c.profileReady,
+  };
 }
 
 /** 고른 업체 등록 — 목록을 서버가 다시 만들어 그 안에 있는 열쇠만(이름도 그 목록 것) */
@@ -212,6 +243,134 @@ export async function loadOpsCompany(key: string): Promise<OpsCompanyResult> {
     return r ? { ok: true, company: r } : { ok: false, code: 'not_found', error: '등록한 업체가 아니에요 — [+ 업체 등록]에서 먼저 등록해 주세요' };
   } catch (err) {
     return dbFail(err, 'company read', NEED_55);
+  }
+}
+
+// ───────── 신규 업체 수동 등록(SQL 71 — 2026-12-24 사용자 "ITAS 에 등록되지 않은 신규 유지보수 고객도 월간 보고서를") ─────────
+
+const NEED_71 = '신규 업체를 손으로 등록할 칸이 아직 없어요 — Supabase SQL Editor 에서 SQL 순서표 71번(ops_report_schema.sql 블록 G)을 먼저 실행해 주세요(실행 전에는 수동 등록을 막아 두었어요)';
+const MANUAL_CONFLICT = '그 사이 다른 곳에서 이 업체를 고쳤어요 — 저장하지 않았으니 새로 읽은 내용을 확인한 뒤 다시 저장해 주세요';
+
+/** 수동 등록·수정 전 — 등록 표·SQL 71·임대리스트 거래처명·ITAS 업체 목록을 다 읽었을 때만(같은 업체가 있는지 확실히 볼 수 있을 때만) */
+async function manualCandidates(): Promise<{ ok: true; c: Candidates } | { ok: false; code: 'no_table' | 'no_sql' | 'db_error' | 'works'; error: string }> {
+  const c = await loadCandidates();
+  if (!c.ok) return { ok: false, code: 'db_error', error: c.error };
+  if (c.companiesTable === 'no_table') return { ok: false, code: 'no_table', error: NEED_55 };
+  if (c.companiesTable === 'error') return { ok: false, code: 'db_error', error: '등록 업체를 못 읽었어요 — 잠시 뒤 다시 해 보세요(저장한 것 없음)' };
+  if (!c.profileReady) return { ok: false, code: 'no_sql', error: NEED_71 };
+  if (c.worksNames === 'error') return { ok: false, code: 'works', error: '임대리스트(works) 거래처명을 못 읽어 같은 업체가 있는지 정확히 확인할 수 없어요 — 잠시 뒤 다시 해 보세요(저장한 것 없음)' };
+  if (c.truncated) return { ok: false, code: 'works', error: 'ITAS 업체 목록을 끝까지 읽지 못해 같은 업체가 있는지 확인할 수 없어요 — 팀장에게 알려 주세요(저장한 것 없음)' };
+  return { ok: true, c };
+}
+
+/**
+ * 이 열쇠·이름으로 등록해도 되나 — self = 고치는 업체의 지금 열쇠(새로 등록이면 null).
+ * ① 같은 열쇠가 등록 업체에 있음(사용 중·중지) → 중복 ② ITAS 접수 이력이 있는 업체 → [개별 업체 등록]으로
+ * ③ 이 열쇠를 넣고 다시 묶으면 ITAS 접수가 다른 업체에서 옮겨 옴(또는 이 업체에서 빠져나감) → 등록 안 함(이름이 비슷하다고 합치지 않음)
+ * ④ 비슷한 이름 → confirmSimilar 없으면 되묻기
+ */
+function manualClash(c: Candidates, key: string, name: string, self: string | null, confirmSimilar: boolean): Extract<OpsManualCompanyResult, { ok: false }> | null {
+  const same = c.rows.find((r) => r.key === key && r.key !== self);
+  if (same?.state === 'new')
+    return { ok: false, code: 'itas', error: `「${same.name}」은(는) ITAS 접수 이력이 있는 업체예요(접수 ${same.received}건) — 수동 등록 대신 [개별 업체 등록] 목록에서 골라 등록해 주세요(저장한 것 없음)` };
+  if (same)
+    return {
+      ok: false,
+      code: 'dup',
+      error: `같은 이름의 업체가 이미 등록돼 있어요 — 「${same.name}」(${same.state === 'active' ? '사용 중' : '등록 중지'}${same.manual ? ' · 수동 등록' : ''}${same.group ? ` · 통합: ${same.group.name}` : ''}). 다른 지점이면 지점명을 적어 주세요(저장한 것 없음)`,
+    };
+  const saved = [...c.known.saved.filter((k) => k.key !== self), { key, name }];
+  const again = groupByCompany(c.tickets, { saved, works: c.known.works });
+  const from = new Map<string, number>();
+  let into = 0;
+  let out = 0;
+  for (const g of again) {
+    for (const t of g.tickets) {
+      const was0 = c.ticketKeys.get(t.id) ?? '';
+      const was = self && was0 === self ? key : was0;
+      if (was === g.key) continue;
+      if (g.key === key) {
+        into += 1;
+        from.set(was0, (from.get(was0) ?? 0) + 1);
+      } else out += 1;
+    }
+  }
+  if (into) {
+    const nameOf = (k: string) => c.rows.find((r) => r.key === k)?.name || k;
+    const list = [...from.entries()].slice(0, 3).map(([k, n]) => `${nameOf(k)} ${n}건`).join(', ');
+    return { ok: false, code: 'moves', error: `이 이름으로 등록하면 지금 다른 업체로 묶인 ITAS 접수 ${into}건(${list})이 이 업체로 옮겨 와요 — 다른 업체의 접수가 섞이지 않게 저장하지 않았어요. 지점명을 붙이거나 정확한 상호로 적어 주세요` };
+  }
+  if (out) return { ok: false, code: 'moves', error: `이름을 바꾸면 지금 이 업체로 묶인 ITAS 접수 ${out}건이 다른 업체로 옮겨 가요 — 저장하지 않았어요` };
+  if (!confirmSimilar) {
+    const near = similarTo(
+      key,
+      c.rows.filter((r) => r.key !== self).map((r) => ({ key: r.key, name: r.name })),
+    );
+    if (near.length) return { ok: false, code: 'similar', similar: near, error: `비슷한 이름의 업체가 있어요 — ${near.join(', ')}. 같은 업체가 아니면 [그래도 등록]을 눌러 주세요` };
+  }
+  return null;
+}
+
+/** 손으로 등록 — ITAS 접수 이력이 없어도 됨. 자동 생성은 꺼 둔 채(빈 양식으로 씀). ITAS·임대리스트는 안 건드림 */
+export async function registerOpsManualCompany(input: unknown, confirmSimilar: boolean, by: string): Promise<OpsManualCompanyResult> {
+  const chk = checkProfileInput(input);
+  if (!chk.ok) return { ok: false, code: 'invalid', error: chk.error };
+  const g = await manualCandidates();
+  if (!g.ok) return g;
+  const clash = manualClash(g.c, chk.key, chk.name, null, confirmSimilar);
+  if (clash) return clash;
+  const profile: OpsCompanyProfile = { manual: true, ...chk.value, at: new Date().toISOString(), by };
+  try {
+    const saved = await insertManualCompany(chk.key, chk.name, profile, by);
+    if (!saved) return { ok: false, code: 'dup', error: '그 사이 같은 이름의 업체가 먼저 등록됐어요 — 목록을 새로 읽어 확인해 주세요(저장한 것 없음)' };
+    const seen = await readCompany(chk.key);
+    if (!seen?.profile || seen.name !== chk.name || seen.profile.base !== chk.value.base || seen.profile.branch !== chk.value.branch)
+      return { ok: false, code: 'db_error', error: '저장한 뒤 다시 읽었더니 다르게 저장돼 있어요 — 목록을 새로 읽어 확인해 주세요' };
+    console.log('[ops-report] manual company add ok');
+    return { ok: true, company: seen, text: `「${chk.name}」을(를) 신규 업체로 등록했어요 — 목록의 [월간 보고서 생성]에서 [빈 양식으로 작성]을 고르면 보고서를 직접 쓸 수 있어요` };
+  } catch (err) {
+    if (isMissingColumn(codeOfError(err))) return { ok: false, code: 'no_sql', error: NEED_71 };
+    return dbFail(err, 'manual company add', NEED_55, '업체를 등록하지 못했어요');
+  }
+}
+
+/**
+ * 손으로 등록한 업체 고치기 — 담당자·연락처·계약 시작일·비고는 늘, 업체명·지점명은 이 업체로 저장된 보고서가 없고 통합 보고서에 안 묶였을 때만
+ * (보고서와 이어진 이름을 바꾸면 지난 보고서가 다른 업체처럼 갈라짐). 이름을 바꾸면 등록할 때와 같은 검사를 다시 함.
+ */
+export async function saveOpsManualCompany(key: string, rev: number, input: unknown, confirmSimilar: boolean, by: string): Promise<OpsManualCompanyResult> {
+  const chk = checkProfileInput(input);
+  if (!chk.ok) return { ok: false, code: 'invalid', error: chk.error };
+  const g = await manualCandidates();
+  if (!g.ok) return g;
+  try {
+    const cur = await readCompany(key);
+    if (!cur) return { ok: false, code: 'not_found', error: '등록한 업체가 아니에요 — 이미 지웠을 수 있어요. 목록을 새로 읽어 주세요' };
+    if (!cur.profile) return { ok: false, code: 'invalid', error: 'ITAS 업체 목록에서 등록한 업체는 여기서 고치지 않아요 — 목록의 [설정]을 써 주세요', company: cur };
+    if (cur.rev !== rev) return { ok: false, code: 'conflict', error: MANUAL_CONFLICT, company: cur };
+    if (chk.name !== cur.name || chk.key !== cur.key) {
+      const row = g.c.rows.find((r) => r.key === cur.key);
+      if (cur.branches.length || row?.group) return { ok: false, code: 'locked', error: '통합 보고서에 묶인 업체라 업체명·지점명은 바꿀 수 없어요 — 담당자·연락처·계약 시작일·비고만 고칠 수 있어요', company: cur };
+      const reports = await countReports(cur.key);
+      if (reports) return { ok: false, code: 'locked', error: `이 업체로 저장된 보고서가 ${reports}건 있어 업체명·지점명은 바꿀 수 없어요(지난 보고서와 이어진 이름) — 담당자·연락처·계약 시작일·비고만 고칠 수 있어요`, company: cur };
+      const clash = manualClash(g.c, chk.key, chk.name, cur.key, confirmSimilar);
+      if (clash) return { ...clash, company: cur };
+    }
+    const profile: OpsCompanyProfile = { manual: true, ...chk.value, at: cur.profile.at, by: cur.profile.by };
+    const r = await updateManualCompany(cur, { key: chk.key, name: chk.name, profile }, by);
+    if (r === 'dup') return { ok: false, code: 'dup', error: '그 사이 같은 이름의 업체가 먼저 등록됐어요 — 저장하지 않았으니 목록을 새로 읽어 확인해 주세요', company: cur };
+    if (!r) {
+      const now = await readCompany(key);
+      return { ok: false, code: 'conflict', error: MANUAL_CONFLICT, ...(now ? { company: now } : {}) };
+    }
+    const seen = await readCompany(chk.key);
+    if (!seen?.profile || seen.name !== chk.name || JSON.stringify({ ...seen.profile }) !== JSON.stringify(profile))
+      return { ok: false, code: 'db_error', error: '저장한 뒤 다시 읽었더니 다르게 저장돼 있어요 — 목록을 새로 읽어 확인해 주세요', ...(seen ? { company: seen } : {}) };
+    console.log(`[ops-report] manual company save ok renamed=${chk.key !== cur.key}`);
+    return { ok: true, company: seen, text: `「${chk.name}」 업체 정보를 저장했어요` };
+  } catch (err) {
+    if (isMissingColumn(codeOfError(err))) return { ok: false, code: 'no_sql', error: NEED_71 };
+    return dbFail(err, 'manual company save', NEED_55, '업체 정보를 저장하지 못했어요');
   }
 }
 
@@ -318,7 +477,7 @@ async function computeLive(period: string, companyKey: string) {
  * [자동 집계 다시 하기]와 같은 일이라 담당자 글·보정은 그대로. 원본을 하나라도 못 읽었으면 **안 바꿈**(멀쩡한 사본을 빈 값으로 덮지 않게) → null. 확정은 절대 안 바꿈.
  */
 async function renewAuto(cur: OpsReportRecord, why: 'form' | 'branches' = 'form'): Promise<{ report: OpsReportRecord; diff: string } | null> {
-  if (!cur.auto || cur.status === 'final') return null;
+  if (!cur.auto || cur.status === 'final' || isBlank(cur.auto)) return null;
   try {
     const live = await computeLive(cur.period, cur.companyKey);
     if (!live.ok || !live.found || !live.worksOk || live.csFailed || live.auto.linkMiss || live.auto.env.state === 'error') return null;
@@ -358,10 +517,14 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
   const under = ownerOf(ownersOf(defs), key);
   const memberOf = under ? { key: under, name: regs.list.find((r) => r.key === under)?.name ?? under } : null;
   const def = under ? undefined : defs.find((d) => d.key === key);
+  const regRow = regs.list.find((r) => r.key === key);
+  const manualCompany = !!regRow?.profile;
+  /** 등록·사용 중 — 빈 양식은 이런 업체만(createOpsBlankReport 와 같은 조건) */
+  const activeReg = regRow?.active === true;
   let renewed: { why: 'form' | 'branches'; diff: string } | null = null;
   // 통합 보고서의 지점 구성이 사본과 다르면(확정 전만) 지금 구성으로 다시 취합 — 확정은 그때 구성 그대로
   const moved = !!report && regs.state === 'ok' && branchesMoved(report, regs.list);
-  if (report?.auto && report.status !== 'final' && (!isCurrent(report.auto) || moved)) {
+  if (report?.auto && report.status !== 'final' && !isBlank(report.auto) && (!isCurrent(report.auto) || moved)) {
     const why = moved ? 'branches' : 'form';
     const r = await renewAuto(report, why);
     if (r) {
@@ -374,17 +537,17 @@ export async function loadOpsDetail(companyKey: string, period: string): Promise
   if (report?.auto) {
     // 확정 전이면 그 뒤에 고객 환경 파악을 고쳤는지만 봄(고쳤으면 화면이 [자동 집계 다시 하기]를 안내)
     let envNewer = false;
-    if (report.status !== 'final') {
+    if (report.status !== 'final' && !isBlank(report.auto)) {
       const envs = await readEnvs([key]);
       const now = envs.state === 'ok' ? latestOf(envs.byKey.get(key) ?? []) : '';
       envNewer = now > (report.auto.env.state === 'ok' ? report.auto.env.updatedAt : '');
     }
-    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, renewed, group: groupOf(report.auto, report), memberOf, reportsTable };
+    return { ok: true, period, companyKey: key, report, auto: report.auto, live: false, envNewer, renewed, group: groupOf(report.auto, report), memberOf, reportsTable, manualCompany, activeReg };
   }
   const live = await computeLive(period, key);
   if (!live.ok) return { ok: false, code: live.code === 'no_table' ? 'no_table' : 'db_error', error: live.error };
   if (!live.found && !report) return { ok: false, code: 'not_found', error: live.worksOk ? NO_DATA : WORKS_MISS };
-  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, renewed: null, group: groupOf(live.auto, null), memberOf, reportsTable };
+  return { ok: true, period, companyKey: key, report, auto: live.auto, live: true, envNewer: false, renewed: null, group: groupOf(live.auto, null), memberOf, reportsTable, manualCompany, activeReg };
 }
 
 /** 통합 보고서에 묶인 지점으로는 보고서를 따로 만들거나 다시 집계하지 않음 */
@@ -407,6 +570,47 @@ export async function createOpsReport(companyKey: string, period: string, by: st
     return { ok: true, report: r };
   } catch (err) {
     return dbFail(err, 'create');
+  }
+}
+
+/**
+ * 빈 양식으로 보고서 만들기(2026-12-24) — ITAS·임대리스트·점검을 읽지 않고 같은 디자인의 빈 사본(blank.blankAuto). 월간·등록(사용 중) 업체만.
+ * 같은 업체·같은 달 보고서가 이미 있으면(자동 취합이든 빈 양식이든) 만들지 않음(겹침 막기 — DB 유일 열쇠도 같음).
+ * 통합 보고서(지점 ITAS 를 합치는 보고서)·묶인 지점은 안 됨.
+ */
+export async function createOpsBlankReport(companyKey: string, period: string, by: string): Promise<OpsWriteResult> {
+  if (!isMonthPeriod(period)) return { ok: false, code: 'invalid', error: '빈 양식은 월간 보고서만 만들 수 있어요 — 기간을 월로 골라 주세요' };
+  const key = String(companyKey ?? '').slice(0, 80);
+  if (!key || key === NO_NAME_KEY) return { ok: false, code: 'no_company', error: '업체를 골라 주세요' };
+  try {
+    const regs = await companiesOrNone();
+    if (regs.state === 'no_table') return { ok: false, code: 'no_table', error: NEED_55 };
+    if (regs.state === 'error') return { ok: false, code: 'db_error', error: '등록 업체를 못 읽었어요 — 잠시 뒤 다시 해 보세요(만든 것 없음)' };
+    const reg = regs.list.find((r) => r.key === key);
+    if (!reg) return { ok: false, code: 'not_found', error: '등록한 업체만 빈 양식으로 만들 수 있어요 — [+ 업체 등록]에서 먼저 등록해 주세요' };
+    if (!reg.active) return { ok: false, code: 'invalid', error: '등록을 중지한 업체예요 — 목록의 [설정]에서 [다시 사용]으로 바꾼 뒤 만들어 주세요' };
+    const under = ownerOf(ownersOf(groupDefsOf(regs.list)), key);
+    if (under) return { ok: false, code: 'invalid', error: memberNo({ name: regs.list.find((r) => r.key === under)?.name ?? under }) };
+    if (reg.branches.length) return { ok: false, code: 'invalid', error: '통합 보고서는 지점들의 ITAS 접수를 합쳐 만드는 보고서라 빈 양식으로 만들지 않아요 — [자동 취합 보고서]로 만들어 주세요' };
+    const existsNo = (r: OpsReportRecord): OpsWriteResult => ({
+      ok: false,
+      code: 'exists',
+      error: `${reg.name}의 ${periodLabel(period)} 보고서가 이미 있어요(${r.auto && isBlank(r.auto) ? '빈 양식' : '자동 취합'} · ${OPS_STATUS_LABEL[r.status]}) — 같은 업체·같은 달에는 하나만 만들 수 있어요. 목록에서 [열기]로 이어서 써 주세요`,
+      report: r,
+    });
+    const existing = await readReport(key, period);
+    if (existing) return existsNo(existing);
+    const made = await insertReport({ companyKey: key, companyName: reg.name, period, auto: blankAuto(period, { key, name: reg.name }, new Date().toISOString()), via: 'manual', by });
+    if (!made) {
+      const again = await readReport(key, period);
+      return again ? existsNo(again) : { ok: false, code: 'db_error', error: '보고서를 만들지 못했어요 — 다시 해 보세요' };
+    }
+    const seen = (await readReportById(made.id).catch(() => null)) ?? made;
+    if (!seen.auto || !isBlank(seen.auto)) return { ok: false, code: 'db_error', error: '만든 뒤 다시 읽었더니 빈 양식으로 저장돼 있지 않아요 — 목록을 새로 읽어 확인해 주세요', report: seen };
+    console.log('[ops-report] blank create ok');
+    return { ok: true, report: seen };
+  } catch (err) {
+    return dbFail(err, 'blank create');
   }
 }
 
@@ -449,7 +653,10 @@ async function writeManual(id: string, expectedRev: number, by: string, what: st
 
 /** 본문 [수정 저장] — 자산·제안·이력 칸은 저장된 것 그대로(그 칸은 아래 두 함수로만 바뀜) */
 export async function saveOpsManual(id: string, expectedRev: number, manual: unknown, by: string): Promise<OpsWriteResult> {
-  return writeManual(id, expectedRev, by, 'save', async (cur) => keepSections(cleanManual(manual), cur));
+  return writeManual(id, expectedRev, by, 'save', async (cur, auto) => {
+    const made = keepSections(cleanManual(manual), cur);
+    return auto && isBlank(auto) ? made : dropTicketNums(made);
+  });
 }
 
 const NO_AUTO = { error: '저장된 자동 집계를 읽지 못했어요 — [자동 집계 다시 하기]를 먼저 눌러 주세요' };
@@ -457,7 +664,9 @@ const madeOf = (r: SectionResult): OpsManual | { error: string } | null => (!r.o
 
 /** 관리 자산 변동 현황 고치기(편집 창) — 바뀐 칸만, 사유·이력은 sections.applyAssets */
 export async function saveOpsAssets(id: string, expectedRev: number, edits: OpsAssetEdits, by: string): Promise<OpsWriteResult> {
-  return writeManual(id, expectedRev, by, 'assets', async (cur, auto) => (auto ? madeOf(applyAssets(finalOf(auto, cur).auto, cur, edits, by, new Date().toISOString())) : NO_AUTO));
+  return writeManual(id, expectedRev, by, 'assets', async (cur, auto) =>
+    auto ? madeOf(applyAssets(finalOf(auto, cur).auto, cur, isBlank(auto) ? blankReasons(edits) : edits, by, new Date().toISOString())) : NO_AUTO,
+  );
 }
 
 /** 업무시간·비용 절감 추정 산정 고치기(편집 창) — 바뀐 칸만, 사유·이력은 saving.applySaving(자동값은 상세 이력 보정까지 반영한 줄로) */
@@ -465,7 +674,7 @@ export async function saveOpsSaving(id: string, expectedRev: number, edits: OpsS
   return writeManual(id, expectedRev, by, 'saving', async (cur, auto) => {
     if (!auto) return NO_AUTO;
     const fin = finalOf(auto, cur);
-    return madeOf(applySaving(fin.auto, fin.lines, cur, edits, by, new Date().toISOString()));
+    return madeOf(applySaving(fin.auto, fin.lines, cur, isBlank(auto) ? blankReasons(edits) : edits, by, new Date().toISOString()));
   });
 }
 
@@ -485,7 +694,7 @@ export async function saveOpsLines(id: string, expectedRev: number, seenAt: stri
       if (!others) return { error: '적은 자산번호가 이 업체 것인지 임대리스트에서 확인하지 못했어요 — 잠시 뒤 다시 저장해 주세요(저장한 것 없음)' };
       if (others.length) return { error: `자산번호 ${others.join(', ')} 은(는) 임대리스트에 다른 업체가 쓰는 자산으로 올라가 있어요 — 번호를 확인해 주세요(저장한 것 없음)` };
     }
-    return madeOf(applyFixes(auto, cur, ops, by, new Date().toISOString()));
+    return madeOf(applyFixes(auto, cur, isBlank(auto) ? blankFixOps(ops) : ops, by, new Date().toISOString()));
   });
 }
 
@@ -497,7 +706,8 @@ export async function saveOpsProposals(id: string, expectedRev: number, input: {
     for (const [i, x] of input.upserts.entries()) {
       const one = cleanProposal(x, `n${i + 1}`);
       if (!one) return { error: '추천 상품명을 적어 주세요' };
-      edits.upserts.push({ ...one, priceWhy: clip((x as { priceWhy?: unknown }).priceWhy, OPS_REASON_MAX) });
+      const why = clip((x as { priceWhy?: unknown }).priceWhy, OPS_REASON_MAX);
+      edits.upserts.push({ ...one, priceWhy: isBlank(auto) ? blankWhy(why) : why });
     }
     const picked = edits.upserts.filter((u) => {
       if (!u.priceRef) return false;
@@ -628,6 +838,7 @@ export async function refreshOpsAuto(id: string): Promise<OpsWriteResult> {
     const cur = await readReportById(id);
     if (!cur) return { ok: false, code: 'not_found', error: '보고서를 찾지 못했어요' };
     if (cur.status === 'final') return { ok: false, code: 'final', error: '확정된 보고서는 자동 집계를 다시 하지 않아요 — 먼저 `확정 풀기`를 눌러 주세요', report: cur };
+    if (cur.auto && isBlank(cur.auto)) return { ok: false, code: 'invalid', error: '빈 양식으로 작성한 보고서는 ITAS 자동 집계로 바꾸지 않아요(손으로 적은 값을 덮지 않게) — 숫자·내역은 직접 고쳐 주세요', report: cur };
     const live = await computeLive(cur.period, cur.companyKey);
     if (!live.ok) return { ok: false, code: 'db_error', error: live.error };
     if (live.memberOf) return { ok: false, code: 'invalid', error: memberNo(live.memberOf), report: cur };

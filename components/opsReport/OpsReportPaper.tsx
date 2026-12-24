@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { areaLabelOf } from '@/lib/opsReport/aggregate';
+import { BLANK_NONE, blankTickets, isBlank, type BlankTickets } from '@/lib/opsReport/blank';
 import { branchRows } from '@/lib/opsReport/branches';
 import { HOW_LABEL, makerModel, minText, NEED_ACTION, NEED_ASSET, NO_TIME, sumText, supportText, type SupportSum } from '@/lib/opsReport/detail';
 import { canFix, isOut, LINE_KIND_LABEL, LINE_STATE_LABEL, supportOf, type OpsLine } from '@/lib/opsReport/lines';
@@ -44,6 +45,8 @@ import { OPS_AREA_STATUS_LABEL, OPS_AREAS, type OpsAreaKey, type OpsAssetKey, ty
  * - 업무시간·비용 절감(2026-12-22): 원격지원 건수·방문지원 횟수·현장 작업시간 → 예상 비용 절감(단가 환산), 업무시간 절감(자동 또는 담당자 확정) — 계산은 lib/opsReport/saving.ts 한 곳.
  *   카드·운영 성과·산정 상자가 같은 값(savingOf). 예전 산정으로 확정한 보고서(final + savingV 없음)는 그때 모양 그대로.
  * - 개선 제안은 상품마다 담당자 승인(OpsProposal.ok) — forPrint(고객에게 나가는 PDF)에는 승인한 상품만, 하나도 없으면 상자째 빠짐.
+ * - 빈 양식 보고서(auto.blank — 2026-12-24): 같은 디자인. 담당자가 안 적은 숫자·글은 '미입력'(0 을 적으면 0건) — ITAS 문장·숫자를 안 씀(blank.ts · paperText).
+ *   부록 1 은 손으로 적은 지점이 있으면 '지점' 칸, 부록 2 안내는 '담당자가 직접 적은 목록'.
  */
 
 export type OpsPaperSlots = {
@@ -55,6 +58,9 @@ export type OpsPaperSlots = {
   issues?: ReactNode;
   plan?: ReactNode;
   assetNote?: ReactNode;
+  /** 빈 양식만 — 기술지원 카드 · 운영 성과 '완료 / 진행' 자리에 숫자 입력칸 */
+  ticketTotal?: ReactNode;
+  ticketDoneOpen?: ReactNode;
 };
 /** edit = 본문 수정 중에 자산 숫자 자리를 누르면 편집 창이 열리는 단추로(카드·운영 성과·자산 변동 세 곳 — 같은 값이라 한 창에서 고침) */
 /** saving = 절감 산정 제목 옆 [수정] · editSaving = 본문 수정 중에 절감 숫자 자리(카드·운영 성과·산정 상자)를 누르면 절감 편집 창이 열리는 단추로 */
@@ -148,10 +154,10 @@ function Months({ list }: { list: OpsAuto['byMonth'] }) {
 }
 
 /** 부록 아래 공통 안내 — 줄로 못 적은 접수 · 영역을 못 정한 접수 */
-function TicketNotes({ auto }: { auto: OpsAuto }) {
+function TicketNotes({ auto, more = auto.ticketsMore }: { auto: OpsAuto; more?: number }) {
   return (
     <>
-      {auto.ticketsMore > 0 ? <p className="opr-dimtext">외 {auto.ticketsMore}건은 줄로 적지 않았습니다(기술지원 건수에는 들어 있음).</p> : null}
+      {more > 0 ? <p className="opr-dimtext">외 {fmtNum(more)}건은 줄로 적지 않았습니다(기술지원 건수에는 들어 있음).</p> : null}
       {auto.unclassified > 0 ? <p className="opr-dimtext">영역을 정하지 못한 접수 {auto.unclassified}건은 영역 표의 건수에서 빠져 있습니다(기술지원 건수에는 들어 있음).</p> : null}
     </>
   );
@@ -211,10 +217,10 @@ function SupportTable({ s, more }: { s: SupportSum; more: number }) {
   );
 }
 
-type AppendixProps = { auto: OpsAuto; lines: readonly OpsLine[]; listed: number; total: number | null; hand: boolean; tools?: OpsPaperTools };
+type AppendixProps = { auto: OpsAuto; lines: readonly OpsLine[]; listed: number; total: number | null; hand: boolean; tools?: OpsPaperTools; bt: BlankTickets | null };
 
 /** 부록 1 · 2(2026-12-17 작업서 "부록 개선" + "방문·원격 및 지원시간") — 빈 값은 지어내지 않고 '자산 확인 필요'·'조치 내용 확인 필요'·'미확인'·'미기록'·'미등록'으로 */
-function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
+function Appendix({ auto, lines, listed, total, hand, tools, bt }: AppendixProps) {
   const brs = auto.branches?.length ? auto.branches : null;
   // 통합 보고서 — 지점 이름(손으로 더한 줄 = 지점 미지정), 자산은 지점 순(같은 지점 안은 원래 순서)
   const brName = (x: OpsLine): string => (x.br !== undefined && brs?.[x.br] ? brs[x.br].name : '지점 미지정');
@@ -233,11 +239,22 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
     : null;
   const brCell = (x: OpsLine) => (brs ? <td data-l="지점">{brName(x)}</td> : null);
   const brHead = brs ? <th className="w-br">지점</th> : null;
+  // 빈 양식 — 손으로 적은 지점(한 줄이라도 있으면 칸을 냄)
+  const handBr = !!bt && tickets.some((x) => !isOut(x) && !!x.vals.branch);
+  const tBrCell = (x: OpsLine) => (handBr ? <td data-l="지점">{x.vals.branch || '—'}</td> : brCell(x));
+  const tBrHead = handBr ? <th className="w-br">지점</th> : brHead;
+  // 빈 양식 — 적은 건수가 줄보다 많으면 그만큼은 '줄로 적지 않은 건'
+  const more1 = bt ? (bt.received !== null ? Math.max(0, bt.received - auto.counts.received) : 0) : auto.ticketsMore;
+  const head1 = bt ? (bt.received === null ? BLANK_NONE : `${fmtNum(bt.received)}건`) : `${fmtNum(auto.counts.received)}건`;
+  const none1 = !bt || bt.received === 0 ? '이 기간 접수된 기술지원 요청이 없습니다.' : bt.received === null ? `기술지원 상세 내역 — ${BLANK_NONE}` : `기술지원 ${fmtNum(bt.received)}건 — 상세 내역은 적지 않았습니다.`;
   const held = new Map(auto.tickets.filter((t) => t.hold).map((t) => [t.id, t.hold!]));
   const more = auto.assetsMore ?? 0;
   const need = (text: string) => <span className="opr-need-t">{text}</span>;
   const device = (x: OpsLine): string => [x.vals.item, makerModel(x.vals.maker ?? '', x.vals.model)].filter(Boolean).join(' · ') || '—';
-  const why = auto.assetsHeld ? '접수에 적힌 자산번호가 임대리스트에 다른 업체명으로 올라가 있어요 — 남의 자산이 섞이지 않게 목록은 싣지 않았어요. 업체명을 확인해 주세요.' : auto.assets.state === 'error' ? '임대리스트를 읽지 못해 목록이 비어 있어요 — [자동 집계 다시 하기]를 눌러 주세요.' : '임대리스트에서 이 업체의 데스크탑·노트북·모니터를 찾지 못했어요.';
+  const why = bt
+    ? '빈 양식 보고서예요 — 제목 옆 단추로 자산을 한 대씩 더하면 여기에 나와요.'
+    : auto.assetsHeld
+      ? '접수에 적힌 자산번호가 임대리스트에 다른 업체명으로 올라가 있어요 — 남의 자산이 섞이지 않게 목록은 싣지 않았어요. 업체명을 확인해 주세요.' : auto.assets.state === 'error' ? '임대리스트를 읽지 못해 목록이 비어 있어요 — [자동 집계 다시 하기]를 눌러 주세요.' : '임대리스트에서 이 업체의 데스크탑·노트북·모니터를 찾지 못했어요.';
   return (
     <>
       <section className="opr-appendix">
@@ -245,7 +262,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
           <h2 className="opr-sh">
             부록 1 · 기술지원 상세 내역{' '}
             <small>
-              접수 {fmtNum(auto.counts.received)}건 · {auto.from} ~ {auto.to}
+              접수 {head1} · {auto.from} ~ {auto.to}
             </small>
           </h2>
           {tools?.tickets}
@@ -289,13 +306,13 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
         ) : null}
         {tickets.length ? (
           <>
-            <SupportTable s={supportOf(auto, tickets).sum} more={auto.ticketsMore} />
+            <SupportTable s={supportOf(auto, tickets).sum} more={more1} />
             <div className="opr-ap1-box">
-              <table className={`opr-grid-table opr-ap opr-ap1${brs ? ' has-br' : ''}`}>
+              <table className={`opr-grid-table opr-ap opr-ap1${brs || handBr ? ' has-br' : ''}`}>
                 <thead>
                   <tr>
                     <th className="w-date">접수일</th>
-                    {brHead}
+                    {tBrHead}
                     <th className="w-no">자산번호</th>
                     <th className="w-dev">장비명</th>
                     <th className="w-how">지원 방식</th>
@@ -315,7 +332,7 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
                         <td className="date" data-l="접수일">
                           {x.vals.date}
                         </td>
-                        {brCell(x)}
+                        {tBrCell(x)}
                         <td data-l="자산번호">{x.vals.code || need(NEED_ASSET)}</td>
                         <td data-l="장비명">{device(x)}</td>
                         <td data-l="지원 방식">{x.vals.how ? HOW_LABEL[x.vals.how] : need(HOW_LABEL[''])}</td>
@@ -345,9 +362,9 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
             </div>
           </>
         ) : (
-          <p className="opr-dimtext">이 기간 접수된 기술지원 요청이 없습니다.</p>
+          <p className="opr-dimtext">{none1}</p>
         )}
-        <TicketNotes auto={auto} />
+        <TicketNotes auto={auto} more={more1} />
         {tools && auto.linkMiss ? <p className="opr-dimtext warn opr-noprint">임대리스트를 다 읽지 못해 자산번호를 못 이은 접수가 있을 수 있어요 — [자동 집계 다시 하기]를 눌러 주세요.</p> : null}
       </section>
 
@@ -396,7 +413,11 @@ function Appendix({ auto, lines, listed, total, hand, tools }: AppendixProps) {
           ) : tools ? (
             <p className="opr-dimtext warn opr-noprint">{why}</p>
           ) : null}
-          {now.length ? <p className="opr-hint">※ 임대 계약으로 등록된 데스크탑·노트북·모니터 목록입니다. 고객사 소유 장비와 그 밖의 품목(복합기·소프트웨어 등)은 들어 있지 않습니다.</p> : null}
+          {now.length ? (
+            <p className="opr-hint">
+              {bt ? '※ 담당자가 확인해 직접 적은 관리 자산 목록입니다.' : '※ 임대 계약으로 등록된 데스크탑·노트북·모니터 목록입니다. 고객사 소유 장비와 그 밖의 품목(복합기·소프트웨어 등)은 들어 있지 않습니다.'}
+            </p>
+          ) : null}
           {more ? <p className="opr-dimtext">외 {fmtNum(more)}대는 줄로 적지 않았습니다.</p> : null}
           {moved.length ? (
             <>
@@ -533,7 +554,23 @@ function OldAppendix({ auto, lines, listed, total, hand, tools }: AppendixProps)
 }
 
 /** 업무시간·비용 절감 추정 산정 — 입력 셋(원격·방문·현장) → 업무시간 절감·예상 비용 절감 + 산식·안내 */
-function SavingBox({ sv, hours, cost, svEdit, own, screen }: { sv: Saving; hours: string; cost: string; svEdit: (key: OpsSavingKey, text: string) => ReactNode; own: (v: number | null) => ReactNode; screen: boolean }) {
+function SavingBox({
+  sv,
+  hours,
+  cost,
+  svEdit,
+  own,
+  screen,
+  svText = savingText,
+}: {
+  sv: Saving;
+  hours: string;
+  cost: string;
+  svEdit: (key: OpsSavingKey, text: string) => ReactNode;
+  own: (v: number | null) => ReactNode;
+  screen: boolean;
+  svText?: (key: OpsSavingKey, v: number | null) => string;
+}) {
   const r = sv.rows;
   const byHand = r.saveHours.own !== null;
   const hoursWhy = byHand
@@ -543,21 +580,21 @@ function SavingBox({ sv, hours, cost, svEdit, own, screen }: { sv: Saving; hours
       : r.saveMinutes.shown === null
         ? '산정 전(건당 절감시간 기준 미설정)'
         : '산정 전(원격·방문 건수 미집계)';
-  const empty = [...sv.missing.map((k) => `${k === 'siteHours' ? '현장 작업시간' : k === 'remoteCount' ? '원격지원 건수' : '방문지원 횟수'}(${savingText(k, null)})`), ...(sv.hours === null && r.saveMinutes.shown === null ? ['건당 절감시간 기준'] : [])];
+  const empty = [...sv.missing.map((k) => `${k === 'siteHours' ? '현장 작업시간' : k === 'remoteCount' ? '원격지원 건수' : '방문지원 횟수'}(${svText(k, null)})`), ...(sv.hours === null && r.saveMinutes.shown === null ? ['건당 절감시간 기준'] : [])];
   return (
     <>
       <div className="opr-save3">
         <div>
           <span>원격지원 건수{own(r.remoteCount.own)}</span>
-          <div className="opr-inbox">{svEdit('remoteCount', savingText('remoteCount', r.remoteCount.shown))}</div>
+          <div className="opr-inbox">{svEdit('remoteCount', svText('remoteCount', r.remoteCount.shown))}</div>
         </div>
         <div>
           <span>방문지원 횟수{own(r.visitCount.own)}</span>
-          <div className="opr-inbox">{svEdit('visitCount', savingText('visitCount', r.visitCount.shown))}</div>
+          <div className="opr-inbox">{svEdit('visitCount', svText('visitCount', r.visitCount.shown))}</div>
         </div>
         <div>
           <span>현장 작업시간 (시간){own(r.siteHours.own)}</span>
-          <div className="opr-inbox">{svEdit('siteHours', savingText('siteHours', r.siteHours.shown))}</div>
+          <div className="opr-inbox">{svEdit('siteHours', svText('siteHours', r.siteHours.shown))}</div>
         </div>
       </div>
       <div className="opr-save-sum">
@@ -585,6 +622,14 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const thisWord = month ? '이번 달' : '올해';
   const nextWord = month ? '다음 달' : '다음 해';
   const c = auto.counts;
+  // 빈 양식 — 기술지원 건수는 담당자가 적은 수(→ 부록 1 줄로 센 수 → '미입력'), 안 적은 칸은 '미입력'(0 과 다름)
+  const blank = isBlank(auto);
+  const bt = blank ? blankTickets(auto, manual) : null;
+  const unk = blank ? BLANK_NONE : '확인 필요';
+  const nOr = (v: number | null): string => (v === null ? BLANK_NONE : fmtNum(v));
+  const svText = (k: OpsSavingKey, v: number | null): string => (blank && v === null ? BLANK_NONE : savingText(k, v));
+  const noText = (k: 'conclusion' | 'issues' | 'plan'): boolean => blank && manual[k] === undefined && !textOf(k, auto, manual).trim();
+  const unkText = <span className="opr-unk">{BLANK_NONE}</span>;
 
   const now = assetsNow(auto, manual);
   const move = assetMoveNow(auto, manual);
@@ -592,13 +637,13 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
   const dates = envDates(auto, manual);
   const proposals = proposalsOf(auto, manual).filter((p) => !forPrint || p.ok);
   const count = (v: number | null | undefined, unit: string, none: string) => (typeof v === 'number' ? `${fmtNum(v)}${unit}` : none);
-  const change = diff != null ? diffText(diff) : '확인 필요';
+  const change = diff != null ? diffText(diff) : unk;
   const asset = (key: OpsAssetKey, text: string): ReactNode => tools?.edit?.(key, text) ?? text;
   const ticket = (text: string): ReactNode => tools?.editTickets?.(text) ?? text;
   // 제외한 줄은 화면 상세에서만 흐리게(고객에게 나가는 PDF 엔 없음). 예전 묶음 보정은 종이에 안 그림(보정 창에서만)
   const seen = lines.filter((x) => !isOut(x) || (tools && x.state === 'drop' && x.src));
   const listed = seen.filter((x) => x.kind === 'now' && !isOut(x)).reduce((n, x) => n + x.vals.qty, 0);
-  const appendix: AppendixProps = { auto, lines: seen, listed, total: now.total, hand: now.manual, tools };
+  const appendix: AppendixProps = { auto, lines: seen, listed, total: now.total, hand: now.manual, tools, bt };
   const detail = canFix(auto);
   // 원격·방문 건수 — 담당자가 적은 수 → 처리 기록에 방식이 적힌 접수만 센 수(미확인 건수는 아래 글에 같이) → 하나도 없으면 '미집계'
   const sup = supportOf(auto, seen);
@@ -647,17 +692,17 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
 
           <section className="opr-concl">
             <h2>{thisWord} 운영 결론</h2>
-            {slots?.conclusion ?? <p className="opr-concl-text">{textOf('conclusion', auto, manual)}</p>}
+            {slots?.conclusion ?? <p className="opr-concl-text">{noText('conclusion') ? unkText : textOf('conclusion', auto, manual)}</p>}
           </section>
 
           <div className="opr-kpi4">
             <div className="opr-kpi">
               <div className="l">관리 자산</div>
-              <div className="v">{asset('assetTotal', count(now.total, '대', '확인 필요'))}</div>
+              <div className="v">{asset('assetTotal', count(now.total, '대', unk))}</div>
             </div>
             <div className="opr-kpi">
               <div className="l">기술지원</div>
-              <div className="v">{ticket(`${fmtNum(c.received)}건`)}</div>
+              <div className="v">{slots?.ticketTotal ?? ticket(bt ? (bt.received === null ? BLANK_NONE : `${fmtNum(bt.received)}건`) : `${fmtNum(c.received)}건`)}</div>
             </div>
             <div className="opr-kpi sage">
               <div className="l">업무시간 절감</div>
@@ -710,15 +755,15 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             <div className="opr-perf">
               <div>
                 <span>원격처리</span>
-                <b>{svEdit('remoteCount', count(sv.rows.remoteCount.shown, '건', '미집계'))}</b>
+                <b>{svEdit('remoteCount', count(sv.rows.remoteCount.shown, '건', blank ? BLANK_NONE : '미집계'))}</b>
               </div>
               <div>
                 <span>방문처리</span>
-                <b>{svEdit('visitCount', count(sv.rows.visitCount.shown, '건', '미집계'))}</b>
+                <b>{svEdit('visitCount', count(sv.rows.visitCount.shown, '건', blank ? BLANK_NONE : '미집계'))}</b>
               </div>
               <div>
                 <span>완료 / 진행</span>
-                <b>{ticket(`${fmtNum(c.done)} / ${fmtNum(c.open)}`)}</b>
+                <b>{slots?.ticketDoneOpen ?? ticket(bt ? (bt.done === null && bt.open === null ? BLANK_NONE : `${nOr(bt.done)} / ${nOr(bt.open)}`) : `${fmtNum(c.done)} / ${fmtNum(c.open)}`)}</b>
               </div>
               <div>
                 <span>자산 변동</span>
@@ -735,11 +780,11 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
           <div className="opr-pair">
             <section className="opr-need">
               <h3>관리 필요사항</h3>
-              {slots?.issues ?? <Items items={parseItems(textOf('issues', auto, manual))} />}
+              {slots?.issues ?? (noText('issues') ? unkText : <Items items={parseItems(textOf('issues', auto, manual))} />)}
             </section>
             <section className="opr-next">
               <h3>{nextWord} 조치 계획</h3>
-              {slots?.plan ?? <Items items={parseItems(textOf('plan', auto, manual))} />}
+              {slots?.plan ?? (noText('plan') ? unkText : <Items items={parseItems(textOf('plan', auto, manual))} />)}
             </section>
           </div>
 
@@ -751,15 +796,15 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
             <div className="opr-asset4">
               <div>
                 <span>현재 등록 자산{own(manual.assetTotal)}</span>
-                <b>{asset('assetTotal', count(now.total, '대', '확인 필요'))}</b>
+                <b>{asset('assetTotal', count(now.total, '대', unk))}</b>
               </div>
               <div>
                 <span>신규 등록{own(manual.assetNew)}</span>
-                <b>{asset('assetNew', count(move.added, '대', '확인 필요'))}</b>
+                <b>{asset('assetNew', count(move.added, '대', unk))}</b>
               </div>
               <div>
                 <span>회수·폐기{own(manual.assetOut)}</span>
-                <b>{asset('assetOut', count(move.removed, '대', '확인 필요'))}</b>
+                <b>{asset('assetOut', count(move.removed, '대', unk))}</b>
               </div>
               <div>
                 <span>
@@ -805,7 +850,7 @@ export default function OpsReportPaper({ auto, lines, manual, companyName, perio
                 <p className="opr-hint">산식: 확인된 건수 × 건당 절감시간 ÷ 60 × 시간당 인건비. 실제 현금 절감액이 아닌 업무시간 환산 추정치입니다.</p>
               </>
             ) : (
-              <SavingBox sv={sv} hours={hours} cost={cost} svEdit={svEdit} own={own} screen={!!tools} />
+              <SavingBox sv={sv} hours={hours} cost={cost} svEdit={svEdit} own={own} screen={!!tools} svText={svText} />
             )}
           </section>
 

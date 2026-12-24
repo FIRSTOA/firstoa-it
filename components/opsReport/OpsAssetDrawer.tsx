@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { saveOpsReportAssets } from '@/app/ops-report/actions';
+import { isBlank } from '@/lib/opsReport/blank';
 import { isMonthPeriod, periodLabel } from '@/lib/opsReport/period';
 import { applyAssets, assetMismatch, assetRows, assetText } from '@/lib/opsReport/sections';
 import { OPS_ASSET_KEYS, OPS_COUNT_MAX, OPS_REASON_MAX, type OpsAssetEdits, type OpsAssetKey, type OpsAuto, type OpsLineKind, type OpsManual, type OpsReportRecord, type OpsWriteResult } from '@/lib/opsReport/types';
@@ -12,7 +13,7 @@ import OpsDrawer, { kstWhen, NameField, reachFail, type DrawerMsg } from './OpsD
  * 관리 자산 변동 현황 편집 창 — 네 칸 모두 지금 값이 든 입력칸과 사유 칸이 처음부터 보임. **바꾼 칸만** 저장(안 건드린 칸은 저장을 막지 않음).
  * 자동 집계 값과 손으로 적은 값을 나란히 보이고 [자동값으로]로 되돌림. 임대리스트·ITAS 는 안 바뀜(보고서에 나가는 값만).
  * [저장]은 늘 눌리고, 덜 적은 칸이 있으면 그 칸으로 옮기고 까닭을 보임. 저장된 보고서가 없으면 저장할 때 초안부터(prepare).
- * 사유·이력 규칙 = lib/opsReport/sections.ts(서버가 같은 함수로 저장).
+ * 사유·이력 규칙 = lib/opsReport/sections.ts(서버가 같은 함수로 저장). 빈 양식 보고서(auto.blank)는 견줄 자동값이 없어 사유 선택 — 비운 칸은 '미입력', 0 을 적으면 0대.
  */
 
 /** text = 입력칸 글자(안 건드렸으면 없음 → 지금 값) · toAuto = 자동 집계로 되돌리는 중 */
@@ -53,6 +54,7 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
 
   const manual: OpsManual = report?.manual ?? {};
   const readOnly = report?.status === 'final';
+  const blank = isBlank(auto);
 
   useEffect(() => {
     if (at) document.getElementById(fieldId(at, 'n'))?.focus();
@@ -97,7 +99,7 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
       if (!(e.text ?? '').trim()) return { part: 'n', text: '수량을 적어 주세요' };
       return { part: 'n', text: key === 'assetDiff' ? '정수로 적어 주세요(줄었으면 -2처럼)' : '0 이상의 정수로 적어 주세요' };
     }
-    if (Array.from(e.reason.trim()).length < 2) return { part: 'why', text: `${why(key)}를 2자 이상 적어 주세요` };
+    if (!blank && Array.from(e.reason.trim()).length < 2) return { part: 'why', text: `${why(key)}를 2자 이상 적어 주세요` };
     return null;
   };
 
@@ -187,7 +189,13 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
         )
       }
     >
-      {readOnly ? <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div> : <div className="opr-band info">고칠 칸만 수량과 사유를 적고 저장하세요. 손으로 적은 값은 이 보고서에만 나가고, 임대리스트와 ITAS 는 바뀌지 않아요.</div>}
+      {readOnly ? (
+        <div className="opr-band good">확정한 보고서라 고칠 수 없어요 — 고치려면 먼저 [확정 풀기].</div>
+      ) : blank ? (
+        <div className="opr-band info">빈 양식 보고서예요 — 적은 수량이 그대로 보고서에 나가요(사유는 선택). 실제로 0대면 0을 적어 주세요 — 비워 두면 '미입력'으로 나가요.</div>
+      ) : (
+        <div className="opr-band info">고칠 칸만 수량과 사유를 적고 저장하세요. 손으로 적은 값은 이 보고서에만 나가고, 임대리스트와 ITAS 는 바뀌지 않아요.</div>
+      )}
 
       <ul className="opr-sec-list">
         {rows.map((r) => {
@@ -203,15 +211,15 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
               <div className="opr-sec-top">
                 <div className="opr-sec-nm">
                   <b>{label}</b>
-                  <span className={`opr-src ${was.own != null ? 'own' : was.auto != null ? 'auto' : 'none'}`}>{was.own != null ? '수동' : was.auto != null ? '자동' : '확인 필요'}</span>
+                  <span className={`opr-src ${was.own != null ? 'own' : was.auto != null ? 'auto' : 'none'}`}>{was.own != null ? '수동' : was.auto != null ? (blank ? '목록' : '자동') : blank ? '미입력' : '확인 필요'}</span>
                   {mine ? <small>저장 전</small> : null}
                 </div>
                 <strong>{assetText(r.key, r.shown)}</strong>
               </div>
               <dl className="opr-sec-src">
-                <dt>자동 집계</dt>
+                <dt>{blank ? '목록으로 센 수' : '자동 집계'}</dt>
                 <dd>
-                  {assetText(r.key, r.auto)} <small>{autoWhy(r.key)}</small>
+                  {assetText(r.key, r.auto)} <small>{blank ? '부록 2 에 적은 자산 줄로 셈(없으면 확인 필요)' : autoWhy(r.key)}</small>
                 </dd>
                 {was.own != null ? (
                   <>
@@ -250,7 +258,7 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
                       <label className="opr-field">
                         <span>
                           {why(r.key)}
-                          {mine ? '(필수)' : ''}
+                          {mine ? (blank ? '(선택)' : '(필수)') : ''}
                         </span>
                         <input
                           className="opr-input"
@@ -272,7 +280,7 @@ export default function OpsAssetDrawer({ report, company, period, auto, at, by, 
                     </button>
                   ) : was.own != null ? (
                     <button type="button" className="btn btn-ghost" disabled={busy} aria-label={`${label} 자동값으로`} onClick={() => put(r.key, { text: undefined, reason: '', toAuto: true })}>
-                      자동값으로
+                      {blank ? '비우기(미입력)' : '자동값으로'}
                     </button>
                   ) : null}
                   {no ? <p className="bad">{no.text}</p> : null}

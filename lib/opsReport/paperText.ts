@@ -3,8 +3,10 @@
  * 저절로 나오는 것 = ① ITAS·임대리스트 숫자(관리 자산·변동·기술지원·완료/진행·영역별 접수 건수)와 그 숫자로 만든 문장(진행 중인 요청)
  *   ② 고객 환경 파악 점검(영역 상태·확인 내용·다음 조치, 그걸로 만든 결론·관리 필요·다음 달 조치·제안 — env.ts).
  * 담당자가 쓴 칸이 있으면 그 글이 대신함(빈 글자도 '일부러 비움'). 그 밖의 칸은 안 적으면 '점검 기록 없음'·'미집계'·'산정 전'·'미입력'·'확인 필요'.
+ * 빈 양식 보고서(auto.blank — blank.ts): ITAS 숫자로 만든 문장은 안 씀(접수 0건이라고 지어내지 않게) — 안 적은 글 칸은 '미입력'.
  */
 import { autoConclusion, autoIssues, autoPlan } from './aggregate';
+import { BLANK_NONE, isBlank } from './blank';
 import { isMonthPeriod } from './period';
 import { OPS_AREAS, OPS_PRICE_QUOTE, OPS_PROPOSALS_MAX, type OpsAreaKey, type OpsAreaStatus, type OpsAuto, type OpsEnvArea, type OpsManual, type OpsProposal } from './types';
 
@@ -93,7 +95,7 @@ export function areaNoteOf(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
 /** 확인 내용이 빈 미점검 영역에 보일 글자 — 담당자가 일부러 비운 칸('')은 빈칸 그대로 */
 export const NO_CHECK_TEXT = '점검 기록 없음';
 export function noCheckText(a: OpsAuto, m: OpsManual, key: OpsAreaKey): string {
-  return m.areas?.[key]?.note === undefined && areaStatusOf(a, m, key) === '미확인' ? NO_CHECK_TEXT : '';
+  return m.areas?.[key]?.note === undefined && areaStatusOf(a, m, key) === '미확인' ? (isBlank(a) ? BLANK_NONE : NO_CHECK_TEXT) : '';
 }
 
 /** 다음 조치 — 담당자가 쓴 것 → 점검에서 나온 조치(표에는 둘까지) */
@@ -146,14 +148,19 @@ export type TextKey = 'conclusion' | 'issues' | 'plan';
 
 /** 점검 결과(와 담당자가 고른 상태) + ITAS 접수 숫자로 만든 글 — 담당자가 그 칸을 안 썼을 때 종이에 나옴. 결론은 점검이 없을 때만 접수 문장 */
 export function autoTextOf(k: TextKey, a: OpsAuto, m: OpsManual): string {
-  if (k === 'conclusion') return autoSummary(a, m) || autoConclusion(a);
+  // 빈 양식 — 담당자가 고른 영역 상태로 만든 글만(ITAS 접수 문장은 안 씀)
+  const itas = !isBlank(a);
+  if (k === 'conclusion') return autoSummary(a, m) || (itas ? autoConclusion(a) : '');
   const list = attentionAreas(a, m);
-  if (k === 'issues') return [...list.map((x) => `${x.label} — ${areaNoteOf(a, m, x.key).trim() || '추가 확인 필요'}`), ...autoIssues(a)].join('\n');
+  if (k === 'issues') return [...list.map((x) => `${x.label} — ${areaNoteOf(a, m, x.key).trim() || '추가 확인 필요'}`), ...(itas ? autoIssues(a) : [])].join('\n');
   const nexts = list.flatMap((x) => {
     const own = m.areas?.[x.key]?.next;
     return own !== undefined ? [own.trim()] : (envAreaOf(a, x.key)?.nexts ?? []);
   });
-  return [...new Set(nexts.filter(Boolean))].slice(0, 8).concat(autoPlan(a)).join('\n');
+  return [...new Set(nexts.filter(Boolean))]
+    .slice(0, 8)
+    .concat(itas ? autoPlan(a) : [])
+    .join('\n');
 }
 
 /** 종이에 나올 글 — 담당자가 쓴 것(빈 글자도) → 저절로 만든 글 */

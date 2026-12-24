@@ -122,6 +122,29 @@
 /* 통합 보고서 등록(2026-12-21) — 개별/통합 탭 · 지점 체크 + 대표 · 연결된 지점 · 변경 이력 */
 .opr-reg-tabs{margin:-6px 0 12px;}
 .opr-reg-tabs button:disabled{cursor:default; opacity:.6;}
+/* 신규 업체 수동 등록(2026-12-24) — 등록 창 탭 끝 단추 · 입력 칸 · 목록의 '수동 등록' · 생성 고르기 창 */
+.opr-reg-tabs .opr-reg-manual{margin-left:auto; color:#5548ec;}
+.opr-reg-tabs .opr-reg-manual[aria-selected=true]{color:#20324b;}
+.opr-mc-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 14px; margin:12px 0 8px;}
+.opr-mc-grid .opr-field.w{grid-column:1 / -1;}
+.opr-mc-grid .opr-field > span em{font-style:normal; color:#d6453c;}
+.opr-mc-grid .opr-field > span small{font-weight:400; color:#8a96aa;}
+.opr-mc-grid .opr-input[aria-invalid=true], .opr-mc-grid .opr-textarea[aria-invalid=true]{border-color:#d6453c; background:#fff6f5;}
+.opr-mc-grid .opr-textarea{min-height:66px; border-color:var(--ink-200); border-radius:8px; font-size:13px;}
+.opr-mc-name{margin:4px 0 6px; font-size:13px; color:#33475f;}
+.opr-mc-new{margin:0 0 10px;}
+.opr-cand .nm small.opr-mc-tag{display:flex; align-items:center; gap:4px; color:#5548ec; font-weight:600;}
+.opr-mc-info b{font-weight:700;}
+.opr-co-sub.blank{color:#0f766e; font-weight:600;}
+.opr-gen{display:grid; gap:10px;}
+.opr-gen-opt{display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border:1px solid #dce4ef; border-radius:8px; background:#fff; cursor:pointer;}
+.opr-gen-opt.on{border-color:#5548ec; background:#f6f5ff;}
+.opr-gen-opt input{margin-top:3px;}
+.opr-gen-opt > span{display:flex; flex-direction:column; gap:4px; min-width:0;}
+.opr-gen-opt b{font-size:14px; color:#20324b;}
+.opr-gen-opt small{font-size:12.5px; line-height:1.55; color:#6b7a92;}
+.opr-gen-opt small.warn{color:#a56a0c;}
+.opr-gen-pick{margin-top:14px;}
 .opr-grp-top{display:flex; flex-direction:column; gap:10px; margin-bottom:6px;}
 .opr-grp-top > label{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:700; color:#33475f;}
 .opr-grp-top .opr-hint{margin:0; font-size:12px; line-height:1.55; color:#6b7a92;}
@@ -490,6 +513,8 @@
 
 /* ───────── 핸드폰(≤640px) ───────── */
 @media (max-width:640px){
+  .opr-mc-grid{grid-template-columns:minmax(0,1fr);} .opr-mc-grid .opr-textarea{font-size:16px;}
+  .opr-reg-tabs{flex-wrap:wrap;} .opr-reg-tabs .opr-reg-manual{margin-left:0;}
   .opr-page{padding:10px 12px 24px;}
   .opr-manage{padding:14px 12px 24px;}
   .opr-mh h1{font-size:18px;}

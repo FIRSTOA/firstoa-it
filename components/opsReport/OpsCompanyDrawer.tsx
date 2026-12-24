@@ -5,7 +5,7 @@ import { getOpsCompany, saveOpsCompanySettings } from '@/app/ops-report/actions'
 import { OPS_METHOD_LABEL, OPS_NAME_MAX, OPS_RECIPIENT_MAX, OPS_SEND_METHODS, type OpsCompanyPatch, type OpsCompanyReg, type OpsSendMethod } from '@/lib/opsReport/types';
 import OpsDrawer, { kstWhen, NameField } from './OpsDrawer';
 
-/** 등록 업체 설정 — 담당자·자동 생성·발송 대상·방법·수신처·예정일 + 등록 중지/다시 사용(지난 보고서·전송 기록은 그대로) */
+/** 등록 업체 설정 — 담당자·자동 생성·발송 대상·방법·수신처·예정일 + 등록 중지/다시 사용(지난 보고서·전송 기록은 그대로). 손으로 등록한 업체(SQL 71)는 그 정보를 읽기로만 보임(고치기는 업체 등록 창) */
 
 type Form = Required<Pick<OpsCompanyReg, 'manager' | 'autoGenerate' | 'sendEnabled' | 'sendMethod' | 'recipient' | 'sendDay'>>;
 const formOf = (c: OpsCompanyReg): Form => ({ manager: c.manager, autoGenerate: c.autoGenerate, sendEnabled: c.sendEnabled, sendMethod: c.sendMethod, recipient: c.recipient, sendDay: c.sendDay });
@@ -100,6 +100,16 @@ export default function OpsCompanyDrawer({ companyKey, name, by, onBy, onClose, 
       ) : (
         <>
           {!cur.active ? <div className="opr-band warn">등록을 중지한 업체예요({kstWhen(cur.stoppedAt)} {cur.stoppedBy}) — 월간 보고서를 새로 만들지 않아요.</div> : null}
+          {cur.profile ? (
+            <div className="opr-band info opr-mc-info">
+              <b>손으로 등록한 신규 업체</b> — 업체명 {cur.profile.base}
+              {cur.profile.branch ? ` · 지점 ${cur.profile.branch}` : ''}
+              {cur.profile.contact ? ` · 담당자 ${cur.profile.contact}` : ''}
+              {cur.profile.phone ? ` · 연락처 ${cur.profile.phone}` : ''}
+              {cur.profile.since ? ` · 계약 시작 ${cur.profile.since}` : ''}
+              {cur.profile.note ? ` · 비고 ${cur.profile.note}` : ''}. 고치려면 [+ 업체 등록] → 이 업체 줄의 [수정].
+            </div>
+          ) : null}
           <div className="opr-form">
             <label className="opr-field">
               <span>보고서 담당자</span>
@@ -110,7 +120,10 @@ export default function OpsCompanyDrawer({ companyKey, name, by, onBy, onClose, 
               <input type="checkbox" checked={form.autoGenerate} onChange={(e) => put({ autoGenerate: e.target.checked })} />
               <span>
                 <b>보고서 자동 생성 사용</b>
-                <small>[월간 보고서 생성]을 누를 때 이 업체도 만들어요. 매월 자동 예약은 아직 켜지 않았어요.</small>
+                <small>
+                  [월간 보고서 생성]을 누를 때 이 업체도 만들어요. 매월 자동 예약은 아직 켜지 않았어요.
+                  {cur.profile ? ' 손으로 등록한 업체는 꺼 둔 채 등록해요 — 켜면 자동 취합 때 ITAS 0건 초안이 먼저 생겨 그 달은 빈 양식으로 못 만들어요.' : ''}
+                </small>
               </span>
             </label>
             <label className="opr-check">

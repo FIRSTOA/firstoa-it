@@ -12,6 +12,7 @@ import 'server-only';
  */
 import { createAdminClient, isSupabaseConfigured, OPS_REPORT_EVENTS_TABLE, OPS_REPORT_RUNS_TABLE, OPS_REPORTS_TABLE } from '@/lib/supabase/server';
 import { assetKey, type OwnedAsset } from './aggregate';
+import { blankTickets, isBlank, type BlankTickets } from './blank';
 import { branchStamp } from './branches';
 import { cleanFix, finalOf, OPS_LOG_TEXT_MAX } from './lines';
 import { hours2, savingValueOk } from './saving';
@@ -177,6 +178,10 @@ export function cleanManual(v: unknown): OpsManual {
     ['hourlyWage', OPS_WAGE_MAX],
     ['remoteCount', OPS_COUNT_MAX],
     ['visitCount', OPS_COUNT_MAX],
+    // 빈 양식 보고서만 씀(query.saveOpsManual 이 다른 보고서에서는 뗌)
+    ['ticketTotal', OPS_COUNT_MAX],
+    ['ticketDone', OPS_COUNT_MAX],
+    ['ticketOpen', OPS_COUNT_MAX],
   ] as const) {
     const n = src[k];
     if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max) out[k] = n;
@@ -259,15 +264,18 @@ function parseAuto(v: unknown): OpsAuto | null {
   return out;
 }
 
-/** 고른 보고서들의 최종 값(상세 이력 보정 반영) — 보정이 있는 보고서만 통째로 읽음 */
-async function finalsOf(ids: readonly string[]): Promise<Map<string, OpsAuto>> {
-  const out = new Map<string, OpsAuto>();
+/** 고른 보고서들의 최종 값(상세 이력 보정 반영) — 보정이 있는 보고서·빈 양식 보고서만 통째로 읽음. blank = 빈 양식이면 담당자가 적은 기술지원 건수(blank.ts) */
+async function finalsOf(ids: readonly string[]): Promise<Map<string, { auto: OpsAuto; blank: BlankTickets | null }>> {
+  const out = new Map<string, { auto: OpsAuto; blank: BlankTickets | null }>();
   for (let i = 0; i < ids.length; i += 20) {
     const { data, error } = await db().from(OPS_REPORTS_TABLE).select('id, auto, manual').in('id', ids.slice(i, i + 20));
     check(error);
     for (const r of (data ?? []) as unknown as Pick<ReportRow, 'id' | 'auto' | 'manual'>[]) {
       const auto = parseAuto(r.auto);
-      if (auto) out.set(r.id, finalOf(auto, cleanManual(r.manual)).auto);
+      if (!auto) continue;
+      const m = cleanManual(r.manual);
+      const fin = finalOf(auto, m);
+      out.set(r.id, { auto: fin.auto, blank: isBlank(auto) ? blankTickets(fin.auto, m) : null });
     }
   }
   return out;
@@ -376,9 +384,11 @@ export type ReportBrief = {
   counts: { received: number; done: number } | null;
   autoCounts: { received: number; done: number } | null;
   send: { status: OpsSendStatus; at: string | null; tries: number };
+  /** 빈 양식 보고서면 담당자가 적은 접수·완료 수(null = 미입력). 이때 counts 는 정렬용(미입력 = 0), autoCounts null */
+  blank?: { received: number | null; done: number | null };
 };
 
-type BriefRow = Pick<ReportRow, 'id' | 'company_key' | 'company_name' | 'status' | 'rev' | 'send_status' | 'send_at' | 'send_tries'> & { received: unknown; done: unknown; fixes: unknown };
+type BriefRow = Pick<ReportRow, 'id' | 'company_key' | 'company_name' | 'status' | 'rev' | 'send_status' | 'send_at' | 'send_tries'> & { received: unknown; done: unknown; fixes: unknown; blank: unknown };
 
 /** 기간 안 보고서 짧게(목록·초안 만들기용 — auto 는 접수·완료 수 두 칸, manual 은 보정 칸만). 보정이 있는 보고서만 한 번 더 읽어 최종 수를 셈 */
 export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
@@ -387,17 +397,19 @@ export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
     const { data, error } = await withSend((send) =>
       db()
         .from(OPS_REPORTS_TABLE)
-        .select(`id, company_key, company_name, status, rev, received:auto->counts->received, done:auto->counts->done, fixes:manual->fixes${send ? ', send_status, send_at, send_tries' : ''}`)
+        .select(`id, company_key, company_name, status, rev, received:auto->counts->received, done:auto->counts->done, fixes:manual->fixes, blank:auto->blank${send ? ', send_status, send_at, send_tries' : ''}`)
         .eq('period', period)
         .order('company_key')
         .range(start, start + 999),
     );
     check(error);
     const rows = (data ?? []) as unknown as BriefRow[];
-    const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes)).map((r) => r.id));
+    const finals = await finalsOf(rows.filter((r) => hasFixes(r.fixes) || r.blank === true).map((r) => r.id));
     for (const r of rows) {
-      const autoCounts = typeof r.received === 'number' && typeof r.done === 'number' ? { received: r.received, done: r.done } : null;
-      const fin = finals.get(r.id)?.counts;
+      const got = finals.get(r.id);
+      const blank = got?.blank ? { received: got.blank.received, done: got.blank.done } : null;
+      const autoCounts = !blank && typeof r.received === 'number' && typeof r.done === 'number' ? { received: r.received, done: r.done } : null;
+      const fin = blank ? { received: blank.received ?? 0, done: blank.done ?? 0 } : got?.auto.counts;
       out.push({
         id: r.id,
         companyKey: r.company_key,
@@ -407,6 +419,7 @@ export async function listReportBriefs(period: string): Promise<ReportBrief[]> {
         counts: fin ? { received: fin.received, done: fin.done } : autoCounts,
         autoCounts,
         send: { status: sendStatusOf(r.send_status), at: r.send_at ?? null, tries: Number(r.send_tries) || 0 },
+        ...(blank ? { blank } : {}),
       });
     }
     if (rows.length < 1000) break;
@@ -451,7 +464,7 @@ export async function readPrevAssets(period: string, keys: readonly string[]): P
         out.set(r.company_key, { totalOnly: true, total: mt, desktop: 0, laptop: 0, monitor: 0, list, sig });
         continue;
       }
-      const a = finals.get(r.id)?.assets ?? (r.assets as OpsAuto['assets'] | null);
+      const a = finals.get(r.id)?.auto.assets ?? (r.assets as OpsAuto['assets'] | null);
       if (a && typeof a === 'object' && a.state === 'ok') {
         out.set(r.company_key, { totalOnly: false, total: a.total, desktop: a.desktop, laptop: a.laptop, monitor: a.monitor, list, sig });
       }
@@ -520,14 +533,15 @@ export async function insertReport(input: {
 
 /**
  * 자동 집계만 새로(auto·auto_at·company_name) — 초안(draft)일 때만(조건부). allowReviewed = 사람이 상세에서 누른 [자동 집계 다시 하기]와 예전 부록 사본을 열 때의 새로 취합(query.renewAuto)만 true.
- * 확정은 절대 안 씀. 바뀐 줄이 없으면 null.
+ * 확정은 절대 안 씀. **빈 양식 보고서(auto.blank)도 절대 안 씀**(DB 조건 — 부르는 곳이 놓쳐도). 바뀐 줄이 없으면 null.
  */
 export async function updateReportAuto(id: string, auto: OpsAuto, companyName: string, opts: { allowReviewed: boolean }): Promise<OpsReportRecord | null> {
   const { data, error } = await withSend((send) => {
     const q = db()
       .from(OPS_REPORTS_TABLE)
       .update({ auto, auto_at: auto.computedAt, company_name: Array.from(companyName).slice(0, 120).join('') })
-      .eq('id', id);
+      .eq('id', id)
+      .is('auto->>blank', null);
     return (opts.allowReviewed ? q.in('status', ['draft', 'reviewed']) : q.eq('status', 'draft')).select(cols(send)).maybeSingle();
   });
   check(error);
