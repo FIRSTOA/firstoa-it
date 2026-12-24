@@ -155,6 +155,68 @@ export function deriveMonitorSpec(brand: string, screen: string): string {
   return tidySpace(`${b} ${s}`);
 }
 
+// ───────── 읽을 때 빈 화면크기만 채우기(2026-12-24) ─────────
+//
+// ── 왜 필요한가(원인규 2026-12-20 신고 "인치 적기가 안 먹혀") ──
+//   ③에서 앱 DB 가 원본이 된 뒤로 화면은 `it_stock_assets.screen` 에 **저장된 글자**를 그대로 보여 줍니다.
+//   모델 사전(품목항목)에 인치를 새로 넣어도 **이미 저장된 글자를 다시 계산하는 길이 없습니다** —
+//   계산은 새 줄(`createRow`)·모델명을 바꿀 때(`rowUpdate`)·품목 바꾸기(`moveCategory`) 셋뿐이고,
+//   담기도 ⓐ 앱이 만든 줄(`sheet_row` 없음)은 건너뛰고 ⓑ `app_fields` 에 `screen` 이 잡힌 줄은 일부러 안 덮습니다.
+//   그래서 **보여 줄 때** 빈 칸만 사전으로 채웁니다(저장은 안 함 — 읽기 입구 lib/inventory/readSource.ts 한 곳).
+//
+// ── 규칙(바꾸지 말 것) ──
+//   · **쓰기 길과 똑같은 계산기**(`deriveScreenInch`·`deriveMonitorSpec`)만 씁니다.
+//     `modelScreen.screenOf`(①단계 견주기용)를 읽기에 쓰면 안 됩니다 — 그쪽은 사전 D칸 글자를 그대로 붙이고
+//     느슨한 맞추기(`loose_gain`)가 있어, **화면엔 인치가 보이는데 모델명을 저장하는 순간 쓰기 길이 '' 로 덮습니다.**
+//   · **빈 칸만** 채웁니다(저장된 인치는 안 건드림). 계산이 '' 면 **저장값 그대로** — 사전 미스·부분 읽기 때문에
+//     보이던 인치가 사라지면 안 됩니다.
+//   · 모니터 사양(B)은 **인치를 채운 줄에서만** 다시 계산합니다(`제조사 + 화면크기` — 시트 수식 자리).
+
+/** 화면크기 칸이 비었나 — 앱 DB 는 빈 칸을 `'-'` 로 담습니다(`rowCells.dbText` · `dbAsset` 이 그대로 되읽음) */
+function blankScreen(v: unknown): boolean {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return t === '' || t === '-';
+}
+
+/** 읽을 때 화면크기를 채우는 데 쓰는 칸만(Asset 통째로 안 받음) */
+export type ScreenFillInput = {
+  category: string;
+  model: string;
+  brand: string;
+  /** 지금 저장된 화면크기(빈 칸은 `''` 또는 `'-'`) */
+  screen: string;
+  /** 지금 저장된 사양(B) */
+  specLabel: string;
+};
+
+/** 채울 값 — 바꿀 것이 없으면 `null` */
+export type ScreenFill = { screen: string; specLabel: string };
+
+/**
+ * 이 줄이 **모델 사전을 봐야 하나** — 부르는 쪽이 이걸로 먼저 걸러, 한 줄도 없으면 사전을 **아예 안 읽습니다**.
+ * (노트북·모니터이고 · 저장된 화면크기가 비었고 · 모델명이 있는 줄)
+ */
+export function needsScreenFill(a: { category: string; model: string; screen: string }): boolean {
+  if (!isScreenDerived(String(a.category ?? ''))) return false;
+  if (!blankScreen(a.screen)) return false;
+  return tidySpace(a.model) !== '';
+}
+
+/**
+ * **빈 화면크기만** 모델 사전으로 채우기(읽을 때). 바꿀 것이 없으면 `null` — 부르는 쪽은 그때 줄을 그대로 둡니다.
+ * 저장은 하지 않습니다(화면·창구에 보여 줄 값만).
+ */
+export function fillBlankScreen(a: ScreenFillInput, entries: readonly ModelScreenEntry[]): ScreenFill | null {
+  if (!needsScreenFill(a)) return null;
+  const screen = deriveScreenInch(a.model, entries);
+  // 못 찾았으면 **저장값 그대로** — 빈 값으로 덮지 않습니다
+  if (screen === '') return null;
+  const specLabel = isMonitorSpecDerived(String(a.category ?? ''))
+    ? deriveMonitorSpec(a.brand, screen)
+    : String(a.specLabel ?? '');
+  return { screen, specLabel };
+}
+
 // ───────── 품목 바꾸기 — 새 품목 기준으로 다시 계산하는 네 칸(③ W-F2) ─────────
 
 /** 품목을 바꿀 때 **새 품목 기준으로 다시 계산해야 하는** 네 칸(설계 2026-12-20-category-move-to-db §6-1 ③) */

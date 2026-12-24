@@ -692,3 +692,19 @@ export type InventoryFieldSet = keyof typeof STOCK_READ_SETS;
 
 /** 읽기 입구 로그 머리 — code·scope·건수·ms 만(자산번호·업체명·비고 값 금지) */
 export const INVENTORY_READ_LOG_TAG = '[inventory-read]';
+
+/**
+ * **읽을 때 빈 화면크기(인치)를 모델 사전으로 채우기** — 2026-12-24(사용자 신고 "인치 적기가 안 먹혀").
+ *
+ * ③에서 앱 DB 가 원본이 된 뒤로 화면의 인치는 `it_stock_assets.screen` 에 **저장된 글자**입니다.
+ * 모델 사전(품목항목)에 인치를 넣어도 **이미 저장된 줄을 다시 계산하는 길이 없어**(담기는 앱이 만든 줄·`app_fields`
+ * 에 잡힌 줄을 일부러 안 덮음) 영영 빈 칸으로 남았습니다. 그래서 `lib/inventory/readSource.ts` 가 **보여 줄 때만**
+ * 빈 칸을 채웁니다 — **저장은 하지 않습니다**(앱 DB·구글시트 쓰기 0).
+ *
+ * - 계산은 쓰기 길과 **같은 함수**(`derive.deriveScreenInch`·`deriveMonitorSpec`) · 사전은 요청 하나에 **한 번**만 읽음
+ * - **빈 칸만** 채우고 계산이 '' 면 저장값 그대로 · 사전을 못 읽으면 통째로 건너뜀(목록을 막지 않음)
+ * - 늘어나는 비용 = 앱 DB 읽기 **화면당 1번**(약 290줄). 구글시트·네이버·카톡·works 호출은 **0 증가**.
+ *
+ * 비상 끄기 = **이 줄을 false 로** 한 줄 커밋 → `readFromDb` 가 첫 줄에서 건너뛰어 **지금과 글자까지 같아집니다**.
+ */
+export const INVENTORY_COMPUTE_SCREEN_ON_READ = true;

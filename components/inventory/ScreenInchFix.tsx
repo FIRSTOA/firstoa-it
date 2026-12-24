@@ -262,7 +262,10 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
             {result.verifyFailed && <div>넣은 뒤 확인 읽기는 못 했어요. 시트에서 그 줄을 한 번 봐 주세요.</div>}
             {result.device && result.device.found && !result.device.tabsFailed && (
               <div>
-                기기 {result.device.assetId}: {result.device.screen && result.device.screen !== '-' ? `${result.device.screen} 로 보여요` : '아직 인치가 안 보여요(시트가 계산하는 데 잠시 걸려요 — 🔄 다시 읽기)'}
+                기기 {result.device.assetId}:{' '}
+                {result.device.screen && result.device.screen !== '-'
+                  ? `${result.device.screen} 로 보여요`
+                  : '아직 인치가 안 보여요(모델 사전을 앱에 담는 데 10초쯤 걸려요 — 잠시 뒤 🔄 다시 읽기)'}
               </div>
             )}
           </div>

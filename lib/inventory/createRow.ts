@@ -121,8 +121,11 @@ async function createInDb(asset: Asset, movementContext?: CreateMovementContext)
     const dict = await readModelScreenEntries();
     if (dict.kind === 'ok') screenText = deriveScreenInch(model, dict.entries as readonly ModelScreenEntry[]);
     else {
+      // ★ "모델명을 다시 저장하면 채워져요" 는 **거짓말이었습니다**(2026-12-24 고침) —
+      //   rowUpdate 는 모델명이 **실제로 바뀐 때**(wroteModel)만 다시 계산하므로 같은 글자를 저장하면 아무 일도 안 납니다.
+      //   지금은 읽기 입구(readSource.fillScreens)가 **빈 인치를 보여 줄 때 사전으로 채워** 주므로 그 말로 고칩니다.
       warnings.push(
-        '모델 사전(품목항목)을 못 읽어 화면크기를 비워 뒀어요 — 기기 수정에서 모델명을 다시 저장하면 채워져요.',
+        '모델 사전(품목항목)을 못 읽어 화면크기를 비워 뒀어요 — 목록을 다시 읽을 때 사전에서 채워 보여 줘요.',
       );
     }
   } else {

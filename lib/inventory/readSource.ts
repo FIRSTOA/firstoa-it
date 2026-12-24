@@ -21,6 +21,8 @@ import 'server-only';
  *    **예외 하나** = 표가 아예 없을 때(42P01/PGRST205)만 시트로 한 번 되돌아가고 로그 `fallback_no_table`.
  *  - **폴링 금지**(R14) — 이 입구를 `setInterval`·`useAttentivePolling` 에 붙이지 마세요. 열 때 1번 + 🔄 만.
  *  - 로그는 `[inventory-read] code=· scope=· rows=· ms=` **만**(자산번호·업체명·비고 값 금지).
+ *  - **빈 화면크기(인치)는 보여 줄 때 모델 사전으로 채웁니다**(2026-12-24 — 아래 `fillScreens`, **저장은 안 함**).
+ *    스위치 `INVENTORY_COMPUTE_SCREEN_ON_READ = false` 면 그 보정이 통째로 빠져 **예전과 글자까지 같아집니다**.
  *
  * ── 칸 묶음(`opts.fields`) ──
  *  앱 DB 갈래는 **그 화면이 쓰는 칸만** 읽습니다(2026-12-18 M1 — `assetStore.readStockAssetsFields` +
@@ -31,8 +33,9 @@ import 'server-only';
  */
 import type { TabReadFailure } from '@/lib/stocktake';
 import { CATEGORIES, type Asset } from '@/lib/types';
-import { isStockStoreError, readStockAssetsFields, readSyncState } from './assetStore';
+import { isStockStoreError, readModelScreenEntries, readStockAssetsFields, readSyncState } from './assetStore';
 import {
+  INVENTORY_COMPUTE_SCREEN_ON_READ,
   INVENTORY_DB_SCOPES,
   INVENTORY_READ_LOG_TAG,
   INVENTORY_READ_SOURCE,
@@ -41,6 +44,7 @@ import {
   type InventoryReadScope,
 } from './config';
 import { dbAssetToAsset } from './dbAsset';
+import { fillBlankScreen, needsScreenFill } from './derive';
 import type { StockFreshness } from './freshness';
 import { findAssetsInSheets, listAllAssets } from './sheets';
 import { failAllTabs, type InventoryRead } from './tabRead';
@@ -111,14 +115,66 @@ async function lastImportAt(scope: InventoryReadScope, started: number): Promise
   }
 }
 
+/**
+ * **빈 화면크기(인치)만 모델 사전으로 채웁니다** — 보여 줄 값만, **저장은 안 합니다**(2026-12-24).
+ *
+ * 왜(원인규 신고 "인치 적기가 안 먹혀"): ③에서 앱 DB 가 원본이 된 뒤 화면의 인치는 **저장된 글자**라,
+ * 모델 사전에 인치를 새로 넣어도 이미 저장된 줄은 영영 빈 칸이었습니다(담기가 앱이 만든 줄·`app_fields` 에
+ * `screen` 이 잡힌 줄을 일부러 안 덮음 — 반출 회수 입고를 거친 모니터가 여기 걸림).
+ *
+ * 지키는 것(바꾸지 말 것):
+ *  - 계산은 **쓰기 길과 같은 함수**(`derive.fillBlankScreen` → `deriveScreenInch`·`deriveMonitorSpec`).
+ *    `modelScreen.screenOf` 를 쓰면 **화면엔 보이는데 모델명을 저장하는 순간 쓰기 길이 '' 로 덮습니다**.
+ *  - **빈 칸만** 채우고, 계산이 '' 면 **저장값 그대로**(사전 미스·부분 읽기로 보이던 인치가 사라지지 않게).
+ *  - 모니터 사양(B)은 **인치를 채운 줄에서만** 다시 계산합니다.
+ *  - 사전을 **못 읽으면 통째로 건너뜁니다**(목록을 막지 않음 — 인치는 보조 정보). 로그는 code 만.
+ *  - 채울 줄이 하나도 없으면 **사전을 아예 안 읽습니다**. 읽어도 요청 하나에 **한 번**뿐.
+ *  - `fields === 'count'` 는 모델·화면크기 칸을 안 읽으므로 **적용하지 않습니다**.
+ *
+ * ★ 알고 가는 것(쓰기 직전 읽기 scope — 'asset-action'·'prep-stock'·'withdrawal-stock'·'overhaul'·'stocktake'·
+ *   'receiving-complete'·'asset-index'·'inventory'): 여기서 채운 값이 그대로 쓰기 길로 흘러갈 수 있습니다.
+ *   지금은 안전합니다 — 노트북·모니터의 화면크기는 `rowCells.colsOf` 가 **쓸 수 있는 칸에서 빼고**(앱이 계산하는 칸),
+ *   모니터 사양(B)도 `isPcCategory` 가 아니라 `desired` 에 안 실립니다. 시트 길로 되돌린 품목에서도 그 칸은
+ *   수식이라 `planCellWrites` 가 `formulaSkipped` 로 건너뜁니다. **이 세 전제 중 하나라도 바꾸려면 여기를 먼저 보세요.**
+ *   (드문 곁가지: 인치를 채운 모니터를 품목 바꾸기로 데스크탑으로 옮기면 그 인치가 새 줄에 따라갑니다 —
+ *    인치가 저장돼 있던 모니터를 옮길 때와 같은 동작입니다.)
+ */
+async function fillScreens(assets: Asset[], scope: InventoryReadScope, fields: InventoryFieldSet, started: number): Promise<Asset[]> {
+  if (!INVENTORY_COMPUTE_SCREEN_ON_READ) return assets;
+  if (fields === 'count') return assets;
+  if (!assets.some((a) => needsScreenFill({ category: a.category, model: a.model, screen: a.screen }))) return assets;
+
+  const dict = await readModelScreenEntries();
+  if (dict.kind !== 'ok') {
+    // 못 읽으면 저장된 값 그대로 — 빨간 띠로 목록을 막지 않습니다(인치는 보조 정보).
+    // 왜 못 읽었는지(pg code)는 `readModelScreenEntries` 가 이미 `[inventory] code=db_error step=…` 으로 남깁니다.
+    log('dict_failed', scope, 0, started);
+    return assets;
+  }
+
+  let filled = 0;
+  const out = assets.map((a) => {
+    const next = fillBlankScreen(
+      { category: a.category, model: a.model, brand: a.brand, screen: a.screen, specLabel: a.specLabel },
+      dict.entries,
+    );
+    if (!next) return a;
+    filled += 1;
+    return { ...a, screen: next.screen, specLabel: next.specLabel };
+  });
+  if (filled > 0) log('screen_filled', scope, filled, started);
+  return out;
+}
+
 async function readFromDb(scope: InventoryReadScope, opts: InventoryReadOpts, started: number): Promise<InventoryReadResult> {
+  const fields = opts.fields ?? 'list';
   try {
     // 그 화면이 쓰는 칸만(§4-6 전송량) — 묶음에 없는 칸은 Asset 에서 빈 글자가 됩니다
-    const rows = await readStockAssetsFields(STOCK_READ_SETS[opts.fields ?? 'list'], {
+    const rows = await readStockAssetsFields(STOCK_READ_SETS[fields], {
       categories: opts.categories,
       includeRemoved: false,
     });
-    const assets: Asset[] = rows
+    const mapped: Asset[] = rows
       // 시트에서 사라진 줄은 뺍니다(읽기가 이미 빼 주지만, 기본값이 바뀌어도 새어 나오지 않게 한 번 더)
       .filter((row) => !row.removed_at)
       // 품목은 시트 탭 차례로, 품목 안은 시트 줄 차례로(DB 가 이미 그 차례로 주고, JS sort 는 차례를 안 흔듦)
@@ -128,6 +184,8 @@ async function readFromDb(scope: InventoryReadScope, opts: InventoryReadOpts, st
           (a.sheet_row ?? 0) - (b.sheet_row ?? 0),
       )
       .map(dbAssetToAsset);
+    // 빈 화면크기(인치)만 모델 사전으로 채움 — 보여 줄 값만, 저장 안 함(위 fillScreens 머리 주석)
+    const assets = await fillScreens(mapped, scope, fields, started);
     const readAt = await lastImportAt(scope, started);
     log('db', scope, assets.length, started);
     return { assets, failed: [], from: 'db', readAt };
@@ -216,15 +274,15 @@ export async function findInventoryAssets(
     return { found, failed, from: 'sheets', readAt: new Date().toISOString() };
   }
 
+  const fields = opts.fields ?? 'list';
   try {
-    const rows = await readStockAssetsFields(STOCK_READ_SETS[opts.fields ?? 'list'], {
+    const rows = await readStockAssetsFields(STOCK_READ_SETS[fields], {
       assetIds: [...wanted],
       includeRemoved: false,
     });
-    const found = pickByAssetId(
-      rows.filter((row) => !row.removed_at).map(dbAssetToAsset),
-      wanted,
-    );
+    // 목록 입구와 **같은 보정**(안 하면 자산 이력·외부AS·확인서 출력이 목록과 인치가 갈립니다)
+    const mapped = await fillScreens(rows.filter((row) => !row.removed_at).map(dbAssetToAsset), scope, fields, started);
+    const found = pickByAssetId(mapped, wanted);
     const readAt = await lastImportAt(scope, started);
     log('db_find', scope, found.size, started);
     return { found, failed: [], from: 'db', readAt };

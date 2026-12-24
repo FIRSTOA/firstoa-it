@@ -17,12 +17,14 @@
  * 로그인 붙일 때: 이 파일 전부(첫 줄 requireUser + 같은 사이트 확인은 이미 있음).
  */
 
+import { after } from 'next/server';
 import { headers } from 'next/headers';
 import { requireUser } from '@/lib/auth/session';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { kstTodayYmd } from '@/lib/contracts/renewal';
-import { findAssetsInSheets } from '@/lib/inventory/sheets';
+import { runInventoryImport } from '@/lib/inventory/importFromSheets';
+import { findInventoryAssets } from '@/lib/inventory/readSource';
 import { ITEM_CATALOG_TAB, ITEM_CATALOG_WRITE_ENABLED } from '@/lib/inventory/itemCatalogConfig';
 import {
   INCH_BAD_MESSAGE,
@@ -152,19 +154,45 @@ function failOf(err: unknown, where: 'read' | 'write'): ScreenActionFail {
 }
 
 /**
- * 쓴 뒤 그 기기 한 대만 다시 읽어 "이제 24인치로 보여요" 를 확인 — IT재고 5탭 batchGet **1회**, 쓰기 0.
- * 실패해도 등록 결과는 성공 그대로(화면은 "아직 안 보이면 잠시 뒤 🔄" 안내).
+ * 쓴 뒤 그 기기 한 대만 다시 읽어 "이제 24인치로 보여요" 를 확인 — 쓰기 0.
+ *
+ * ★ **사람이 보는 목록과 같은 곳에서 읽습니다**(`findInventoryAssets`, scope `'inventory'` = 이 상자가 사는
+ *   IT 재고 리스트 `/` 와 같은 되돌리기 단위 — 2026-12-24 고침).
+ *   예전에는 `findAssetsInSheets`(구글시트)를 읽었는데, ③ 뒤로 목록은 **앱 DB** 라 시트에서 인치가 보여도
+ *   화면에는 안 보일 수 있었습니다 = **거짓 안심**. 지금은 읽기 입구가 빈 인치를 모델 사전으로 채워 주므로
+ *   여기서 보이는 값이 곧 목록에서 보일 값입니다.
+ *   (방금 쓴 인치는 앱 DB 사본에 아직 안 담겨 보통 '아직 안 보여요' 로 나옵니다 — 아래 `refreshModelDictAfterWrite`
+ *    가 응답 뒤에 사본을 갱신하고, 화면이 "잠시 뒤 🔄 다시 읽기" 를 안내합니다.)
  */
 async function checkDevice(assetId: unknown): Promise<DeviceCheck | null> {
   const raw = (typeof assetId === 'string' ? assetId : '').trim();
   if (!cleanAssetIdForNote(raw)) return null;
   try {
-    const { found, failed } = await findAssetsInSheets([raw]);
+    const { found, failed } = await findInventoryAssets('inventory', [raw]);
     const asset = found.get(raw);
     return { assetId: raw, found: Boolean(asset), screen: String(asset?.screen ?? '').trim(), tabsFailed: failed.length > 0 };
   } catch {
     return { assetId: raw, found: false, screen: '', tabsFailed: true };
   }
+}
+
+/**
+ * 시트 '품목항목' 에 쓴 **뒤** 앱 DB 사본(`it_stock_model_screen`)을 바로 갱신 — 응답 뒤(`after()`)에 담기 한 번.
+ *
+ * 왜: 재고 목록·`/model-catalog` 가 읽는 모델 사전은 **앱 DB 사본**이라, 담기(보통 10분)를 기다리지 않으면
+ * 방금 넣은 인치가 안 보입니다. `trigger:'write'` 는 최소 간격이 10초(`INVENTORY_IMPORT_WRITE_GAP_MS`)뿐인
+ * **이미 있는 길**입니다 — 겹치면 담기 쪽이 `skipped` 로 넘깁니다.
+ * 예외를 밖으로 내보내지 않습니다(등록은 이미 성공했고, 실패해도 다음 담기가 맞춥니다 — 로그만).
+ */
+function refreshModelDictAfterWrite(): void {
+  after(async () => {
+    try {
+      const r = await runInventoryImport({ trigger: 'write' });
+      if (!r.ok) console.warn(`[item-catalog] code=dict_refresh_${r.code}`);
+    } catch {
+      console.warn('[item-catalog] code=dict_refresh_failed');
+    }
+  });
 }
 
 /**
@@ -217,6 +245,7 @@ export async function registerModelInch(input: {
     return failOf(err, 'write');
   }
   const device = await checkDevice(input?.assetId);
+  refreshModelDictAfterWrite();
   return { ok: true, ...outcome, device };
 }
 
@@ -253,5 +282,7 @@ export async function fixModelInch(input: {
     return failOf(err, 'write');
   }
   const device = await checkDevice(input?.assetId);
+  // 등록과 같은 이유로 사전 사본을 바로 갱신합니다(고친 인치가 10분 동안 옛 값으로 남지 않게)
+  refreshModelDictAfterWrite();
   return { ok: true, ...outcome, device };
 }
