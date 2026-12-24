@@ -2252,7 +2252,7 @@ export default function WithdrawalForm({
     ordered.forEach((u, i) => {
       const p = byUid.get(u.uid)!;
       if (u.serverMsg) p.push(u.serverMsg);
-      if (!u.category) p.push('품목(데스크탑·노트북·모니터)을 골라 주세요.');
+      if (!u.category) p.push('품목(데스크탑·노트북·모니터·빔프로젝트·기타주변기기)을 골라 주세요.');
       if (u.category && u.stockWant) {
         const loc = u.stockLocation.trim();
         if (!isPcCategory(u.category) && !loc) p.push(STOCK_LOCATION_REQUIRED_MESSAGE);

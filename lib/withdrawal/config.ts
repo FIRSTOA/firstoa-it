@@ -23,7 +23,7 @@ export const WITHDRAWAL_KAKAO_ENABLED = true; // 2026-12-01 사용자 승인("�
 export const WITHDRAWAL_STOCK_ENABLED = true; // 2026-12-02 사용자 승인("재고에도 반영이 되고") + integration-rules 구현 후 검사 통과
 
 /** 기기 품목(W3) — IT재고 탭 이름 그대로 */
-export const WITHDRAWAL_CATEGORIES: readonly WithdrawalCategory[] = ['데스크탑', '노트북', '모니터'];
+export const WITHDRAWAL_CATEGORIES: readonly WithdrawalCategory[] = ['데스크탑', '노트북', '모니터', '빔프로젝트', '기타주변기기'];
 
 /** 보고 하나 기기 최대(W2) */
 export const WITHDRAWAL_MAX_UNITS = 50;
@@ -95,6 +95,8 @@ export const WITHDRAWAL_ACCESSORIES: Readonly<Record<WithdrawalCategory, readonl
   노트북: ['어댑터', '가방', '마우스'],
   데스크탑: ['전원선', '키보드', '마우스'],
   모니터: ['전원선', '신호선'],
+  빔프로젝트: ['전원선', '신호선', '리모컨'],
+  기타주변기기: [],
 };
 
 /** 안 들어온 이유 칩(P16 · 사용자 답 Q4) — '기타'는 글 필수 */

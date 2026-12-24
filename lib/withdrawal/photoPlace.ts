@@ -803,7 +803,7 @@ export function autoLinkSkipText(d: AutoLinkDecision | null | undefined): string
     case 'not_found':
       return '임대리스트에서 못 찾았어요';
     case 'pick':
-      if (!d.selectable) return '데스크탑·노트북·모니터 기록이 없어요';
+      if (!d.selectable) return '반출 대상 품목 기록이 없어요';
       if (!d.alive) return '임대중인 기록이 없어서 골라 주세요';
       return `임대 기록이 ${d.alive}건이라 골라 주세요`;
     case 'stale':

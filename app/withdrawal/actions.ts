@@ -445,7 +445,7 @@ function cleanDraft(draft: unknown): { ok: true; value: CleanDraft } | { ok: fal
       return s;
     };
     const category = isWithdrawalCategory(u.category) ? u.category : null;
-    if (!category) msgs.push('품목(데스크탑·노트북·모니터)을 골라 주세요');
+    if (!category) msgs.push('품목(데스크탑·노트북·모니터·빔프로젝트·기타주변기기)을 골라 주세요');
     const model = t(u.model, 'model');
     const assetId = normalizeAssetId(t(u.assetId, 'assetId'));
     const serial = t(u.serial, 'serial');
@@ -558,7 +558,7 @@ function serverPhotos(listed: WithdrawalPhoto[], wanted: string[] | null): { ok:
 
 const RECHECK_MESSAGE: Record<WithdrawalRecheck['reason'], string> = {
   record_gone: '고른 임대리스트 기록이 지금은 없어요 — 다시 찾아 골라 주세요.',
-  not_selectable: '고른 기록의 품목이 데스크탑·노트북·모니터가 아니에요 — 다른 기록을 고르거나 "임대리스트에 없는 기기예요"를 체크해 주세요.',
+  not_selectable: '고른 기록의 품목이 반출 대상(데스크탑·노트북·모니터·빔프로젝트·기타주변기기)이 아니에요 — 다른 기록을 고르거나 "임대리스트에 없는 기기예요"를 체크해 주세요.',
   asset_differs: '자산번호가 고른 기록과 달라요 — 다시 찾아 골라 주세요.',
   serial_differs: 'S/N 이 고른 기록과 달라요 — 다시 찾아 골라 주세요.',
   no_common: '자산번호·S/N 이 고른 기록과 이어지지 않아요 — 다시 찾아 골라 주세요.',
@@ -1285,7 +1285,7 @@ export async function previewWithdrawalStock(
   for (let i = 0; i < units.length; i++) {
     const u = (units[i] && typeof units[i] === 'object' ? units[i] : {}) as Record<string, unknown>;
     const label = `${i + 1}번 기기`;
-    if (!isWithdrawalCategory(u.category)) return { ok: false, error: `${label}: 품목(데스크탑·노트북·모니터)을 골라 주세요.` };
+    if (!isWithdrawalCategory(u.category)) return { ok: false, error: `${label}: 품목(데스크탑·노트북·모니터·빔프로젝트·기타주변기기)을 골라 주세요.` };
     const str = (v: unknown, max: number): string | null => {
       if (v === undefined || v === null) return '';
       if (typeof v !== 'string' || v.trim().length > max) return null;

@@ -181,7 +181,7 @@ export default function RentalMatchBox({
                     이 기록이 맞아요
                   </button>
                 ) : (
-                  <span className="wd-cand-off">데스크탑·노트북·모니터가 아니라 고를 수 없어요</span>
+                  <span className="wd-cand-off">반출 대상 품목이 아니라 고를 수 없어요</span>
                 )}
               </div>
             </div>

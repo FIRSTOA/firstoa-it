@@ -72,6 +72,7 @@ export default function ManualFields({
           ))}
         </div>
       </div>
+      {(category === '' || list.length > 0) && (
       <div className="wd-cf-mrow">
         <span className="wd-cf-mlabel">같이 온 것</span>
         <div className="wd-cf-chips">
@@ -87,6 +88,7 @@ export default function ManualFields({
           })}
         </div>
       </div>
+      )}
       {showStock && (
         <div className="wd-cf-mrow wd-stock-row">
           <span className="wd-cf-mlabel">재고 위치</span>

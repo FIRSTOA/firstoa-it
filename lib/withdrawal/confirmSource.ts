@@ -31,7 +31,7 @@ import {
   type ReturnConfirmRawRow,
 } from './confirmLines';
 import { confirmFreshness, findInConfirm, isConfirmId, sortReturnConfirms, type ConfirmFindQuery } from './confirmMatch';
-import { isWithdrawalCategory } from './matchRules';
+import { isConfirmLineCategory } from './matchRules';
 import { pendingConfirmIds, type ProgressReport } from './returnProgress';
 import { serialKey, serialLikePatterns } from './serialKey';
 import { isMissingConfirmColumns, isMissingVoidColumns, isMissingWithdrawalTable } from './store';
@@ -61,7 +61,7 @@ function chunks<T>(list: readonly T[], n: number): T[][] {
 /** 품목 판정(서버) — 데스크탑·노트북·모니터가 아니면 '' (P3 — W3 와 같은 함수) */
 export function confirmCategoryOf(item: string, model: string): WithdrawalCategory | '' {
   const c = rentalItemToCategory(item, model);
-  return isWithdrawalCategory(c) ? c : '';
+  return isConfirmLineCategory(c) ? c : '';
 }
 
 /**

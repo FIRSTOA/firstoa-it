@@ -10,7 +10,7 @@
  */
 
 /** 기기 품목(IT재고 탭 이름 그대로 — W3, 사용자 답 Q1) */
-export type WithdrawalCategory = '데스크탑' | '노트북' | '모니터';
+export type WithdrawalCategory = '데스크탑' | '노트북' | '모니터' | '빔프로젝트' | '기타주변기기';
 
 /** 사진 한 장 — path 는 늘 'withdrawal/<보고 id>/<시각>-<난수>.jpg'(서버가 정함) */
 export type WithdrawalPhoto = { path: string; url: string; at: string };

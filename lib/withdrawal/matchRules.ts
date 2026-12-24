@@ -5,9 +5,20 @@
 import { sameSerialExact, sameSerialKey, serialKey } from './serialKey';
 import type { RentalMatchedBy, WithdrawalCategory } from './types';
 
-const CATEGORY_SET: ReadonlySet<string> = new Set<WithdrawalCategory>(['데스크탑', '노트북', '모니터']);
+const CATEGORY_SET: ReadonlySet<string> = new Set<WithdrawalCategory>(['데스크탑', '노트북', '모니터', '빔프로젝트', '기타주변기기']);
 
-/** 데스크탑·노트북·모니터인지(W3) */
+/** 확인서 줄 전용 품목 셋 — 넓히지 말 것(복합기가 섞여 들어옴) */
+const CONFIRM_LINE_SET: ReadonlySet<string> = new Set<WithdrawalCategory>(['데스크탑', '노트북', '모니터']);
+
+/**
+ * 확인서 줄 전용 — 넓히지 말 것(복합기가 섞여 들어옴).
+ * 데스크탑·노트북·모니터만.
+ */
+export function isConfirmLineCategory(v: unknown): v is WithdrawalCategory {
+  return typeof v === 'string' && CONFIRM_LINE_SET.has(v);
+}
+
+/** 반출 보고 기기 품목인지(데스크탑·노트북·모니터·빔프로젝트·기타주변기기) */
 export function isWithdrawalCategory(v: unknown): v is WithdrawalCategory {
   return typeof v === 'string' && CATEGORY_SET.has(v);
 }

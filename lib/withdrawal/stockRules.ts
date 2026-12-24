@@ -52,7 +52,7 @@ export function isShelfLikeLocation(v: string): boolean {
 // 줄바꿈·탭·제어 문자·줄/문단 구분 문자
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-export const STOCK_LOCATION_REQUIRED_MESSAGE = "모니터 재고 위치를 적어 주세요(예: A1) — 재고를 안 바꾸려면 '재고 안 바꿈'을 골라 주세요";
+export const STOCK_LOCATION_REQUIRED_MESSAGE = "재고 위치(선반)를 적어 주세요(예: A1) — 재고를 안 바꾸려면 '재고 안 바꿈'을 골라 주세요";
 
 /**
  * 재고 위치 검사(S4 + 사용자 답) — 서버(보내기·🔁 위치 넣기·재고 실행)와 화면이 같이 씀. 화면 값을 그대로 쓰지 말고 이 결과(location)를 쓸 것.
@@ -103,7 +103,7 @@ export function resolveStockTarget(u: {
   const c = checkStockLocation(u.category, condition, stored, true);
   if (c.ok) return c;
   if (c.needLocation) {
-    return { ok: false, reason: 'need_location', message: '모니터 위치가 없어요 — 위치(예: A1)를 적고 🔁 재고 다시 넣기를 눌러 주세요.' };
+    return { ok: false, reason: 'need_location', message: '위치가 없어요 — 위치(예: A1)를 적고 🔁 재고 다시 넣기를 눌러 주세요.' };
   }
   return { ok: false, reason: 'error', message: `저장된 재고 위치를 쓸 수 없어요(${c.error}) — 위치를 다시 적고 🔁 재고 다시 넣기를 눌러 주세요.` };
 }

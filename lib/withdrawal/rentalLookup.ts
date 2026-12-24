@@ -428,7 +428,11 @@ function copyWarning(worksReason: string): string {
 /** 품목 판정(W3) — rentalItemToCategory 가 데스크탑·노트북·모니터일 때만 고를 수 있음 */
 export function withCategory(rec: RentalRecord): RentalRecord & { category: WithdrawalCategory | ''; selectable: boolean } {
   const c = rentalItemToCategory(rec.item, rec.model);
-  const category = isWithdrawalCategory(c) ? c : '';
+  let category: WithdrawalCategory | '' = isWithdrawalCategory(c) ? c : '';
+  // 품목명(item)만 다시 확인 — 모델명에 '터치스크린' 이 든 복합기가 빔프로젝트로 읽히는 것 방지
+  const item = String(rec.item ?? '');
+  if (category === '빔프로젝트' && !/빔|프로젝터|PROJECTOR|스크린/.test(item.toUpperCase())) category = '';
+  if (category === '기타주변기기' && item.trim() !== '기타주변기기') category = '';
   return { ...rec, category, selectable: category !== '' };
 }
 

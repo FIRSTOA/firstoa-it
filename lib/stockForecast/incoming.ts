@@ -43,7 +43,7 @@ import type { ForecastCategory, ForecastCategoryTotal, ForecastData, ForecastRow
 export type IncomingLine = {
   lineKey: string;
   /** 영업 품목으로 정한 품목(confirmCategoryOf) */
-  category: WithdrawalCategory;
+  category: ForecastCategory;
   /** 영업 품목 이름 */
   item: string;
   model: string;
@@ -917,7 +917,7 @@ export type ReturnConfirmLines = {
 export function incomingLinesOf(view: { lines: readonly ConfirmLine[] }): IncomingLine[] {
   const out: IncomingLine[] = [];
   for (const l of view.lines) {
-    if (!l.selectable || !l.category) continue;
+    if (!l.selectable || !l.category || !isCat(l.category)) continue;
     out.push({ lineKey: l.lineKey, category: l.category, item: l.item, model: l.model, maker: l.maker, assetId: l.assetId, serial: l.serial });
   }
   return out;
