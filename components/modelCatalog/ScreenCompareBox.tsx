@@ -106,7 +106,9 @@ export default function ScreenCompareBox() {
                 <div className={`mc-card${sum.change > 0 ? ' mc-warn' : ''}`}><span>바뀜</span><b>{sum.change}</b></div>
               </div>
               <p className="mc-muted">
-                기기 {sum.total}대 · 사전 {ok.dictRows}줄(담은 때 {fmtTime(ok.dictAt)}) · 모니터 사양(B) 글자가 다른 줄 {ok.specMismatch}
+                기기 {sum.total}대 ·{' '}
+                {ok.mirrorOff ? '사전은 앱 표만 봐요(시트 사본은 이제 안 읽어요)' : `사전 ${ok.dictRows}줄(담은 때 ${fmtTime(ok.dictAt)})`} · 모니터
+                사양(B) 글자가 다른 줄 {ok.specMismatch}
               </p>
 
               <div className="mc-sc-scroll">

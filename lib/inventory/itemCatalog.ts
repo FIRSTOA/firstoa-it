@@ -256,6 +256,49 @@ export function rawModelOf(row: CatalogRow): string {
   return String(cellAt(row.cells, ITEM_CATALOG_COLS.model).text ?? '');
 }
 
+// ───────── 등록 창이 보는 모양 ─────────
+//
+// ★ 이 두 타입은 **여기(순수 파일)가 원본**입니다 — `itemCatalogSheet.ts`(시트)와
+// `modelDict.ts`(앱 사전) **두 곳이 같은 모양을 만들기** 때문입니다(④ 거울 끊기, 2026-12-24).
+// `modelDict.ts` 는 `itemCatalogSheet.ts` 를 import 하면 안 돼서(그 파일 머리 주석) 여기로 옮겼고,
+// `itemCatalogSheet.ts` 가 다시 내보내므로 예전 import 경로는 그대로 돕니다.
+
+/** 화면으로 보내는 '품목항목' 한 줄 — A·B·C·D·E·Q·R 일곱 칸만(다른 칸은 안 내보냄) */
+export type CatalogRowView = {
+  /** 시트 줄 번호 — **앱 사전에서 만든 줄은 0**(시트 줄이 아님) */
+  rowNumber: number;
+  item: string;
+  maker: string;
+  gubun: string;
+  /** D칸 보이는 글자 */
+  inchText: string;
+  inchFormula: boolean;
+  /** E칸 원문(앞뒤 공백도 그대로 — 그래야 글자가 다른 줄을 눈으로 봄) */
+  model: string;
+  source: string;
+  note: string;
+  /** 앱이 적은 줄(출처 'IT앱' + 비고 꼴) — [인치 고치기] 가 되는 줄 */
+  appRow: boolean;
+};
+
+export type ItemCatalogView = {
+  tab: string;
+  headerRow: number;
+  headerError: 'not_found' | 'ambiguous' | 'bad_cells' | null;
+  headerDetail: string;
+  /** 시트 MATCH 가 찾아 줄 줄(0·1·2+) — 앱 사전이면 그 모델 열쇠로 찾은 줄 */
+  rows: CatalogRowView[];
+  /** 열쇠는 같은데 글자가 달라 MATCH 가 못 찾는 줄 */
+  similar: CatalogRowView[];
+  /** 같은 품목의 최근 줄 하나(글자 관례를 눈으로 보라고) */
+  sample: CatalogRowView | null;
+  /** 새 줄이 들어갈 자리 — **앱 사전이면 0**(줄 자리가 없음) */
+  nextRow: number;
+  rowCount: number;
+  /** 모델 이름에서 보이는 인치 제안(미리 채우지 않음) */
+  suggestInch: number | null;
+};
+
 export type HeaderFind = { ok: true; headerRow: number } | { ok: false; reason: 'not_found' | 'ambiguous'; count: number };
 
 /**

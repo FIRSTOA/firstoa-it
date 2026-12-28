@@ -1,6 +1,6 @@
 -- ==================================================================
 -- 모델 사전(품목항목) — **앱이 원본인 줄** 한 표 `it_model_dict` (2026-12-24)
---   순서표 72번 = 이 파일 전체.
+--   순서표 72번 = 이 파일 **맨 위부터 블록 A 앞까지**(맨 끝 블록 A = 73번은 따로 실행합니다).
 --
 -- 목적(쉬운 말):
 --   "모델 이름 → 화면 인치" 사전에서 **사람이 앱에서 정하거나 새로 넣은 값**만 담습니다.
@@ -35,12 +35,14 @@
 --
 -- 여러 번 실행해도 안전합니다: create table if not exists / create or replace / drop trigger if exists /
 --   검사(check)는 같은 이름으로 지우고 바로 다시 만듦(DO 블록 하나 = 한 트랜잭션 → 검사 없는 틈이 없음).
---   **줄을 넣는 문장이 아예 없습니다** — 두 번 실행해도 같은 줄이 두 번 들어갈 수가 없습니다.
+--   72번 본문에는 **줄을 넣는 문장이 아예 없습니다** — 두 번 실행해도 같은 줄이 두 번 들어갈 수가 없습니다.
+--   (맨 끝 **블록 A = 73번**에는 줄을 넣는 문장이 하나 있습니다 — 그 블록은 "이미 옮겼으면 멈춤"이 두 번째 실행을 막습니다.)
 --   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: 검사·트리거를 같은 이름으로 지우고
 --   바로 다시 만드는 줄과 아래 되돌리기 예시 글자 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
 --   맨 앞 확인에서 **아무것도 바꾸기 전에** 쉬운 말로 멈추는 경우: 같은 이름이 표가 아닌 것(뷰 등)으로 있음 ·
 --   표가 이미 다른 모양으로 있음 · 겹침 막기(유일 열쇠)가 빠진 표가 있음.
--- 데이터를 바꾸는 문장: **없음**(insert·update·delete 0). 기존 표는 한 글자도 건드리지 않습니다.
+-- 데이터를 바꾸는 문장: 72번 본문은 **없음**(insert·update·delete 0). 기존 표는 한 글자도 건드리지 않습니다.
+--   (블록 A = 73번만 insert 한 문장 — update·delete 는 거기에도 없습니다.)
 --
 -- 보안: 다른 it_* 대장과 같은 모델 — RLS 켜고 **정책 없음** + anon·authenticated 권한 회수 → 서버(관리자 키,
 --   service_role)로만. 브라우저가 직접 읽는 길은 없습니다.
@@ -79,10 +81,8 @@
 --   notify pgrst, 'reload schema';
 --   (public.set_updated_at() 함수는 다른 표들도 쓰므로 지우지 않습니다. it_stock_model_screen 도 그대로 둡니다.)
 --
--- 다음에 할 일(여기서 하지 않는 것 — 설계 §6 ④):
---   시트 사본(거울)을 끊을 때 "거울 → 이 표로 한 번 옮기기" SQL 이 따로 필요합니다.
---   그때는 **`insert … select … on conflict (model_key) do nothing`** 으로(앱이 정한 줄을 시트 값으로 덮지 않게) +
---   "이미 옮겼으면 멈춤" 블록을 꼭 넣을 것(2026-12-19 소모품 사고와 같은 모양).
+-- 다음에 할 일 → **끝났습니다**: 맨 끝 **블록 A(순서표 73번, 2026-12-28)** 가 "거울 → 이 표로 한 번 옮기기" 입니다.
+--   옮긴 뒤 `MODEL_DICT_USE_MIRROR = false` 를 배포하면 앱이 구글시트 '품목항목' 탭을 더는 읽지 않습니다.
 -- ==================================================================
 
 
@@ -321,4 +321,177 @@ select 4, 'service_role 은 읽기·넣기·고치기만(지우기 없음 — �
                    where c.oid = to_regclass('public.it_model_dict')
                      and ro.rolname = 'service_role')
             then '맞음' else '팀장에게 알려 주세요' end
+ order by 1;
+
+
+-- ==================================================================
+-- 블록 A (2026-12-28) — 거울 한 번 옮기기: 구글시트 '품목항목' 사본(it_stock_model_screen) → 앱 사전(it_model_dict)
+--   순서표 73번 = 이 블록(위 72번 본문은 한 글자도 안 바뀜).
+--
+-- 목적(쉬운 말):
+--   지금은 모델 → 인치 사전을 **두 군데**서 봅니다 — 앱 줄(이 표)이 먼저, 없으면 구글시트 사본.
+--   이 블록은 시트 사본에 있는 줄을 **앱 표로 한 번 베껴 옮깁니다.** 옮기고 나면 앱 표 하나만 보면 되므로
+--   앱이 구글시트 '품목항목' 탭을 **더는 읽지 않아도** 됩니다(사용자 결정 2026-12-18 "구글시트는 연동을 끊을거야").
+--
+--   ★ 옮긴 뒤 **코드 스위치를 꺼야** 실제로 끊깁니다:
+--     lib/inventory/itemCatalogConfig.ts 의 `MODEL_DICT_USE_MIRROR = false` (팀장이 한 줄 커밋 + 배포)
+--     — 그 전까지는 두 군데를 다 보고, 앱 줄이 이기므로 **보이는 값은 달라지지 않습니다.**
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase**(서울) SQL Editor 입니다. !!
+--
+-- 실행 방법: SQL Editor → New query 에 **이 블록만** 붙여넣고 Run, **한 번**.
+--
+-- 먼저 있어야 하는 것: 57번(시트 사본 `it_stock_model_screen`) · 72번(앱 사전 `it_model_dict`). 둘 다 ✅.
+--   하나라도 없으면 **아무것도 바꾸지 않고** 쉬운 말로 멈춥니다.
+--   옮기기 전에 사본이 낡지 않았는지 보려면 앱 화면 `재고관리 › 재고 DB 옮기기` 의 마지막 담기 시각을 보세요.
+--
+-- ★ 데이터를 바꾸는 문장이 **있습니다**(이 파일에서 유일) — insert 한 문장.
+--   update·delete 는 **없습니다.** 기존 줄은 한 글자도 안 바뀝니다.
+--
+-- 두 번 실행하면: **맨 앞에서 멈춥니다**(아래 "이미 옮겼으면 멈춤"). 옮긴 줄은 `created_by='시트 옮기기'` 로 표가 납니다.
+--   (멈춤이 없어도 `on conflict (model_key) do nothing` 이 중복을 막지만, 2026-12-19 소모품 42건 사고와 같은 모양을
+--    두 겹으로 막습니다.) insert 는 한 문장이라 중간에 실패하면 **한 줄도 안 들어갑니다** — 그때는 그대로 다시 실행하면 됩니다.
+--
+-- 사람이 앱에서 이미 정한 줄은 **절대 안 덮습니다**(`on conflict (model_key) do nothing`).
+--
+-- 옮기는 줄의 조건(하나라도 안 맞으면 건너뜀 — 아래 확인 select 가 까닭별로 세어 보여 줍니다):
+--   · 시트에서 사라지지 않은 줄(removed_at is null)
+--   · 품목이 '모니터' 또는 '노트북'(앱 표 검사 it_model_dict_item_ok 가 이 둘만 받음 — 인치가 뜻 있는 품목)
+--   · 인치(D칸)가 **숫자 꼴**이고 10~110 · 소수 한 자리까지(앱 itemCatalog.checkInch 와 같은 규칙).
+--     '24인치' 같은 글자·빈칸·범위 밖은 **짐작하지 않고 건너뜁니다**(실측 36줄쯤이 글자).
+--   · 모델명이 비지 않고 200자 이내 · 찾기 열쇠가 비지 않고 200자 이내
+--   · 같은 모델이 여러 줄이면 **시트 위 줄**(sheet_row 작은 쪽) 하나만 — 지금 시트 수식 MATCH 가 쓰는 값과 같습니다.
+--     (다만 위 줄 인치가 글자이고 아래 줄만 숫자이면 **아래 줄** 값이 옮겨집니다 — 옮긴 뒤 `품목항목` 화면에서 눈으로 보세요)
+--
+-- 옮긴 줄에 적히는 값: state='use' · why='구글시트 품목항목에서 한 번 옮김(SQL 순서표 73번)' ·
+--   decided_from=그 시트 줄 번호(근거) · created_by=updated_by='시트 옮기기'.
+--   제조사가 100자를 넘으면 그 칸만 비웁니다(계산에 안 쓰는 칸 — 줄 자체는 옮깁니다).
+--
+-- 되돌리기(롤백) — **실행 금지: 예시입니다.** 팀장 확인 + sql-review 뒤에만.
+--   !! 사람이 앱에서 정한 줄까지 지우지 않도록 `created_by='시트 옮기기'` 로 좁혀야 합니다.
+--   !! 되돌리기 전에 **스위치부터**: `MODEL_DICT_USE_MIRROR = true` 로 되돌려 배포할 것(안 하면 사전이 통째로 빕니다).
+--   !! service_role 에는 delete 권한이 없습니다 — Supabase 대시보드(소유자)로만 됩니다.
+--   delete from public.it_model_dict where created_by = '시트 옮기기' and updated_by = '시트 옮기기';
+-- ==================================================================
+
+do $$
+declare
+  n_moved integer := 0;
+begin
+  if to_regclass('public.it_model_dict') is null then
+    raise exception '앱 사전 표 it_model_dict 이(가) 없어요 — SQL 순서표 72번을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  if to_regclass('public.it_stock_model_screen') is null then
+    raise exception '시트 사본 표 it_stock_model_screen 이(가) 없어요 — SQL 순서표 57번을 먼저 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  -- 이미 옮겼으면 멈춤(두 번 옮겨 숫자가 흔들리지 않게)
+  if exists (select 1 from public.it_model_dict where created_by = '시트 옮기기') then
+    raise exception '이미 한 번 옮겼어요 — 아무것도 바꾸지 않았어요. 정말 다시 해야 하면 팀장에게 알려 주세요.';
+  end if;
+
+  with src as (
+    select
+      m.sheet_row,
+      m.model_raw,
+      m.model_key as match_key,
+      m.item,
+      m.maker,
+      -- CASE 는 앞 조건이 맞을 때만 뒤를 계산합니다 — 글자가 든 칸을 숫자로 바꾸려다 멈추는 일이 없게
+      case when m.screen ~ '^[0-9]{1,3}(\.[0-9])?$' then m.screen::numeric(4,1) end as inch
+    from public.it_stock_model_screen m
+    where m.removed_at is null
+      and m.item in ('모니터', '노트북')
+      and btrim(m.model_raw) <> ''
+      and char_length(m.model_raw) <= 200
+      and m.model_key <> ''
+      and char_length(m.model_key) <= 200
+  ),
+  ok as (
+    select
+      -- 앱 유일 열쇠 = catalogModelKey(모델명): NFKC · 겹친 공백 하나 · 앞뒤 공백 뗌 · 소문자
+      --   (lib/inventory/itemCatalog.ts 와 같은 규칙 — 그 파일이 원본입니다)
+      lower(btrim(regexp_replace(normalize(s.model_raw, NFKC), '\s+', ' ', 'g'))) as model_key,
+      s.match_key,
+      s.model_raw,
+      s.item,
+      s.inch,
+      case when char_length(s.maker) <= 100 then s.maker else '' end as maker,
+      case when s.sheet_row between 1 and 1000000 then s.sheet_row end as decided_from
+    from src s
+    where s.inch is not null
+      and s.inch >= 10
+      and s.inch <= 110
+  )
+  insert into public.it_model_dict
+    (model_key, match_key, model_raw, item, inch, maker, state, why, decided_from, created_by, updated_by)
+  select distinct on (o.model_key)
+    o.model_key,
+    o.match_key,
+    o.model_raw,
+    o.item,
+    o.inch,
+    o.maker,
+    'use',
+    '구글시트 품목항목에서 한 번 옮김(SQL 순서표 73번)',
+    o.decided_from,
+    '시트 옮기기',
+    '시트 옮기기'
+  from ok o
+  where o.model_key <> ''
+    and char_length(o.model_key) <= 200
+  -- 같은 모델이 여러 줄이면 **시트 위 줄**이 이깁니다(시트 수식 MATCH 와 같은 눈)
+  order by o.model_key, o.decided_from nulls last
+  on conflict (model_key) do nothing;
+
+  get diagnostics n_moved = row_count;
+  raise notice '옮긴 줄: % 줄', n_moved;
+end
+$$;
+
+notify pgrst, 'reload schema';
+
+
+-- ------------------------------------------------------------------
+-- 확인 — 개수만(모델명·사람 이름은 한 글자도 안 보여 줍니다).
+--   2번이 이번에 옮긴 줄, 5~8번은 "왜 안 옮겼나" 까닭별 줄 수입니다(0 이 아니어도 정상 — 위 조건 설명 참고).
+--   숫자 맞춰 보기: 4번 = 2번 + 5번 + 6번 + 7번 + 8번 (겹치는 줄이 있어 딱 맞지 않을 수 있습니다)
+-- ------------------------------------------------------------------
+select 1 as "순서", '앱 사전에 들어간 줄(전체)' as "무엇",
+       (select count(*) from public.it_model_dict) as "줄 수"
+union all
+select 2, '그중 이번에 시트에서 옮긴 줄',
+       (select count(*) from public.it_model_dict where created_by = '시트 옮기기')
+union all
+select 3, '사람이 앱에서 정한 줄(안 덮음)',
+       (select count(*) from public.it_model_dict where created_by <> '시트 옮기기')
+union all
+select 4, '시트 사본 살아 있는 줄(전체)',
+       (select count(*) from public.it_stock_model_screen where removed_at is null)
+union all
+select 5, '안 옮김 — 품목이 모니터·노트북이 아님',
+       (select count(*) from public.it_stock_model_screen
+         where removed_at is null and item not in ('모니터', '노트북'))
+union all
+select 6, '안 옮김 — 인치 칸이 숫자가 아니거나 범위 밖(짐작 안 함)',
+       (select count(*) from public.it_stock_model_screen
+         where removed_at is null and item in ('모니터', '노트북')
+           -- CASE 로 감싸 **숫자 꼴일 때만** 숫자로 바꿉니다(평가 순서에 기대지 않게 — 위 insert 와 같은 방식)
+           and coalesce(case when screen ~ '^[0-9]{1,3}(\.[0-9])?$' then screen::numeric end, -1) not between 10 and 110)
+union all
+select 7, '안 옮김 — 모델명이 비었거나 너무 김',
+       (select count(*) from public.it_stock_model_screen
+         where removed_at is null and item in ('모니터', '노트북')
+           and (btrim(model_raw) = '' or char_length(model_raw) > 200 or model_key = '' or char_length(model_key) > 200))
+union all
+select 8, '안 옮김 — 같은 모델이 여러 줄이라 하나만 옮김(겹친 줄)',
+       (select coalesce(sum(d.c - 1), 0) from (
+          select lower(btrim(regexp_replace(normalize(model_raw, NFKC), '\s+', ' ', 'g'))) as k, count(*) as c
+            from public.it_stock_model_screen
+           where removed_at is null and item in ('모니터', '노트북')
+             and btrim(model_raw) <> '' and char_length(model_raw) <= 200
+             and model_key <> '' and char_length(model_key) <= 200
+             and coalesce(case when screen ~ '^[0-9]{1,3}(\.[0-9])?$' then screen::numeric end, -1) between 10 and 110
+           group by 1
+         ) d where d.c > 1)
  order by 1;

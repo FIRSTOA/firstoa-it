@@ -10,6 +10,7 @@ import { requireUser } from '@/lib/auth/session';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 import { isStockStoreError, readModelScreenRows, readSyncState } from '@/lib/inventory/assetStore';
+import { MODEL_DICT_USE_MIRROR } from '@/lib/inventory/itemCatalogConfig';
 import { toCatalogLine, type CatalogLine } from '@/lib/inventory/modelCatalogView';
 
 export type ModelCatalogResult =
@@ -18,6 +19,11 @@ export type ModelCatalogResult =
       lines: CatalogLine[];
       /** 마지막으로 시트에서 담은 시각(없으면 줄 갱신 시각 중 가장 늦은 것) — ISO */
       syncedAt: string | null;
+      /**
+       * ④ 거울 끊김(`MODEL_DICT_USE_MIRROR` false) — 이 표는 **더 안 담깁니다**(멈춘 옛 사본).
+       * 화면이 "하루 한 번 담아요" 라고 말하면 거짓입니다.
+       */
+      mirrorOff: boolean;
     }
   | { ok: false; code: 'not_same_site' | 'not_configured' | 'no_table' | 'db_error'; message: string };
 
@@ -34,11 +40,15 @@ export async function loadModelCatalog(): Promise<ModelCatalogResult> {
   try {
     const rows = await readModelScreenRows();
     let syncedAt: string | null = null;
-    try {
-      const st = await readSyncState();
-      syncedAt = st?.last_success_at ?? null;
-    } catch {
-      syncedAt = null;
+    // ④ 거울을 끊으면 담기 성공 시각은 **기기 줄** 시각이라 이 표와 상관없습니다
+    //   (멈춘 사본에 오늘 시각이 붙어 "방금 담았다"로 보임) → 줄 갱신 시각 중 가장 늦은 것만 씁니다.
+    if (MODEL_DICT_USE_MIRROR) {
+      try {
+        const st = await readSyncState();
+        syncedAt = st?.last_success_at ?? null;
+      } catch {
+        syncedAt = null;
+      }
     }
     if (!syncedAt) {
       for (const r of rows) {
@@ -47,7 +57,7 @@ export async function loadModelCatalog(): Promise<ModelCatalogResult> {
       }
     }
     console.info(`${TAG} code=ok rows=${rows.length} ms=${Date.now() - t0}`);
-    return { ok: true, lines: rows.map(toCatalogLine), syncedAt };
+    return { ok: true, lines: rows.map(toCatalogLine), syncedAt, mirrorOff: !MODEL_DICT_USE_MIRROR };
   } catch (err) {
     if (isStockStoreError(err)) {
       console.warn(`${TAG} code=${err.missingTable ? 'no_table' : 'db_error'} ms=${Date.now() - t0}`);

@@ -47,6 +47,8 @@ type DialogState = { isNew: boolean; appRow: ModelDictRow | null; seed: ModelDic
 export default function ModelCatalogPage() {
   const [lines, setLines] = useState<CatalogLine[] | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  // ④ 거울 끊김 — 아래 표가 **멈춘 옛 사본**이라 "하루 한 번 담아요" 가 거짓이 됩니다
+  const [mirrorOff, setMirrorOff] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [query, setQuery] = useState('');
@@ -71,6 +73,7 @@ export default function ModelCatalogPage() {
       if (cat.ok) {
         setLines(cat.lines);
         setSyncedAt(cat.syncedAt);
+        setMirrorOff(cat.mirrorOff);
       } else {
         setError(cat.message);
       }
@@ -191,7 +194,16 @@ export default function ModelCatalogPage() {
           인치를 고치거나 새 모델을 넣으면 <b>앱에만</b> 저장돼요(구글시트에는 안 써요). 앱에서 정한 값이 시트 사본을 이겨요.
         </p>
         <p className="mc-muted">
-          아래 표는 하루 한 번 시트에서 담아 둔 <b>사본</b>이에요 · 마지막으로 담은 때: <b>{fmtTime(syncedAt)}</b>
+          {mirrorOff ? (
+            <>
+              아래 표는 구글시트에서 담아 뒀던 <b>옛 사본</b>이에요 — 이제 더 담지 않아요(사전은 <b>앱에서 정한 줄</b>이 원본이에요) · 마지막으로
+              담은 때: <b>{fmtTime(syncedAt)}</b>
+            </>
+          ) : (
+            <>
+              아래 표는 하루 한 번 시트에서 담아 둔 <b>사본</b>이에요 · 마지막으로 담은 때: <b>{fmtTime(syncedAt)}</b>
+            </>
+          )}
         </p>
       </div>
 

@@ -20,14 +20,25 @@ import {
   readModelScreenRows,
   upsertModelDictRow,
   type ModelDictRow,
+  type ModelScreenRow,
 } from '@/lib/inventory/assetStore';
 import {
   catalogModelKey,
   checkInch,
+  formatInch,
+  guessInchFromModel,
   isItemCatalogCategory,
   sheetMatchKey,
+  type CatalogRowView,
+  type ItemCatalogCategory,
+  type ItemCatalogView,
 } from '@/lib/inventory/itemCatalog';
-import { MODEL_DICT_LOG_TAG, MODEL_DICT_WHY_MAX } from '@/lib/inventory/itemCatalogConfig';
+import {
+  ITEM_CATALOG_SOURCE,
+  MODEL_DICT_LOG_TAG,
+  MODEL_DICT_USE_MIRROR,
+  MODEL_DICT_WHY_MAX,
+} from '@/lib/inventory/itemCatalogConfig';
 import {
   buildModelDict,
   dictRowFromApp,
@@ -50,10 +61,19 @@ export type LoadedModelDict = {
   appFailed: boolean;
   /** 앱 표가 아직 없나(SQL 72번 전) */
   appNoTable: boolean;
+  /**
+   * ④ 거울 끊김(`MODEL_DICT_USE_MIRROR` false) — 시트 사본을 **읽지 않았습니다**.
+   * 그래서 `mirrorRows` 0 · `latestAt` null 이 **담기 실패가 아닙니다** — 화면 글을 이 칸으로 가르세요.
+   */
+  mirrorOff: boolean;
 };
 
 export async function readModelDict(): Promise<LoadedModelDict> {
-  const [rows, app] = await Promise.all([readModelScreenRows(), readModelDictRows()]);
+  // ④ 거울이 끊기면 시트 사본 표를 **부르지 않습니다**(Supabase 왕복 1번 줄어듦)
+  const [rows, app] = await Promise.all([
+    MODEL_DICT_USE_MIRROR ? readModelScreenRows() : Promise.resolve([] as ModelScreenRow[]),
+    readModelDictRows(),
+  ]);
 
   const src: DictSourceRow[] = [];
   let latestAt: string | null = null;
@@ -77,6 +97,81 @@ export async function readModelDict(): Promise<LoadedModelDict> {
     appRows,
     appFailed: app.kind === 'failed',
     appNoTable: app.kind === 'no_table',
+    mirrorOff: !MODEL_DICT_USE_MIRROR,
+  };
+}
+
+// ───────── 등록 창이 보는 '지금 적혀 있는 값'(④ 거울 끊은 뒤) ─────────
+//
+// 거울이 켜져 있는 동안은 `itemCatalogSheet.readItemCatalogView`(구글시트 1회)가 같은 모양을 만듭니다.
+// 끊은 뒤에는 **앱 사전 한 번**만 읽어 같은 모양으로 채웁니다 — 구글 호출 0.
+// 시트 줄 번호가 없으므로 `rowNumber`·`nextRow` 는 0 이고, 화면은 줄 번호를 글에 쓰지 않습니다.
+
+/** 앱 사전으로 만든 뷰의 탭 이름 — 사람에게는 '시트 품목항목' 이 아니라 '모델 사전' 입니다 */
+export const DICT_VIEW_TAB = '모델 사전';
+
+export type DictCatalogViewResult = { ok: true; view: ItemCatalogView } | { ok: false; code: 'db_error' };
+
+function viewRowOf(r: ModelDictRow): CatalogRowView {
+  return {
+    rowNumber: 0, // 앱 사전 줄 — 시트 줄 번호가 없습니다(화면 글에 쓰지 말 것)
+    item: r.item,
+    maker: r.maker,
+    gubun: '',
+    inchText: r.state === 'use' && r.inch != null ? formatInch(r.inch) : '',
+    inchFormula: false,
+    model: r.modelRaw,
+    source: ITEM_CATALOG_SOURCE,
+    note: r.why,
+    appRow: true,
+  };
+}
+
+/**
+ * 그 모델이 **앱 사전**에 있는지(있으면 인치가 적혀 있는지 · 글자만 다른 줄이 있는지)를 등록 창 모양으로.
+ * 읽기만 — 구글시트·다른 표 호출 0.
+ * 'off'·'no_table'(SQL 72번 전)은 **빈 사전**으로 보고 뷰를 만듭니다(등록 자체는 그쪽 가드가 막습니다).
+ */
+export async function buildDictCatalogView(input: {
+  model: string;
+  category: ItemCatalogCategory;
+}): Promise<DictCatalogViewResult> {
+  const r = await readModelDictRows();
+  if (r.kind === 'failed') return { ok: false, code: 'db_error' };
+  const all = r.kind === 'ok' ? r.rows : [];
+
+  // 담기·조회(`deriveScreenInch`)와 **같은 열쇠**로 찾습니다
+  const model = tidySpace(text(input.model, MODEL_MAX));
+  const matchKey = sheetMatchKey(model);
+  const looseKey = catalogModelKey(model);
+
+  const rows = matchKey === '' ? [] : all.filter((x) => x.matchKey === matchKey);
+  const hit = new Set(rows.map((x) => x.id));
+  // '글자만 다른 같은 모델' = 유일 열쇠(`model_key`)가 같은 줄 → 그대로 새로 넣으면 서버가 'exists' 로 거절합니다.
+  //   저장된 열쇠를 그대로 봅니다(그 열쇠가 겹침 막기의 기준이라 — 다시 계산하지 않음).
+  const similar = looseKey === '' ? [] : all.filter((x) => !hit.has(x.id) && x.modelKey === looseKey);
+
+  let sample: ModelDictRow | null = null;
+  for (const x of all) {
+    if (x.item !== input.category) continue;
+    if (x.state !== 'use' || x.inch == null) continue;
+    if (!sample || x.updatedAt > sample.updatedAt) sample = x;
+  }
+
+  return {
+    ok: true,
+    view: {
+      tab: DICT_VIEW_TAB,
+      headerRow: 1,
+      headerError: null,
+      headerDetail: '',
+      rows: rows.map(viewRowOf),
+      similar: similar.map(viewRowOf),
+      sample: sample ? viewRowOf(sample) : null,
+      nextRow: 0,
+      rowCount: all.length,
+      suggestInch: guessInchFromModel(model, input.category),
+    },
   };
 }
 

@@ -29,9 +29,17 @@ import {
   textAt,
   type CatalogCell,
   type CatalogRow,
+  type CatalogRowView,
   type CatalogWrite,
   type ItemCatalogCategory,
+  type ItemCatalogView,
 } from './itemCatalog';
+
+/**
+ * 등록 창이 보는 모양 — **원본은 순수 파일 `itemCatalog.ts`** 이고 여기서 다시 내보내기만 합니다
+ * (④ 거울 끊기 뒤에는 `modelDict.ts` 가 앱 사전으로 같은 모양을 만듭니다 — 그 파일은 이 파일을 import 하면 안 됩니다).
+ */
+export type { CatalogRowView, ItemCatalogView };
 
 /**
  * IT재고 워크북 '품목항목' 탭(모델 사전) **읽기 1번 / 쓰기 1번** — 이 파일이 그 탭을 건드리는 유일한 곳.
@@ -236,23 +244,6 @@ async function readTab(): Promise<CatalogSnapshot> {
   return { sheetId, rowCount, headerRow, headerError, headerDetail, rows };
 }
 
-/** 화면으로 보내는 '품목항목' 한 줄 — A·B·C·D·E·Q·R 일곱 칸만(다른 칸은 안 내보냄) */
-export type CatalogRowView = {
-  rowNumber: number;
-  item: string;
-  maker: string;
-  gubun: string;
-  /** D칸 보이는 글자 */
-  inchText: string;
-  inchFormula: boolean;
-  /** E칸 원문(앞뒤 공백도 그대로 — 그래야 글자가 다른 줄을 눈으로 봄) */
-  model: string;
-  source: string;
-  note: string;
-  /** 앱이 적은 줄(출처 'IT앱' + 비고 꼴) — [인치 고치기] 가 되는 줄 */
-  appRow: boolean;
-};
-
 function viewOf(row: CatalogRow): CatalogRowView {
   const source = textAt(row, ITEM_CATALOG_COLS.source);
   const note = textAt(row, ITEM_CATALOG_COLS.note);
@@ -269,24 +260,6 @@ function viewOf(row: CatalogRow): CatalogRowView {
     appRow: source === ITEM_CATALOG_SOURCE && isAppNote(note),
   };
 }
-
-export type ItemCatalogView = {
-  tab: string;
-  headerRow: number;
-  headerError: 'not_found' | 'ambiguous' | 'bad_cells' | null;
-  headerDetail: string;
-  /** 시트 MATCH 가 찾아 줄 줄(0·1·2+) */
-  rows: CatalogRowView[];
-  /** 열쇠는 같은데 글자가 달라 MATCH 가 못 찾는 줄 */
-  similar: CatalogRowView[];
-  /** 같은 품목의 최근 줄 하나(글자 관례를 눈으로 보라고) */
-  sample: CatalogRowView | null;
-  /** 새 줄이 들어갈 자리 */
-  nextRow: number;
-  rowCount: number;
-  /** 모델 이름에서 보이는 인치 제안(미리 채우지 않음) */
-  suggestInch: number | null;
-};
 
 /**
  * 창을 열 때 **한 번** — 그 모델 줄이 있는지/D가 비었는지/줄이 둘인지/머리줄이 이상한지. 쓰기는 안 함.

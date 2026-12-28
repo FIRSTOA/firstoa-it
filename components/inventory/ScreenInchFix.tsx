@@ -39,6 +39,7 @@ const STATE_LABEL: Record<ScreenFixGroup['state'], string> = {
  */
 const CODE_TEXT: Record<ScreenActionCode, string> = {
   not_same_site: '이 앱 화면에서만 할 수 있어요.',
+  // 거울 꺼짐(④) 뒤에는 안 옴 — 시트 설정 확인은 거울이 켜진 읽기 쪽에만 있습니다
   off: '지금은 구글시트 연동 중이 아니라 지금 적혀 있는 값을 보여 주지 못해요.',
   not_configured: '구글시트 설정이 없어 지금 적혀 있는 값을 읽지 못해요. 개발 담당에게 알려 주세요.',
   bad_category: '모니터·노트북만 인치를 넣을 수 있어요.',
@@ -49,8 +50,10 @@ const CODE_TEXT: Record<ScreenActionCode, string> = {
   exists: '이미 있는 모델이에요 — 품목항목 화면에서 고쳐 주세요.',
   changed: '그 사이 누가 이 모델을 고쳤어요. 창을 닫고 다시 열어 주세요.',
   db_error: '앱 사전에 저장하지 못했어요 — 아무것도 안 바뀌었어요. 잠시 뒤 다시 눌러 주세요.',
+  // 거울 꺼짐(④) 뒤에는 안 옴 — 시트에서 '지금 값'을 읽을 때만 나던 값
   bad_header: "시트 ‘품목항목’ 표 모양이 바뀌었어요 — 지금 적혀 있는 값을 못 봐요. 개발 담당에게 알려 주세요.",
   invalid: '값이 맞지 않아 아무것도 저장하지 않았어요. 창을 닫고 다시 열어 주세요.',
+  // 거울 꺼짐(④) 뒤에는 안 옴 — 아래 둘도 시트 읽기에서만 나던 값
   quota: '지금 구글시트가 바빠요(읽기 한도) — 1분쯤 뒤에 다시 열어 주세요.',
   sheet: '지금 적혀 있는 값을 읽지 못했어요 — 잠시 뒤 다시 해 주세요.',
   // ↓ 여기부터 여섯은 **시트에 쓰던 때(③ 전)만** 나던 값 — 지금은 안 옵니다(되돌릴 때를 위해 남겨 둠)
@@ -94,6 +97,9 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   const done = Boolean(result?.ok);
   const view = load && load.ok ? load.view : null;
   const writeOff = load && load.ok && !load.writeEnabled;
+  // ④ 거울을 끊으면 `view` 가 **시트 '품목항목' 이 아니라 앱 사전**입니다 → 글에서 "시트"라고 말하면 거짓이고,
+  //   앱 사전 줄은 `rowNumber` 가 0 이라 "줄 n" 을 쓰면 안 됩니다.
+  const mirrorOff = Boolean(load && load.ok && load.mirrorOff);
   const headerBad = Boolean(view?.headerError);
   const suggest = view?.suggestInch ?? target.suggestInch;
 
@@ -108,18 +114,31 @@ function RegisterDialog({ target, onClose, onDone }: { target: Target; onClose: 
   let fillRow: number | null = null;
   if (view) {
     if (view.rows.length > 1) {
-      rowNote = "시트 ‘품목항목’ 에 같은 모델 줄이 둘 이상이에요 — 어느 줄이 맞는지는 품목항목 화면에서 정해 주세요.";
+      rowNote = mirrorOff
+        ? '모델 사전에 같은 모델 줄이 둘 이상이에요 — 어느 줄이 맞는지는 품목항목 화면에서 정해 주세요.'
+        : "시트 ‘품목항목’ 에 같은 모델 줄이 둘 이상이에요 — 어느 줄이 맞는지는 품목항목 화면에서 정해 주세요.";
       canWrite = false;
     } else if (view.rows.length === 0 && view.similar.length > 0) {
-      rowNote = `시트에 글자만 조금 다른 같은 모델(줄 ${view.similar[0].rowNumber})이 있어요 — 품목항목 화면에서 확인해 주세요.`;
+      const s = view.similar[0];
+      rowNote = mirrorOff
+        ? `모델 사전에 글자만 조금 다른 같은 모델(${s.model.trim() || s.model})이 있어요 — 품목항목 화면에서 확인해 주세요.`
+        : `시트에 글자만 조금 다른 같은 모델(줄 ${s.rowNumber})이 있어요 — 품목항목 화면에서 확인해 주세요.`;
       canWrite = false;
     } else if (view.rows.length === 1) {
       const r = view.rows[0];
       if (r.inchFormula) {
+        // 앱 사전 줄은 수식이 없어 이 갈래는 거울이 켜진 동안만 납니다
         rowNote = '시트 그 줄의 인치 칸이 수식이에요 — 품목항목 화면에서 확인해 주세요.';
         canWrite = false;
       } else if (r.inchText.trim() !== '') {
-        rowNote = `시트에 이미 인치(${r.inchText})가 적혀 있어요 — 여기서 넣을 게 없어요. 바꾸려면 품목항목 화면에서 고쳐 주세요.`;
+        rowNote = mirrorOff
+          ? `모델 사전에 이미 인치(${r.inchText})가 적혀 있어요 — 여기서 넣을 게 없어요. 바꾸려면 품목항목 화면에서 고쳐 주세요.`
+          : `시트에 이미 인치(${r.inchText})가 적혀 있어요 — 여기서 넣을 게 없어요. 바꾸려면 품목항목 화면에서 고쳐 주세요.`;
+        canWrite = false;
+      } else if (mirrorOff) {
+        // 앱 사전에 줄은 있는데 인치가 비었다 = `state:'off'`(이 모델은 인치 없음)로 정해 둔 줄.
+        // 그대로 [등록]하면 서버가 'exists' 로 거절하므로 미리 막고 고치는 길을 알려 줍니다.
+        rowNote = '모델 사전에 이 모델 줄이 있는데 「인치 없음」으로 정해져 있어요 — 바꾸려면 품목항목 화면에서 고쳐 주세요.';
         canWrite = false;
       } else {
         fillRow = r.rowNumber;

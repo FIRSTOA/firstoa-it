@@ -482,6 +482,13 @@ export type InventoryImportCode = (typeof INVENTORY_IMPORT_CODES)[number];
 /** 모델 사전 탭 이름 — 로그·결과 표에서 품목(탭) 이름과 나란히 쓰는 글자 */
 export const STOCK_MODEL_TAB_LABEL = '품목항목';
 
+/**
+ * ④ 거울 끊기 — '품목항목' 탭을 **일부러 안 읽었다**는 표시(`InventoryImportTab.code`).
+ * `MODEL_DICT_USE_MIRROR` 가 false 일 때만 납니다. **읽기 실패(`read_fail`·`quota`·`no_sheet`)와 섞지 마세요** —
+ * 화면이 "못 읽은 탭이 있어요" 로 알리면 사람이 고칠 것이 있다고 오해합니다.
+ */
+export const INVENTORY_TAB_MIRROR_OFF = 'mirror_off';
+
 // ───────── ② 화면이 앱 DB 를 읽게 — 화면 목록·칸 묶음 (2026-12-17 M0-C) ─────────
 //
 // 설계 docs/tasks/2026-12-17-inventory-read-from-db.md §4-1(R2 되돌리기 두 겹) · §4-6(전송량).

@@ -6,6 +6,7 @@ import 'server-only';
  * ── 이 파일이 하는 일 ──
  *   ⓐ IT재고 5탭을 `listAllAssets()` 로 **한 번** 읽고(= 구글 읽기 1회)
  *   ⓑ '품목항목'(모델 → 인치) 탭을 `readItemCatalogAllRows()` 로 **한 번** 읽어
+ *      — ④ 거울을 끊으면(`MODEL_DICT_USE_MIRROR` false) 이 ⓑ 는 **부르기 전에 건너뜁니다**(탭 결과 code `mirror_off`).
  *   ⓒ 앱 DB 세 표(lib/inventory/assetStore.ts)에 담습니다.
  *
  * ── 하지 않는 일(지킬 것) ──
@@ -30,6 +31,7 @@ import {
   INVENTORY_IMPORT_GAP_MS,
   INVENTORY_IMPORT_WRITE_GAP_MS,
   INVENTORY_LOG_TAG,
+  INVENTORY_TAB_MIRROR_OFF,
   STOCK_MODEL_TAB_LABEL,
   STOCK_SHEET_FIRST_DATA_ROW,
   type InventoryImportCode,
@@ -58,6 +60,7 @@ import {
 } from './assetStore';
 import { tidySpace } from './derive';
 import { sheetMatchKey } from './itemCatalog';
+import { MODEL_DICT_USE_MIRROR } from './itemCatalogConfig';
 import {
   isItemCatalogSheetConfigured,
   isItemCatalogWriteRefused,
@@ -76,7 +79,10 @@ export type ImportTrigger = 'manual' | 'cron' | 'auto' | 'write';
 export type InventoryImportTab = {
   tab: string;
   ok: boolean;
-  /** 못 읽었을 때의 까닭 글자('' = 괜찮음) — quota · read_fail · header_changed · no_sheet · skipped */
+  /**
+   * 못 읽었을 때의 까닭 글자('' = 괜찮음) — quota · read_fail · header_changed · no_sheet · skipped ·
+   * **mirror_off**(④ 거울 끊김 — 일부러 안 읽음. 화면이 "못 읽은 탭"으로 알리지 말 것: `INVENTORY_TAB_MIRROR_OFF`)
+   */
   code: string;
   /** 시트에서 읽은 줄 수(못 읽었으면 0) */
   rows: number;
@@ -267,7 +273,8 @@ function sumCounts(
   }
   if (modelTab) {
     counts.models = modelTab.added + modelTab.updated;
-    if (!modelTab.ok) counts.skippedTabs += 1;
+    // ④ 거울 끊기(mirror_off)는 **일부러 안 읽은 것**이라 "못 읽은 탭"으로 세지 않습니다
+    if (!modelTab.ok && modelTab.code !== INVENTORY_TAB_MIRROR_OFF) counts.skippedTabs += 1;
   }
   return counts;
 }
@@ -556,6 +563,9 @@ async function readExistingDigests(
 /** '품목항목' 탭 담기 — 못 읽어도 기기 줄 담기는 그대로 성공으로 둡니다(그 탭만 ok:false) */
 async function importModelScreen(runId: string): Promise<InventoryImportTab> {
   const tab = blankTab(STOCK_MODEL_TAB_LABEL);
+  // ④ 거울 끊기 — 사전은 앱 표(`it_model_dict`)가 원본이라 시트 탭을 **부르기 전에** 건너뜁니다(구글 호출 0).
+  //   이미 담긴 사본 줄은 **지우지 않고 그대로** 둡니다(markRemovedModelScreenRows 도 안 돎).
+  if (!MODEL_DICT_USE_MIRROR) return { ...tab, ok: false, code: INVENTORY_TAB_MIRROR_OFF };
   if (!isItemCatalogSheetConfigured()) return { ...tab, ok: false, code: 'no_sheet' };
 
   let rows: ItemCatalogAllRows['rows'];
@@ -653,6 +663,12 @@ function messageOf(counts: InventoryImportCounts, skipped: readonly string[], mo
     );
   }
   if (skipped.length) tail.push(`${skipped.join('·')} 탭은 못 읽어 통째로 건너뛰었어요(그 품목 줄은 건드리지 않았어요)`);
-  if (!modelTab.ok) tail.push(`'${STOCK_MODEL_TAB_LABEL}' 탭은 못 읽었어요`);
+  if (!modelTab.ok) {
+    tail.push(
+      modelTab.code === INVENTORY_TAB_MIRROR_OFF
+        ? `시트 사전은 이제 안 읽어요(모델 사전은 앱이 원본이에요)`
+        : `'${STOCK_MODEL_TAB_LABEL}' 탭은 못 읽었어요`,
+    );
+  }
   return tail.length ? `${head}. ${tail.join('. ')}.` : `${head}.`;
 }

@@ -21,6 +21,7 @@ import type {
   MigrationOverviewResult,
 } from '@/lib/inventory/compare';
 import { DERIVE_FIELD_LABEL, type DeriveResult } from '@/lib/inventory/deriveCompare';
+import { INVENTORY_TAB_MIRROR_OFF } from '@/lib/inventory/config';
 import './migration.css';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
@@ -60,6 +61,14 @@ const ISSUE_LABEL: Record<MigrationIssueKind, string> = {
 /** 띠 색 — 아직 못 하는 것(표 없음·담기 꺼짐)은 주황, 진짜 고장은 빨강 */
 function failTone(code: string): 'red' | 'amber' {
   return code === 'no_table' || code === 'import_off' ? 'amber' : 'red';
+}
+
+/**
+ * 못 읽은 탭 = **진짜 읽기 실패만**. ④ 거울 끊기(`mirror_off`)는 '품목항목' 탭을 일부러 안 읽은 것이라
+ * "그 품목 숫자는 믿지 마세요" 로 알리면 안 됩니다(고칠 것이 있다고 오해).
+ */
+function readFailedTabs(tabs: readonly { ok: boolean; code: string; tab: string }[]): string[] {
+  return tabs.filter((t) => !t.ok && t.code !== INVENTORY_TAB_MIRROR_OFF).map((t) => t.tab);
 }
 
 function failMessage(r: { code: string; message: string }): string {
@@ -307,7 +316,7 @@ export default function MigrationPage() {
     try {
       const r: MigrationImportResult = await runMigrationImportNow();
       if (r.ok) {
-        const failed = r.run ? [...r.run.tabs.filter((t) => !t.ok).map((t) => t.tab), ...r.run.skippedTabs] : [];
+        const failed = r.run ? [...readFailedTabs(r.run.tabs), ...r.run.skippedTabs] : [];
         const stuck = r.run?.ownerConflict ?? 0;
         if (failed.length > 0) {
           setImportMsg({ tone: 'amber', text: `담았지만 못 읽은 탭이 있어요: ${failed.join(', ')}. 그 품목 숫자는 믿지 마세요.` });
@@ -346,7 +355,7 @@ export default function MigrationPage() {
   const diffN = cmpOk ? cmpOk.counts.reduce((t, c) => t + c.onlySheet + c.onlyDb + c.diff, 0) : null;
   const dupN = ov?.ok ? ov.dupAssetIds : null;
   const lastAt = ov?.ok ? ov.lastImportAt : '';
-  const lastFailed = sync ? sync.tabs.filter((t) => !t.ok).map((t) => t.tab) : [];
+  const lastFailed = sync ? readFailedTabs(sync.tabs) : [];
   const lastErr = ov?.ok ? ov.lastError : '';
   // 담기 상태 줄에 까닭이 적혀 있으면 **마지막 시도**가 실패한 것 — 위 시각은 마지막으로 **성공**한 때입니다.
   const lastOk = sync ? sync.errorCode === null : true;

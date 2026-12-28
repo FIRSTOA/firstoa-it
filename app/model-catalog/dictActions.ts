@@ -47,9 +47,12 @@ export type ScreenCompareResult =
       /** 모니터 사양(B) 글자가 계산값과 다른 줄 수(화면크기가 같은 줄만) */
       specMismatch: number;
       examples: CompareExample[];
+      /** 시트 사본(it_stock_model_screen) 줄 수 — `mirrorOff` 면 **안 읽어서 0** 입니다(담기 실패가 아님) */
       dictRows: number;
       /** 사전 담은 때 어림(ISO) */
       dictAt: string | null;
+      /** ④ 거울 끊김 — 사전은 앱 표만 봤습니다(`dictRows` 0 · `dictAt` null 을 "못 읽음"으로 보이지 않게) */
+      mirrorOff: boolean;
       /** 합격선: 사라짐 0 · 바뀜 0 */
       pass: boolean;
     }
@@ -92,18 +95,21 @@ export async function loadScreenCompare(): Promise<ScreenCompareResult> {
   }
   const t0 = Date.now();
   try {
-    const [{ dict, mirrorRows, latestAt }, assets] = await Promise.all([
+    const [{ dict, mirrorRows, latestAt, mirrorOff }, assets] = await Promise.all([
       readModelDict(),
       readStockAssetsFields(['category', 'sheet_row', 'asset_id', 'model', 'brand', 'screen', 'spec_label'], {
         categories: ['모니터', '노트북'],
       }),
     ]);
     let dictAt = latestAt;
-    try {
-      const st = await readSyncState();
-      if (st?.last_success_at) dictAt = st.last_success_at;
-    } catch {
-      /* 담은 때 어림만 못 읽음 — 견주기는 계속 */
+    // ④ 거울을 끊으면 "담은 때" 가 뜻이 없습니다(사전이 앱 표) — 기기 줄 담기 시각을 사전 시각처럼 보이지 않게 건너뜁니다
+    if (!mirrorOff) {
+      try {
+        const st = await readSyncState();
+        if (st?.last_success_at) dictAt = st.last_success_at;
+      } catch {
+        /* 담은 때 어림만 못 읽음 — 견주기는 계속 */
+      }
     }
 
     const cat = new Map<string, CompareCounts>();
@@ -160,6 +166,7 @@ export async function loadScreenCompare(): Promise<ScreenCompareResult> {
       examples: picks.slice(0, EXAMPLE_MAX),
       dictRows: mirrorRows,
       dictAt,
+      mirrorOff,
       pass,
     };
   } catch (err) {

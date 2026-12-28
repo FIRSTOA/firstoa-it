@@ -13,9 +13,11 @@
  * - 화면 값을 믿지 않습니다: 품목(모니터·노트북만)·모델명(`* ? ~`·앞뒤 공백·60자)·인치(10~110, 소수 한 자리)를
  *   여기서 한 번 보고, `saveModelDictRow` 가 **또 한 번** 보면서 사전 열쇠(`catalogModelKey`·`sheetMatchKey`)를
  *   모델명 원문에서 **다시 만듭니다**. 중복 검사도 그쪽(유일 열쇠 `model_key`) 몫입니다.
- * - **창을 열 때 보여 주는 '지금 적혀 있는 값'만 아직 구글시트를 1회 읽습니다**(`loadItemCatalogFor` →
- *   `readItemCatalogView`). 쓰기와는 길이 다릅니다 → 시트 설정 확인(`DATA_SOURCE`·`isItemCatalogSheetConfigured`)도
- *   **읽기 쪽에만** 둡니다(등록은 시트 설정과 상관없이 됩니다).
+ * - **창을 열 때 보여 주는 '지금 적혀 있는 값'**(`loadItemCatalogFor`)은 거울 스위치를 따릅니다:
+ *   `MODEL_DICT_USE_MIRROR` 가 켜져 있으면 시트 '품목항목' 1회 읽기(`readItemCatalogView`),
+ *   ④ 로 끊었으면 **앱 사전 1회 읽기**(`buildDictCatalogView` — 구글 호출 0).
+ *   시트 설정 확인(`DATA_SOURCE`·`isItemCatalogSheetConfigured`)은 **거울이 켜진 읽기 쪽에만** 둡니다
+ *   (등록은 예전부터 시트 설정과 상관없이 됐고, 끊은 뒤에는 보기도 상관없습니다).
  * - `revalidatePath`·`after()` 를 **안 부릅니다**. 사전에 적은 인치는 읽기 입구(`readSource.fillScreens` →
  *   `derive.fillBlankScreen`)가 **빈 화면크기를 채울 때 바로** 씁니다 → 담기를 기다릴 것 없이
  *   화면이 "🔄 다시 읽기" 하면 보입니다.
@@ -31,7 +33,7 @@ import { requireUser } from '@/lib/auth/session';
 import { isSameSiteRequest } from '@/lib/withdrawal/requestGuard';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { findInventoryAssets } from '@/lib/inventory/readSource';
-import { MODEL_DICT_APP_ROWS } from '@/lib/inventory/itemCatalogConfig';
+import { MODEL_DICT_APP_ROWS, MODEL_DICT_USE_MIRROR } from '@/lib/inventory/itemCatalogConfig';
 import {
   INCH_BAD_MESSAGE,
   MODEL_BAD_MESSAGE,
@@ -41,15 +43,11 @@ import {
   formatInch,
   isItemCatalogCategory,
   type ItemCatalogCategory,
+  type ItemCatalogView,
 } from '@/lib/inventory/itemCatalog';
 // ★ 읽기 전용 — 이 파일에서 `registerModelInchInSheet`·`fixModelInchInSheet` 를 가져오지 마세요(위 머리 주석)
-import {
-  isItemCatalogSheetConfigured,
-  isQuotaError,
-  readItemCatalogView,
-  type ItemCatalogView,
-} from '@/lib/inventory/itemCatalogSheet';
-import { saveModelDictRow, type SaveModelDictResult } from '@/lib/inventory/modelDict';
+import { isItemCatalogSheetConfigured, isQuotaError, readItemCatalogView } from '@/lib/inventory/itemCatalogSheet';
+import { buildDictCatalogView, saveModelDictRow, type SaveModelDictResult } from '@/lib/inventory/modelDict';
 
 /**
  * 화면이 글자를 고르는 열쇠. ★ 표가 붙은 값은 **③(앱 사전) 뒤로는 안 옵니다** —
@@ -103,7 +101,12 @@ export type LoadItemCatalogResult =
       ok: true;
       /** 앱 사전 스위치(lib/inventory/itemCatalogConfig.ts MODEL_DICT_APP_ROWS) — false 면 보기만 */
       writeEnabled: boolean;
-      /** 지금 시트 '품목항목' 에 적혀 있는 줄(보여 주기만 — 앱은 여기에 안 씁니다) */
+      /**
+       * ④ 거울 끊김(MODEL_DICT_USE_MIRROR false) — `view` 가 **시트 '품목항목' 이 아니라 앱 사전**입니다.
+       * 화면 글에서 "시트 ‘품목항목’ 에…" 라고 말하면 거짓이 되고, 줄 번호(`rowNumber`)는 0 이라 쓰면 안 됩니다.
+       */
+      mirrorOff: boolean;
+      /** 지금 적혀 있는 줄(보여 주기만 — 거울이 켜져 있으면 시트 '품목항목', 끊겼으면 앱 사전) */
       view: ItemCatalogView;
     }
   | ScreenActionFail;
@@ -142,7 +145,10 @@ async function guard(): Promise<Guard> {
   return { ok: true, by: name !== '' ? name : BY_FALLBACK };
 }
 
-/** **지금 적혀 있는 값 보여 주기(읽기)에만** 필요한 확인 — 등록은 이것과 상관없이 됩니다 */
+/**
+ * **지금 적혀 있는 값 보여 주기(읽기)에만** 필요한 확인 — 등록은 이것과 상관없이 됩니다.
+ * ④ 거울을 끊으면 이 확인을 **건너뜁니다**(시트를 아예 안 읽으니 시트 설정과 상관없어야 함).
+ */
 function sheetReadGuard(): ScreenActionFail | null {
   if (DATA_SOURCE !== 'sheets') return { ok: false, code: 'off', message: OFF_MESSAGE };
   if (!isItemCatalogSheetConfigured()) return { ok: false, code: 'not_configured', message: NOT_CONFIGURED_MESSAGE };
@@ -254,20 +260,32 @@ async function saveInch(input: {
 }
 
 /**
- * 창을 열 때 **한 번** — 시트 '품목항목' 탭을 1회 읽어 **지금 적혀 있는 값**(그 모델 줄이 있는지 · 인치가 비었는지 ·
- * 줄이 둘 이상인지 · 글자만 다른 줄이 있는지 · 머리줄이 제대로인지 · 인치 제안)을 돌려줍니다. **쓰기 0**.
- * 앱은 이 표에 쓰지 않습니다 — 보여 주기만 하는 값입니다.
+ * 창을 열 때 **한 번** — **지금 적혀 있는 값**(그 모델 줄이 있는지 · 인치가 비었는지 · 줄이 둘 이상인지 ·
+ * 글자만 다른 줄이 있는지 · 인치 제안)을 돌려줍니다. **쓰기 0**.
+ *
+ * - 거울이 켜져 있으면(`MODEL_DICT_USE_MIRROR`) 시트 '품목항목' 탭을 1회 읽습니다(예전 그대로).
+ * - ④ 끊은 뒤에는 **앱 사전 한 번**만 읽습니다 — 구글 호출 0, 시트 설정(`DATA_SOURCE`·시트 ID)과 **상관없이** 열립니다.
  */
 export async function loadItemCatalogFor(input: { model: string; category: string }): Promise<LoadItemCatalogResult> {
   const g = await guard();
   if (!g.ok) return g;
   const checked = checkModelAndCategory(input?.model, input?.category);
   if (!checked.ok) return checked;
+
+  if (!MODEL_DICT_USE_MIRROR) {
+    const r = await buildDictCatalogView({ model: checked.model, category: checked.category });
+    if (!r.ok) {
+      // Supabase 오류 글에는 줄 값이 섞여 올 수 있어 고정 문구만
+      return { ok: false, code: 'db_error', message: '지금 적혀 있는 값을 읽지 못했어요 — 잠시 뒤 다시 열어 주세요.' };
+    }
+    return { ok: true, writeEnabled: MODEL_DICT_APP_ROWS, mirrorOff: true, view: r.view };
+  }
+
   const s = sheetReadGuard();
   if (s) return s;
   try {
     const view = await readItemCatalogView({ model: checked.model, category: checked.category });
-    return { ok: true, writeEnabled: MODEL_DICT_APP_ROWS, view };
+    return { ok: true, writeEnabled: MODEL_DICT_APP_ROWS, mirrorOff: false, view };
   } catch (err) {
     return readFailOf(err);
   }
