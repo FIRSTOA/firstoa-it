@@ -19,6 +19,9 @@
  *  - halfDayOf: 접수 시각 오전 / 오후 / **시각 모름(00:00)**(V3 — 창구가 시각을 안 주면 한국 00:00 으로 채워져 옴)
  *  - durationOf: 'HH:mm' 둘 → 분(거꾸로·8시간 초과는 버림) + "적힌 건 n / 전체 m"(§4-5 — 먼저 재고 쓸지 정함)
  *  - doneDayApproxOf: "처리한 날" **어림**(R5 — 완료 시각 칸이 없어 마지막 저장 때로 대신, 고치면 날짜가 밀림)
+ *  - csRemoteBlockOf: **FIRSTOA CS 통계 전용 창구**로 받은 줄(CsCountRow)로 `📡 원격 담당자별` 표 한 장
+ *    (사용자 2026-12-29 "원격 담당자별 표만 CS 로" — 이 표 **하나만** 근거가 다릅니다.
+ *     창구를 부르는 곳은 `lib/itas/countWindow.ts` 하나이고, 이 파일은 받은 줄을 세기만 합니다)
  *
  * ★ 안 하는 것: DB·시트·창구 읽기, 저장, 완료한 날짜로 **정확히** 세기(그 칸이 없음 — D7: 접수한 달 기준 완료율.
  *   doneApprox 는 이름 그대로 어림이라 all.done 과 다를 수 있고, 어느 쪽도 상대를 고치지 않음).
@@ -514,6 +517,26 @@ export type RemoteHandlerRow = StatRow & {
   sameAsIt: number;
 };
 
+/**
+ * (2026-12-29 더함) FIRSTOA CS **통계 전용 읽기 창구**로 센 원격 담당자 한 줄.
+ * ★ 위 `RemoteHandlerRow`(우리 DB 기준)와 **다른 타입**입니다 — 근거도 숫자도 다릅니다(섞지 말 것).
+ *  - 우리 DB 판은 "한조처리에 IT 가 적힌 원격 접수"만 보지만, 이쪽은 **원격 탭 전부**를 봅니다.
+ *  - 창구는 소요시간(시작·종료)을 안 줘서 `PersonDuration` 과 이어 붙이지 않습니다.
+ *  - 우리 IT 처리자와 이름이 같은지(`sameAsIt`)도 셀 수 없습니다(창구 줄에 우리 처리 줄이 없음).
+ */
+export type CsRemoteHandlerRow = StatRow & {
+  /** 끝낸 것 중 주요 업체(S·SS·V·VV) — done 에 든 일부라 늘 `top <= done` */
+  top: number;
+  /** topOfDone 의 대수판 — 늘 `topUnits <= doneUnits` */
+  topUnits: number;
+  /** 취소 — **완료율 분모에서 뺌**(할 일이 아니었던 건) */
+  cancel: number;
+  /** 처리여부를 몰라 끝남으로 안 센 건 — **분모에는 넣음**(모르는 것을 끝난 것으로 치지 않음) */
+  unknown: number;
+  /** `그 밖 n명` 줄이면 합친 사람 수, 아니면 0 */
+  people: number;
+};
+
 /** 사람별 소요시간 — byHandler·byRemoteHandler 의 **같은 key** 로 이어 붙여 쓸 것(표 칸 하나) */
 export type PersonDuration = { key: string; label: string; duration: DurationStat };
 
@@ -765,6 +788,211 @@ export function remoteHandlerRowsOf(target: readonly ItasStatSource[]): RemoteHa
       sameAsIt: ms.filter((r) => (r.work?.handler ?? '').trim() === name).length,
     }))
     .sort(byDescThenName);
+}
+
+// ───────── FIRSTOA CS 통계 전용 창구로 센 원격 담당자별(2026-12-29) ─────────
+/*
+ * 여기 아래만 **창구 줄(CsCountRow)** 을 셉니다 — 위 함수들(우리 DB 줄 ItasStatSource)과 **섞지 말 것**.
+ * 숫자가 서로 다른 게 정상입니다: 우리 DB 에는 "한조처리에 IT 가 적힌 원격 접수"만 들어와 있고,
+ * 창구는 **원격 탭 전부**를 줍니다. 그래서 이 표만 창구 숫자로 그리고, 나머지 표·카드·그래프는 그대로 우리 DB 기준입니다.
+ * 창구를 부르는 곳은 `lib/itas/countWindow.ts` 하나(이 파일은 받은 줄을 세기만 — 순수).
+ */
+
+/** 창구 `tab` 중 원격 탭 글자 — ★ 이 한 곳만(사본 금지). 창구가 한글 글자 그대로 줌 */
+export const CS_TAB_REMOTE = '원격';
+
+/** 창구 `status` 다섯 가지(FIRSTOA CS 가 매겨 줌) — 모르는 글자·빈 값은 'unknown' */
+export const CS_STATUSES = ['done', 'open', 'hold', 'cancel', 'unknown'] as const;
+export type CsStatus = (typeof CS_STATUSES)[number];
+
+export function csStatusOf(raw: string | null | undefined): CsStatus {
+  const s = (raw ?? '').trim().toLowerCase();
+  return (CS_STATUSES as readonly string[]).includes(s) ? (s as CsStatus) : 'unknown';
+}
+
+/**
+ * 창구가 주는 한 줄 중 **세기에 쓰는 여섯 칸만**(창구는 더 주지만 받지 않습니다 — countWindow.ts 가 여기 적힌 칸만 옮겨 담음).
+ * ★ 안 받는 칸: `kind`·`receiver`·`route`·`result`·`vendor`(업체명)·`id` — 쓰지 않으므로 서버 메모리에도 두지 않습니다.
+ *   쓸 일이 생기면 **여기와 countWindow.ts 두 곳**을 같이 고칠 것.
+ */
+export type CsCountRow = {
+  /** 접수일(한국 'YYYY-MM-DD') */
+  date: string;
+  /** 탭 이름 원문 — 원격 탭만 셈(CS_TAB_REMOTE) */
+  tab: string;
+  /** 원격 담당자 */
+  handler: string;
+  /** 'done' | 'open' | 'hold' | 'cancel' | 'unknown' */
+  status: string;
+  /** 추가대수 원문(빈 값 많음) */
+  extraCount: string;
+  /** 업체 등급 — 주요 업체(S·SS·V·VV) 세기에만 */
+  grade: string;
+};
+
+/**
+ * 모르는 `status` 글자가 이 비율을 넘으면 화면이 한 줄로 알림(C — "그럴듯한 틀린 숫자"를 조용히 보여 주지 않게).
+ * 창구가 보내는 `unknown` **원문은 정상값**이라 여기 안 셉니다 — 목록(CS_STATUSES) **밖** 글자만 셈.
+ */
+export const CS_UNREAD_STATUS_WARN_RATIO = 0.3;
+
+/** 창구로 센 원격 담당자별 표 한 장 */
+export type CsRemoteBlock = {
+  from: string;
+  to: string;
+  /** FIRSTOA CS 가 시트를 마지막으로 맞춘 때(한국 '12-29 16:16') — '' 이면 못 읽음 */
+  syncedText: string;
+  /** 창구 extraCountFrom 그대로 — 'sheet' 가 아니면 추가대수를 다 못 붙인 기간 */
+  extraFrom: string;
+  /** 사람 줄(많으면 끝 줄이 '그 밖 n명') */
+  rows: CsRemoteHandlerRow[];
+  /** 담당자 이름이 안 적힌 줄 — 표에 없음 */
+  noHandler: number;
+  /** 그 기간 원격 탭 줄 수(= 사람 줄 합 + noHandler) */
+  total: number;
+  /** `status` 글자를 **목록에서 못 찾은** 줄 수(창구가 보낸 'unknown' 원문은 여기 안 셈) */
+  unreadStatus: number;
+  /** 그 비율이 CS_UNREAD_STATUS_WARN_RATIO 를 넘었나 — 화면이 한 줄로 알림 */
+  statusWarn: boolean;
+};
+
+/** 화면이 받는 모양 — 덩이 셋(오늘·이번 주·이번 달) */
+export type CsRemoteView = {
+  /** 창구가 준 줄 수(거르기 전) */
+  count: number;
+  /** 창구는 줄을 줬는데 **'원격' 탭 줄이 하나도 없음** — 탭 글자가 바뀌었을 수 있음(D) */
+  tabMissing: boolean;
+  blocks: { today: CsRemoteBlock; thisWeek: CsRemoteBlock; thisMonth: CsRemoteBlock };
+};
+/** 화면이 받는 모양 — '기간을 직접 골라 보기' 한 장 */
+export type CsRemoteOneView = { count: number; tabMissing: boolean; block: CsRemoteBlock };
+
+/**
+ * ★ "못 읽음"이 "없음"으로 보이는 마지막 구멍 막기(D) —
+ * 창구가 줄을 줬는데(count > 0) 우리가 센 덩이가 **전부 0** 이면 탭 글자(CS_TAB_REMOTE)가 바뀐 것일 수 있음.
+ */
+export function csTabLooksMissing(count: number, blocks: readonly CsRemoteBlock[]): boolean {
+  return count > 0 && blocks.length > 0 && blocks.every((b) => b.total === 0);
+}
+
+/**
+ * 사람 한 명(또는 '그 밖') 줄.
+ *  - 맡음(total) = 그 이름이 적힌 줄 전부 = 끝남 + 남음 + 취소 + 모름
+ *  - 끝남(done) = status 'done' · 남음(open) = 'open' + 'hold'
+ *  - 대수(doneUnits) = 끝낸 건마다 `1 + 추가대수`(기존 extraOf 그대로 — 사본 금지)
+ *  - 완료율 = 끝남 ÷ (맡음 − 취소). **취소는 분모에서 빼고, 모름은 분모에 넣되 끝남으로 안 셈**
+ */
+function csStatOf(key: string, label: string, members: readonly CsCountRow[]): CsRemoteHandlerRow {
+  let done = 0;
+  let doneUnits = 0;
+  let open = 0;
+  let cancel = 0;
+  let unknown = 0;
+  let top = 0;
+  let topUnits = 0;
+  for (const r of members) {
+    const st = csStatusOf(r.status);
+    if (st === 'done') {
+      const units = 1 + extraOf(r.extraCount);
+      done += 1;
+      doneUnits += units;
+      if (isTopGrade(r.grade)) {
+        top += 1;
+        topUnits += units;
+      }
+    } else if (st === 'cancel') cancel += 1;
+    else if (st === 'unknown') unknown += 1;
+    else open += 1; // open · hold
+  }
+  const denom = members.length - cancel;
+  return {
+    key,
+    label,
+    total: members.length,
+    done,
+    doneUnits,
+    open,
+    cancel,
+    unknown,
+    top,
+    topUnits,
+    people: 0,
+    rate: denom === 0 ? null : Math.round((done / denom) * 100),
+  };
+}
+
+/** 10명 넘으면 끝 줄 하나로 — 칸마다 **더하기만** 하고 완료율만 같은 규칙으로 다시 냄(authorRouteRowsOf 와 같은 방식) */
+function csRestRow(rest: readonly CsRemoteHandlerRow[]): CsRemoteHandlerRow {
+  const sum = (pick: (r: CsRemoteHandlerRow) => number) => rest.reduce((n, r) => n + pick(r), 0);
+  const total = sum((r) => r.total);
+  const cancel = sum((r) => r.cancel);
+  const done = sum((r) => r.done);
+  const denom = total - cancel;
+  return {
+    key: '__rest',
+    label: `그 밖 ${rest.length}명`,
+    total,
+    done,
+    doneUnits: sum((r) => r.doneUnits),
+    open: sum((r) => r.open),
+    cancel,
+    unknown: sum((r) => r.unknown),
+    top: sum((r) => r.top),
+    topUnits: sum((r) => r.topUnits),
+    people: rest.length,
+    rate: denom === 0 ? null : Math.round((done / denom) * 100),
+  };
+}
+
+/**
+ * 창구 줄 → 원격 담당자별 표 한 장(순수).
+ *  - **`tab` 이 '원격' 인 줄만**(창구에 `tabs=remote` 를 보내지만, 창구가 그 값을 무시해도 여기서 다시 거름)
+ *  - 기간은 `date` 글자 비교('YYYY-MM-DD')
+ *  - 담당자 이름이 **빈 줄은 표에 안 넣고** `noHandler` 로만 셈(우리 DB 판 remoteHandlerRowsOf 와 같은 생각)
+ *  - 이름 정리는 기존 `personOf`(앞뒤 공백만 — 비슷한 이름을 합치지 않음), 차례는 기존 `byDescThenName`
+ */
+export function csRemoteBlockOf(
+  rows: readonly CsCountRow[],
+  range: { from: string; to: string },
+  meta: { syncedText: string; extraFrom: string },
+): CsRemoteBlock {
+  const { from, to } = range;
+  const map = new Map<string, CsCountRow[]>();
+  let noHandler = 0;
+  let total = 0;
+  let unreadStatus = 0;
+  for (const r of rows) {
+    if ((r.tab ?? '').trim() !== CS_TAB_REMOTE) continue;
+    if (!inRange((r.date ?? '').trim(), from, to)) continue;
+    total += 1;
+    // 목록 밖 글자만 셈 — 창구가 보낸 'unknown' 원문은 정상값이라 안 셈(C)
+    if (!(CS_STATUSES as readonly string[]).includes((r.status ?? '').trim().toLowerCase())) unreadStatus += 1;
+    const trimmed = (r.handler ?? '').trim();
+    if (trimmed === '') {
+      noHandler += 1;
+      continue;
+    }
+    const name = personOf(trimmed);
+    const arr = map.get(name);
+    if (arr) arr.push(r);
+    else map.set(name, [r]);
+  }
+  const people = [...map.entries()].map(([name, ms]) => csStatOf(name, name, ms)).sort(byDescThenName);
+  const shown =
+    people.length <= ITAS_STAT_MAX_PEOPLE
+      ? people
+      : [...people.slice(0, ITAS_STAT_MAX_PEOPLE - 1), csRestRow(people.slice(ITAS_STAT_MAX_PEOPLE - 1))];
+  return {
+    from,
+    to,
+    syncedText: meta.syncedText,
+    extraFrom: meta.extraFrom,
+    rows: shown,
+    noHandler,
+    total,
+    unreadStatus,
+    statusWarn: unreadStatus > 0 && unreadStatus >= total * CS_UNREAD_STATUS_WARN_RATIO,
+  };
 }
 
 function personDurationsOf(groups: Map<string, ItasStatSource[]>): PersonDuration[] {

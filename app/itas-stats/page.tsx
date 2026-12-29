@@ -10,6 +10,11 @@ import Shell from '@/components/Shell';
 import ItasStatsClient from './ItasStatsClient';
 
 export const dynamic = 'force-dynamic';
+/**
+ * 우리 DB 12개월 읽기 + FIRSTOA CS 통계 창구(10초)가 한 요청 안에서 나란히 돎 —
+ * 기본 한도로는 플랫폼이 함수를 끊어 **"그 표만 우리 DB 로 되돌림"이 아예 작동하지 않음**(화면 전체가 오류로 덮임).
+ */
+export const maxDuration = 60;
 
 export default function Page() {
   return (

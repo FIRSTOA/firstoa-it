@@ -53,7 +53,7 @@ export function windowFailText(code: ItasWindowErrorCode): string {
 // ───────── 주소·토큰 ─────────
 
 /** C9 — 주소 검사. 통과하면 'https://<호스트>' 만(경로는 코드가 붙임), 아니면 null */
-function checkedBase(raw: string | undefined): string | null {
+export function checkedBase(raw: string | undefined): string | null {
   const s = (raw ?? '').trim();
   if (!s) return null;
   let u: URL;
@@ -71,7 +71,7 @@ function checkedBase(raw: string | undefined): string | null {
 }
 
 /** 토큰 — 앞뒤 공백 뗌, 머리에 실을 수 있는 글자(보이는 ASCII)만, 1~512자. 아니면 null */
-function checkedToken(raw: string | undefined): string | null {
+export function checkedToken(raw: string | undefined): string | null {
   const s = (raw ?? '').trim();
   if (!s || s.length > 512 || !/^[\x21-\x7e]+$/.test(s)) return null;
   return s;

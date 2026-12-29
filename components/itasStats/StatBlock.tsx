@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from 'react';
 import type {
   AuthorRouteRow,
+  CsRemoteBlock,
+  CsRemoteHandlerRow,
   DurationStat,
   HandlerRow,
   PeriodHead,
@@ -424,8 +426,99 @@ function HandlerTable({ data, showDuration }: { data: StatBlockData; showDuratio
 }
 
 // ───────── ④' 📡 원격 담당자별 표(§4-3 ④' · 시트 ①②) ─────────
+/*
+ * 2026-12-29 — 이 표 **하나만** FIRSTOA CS 통계 전용 창구 숫자로 그립니다(사용자 "원격 담당자별 표만 CS 로").
+ *   · 창구를 읽었으면  → CsRemoteHandlerTable(원격 탭 **전부**, 취소·모름 칸 있음, 소요시간 없음)
+ *   · 못 읽었으면      → RemoteHandlerTable(예전 그대로 우리 DB 값) + 왜 CS 기준이 아닌지 한 줄
+ * 두 표는 **근거가 달라 숫자가 다릅니다** — 한쪽 값을 다른 쪽 칸에 섞어 넣지 말 것.
+ */
 
-function RemoteHandlerTable({ data, showDuration }: { data: StatBlockData; showDuration: boolean }) {
+/** 창구 판 — 소요시간·`이름 겹침` 칸이 없음(창구가 시작·종료 시각도, 우리 처리 줄도 안 줌) */
+function CsRemoteHandlerTable({ cs }: { cs: CsRemoteBlock }) {
+  const list = cs.rows;
+  const anyCancel = list.some((r: CsRemoteHandlerRow) => r.cancel > 0);
+  const anyUnknown = list.some((r: CsRemoteHandlerRow) => r.unknown > 0);
+  const cols: StatTableCol[] = [
+    { label: '담당자', m: 'title' },
+    { label: '맡음', m: 'inline', num: true, hint: '그 사람 이름이 적힌 접수' },
+    { label: '끝남', m: 'inline', num: true },
+    { label: '대수', m: 'hide', num: true, hint: '끝낸 건마다 1 + 추가대수' },
+    { label: '남음', m: 'inline', num: true, hint: '아직 안 끝남(보류 포함)' },
+    ...(anyCancel ? [{ label: '취소', m: 'hide', num: true, hint: '완료율 분모에서 뺀 건' } as StatTableCol] : []),
+    ...(anyUnknown
+      ? [{ label: '모름', num: true, more: true, hint: '처리여부를 몰라 끝남으로 안 센 건(분모에는 들어감)' } as StatTableCol]
+      : []),
+    { label: '주요업체', m: 'hide', num: true, hint: '끝낸 것 중 S·SS·V·VV' },
+    { label: '완료율', m: 'badge', num: true, hint: '끝남 ÷ (맡음 − 취소)' },
+  ];
+  const cellsOf = (r: CsRemoteHandlerRow): ReactNode[] => [
+    r.label,
+    r.total,
+    r.done,
+    r.doneUnits,
+    r.open,
+    ...(anyCancel ? [r.cancel] : []),
+    ...(anyUnknown ? [r.unknown] : []),
+    r.top,
+    pct(r.rate),
+  ];
+  const rows: StatTableRow[] = list.map((r: CsRemoteHandlerRow) => ({ key: r.key, cells: cellsOf(r) }));
+  // 사람마다 줄이 하나씩이고 한 접수에 이름도 하나라 **더하기가 맞음**(완료율만 아래 줄과 같은 규칙으로 다시 냄)
+  const sum = (pick: (r: CsRemoteHandlerRow) => number) => list.reduce((n, r) => n + pick(r), 0);
+  const sTotal = sum((r) => r.total);
+  const sCancel = sum((r) => r.cancel);
+  const sDone = sum((r) => r.done);
+  const sDenom = sTotal - sCancel;
+  const total: StatTableRow = {
+    key: '__sum',
+    cells: [
+      '총합',
+      sTotal,
+      sDone,
+      sum((r) => r.doneUnits),
+      sum((r) => r.open),
+      ...(anyCancel ? [sCancel] : []),
+      ...(anyUnknown ? [sum((r) => r.unknown)] : []),
+      sum((r) => r.top),
+      pct(sDenom === 0 ? null : Math.round((sDone / sDenom) * 100)),
+    ],
+  };
+  return (
+    <StatTable
+      title="📡 원격 담당자별"
+      cols={cols}
+      rows={rows}
+      total={rows.length > 0 ? total : null}
+      empty={
+        cs.noHandler > 0
+          ? `원격 담당자 이름이 안 적힌 ${cs.noHandler}건뿐이에요.`
+          : '이 기간에 FIRSTOA CS `원격` 탭 접수가 없어요.'
+      }
+      note={
+        <>
+          <b>FIRSTOA CS 기준</b>이에요 — 이 표만 FIRSTOA CS 에서 <b>원격 탭 전부</b>를 바로 세어 와요(적힌 이름은
+          원격 담당자라 위 IT 처리자와 다른 사람이고, 다른 표·카드는 우리 앱 기록 기준이라 숫자가 달라요).
+          {cs.syncedText ? ` ${cs.syncedText} 에 맞춘 값이라 최대 1시간 늦을 수 있어요.` : ' 맞춘 시각은 못 읽었어요.'}
+          {cs.noHandler > 0 ? ` 이름이 안 적힌 ${cs.noHandler}건은 표에 없어요.` : ''}{' '}
+          {/* B2 — `취소`·`모름` 칸이 0이거나 접혀 있어 "맡음 ≠ 끝남 + 남음" 으로 보일 수 있어 산수를 글로 적어 둠 */}
+          <b>맡음 = 끝남 + 남음 + 취소 + 모름</b>이고, 완료율은 <b>취소를 뺀</b> 건수로 나눴어요(처리여부를 모르는
+          건은 끝남으로 세지 않아요).
+          {cs.extraFrom && cs.extraFrom !== 'sheet' ? ' 추가대수를 다 못 붙인 기간이 있어 `대수` 가 적게 보일 수 있어요.' : ''}
+          {/* C — 모르는 처리여부 글자가 많으면 "끝남 0 · 완료율 0%" 가 그럴듯한 틀린 숫자가 됨 */}
+          {cs.statusWarn ? (
+            <>
+              {' '}
+              <b>처리여부 글자를 못 알아본 건이 {cs.unreadStatus}건이에요</b> — 끝남·완료율이 적게 보일 수 있어요(개발
+              담당에게 알려 주세요).
+            </>
+          ) : null}
+        </>
+      }
+    />
+  );
+}
+
+function RemoteHandlerTable({ data, showDuration, csError }: { data: StatBlockData; showDuration: boolean; csError?: string }) {
   const list = data.byRemoteHandler;
   // 우리가 ITAS 에서 저장하면 처리자 이름이 FIRSTOA CS 로 돌아가므로, 이 표에 우리 이름이 섞일 수 있음(V2)
   const anySame = list.some((r: RemoteHandlerRow) => r.sameAsIt > 0);
@@ -489,6 +582,11 @@ function RemoteHandlerTable({ data, showDuration }: { data: StatBlockData; showD
       }
       note={
         <>
+          {csError ? (
+            <>
+              <b>FIRSTOA CS 통계 창구를 못 읽어</b> 우리 앱 기록으로 센 숫자예요 — {csError}.{' '}
+            </>
+          ) : null}
           FIRSTOA CS 가 적어 준 원격 담당자 이름이에요 — <b>위 IT 처리자와 다른 사람</b>이에요. 맨 윗줄은 이름이 적힌
           줄을 더한 것이고, 이름이 안 적힌 {data.remoteNoHandler}건은 표에 없어요.
           {anySame ? ' 우리 IT 팀원 이름이 섞일 수 있어요 — 우리가 ITAS 에서 저장하면 그 이름이 FIRSTOA CS 로 돌아가거든요(`이름 겹침` 칸).' : ''}
@@ -538,12 +636,21 @@ export default function StatBlock({
   sub,
   defaultOpen = true,
   showDuration = false,
+  cs = null,
+  csError = '',
 }: {
   data: StatBlockData;
   icon: string;
   /** 제목 옆 작은 글씨 (지난주 41건 · 완료율 88%) */
   sub?: string;
   defaultOpen?: boolean;
+  /**
+   * `📡 원격 담당자별` 표에 쓸 **FIRSTOA CS 통계 창구** 값(그 표 하나만 — 다른 칸에 쓰지 말 것).
+   * null 이면 그 표만 예전처럼 우리 앱 기록으로 그리고, 아래 `csError` 를 까닭으로 적음.
+   */
+  cs?: CsRemoteBlock | null;
+  /** 창구를 못 읽은 까닭(쉬운 말 한 토막) — cs 가 null 일 때만 보임 */
+  csError?: string;
   /**
    * 소요시간 칸·표를 그릴지 — ★ **덩이 값이 아니라 `view.duration.any.filled` 로 판단해 넘길 것**(§4-5).
    * 덩이는 건수가 적어 0 이 나오기 쉬워, 덩이 값으로 정하면 어떤 날은 칸이 사라지고 어떤 날은 생김.
@@ -604,11 +711,15 @@ export default function StatBlock({
 
           {/* ③ 접수 통계 표 → ④ IT 처리자별 → ④' 원격 담당자별 → 🕒 오전/오후(설계 §4-3).
               접수가 아예 0 이면 네 표가 모두 "없어요" 가 되어 같은 말이 네 번 보임 → 위 한 줄만 두고 통째로 숨김 */}
-          {noneAtAll ? null : (
+          {noneAtAll ? (
+            /* 우리 앱엔 접수가 0 이어도 FIRSTOA CS 원격 탭에는 줄이 있을 수 있음(그쪽이 더 넓게 봄) — 그때는 이 표만 보여 줌 */
+            cs && cs.total > 0 ? <CsRemoteHandlerTable cs={cs} /> : null
+          ) : (
             <>
               <AuthorRouteTable data={data} />
               <HandlerTable data={data} showDuration={showDuration} />
-              <RemoteHandlerTable data={data} showDuration={showDuration} />
+              {/* 이 표만 FIRSTOA CS 통계 창구 값 — 못 읽었으면 예전처럼 우리 앱 기록으로(까닭 한 줄) */}
+              {cs ? <CsRemoteHandlerTable cs={cs} /> : <RemoteHandlerTable data={data} showDuration={showDuration} csError={csError} />}
               <HalfDayTable data={data} />
             </>
           )}

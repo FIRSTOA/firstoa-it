@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ItasStatsScreen from '@/components/itasStats/ItasStatsScreen';
-import type { ItasStatsViewData, RangeUnit, StatBlockData } from '@/components/itasStats/types';
+import type { CsRemoteOneViewData, CsRemoteViewData, ItasStatsViewData, RangeUnit, StatBlockData } from '@/components/itasStats/types';
 import { getItasStats, getItasStatsFlow } from './actions';
 
 export default function ItasStatsClient() {
@@ -18,6 +18,11 @@ export default function ItasStatsClient() {
   const [error, setError] = useState('');
   const [custom, setCustom] = useState<StatBlockData | null>(null);
   const [rangeBusy, setRangeBusy] = useState(false);
+  // 📡 원격 담당자별 표만 FIRSTOA CS 통계 창구 값 — 못 읽으면 null + 까닭 한 줄(표는 우리 DB 값으로 그려짐)
+  const [cs, setCs] = useState<CsRemoteViewData | null>(null);
+  const [csError, setCsError] = useState('');
+  const [csCustom, setCsCustom] = useState<CsRemoteOneViewData | null>(null);
+  const [csCustomError, setCsCustomError] = useState('');
   // 열 때 두 번 부르지 않게(StrictMode 는 effect 를 두 번 돌림)
   const started = useRef(false);
 
@@ -26,14 +31,24 @@ export default function ItasStatsClient() {
     setError('');
     try {
       const r = await getItasStats();
-      if (r.ok) {
-        setView(r.view);
+      if (r.stats.ok) {
+        setView(r.stats.view);
       } else {
         setView(null);
-        setError(r.error);
+        setError(r.stats.error);
+      }
+      // 창구를 못 읽어도 화면은 그대로 — 그 표만 우리 DB 값으로 그리고 까닭을 한 줄 적음
+      if (r.cs.ok) {
+        setCs(r.cs.view);
+        setCsError('');
+      } else {
+        setCs(null);
+        setCsError(r.cs.error);
       }
     } catch {
       setView(null);
+      setCs(null);
+      setCsError('');
       setError('통계를 읽지 못했어요. 잠시 뒤 🔄 를 눌러 주세요.');
     } finally {
       setLoading(false);
@@ -50,13 +65,22 @@ export default function ItasStatsClient() {
     setRangeBusy(true);
     try {
       const r = await getItasStatsFlow(from, to, unit);
-      if (r.ok) setCustom(r.block);
+      if (r.flow.ok) setCustom(r.flow.block);
       else {
         setCustom(null);
-        setError(r.error);
+        setError(r.flow.error);
+      }
+      if (r.cs.ok) {
+        setCsCustom(r.cs.view);
+        setCsCustomError('');
+      } else {
+        setCsCustom(null);
+        setCsCustomError(r.cs.error);
       }
     } catch {
       setCustom(null);
+      setCsCustom(null);
+      setCsCustomError('');
       setError('그 기간을 읽지 못했어요.');
     } finally {
       setRangeBusy(false);
@@ -72,6 +96,10 @@ export default function ItasStatsClient() {
       onPickRange={(f, t, u) => void pickRange(f, t, u)}
       rangeBusy={rangeBusy}
       custom={custom}
+      cs={cs}
+      csError={csError}
+      csCustom={csCustom}
+      csCustomError={csCustomError}
     />
   );
 }

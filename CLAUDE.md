@@ -645,6 +645,18 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - 표 총합의 뜻이 둘로 다름(일부러 — 각 표 아래에 적어 둠): **🛠 IT 처리자별 = 덩이 전체**(담당자 미배정 포함이라 사람 줄 합보다 큼) · **📡 원격 담당자별 = 줄 합**(이름 안 적힌 건은 표 밖, 건수만 따로).
   - **원격 담당자 이름에는 링크를 안 붙임** — `/itas?handler=` 는 **IT 처리자**로만 거르므로 눌러도 0건 화면이 됨.
   - 안 넣은 것(사용자 답): 스캔·해피콜·PC 확장성(CS 시트에도 비어 있음) · 등급 규칙 바꾸기(`값 글자별 건수` 표를 펴 두고 **실제 글자를 본 뒤** 정하기로 함) · 주간평균·월평균 칸.
+- **📡 원격 담당자별 표만 FIRSTOA CS 통계 창구로**(2026-12-29 — CS 담당자가 **통계 전용 읽기 창구**를 열어 줌. 사용자 답 **"원격 담당자별 표만 CS 로 — 나머지 화면은 지금 그대로"**). **SQL 0 · 새 표·새 칸 0 · 바깥 쓰기 0**(GET 한 번).
+  - **창구 계약(2026-12-29 팀장 실측 — 12-01~12-29, 2,828줄·780KB·1.4초)**: `GET {FIELD_ITAS_BASE_URL}/functions/v1/it-as-count?from=&to=&tabs=` · 머리 `x-itas-count-key` · **한 번에 100일** · **최대 1시간 늦음**(`syncedAt`).
+    줄 칸 = `id,date,tab,kind,receiver,handler,status,result,extraCount,route,grade,vendor`. **`tab` = `원격`·`CS 접수`·`전략영업`·`경영지원`·`운영지원`**(한글) · `kind` = `원격이관`·`복합기 AS`·`영업팀`·`IT`… · **`status` = `done`·`open`·`unknown`·`cancel`·`hold`**(영어) · `route` = `카카오`·`전화`·`기타`·`메일`·`방문` · `grade` = `V`·`N`·`SS`·`S`·`NN`·`VV`(= **우리 `ITAS_TOP_GRADES` 가 맞음을 실측으로 확인** — 그 아래가 `N`·`NN`) · `extraCount` **이번 달 원격 탭만**(`extraCountFrom` = `sheet`/`sheet_partial`/`none`).
+  - **★ `tab` 은 `원격`, `kind` 가 `원격이관`** — 둘을 섞지 말 것(우리 기존 `csRow.ts` 가 아는 `원격이관` 은 **종류**다). 글자가 바뀌면 숫자가 **조용히 0** 이 되므로 막아 둔 것이 둘: `csTabLooksMissing`(창구는 응답했는데 `원격` 줄 0 → 빨간 한 줄) · `unreadStatus`/`statusWarn`(`CS_STATUSES` **밖** 글자가 `CS_UNREAD_STATUS_WARN_RATIO`=0.3 을 넘으면 한 줄). 고칠 자리는 `stats.ts` 의 **`CS_TAB_REMOTE`·`CS_STATUSES` 두 상수뿐**.
+  - 새 환경값 **`FIELD_ITAS_COUNT_KEY`** 하나(Production·Sensitive) — 주소는 **기존 `FIELD_ITAS_BASE_URL` 재사용**. 읽는 곳은 `lib/itas/countWindow.ts` **한 곳**이고 **주소 검사(`window.ts checkedBase`)를 통과한 뒤에야** 머리에 싣는다. 주소 검사·열쇠 모양 검사는 `window.ts` 의 `checkedBase`·`checkedToken` 을 **import**(사본 금지 — 그래서 그 둘만 `export` 로 바뀜, 본문 0줄).
+  - **비상 끄기 = `lib/itas/config.ts ITAS_COUNT_ENABLED = false` 한 줄**(환경값을 읽기도 전에 멈추고 표는 예전 우리 DB 판 그대로).
+  - **★ 못 읽으면 "없음"으로 보지 말 것** — 실패하면 표를 **우리 DB 값으로 그대로** 그리고 표 아래 한 줄로 까닭만. 숫자를 0 으로 만들거나 표를 비우지 않는다.
+  - **★ `app/itas-stats/page.tsx maxDuration = 60` 을 빼지 말 것** — 창구 대기 10초(`COUNT_TIMEOUT_MS`)가 우리 DB 읽기에 더해져 함수가 끊기면 **그 표만 되돌리는 장치가 통째로 무력**해지고 화면 전체가 "통계를 읽지 못했어요"가 된다. 액션은 CS 쪽만 `csOrFail` 로 감싼다(`Promise.all` 에 맨몸으로 넣지 말 것).
+  - **완료율 분모가 두 표에서 다름(일부러)**: CS 판 = `끝남 ÷ (맡음 − 취소)`(취소는 분모에서 뺌 · `unknown` 은 분모에 넣되 끝남엔 안 넣음) / 우리 DB 판 = `isOpenForIt` 기준이라 취소가 끝남에도 분모에도 들어감. 표 아래에 적어 둠.
+  - 브라우저로는 **집계만**(사람 줄 ≤10 × 숫자). `CsCountRow` 는 **여섯 칸만 파싱**(`date·tab·handler·status·extraCount·grade`) — `vendor`(업체명)·`receiver`·`route`·`result`·`kind` 는 **받지도 않음**. 쓸 일이 생기면 `stats.ts` 타입과 `countWindow.ts` 파서 **두 곳을 같이**.
+  - 읽는 기간 = `min(이번 달 1일, 이번 주 월요일) ~ 오늘`(**최장 31일** — 1,461일 전수 확인, 달 경계에서 `이번 주` 가 안 잘림). 직접 고른 기간은 **100일 넘으면 창구를 안 부름**. 창구 호출은 **열 때 1번 + 기간 고를 때 1번**(폴링 0 · 캐시 0 · `revalidatePath` 0).
+  - 알고 감: 사람 10명 넘으면 `그 밖 n명`(우리 DB 판엔 그 상한이 없어 **두 표의 줄 수가 다를 수 있음**) · 우리 DB 접수가 0 인 덩이에서도 CS 줄이 있으면 이 표만 보임 · `extraCount` 뜻("추가분"인지 "총 대수"인지)은 **아직 CS 에 안 물어봄** — "총 대수"로 밝혀지면 `stats.ts csStatOf` 의 `1 + extraOf(...)` 한 줄.
 - 안 한 것: 업체별 통계(사용자가 안 고름 — `vendor` 를 주요 업체 밖에선 읽지도 않음) · 처리여부별 표 · 엑셀 내려받기 · 인쇄 · 처리 시간 통계(start/end 가 거의 빔) · 집계 표·뷰.
 - **로그인 붙일 때 같이 막을 곳**: `app/itas-stats/actions.ts` 전부(이미 `requireUser`) · `/itas-stats` 화면(업체명·접수자·처리자 이름이 나감).
 ## 외부AS이관 (/external-as — 유지보수업체에 넘긴 고객 AS, 복합기 백오피스와 같은 목록) — 2026-12-11, ②단계(IT 건 쓰기 — 2026-12-11 켬)

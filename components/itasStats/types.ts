@@ -24,4 +24,9 @@ export type {
   PeriodHead,
   ItasRoute,
   ItasHalfDay,
+  // 2026-12-29 더함 — `📡 원격 담당자별` 표 하나만 FIRSTOA CS 통계 창구 값(사용자 "원격 담당자별 표만 CS 로")
+  CsRemoteHandlerRow,
+  CsRemoteBlock,
+  CsRemoteView as CsRemoteViewData,
+  CsRemoteOneView as CsRemoteOneViewData,
 } from '@/lib/itas/stats';

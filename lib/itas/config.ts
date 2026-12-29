@@ -29,3 +29,10 @@ export const ITAS_HANDLING_BODY_MAX = 8000;
  * 비상 끄기 = false 한 줄(자동 길만 — 🔁 사람 단추의 다시 보내기·"보낼 것 없음"으로 주황을 덮지 않는 것은 그대로). ITAS_PUSH_MODE 와 따로.
  */
 export const ITAS_AUTO_SHEET_RESEND: boolean = true;
+
+/**
+ * FIRSTOA CS **통계 전용 읽기 창구**(it-as-count) 쓰기 — `원격 IT 통계`(/itas-stats)의 `📡 원격 담당자별` 표 **하나만** 씁니다.
+ * **비상 끄기 = false 한 줄** → 환경값을 읽기도 전에 멈추고(부르지 않음), 그 표는 **예전처럼 우리 DB 값**으로 그려집니다
+ * (다른 표·카드·그래프는 애초에 창구를 안 써서 변화 0). 부르는 곳은 lib/itas/countWindow.ts 한 곳.
+ */
+export const ITAS_COUNT_ENABLED: boolean = true;

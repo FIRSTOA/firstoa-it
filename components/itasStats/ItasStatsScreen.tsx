@@ -4,7 +4,16 @@ import { useEffect, useState } from 'react';
 import StatBlock, { pct } from './StatBlock';
 import { C_MAIN, C_REST, C_SECOND, Legend, VBars, type BarRow } from './Bars';
 import StatTable, { type StatTableCol, type StatTableRow } from './StatTable';
-import type { FlowRow, RangeUnit, StatBlockData, ItasStatsViewData, ValueCount } from './types';
+import type {
+  CsRemoteBlock,
+  CsRemoteOneViewData,
+  CsRemoteViewData,
+  FlowRow,
+  RangeUnit,
+  StatBlockData,
+  ItasStatsViewData,
+  ValueCount,
+} from './types';
 import './itasStats.css';
 
 /** 흐름 그래프 — 접수 건수를 AS·원격·그 밖으로 쌓은 세로 막대(핸드폰은 가로 막대 목록) */
@@ -112,6 +121,8 @@ function RangePicker({
   busy,
   custom,
   showDuration,
+  csCustom,
+  csCustomError,
   onPick,
 }: {
   today: string;
@@ -119,6 +130,9 @@ function RangePicker({
   custom: StatBlockData | null;
   /** 소요시간 칸을 그릴지 — 읽은 기간 **전부**로 판단한 값(§4-5) */
   showDuration: boolean;
+  /** 고른 기간의 `📡 원격 담당자별` 표만 FIRSTOA CS 창구 값(못 읽으면 null) */
+  csCustom: CsRemoteBlock | null;
+  csCustomError: string;
   onPick: (from: string, to: string, unit: RangeUnit) => void;
 }) {
   const [from, setFrom] = useState(today);
@@ -158,7 +172,9 @@ function RangePicker({
         </button>
       </div>
       {bad ? <p className="ist-muted">시작 날짜가 끝 날짜보다 늦을 수 없어요.</p> : null}
-      {custom ? <StatBlock data={custom} icon="🔎" showDuration={showDuration} /> : null}
+      {custom ? (
+        <StatBlock data={custom} icon="🔎" showDuration={showDuration} cs={csCustom} csError={csCustomError} />
+      ) : null}
     </details>
   );
 }
@@ -171,6 +187,10 @@ export default function ItasStatsScreen({
   onPickRange,
   rangeBusy = false,
   custom = null,
+  cs = null,
+  csError = '',
+  csCustom = null,
+  csCustomError = '',
 }: {
   view: ItasStatsViewData | null;
   loading: boolean;
@@ -179,6 +199,15 @@ export default function ItasStatsScreen({
   onPickRange?: (from: string, to: string, unit: RangeUnit) => void;
   rangeBusy?: boolean;
   custom?: StatBlockData | null;
+  /**
+   * FIRSTOA CS 통계 전용 창구 값 — **`📡 원격 담당자별` 표 하나에만** 씀(사용자 2026-12-29 "원격 담당자별 표만 CS 로").
+   * 숫자 카드·접수 통계 표·IT 처리자별 표·오전/오후·그래프·흐름은 그대로 우리 앱 기록 기준.
+   */
+  cs?: CsRemoteViewData | null;
+  /** 창구를 못 읽은 까닭 — 그 표 아래 한 줄로만 보임(화면은 그대로 뜸) */
+  csError?: string;
+  csCustom?: CsRemoteOneViewData | null;
+  csCustomError?: string;
 }) {
   // 핸드폰에서는 '오늘' 덩이만 펴 둠 (화면 폭은 처음 한 번만 봄 — 폴링·interval 없음)
   const [narrow, setNarrow] = useState(false);
@@ -198,6 +227,14 @@ export default function ItasStatsScreen({
           📌 지금은 FIRSTOA CS 의 <code>IT</code> 탭과 <code>원격</code> 탭(한조처리 IT) 접수만 세고 있어요.{' '}
           <code>CS 접수</code>·<code>경영지원</code>·<code>운영지원</code>·<code>전략영업</code> 탭은 아직 안 들어와
           0건으로 보여요.
+          {/* ★ 창구를 읽었을 때만 — 못 읽으면 바로 아래 표에 "우리 앱 기록으로 센 숫자" 가 떠서 두 글이 서로 어긋남 */}
+          {cs ? (
+            <>
+              {' '}
+              다만 <b>📡 원격 담당자별 표 하나만</b> FIRSTOA CS 에서 <b>원격 탭 전부</b>를 바로 세어 오므로, 그 표
+              숫자는 다른 표·카드보다 클 수 있어요.
+            </>
+          ) : null}
         </div>
         <button type="button" className="btn btn-ghost ist-refresh" onClick={onRefresh} disabled={loading}>
           {loading ? '읽는 중…' : '🔄 다시 읽기'}
@@ -212,6 +249,14 @@ export default function ItasStatsScreen({
           📅 읽어 온 기간 <b>{view.from}</b> ~ <b>{view.to}</b> (최근 12개월) · 덩이마다의 기간은 제목 바로 아래에
           적었어요. 평일 수는 <b>주말만</b> 뺀 것이에요 — <b>공휴일은 안 뺐어요</b>.
         </p>
+      ) : null}
+
+      {/* D — 창구는 줄을 줬는데 `원격` 탭 줄이 하나도 없음. 이게 "못 읽음"이 "없음"으로 보이는 마지막 구멍이라 꼭 알림 */}
+      {cs?.tabMissing || csCustom?.tabMissing ? (
+        <div className="ist-error">
+          ⚠ FIRSTOA CS 통계 창구는 응답했는데 <code>원격</code> 탭 줄이 하나도 없어요 — 탭 글자가 달라졌을 수 있어요.
+          아래 <b>📡 원격 담당자별</b> 표가 비어 보이면 그 때문이니 개발 담당에게 알려 주세요.
+        </div>
       ) : null}
 
       {error ? <div className="ist-error">⚠ {error}</div> : null}
@@ -236,13 +281,23 @@ export default function ItasStatsScreen({
             <p className="ist-muted">이 기간 중 {view.guessed}건은 옛 줄이라 한조처리로 어림잡았어요.</p>
           ) : null}
 
-          <StatBlock key={`t${narrow}`} data={view.blocks.today} icon="📅" defaultOpen showDuration={showDuration} />
+          <StatBlock
+            key={`t${narrow}`}
+            data={view.blocks.today}
+            icon="📅"
+            defaultOpen
+            showDuration={showDuration}
+            cs={cs?.blocks.today ?? null}
+            csError={csError}
+          />
           <StatBlock
             key={`w${narrow}`}
             data={view.blocks.thisWeek}
             icon="📆"
             defaultOpen={!narrow}
             showDuration={showDuration}
+            cs={cs?.blocks.thisWeek ?? null}
+            csError={csError}
             sub={prevWeek ? `지난주 ${prevWeek.total}건 · 완료율 ${pct(prevWeek.rate)}` : undefined}
           />
           <StatBlock
@@ -251,6 +306,8 @@ export default function ItasStatsScreen({
             icon="🗓"
             defaultOpen={!narrow}
             showDuration={showDuration}
+            cs={cs?.blocks.thisMonth ?? null}
+            csError={csError}
             sub={prevMonth ? `지난달 ${prevMonth.total}건 · 완료율 ${pct(prevMonth.rate)}` : undefined}
           />
 
@@ -265,6 +322,8 @@ export default function ItasStatsScreen({
               busy={rangeBusy}
               custom={custom}
               showDuration={showDuration}
+              csCustom={csCustom?.block ?? null}
+              csCustomError={csCustomError}
               onPick={onPickRange}
             />
           ) : null}
@@ -305,6 +364,14 @@ export default function ItasStatsScreen({
                 <tr>
                   <td>FIRSTOA CS 의 탭 숫자</td>
                   <td>많이 달라요. 네 탭이 아직 안 들어오고, 그 화면은 기간·거르기 기준이 달라요.</td>
+                </tr>
+                <tr>
+                  <td>같은 화면의 📡 원격 담당자별 표</td>
+                  <td>
+                    그 표 <b>하나만</b> FIRSTOA CS 에서 <code>원격</code> 탭 전부를 바로 세어 와요 — 위 숫자 카드·다른
+                    표와 <b>더해서 맞춰 보면 안 돼요</b>. 그 표가 못 읽히면 그때만 우리 앱 기록으로 바뀌고, 표 아래에
+                    까닭이 적혀요.
+                  </td>
                 </tr>
                 <tr>
                   <td>ITAS 접수·처리 목록</td>
