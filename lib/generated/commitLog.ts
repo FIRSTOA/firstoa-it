@@ -3,6 +3,41 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "c726e0df81",
+    "date": "2026-12-29",
+    "time": "20:27",
+    "subject": "반출로 들어왔다가 바로 다시 나간 기기를 재고 넣기 경고에서 뺌",
+    "crew": [
+      "developer"
+    ]
+  },
+  {
+    "hash": "ad6ee0384a",
+    "date": "2026-12-29",
+    "time": "20:27",
+    "subject": "출고 보고 뒤 누가 위치를 되돌리면 알려 주고, 그 기기만 다시 반영",
+    "crew": [
+      "developer",
+      "debugger",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "a38b8d1347",
+    "date": "2026-12-29",
+    "time": "19:15",
+    "subject": "재배포 — 환경값 FIELD_ITAS_COUNT_KEY 적용",
+    "crew": []
+  },
+  {
+    "hash": "4c79ecde55",
+    "date": "2026-12-29",
+    "time": "18:59",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "616ba1f9ee",
     "date": "2026-12-29",
     "time": "18:59",
