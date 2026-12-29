@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { ConsumableInput } from '@/lib/consumables';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** 일괄로 바꿀 수 있는 칸 — 마진율을 고르면 줄마다 자기 구매단가로 판매단가를 다시 계산(구매단가 없는 줄은 판매단가 그대로) */
 type BulkField = keyof ConsumableInput;
@@ -65,6 +66,13 @@ export default function ConsumablesBulkEditModal({ open, pending, count, onClose
     }
   }, [open]);
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   if (!open) return null;
 
   const order: BulkField[] = [...BASE_ORDER, 'note'];
@@ -87,7 +95,7 @@ export default function ConsumablesBulkEditModal({ open, pending, count, onClose
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '480px' }}>
         <h2>일괄 수정</h2>
         <div className="sub">

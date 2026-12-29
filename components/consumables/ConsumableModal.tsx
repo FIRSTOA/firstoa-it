@@ -6,6 +6,7 @@ import { BLANK_CONSUMABLE, consumableInputOf, type ConsumableInput, type Consuma
 import { formatWon, parseWon } from '@/lib/consumablesFormat';
 import { marginText, parseMargin, sellFromMargin } from '@/lib/consumablesMargin';
 import './consumables.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -94,12 +95,17 @@ export default function ConsumableModal({ open, editing, pending, onClose, onSav
     });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '560px' }}>
         <h2>{editing ? '소모품 수정' : '소모품 등록'}</h2>

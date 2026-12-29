@@ -10,6 +10,7 @@ import {
   type DupResult,
   type DupSelection,
 } from '@/app/calendar/duplicateActions';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 🧹 복제본 정리 — 예전 버그로 네이버에 생긴 it-<앱 id> 복제본을 찾아(읽기만) 보여 주고,
@@ -47,6 +48,13 @@ export default function NaverDuplicatesModal({ open, onClose, onDone }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<DupResult[] | null>(null);
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!running && !loading) {
+      onClose();
+    }
+  });
 
   if (!open) return null;
 
@@ -114,7 +122,7 @@ export default function NaverDuplicatesModal({ open, onClose, onDone }: Props) {
   const titleOf = (id: string) => (items ?? []).find((i) => i.xId === id)?.x.title ?? id;
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !running && !loading && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: 760, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto' }}>
         <h2>🧹 네이버 복제본 정리</h2>
         <div className="sub" style={{ lineHeight: 1.55 }}>

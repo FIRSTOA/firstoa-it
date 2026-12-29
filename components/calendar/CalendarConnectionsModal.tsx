@@ -8,6 +8,7 @@ import {
   type NaverCalendarOption,
 } from '@/app/calendar/actions';
 import type { NaverCalendarConnection } from '@/lib/calendar';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -25,6 +26,13 @@ export default function CalendarConnectionsModal({ open, connected, pending, onC
   const [options, setOptions] = useState<NaverCalendarOption[]>([]);
   const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
 
   if (!open) return null;
 
@@ -59,7 +67,7 @@ export default function CalendarConnectionsModal({ open, connected, pending, onC
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '520px' }}>
         <h2>🔗 네이버 캘린더 연결 관리</h2>
         <div className="sub">여기 연결된 캘린더만 일정 등록 시 선택할 수 있고, 네이버 쪽 변경도 이 캘린더들만 확인해요.</div>

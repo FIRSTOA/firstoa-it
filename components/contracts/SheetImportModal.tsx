@@ -18,6 +18,7 @@ import {
   type SecretField,
 } from '@/lib/contracts/types';
 import { useContractsCtx } from './UnlockDialog';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Phase = 'loading' | 'error' | 'groups' | 'names' | 'confirm' | 'applying' | 'result';
 type Mode = '' | 'client' | 'new' | 'unsorted' | 'skip';
@@ -595,12 +596,17 @@ export default function SheetImportModal({ open, clients, onClose, onDone }: Pro
     return true;
   };
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ct-modal">
         <div className="ct-modal-head">

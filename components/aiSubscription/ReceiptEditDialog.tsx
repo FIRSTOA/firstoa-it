@@ -18,6 +18,7 @@ import {
 } from '@/lib/aiSubscription/types';
 import { AI_KINDS, AI_KIND_KEYS, AI_VENDOR_OPTIONS, vendorName } from '@/lib/aiSubscription/vendors';
 import { callAction, kstFull, typedBy } from './aiSubShared';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Form = {
   vendorKey: string;
@@ -224,12 +225,17 @@ export default function ReceiptEditDialog({
   const currencies = CURRENCIES.some(([c]) => c === form.currency) ? CURRENCIES : [...CURRENCIES, [form.currency, form.currency] as [string, string]];
   const title = row ? (isCheck ? '영수증 확인하기' : '영수증 고치기') : '영수증 직접 넣기';
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy && !dirty) {
+      onClose();
+    }
+  });
+
   return createPortal(
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy && !dirty) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal xa-form-modal ais-edit" role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>

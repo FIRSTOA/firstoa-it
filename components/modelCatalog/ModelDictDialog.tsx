@@ -14,6 +14,7 @@ import {
 } from '@/lib/inventory/itemCatalog';
 import { MODEL_DICT_WHY_MAX } from '@/lib/inventory/itemCatalogConfig';
 import './modelCatalog.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 모델 사전 고치기·새 모델 넣기 창 — 설계 docs/tasks/2026-12-18-item-catalog-app-source.md §5-1(③단계).
@@ -200,14 +201,19 @@ export default function ModelDictDialog({ isNew, appRow, seed, onClose, onSaved 
     window.setTimeout(() => modelBox.current?.focus(), 0);
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   return createPortal(
     <div
       className="modal-overlay open spec-dialog-overlay mcd-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal mcd-modal" role="dialog" aria-label={isNew ? '새 모델 넣기' : '모델 인치 고치기'}>
         <h2>{isNew ? '➕ 새 모델 넣기' : '✎ 모델 인치 고치기'}</h2>

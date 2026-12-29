@@ -1773,7 +1773,9 @@ PC 화면은 그대로 두고 `app/globals.css` 의 "핸드폰 화면(≤640px)"
 - **ⓑ 는 `dirty` 로 막음** — 적던 값이 있으면 바깥 클릭을 무시(닫기는 창 아래 `취소`(또는 `닫기`)). 선례 `components/aiSubscription/ReceiptEditDialog.tsx` 의 `!busy && !dirty`. **창을 열자마자 `dirty` 가 참이 되면 영영 안 닫혀 보이므로** 초기값 스냅샷(`openedSnap` ref)과 견줄 것.
 - **훅이라 `if (!open) return null` 보다 앞**에서 불러야 함(조건부 호출 금지). 훅 콜백이 보는 `const dirty` 도 훅보다 **앞**에 선언(TDZ).
 - 저장 흐름 한가운데 뜨는 **확인 창은 바깥 클릭 닫기를 아예 빼는 쪽**(`components/receiving/ReceivingDupDialog.tsx` — 밖에서 손을 떼면 저장이 통째로 취소됐음).
-- **2026-12-29 고친 범위 = 입고 9곳**(`components/receiving/*`). 나머지 **45곳은 아직 옛 모양** — `grep -rn "e.target === e.currentTarget" components/ app/ --include=*.tsx` 로 남은 곳을 찾을 수 있음. 손으로 옮겨야 하는 예외: 닫으면서 `reset()` 도 하는 창 · 닫기가 `onClose()` 가 아닌 창(15곳) · 클래스가 `modal-overlay` 가 아닌 창(`oh-df-dim`·`opr-dw-back`) · **이미 `onMouseDown` 인 두 곳**(`components/opsReport/OpsDrawer.tsx`·`components/withdrawal/ui/VoidSheet.tsx` — 바꾸면 "누를 때 → 뗄 때"로 동작이 미세하게 달라짐).
+- **2026-12-29 — 바깥 클릭으로 닫는 창 52곳 전부 이 훅을 씀**(먼저 입고 9곳, 같은 날 신고 "시리얼 고치려면 자꾸 닫혀" 로 나머지 43곳). **새 창을 만들 때도 이 훅을 쓸 것** — 남은 옛 모양이 있는지는 `grep -rn "e.target === e.currentTarget" components/ app/ --include=*.tsx` 로 확인(지금은 아래 둘만 나와야 함).
+- **일부러 안 고친 둘** = `components/opsReport/OpsDrawer.tsx`·`components/withdrawal/ui/VoidSheet.tsx`(이미 `onMouseDown` — 훅으로 바꾸면 "누를 때 → 뗄 때"로 동작이 미세하게 달라짐). 이 둘은 mousedown 이라 끌어 선택 문제가 **원래 없음**.
+- **`dirty` 가드가 들어간 창** = 입고 6곳(등록·수정 / 입고완료 / 일괄 수정 / 붙여넣기 / 구매입력 / 사진 일괄) + **기기 수정 `components/AssetModal.tsx`**(시리얼 칸이 있어 신고가 난 창). 나머지 창은 ⓐ 보호만 — 값을 많이 적는 창을 새로 만들면 `dirty` 도 같이 넣을 것.
 - 핸드폰(≤640)은 `.modal-overlay{align-items:flex-end}` 라 어두운 영역이 좁아 ⓐ 가 거의 안 걸림. 터치는 호환 마우스 이벤트가 나와 그대로 동작.
 
 ## 홈 대시보드 (/home) — 2026-11-18

@@ -22,6 +22,7 @@ import {
 import { formatAssetNo, rangeText } from '@/lib/assetNo/rules';
 import { parseNoText, seriesCalc, suggestRangeEnd } from './helpers';
 import type { AssetNoSaveResult, AssetNoSeriesInput, AssetNoSeriesRow } from './types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   /** 있으면 고치기, 없으면 새 줄 */
@@ -168,14 +169,19 @@ export default function SeriesDialog({ editing, all, defaultBy, onSave, onSaved,
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   return createPortal(
     <div
       className="modal-overlay open ano-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ano-modal ano-modal-wide" role="dialog" aria-label={isEdit ? '줄 고치기' : '줄 추가'}>
         <h2>{isEdit ? `✎ ${editing?.slotNo}번 줄 고치기` : '+ 번호 줄 추가'}</h2>

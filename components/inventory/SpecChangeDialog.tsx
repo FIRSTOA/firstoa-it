@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { getAssetSpec, updateAssetSpec, type AssetSpecRead } from '@/app/actions';
 import type { SpecPatch } from '@/lib/inventory/specLabel';
 import SpecSlotsEditor, { type SpecEditorResult } from './SpecSlotsEditor';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 사양 바꾸기 창 — IT 재고 상세(✎ 사양 바꾸기)와 확인서 줄(⇄ IT재고 사양도 바꾸기)이 같이 씀.
@@ -99,13 +100,18 @@ export default function SpecChangeDialog({
 
   // 자산 상세 창(.modal 은 열림 애니메이션 transform 이 있음) 안에서 열리면 position:fixed 가 그 상자 안에 갇힘 →
   // 늘 document.body 로 빼서 그림(확인서 표 줄 안에서 열 때도 같음). 위층(z 60)은 globals.css .spec-dialog-overlay
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!saving) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
   return createPortal(
     <div
       className="modal-overlay open spec-dialog-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal spec-dialog" role="dialog" aria-label="사양 바꾸기">
         <h2>✎ 사양 바꾸기 — {assetId}</h2>

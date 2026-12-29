@@ -16,6 +16,7 @@ import { addStaffNameIfNew } from '@/app/actions';
 import { deleteStocktakeSession, readMissingAssetForEdit, relocateMissingAsset, startStocktake } from '@/app/stocktake/actions';
 import { LocationsNotice } from './LocationsNotice';
 import { actionFailureMessage, useStocktakeLocations } from './useStocktakeLocations';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const STARTED_BY_KEY = 'firstoa_stocktake_started_by';
 const CUSTOM_OPTION = '__custom__';
@@ -176,6 +177,11 @@ export default function StocktakeListPage({
       }
     });
   }
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    setOpen(false);
+  });
 
   return (
     <div className="app">
@@ -343,7 +349,7 @@ export default function StocktakeListPage({
         </table>
       </div>
 
-      <div className={`modal-overlay${open ? ' open' : ''}`} onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
+      <div className={`modal-overlay${open ? ' open' : ''}`} {...overlay}>
         <div className="modal" style={{ width: '420px' }}>
           <h2>새 실재고 조사 시작</h2>
           <div className="sub">위치를 고르면 그 위치에 전산상 있어야 할 자산 목록으로 조사를 시작해요.</div>

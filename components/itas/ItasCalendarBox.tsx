@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getItasCalendar, moveItasCalendarDate, retryItasCalendar } from '@/app/itas/calendarActions';
 import type { CalLine, ItasCalendarEventView, ItasCalendarView, TitleKind } from '@/lib/itas/calendarPlan';
 import './itasCalendar.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** SQL 순서표 번호(supabase/README.md — 블록 C1 it_itas_calendar) — 바뀌면 여기 한 곳만 */
 const CAL_SQL_NO = 65;
@@ -238,6 +239,11 @@ export default function ItasCalendarBox({ ticketId, by, saveTick }: Props) {
   const sameDay = !!ev && ev.date === date;
   const problem = ev ? eventProblem(ev, v?.calName ?? '') : null;
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    setAsking(false);
+  });
+
   return (
     <div className="panel itas-cal">
       <div className="itas-cal-head">
@@ -409,9 +415,7 @@ export default function ItasCalendarBox({ ticketId, by, saveTick }: Props) {
       {asking && v && ev && (
         <div
           className="modal-overlay open"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setAsking(false);
-          }}
+          {...overlay}
         >
           <div className="modal itas-cal-modal" role="dialog" aria-modal="true" aria-label="네이버 일정 날짜 옮기기">
             <h2>네이버 일정 날짜 옮기기</h2>

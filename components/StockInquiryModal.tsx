@@ -8,6 +8,7 @@ import {
   type InquiryResult,
 } from '@/lib/inventoryInquiry';
 import type { Asset } from '@/lib/types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -35,6 +36,11 @@ export default function StockInquiryModal({ open, items, onClose, onApplyFilter 
     if (results.length > 0) setReplyText(buildReplyMessage(results));
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   if (!open) return null;
 
   async function handleCopy() {
@@ -57,7 +63,7 @@ export default function StockInquiryModal({ open, items, onClose, onApplyFilter 
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '680px' }}>
         <h2>📋 재고 문의</h2>
         <div className="sub">

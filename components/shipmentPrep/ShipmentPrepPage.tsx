@@ -18,6 +18,7 @@ import { useSalesToast } from '@/components/salesConfirms/salesUi';
 import { SALES_CONFIRM_ACTOR_KEY, type PrepConfirmBadge as PrepConfirmBadgeData, type PrepConfirmBadgeItem } from '@/lib/salesConfirms/types';
 import { applyPrepStage, isPrepDone, isPrepInProgress, isPrepOverhaul, shortDateLabel, type PrepStage } from '@/lib/shipmentPrep';
 import { useAttentivePolling } from '@/lib/useAttentivePolling';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
@@ -573,6 +574,11 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
     </tr>
   );
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    setDetailEvent(null);
+  });
+
   return (
     <div className="prep-page">
       {banner && (
@@ -740,7 +746,7 @@ export default function ShipmentPrepPage({ focusEventId = null }: { focusEventId
         }}
       />
       {detailEvent && (
-        <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setDetailEvent(null)}>
+        <div className="modal-overlay open" {...overlay}>
           <div className="modal" style={{ width: 640, maxWidth: '96vw', maxHeight: '90vh', overflowY: 'auto' }}>
             <h2>{detailEvent.company}</h2>
             <div className="sub">

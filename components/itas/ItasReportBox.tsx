@@ -20,6 +20,7 @@ import {
   type ItasReportPreviewOk,
   type ItasReportView,
 } from '@/lib/itas/reportMessage';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * ITAS 📨 카톡 처리 보고 상자(설계 docs/tasks/2026-12-11-itas-ai-guide-photos.md §5-1·§5-4 · N25~N32 · K12~K19) — IT 처리 패널 안, 사진 상자 다음.
@@ -493,12 +494,15 @@ function PreviewDialog({
   const canSend = !!data && data.enabled && !block && !!data.message;
   const prevSeq = data ? data.nextSeq - 1 : 0;
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   return (
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal itas-rpt-modal" role="dialog" aria-modal="true" aria-label="카톡 미리 보기">
         <h2>카톡 미리 보기</h2>

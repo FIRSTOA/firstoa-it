@@ -11,6 +11,7 @@ import {
   type NaverCalendarConnection,
 } from '@/lib/calendar';
 import { CATEGORIES } from '@/lib/types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 function blankInput(date: string, calendarId: string | null): CalendarEventInput {
   return {
@@ -68,6 +69,13 @@ export default function EventModal({ open, editing, defaultDate, connectedCalend
     }
   }, [open, editing, defaultDate, connectedCalendars]);
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   if (!open) return null;
 
   const set = <K extends keyof CalendarEventInput>(key: K, value: CalendarEventInput[K]) =>
@@ -93,9 +101,7 @@ export default function EventModal({ open, editing, defaultDate, connectedCalend
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '480px' }}>
         <h2>{editing ? '일정 수정' : '일정 추가'}</h2>

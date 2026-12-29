@@ -21,6 +21,7 @@ import { KakaoStatus, PieceLines } from './IssueParts';
 import SeriesDialog from './SeriesDialog';
 import type { AssetNoIssueRow, AssetNoPageProps, AssetNoSeriesRow } from './types';
 import './assetNo.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const COUNT_CHIPS = [10, 50, 100];
 const RECENT_STEP = 30;
@@ -167,6 +168,11 @@ export default function AssetNoPage(props: AssetNoPageProps) {
       }}
     />
   );
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    setSheetOpen(false);
+  });
 
   return (
     <div className="ano-page">
@@ -383,9 +389,7 @@ export default function AssetNoPage(props: AssetNoPageProps) {
         ? createPortal(
             <div
               className="modal-overlay open ano-overlay ano-sheet-overlay"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setSheetOpen(false);
-              }}
+              {...overlay}
             >
               <div className="modal ano-modal" role="dialog" aria-label="번호 뽑기">
                 {issueBox}

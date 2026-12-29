@@ -15,6 +15,7 @@ import {
 } from '@/lib/zoneStatus';
 import { STATUSES, type Asset } from '@/lib/types';
 import { DonutChart, StatusLegend, statusColor } from './charts';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** 세부표시 표는 한 화면에 들어오도록 임대중 열은 빼요(총재고/상단 요약엔 그대로 포함돼요).
  * 판매는 buildCategoryBreakdown에서 아예 집계 대상에서 빠지므로(더 이상 회사 재고가
@@ -96,6 +97,11 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
       showToast(result.downloaded ? '이미지를 다운로드했어요 (클립보드 복사를 지원 안 하는 브라우저예요).' : '이미지를 복사했어요 — 카톡에 붙여넣어 주세요.');
     }
   }
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    setDrilldown(null);
+  });
 
   return (
     <div className="app">
@@ -361,7 +367,7 @@ export default function InventoryStatusPage({ assets, stocktakeConfirmations, sa
       </div>
 
       {drilldown && (
-        <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setDrilldown(null)}>
+        <div className="modal-overlay open" {...overlay}>
           <div className="modal" style={{ width: '480px' }}>
             <h2>{drilldown.title}</h2>
             <div className="sub" style={{ marginBottom: '10px' }}>{drilldown.assets.length}대</div>

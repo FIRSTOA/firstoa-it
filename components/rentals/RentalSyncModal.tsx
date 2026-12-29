@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { applyWorksSync, compareWorksSync, type ApplyResult, type CompareResult } from '@/app/rentals/actions';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -61,10 +62,15 @@ export default function RentalSyncModal({ open, sheetUrl, onClose, onApplied }: 
     setState({ status: 'error', message: '반영이 너무 오래 걸려 중단했어요. "다시 대조" 후 "반영"을 한 번 더 눌러주세요(이어서 반영돼요).' });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   if (!open) return null;
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '440px' }}>
         <h2>🔄 firstoa-works 대조</h2>
         {sheetUrl && (

@@ -14,6 +14,7 @@ import type {
   AssetNoKakaoResult,
   AssetNoSeriesRow,
 } from './types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** 이 개수를 넘으면 글자 `뽑기` 를 직접 쳐야 누를 수 있음(손가락 실수 울타리) */
 export const CONFIRM_TYPED_OVER = 200;
@@ -100,6 +101,13 @@ export default function IssueConfirmDialog(props: Props) {
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (closeOk) {
+      props.onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   const closeOk = !busy;
@@ -116,9 +124,7 @@ export default function IssueConfirmDialog(props: Props) {
   return createPortal(
     <div
       className="modal-overlay open ano-overlay ano-overlay-top"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && closeOk) props.onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ano-modal" role="dialog" aria-label={issue ? '뽑은 번호' : '번호 뽑기 확인'}>
         {issue ? (

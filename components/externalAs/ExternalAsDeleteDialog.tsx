@@ -1,6 +1,7 @@
 'use client';
 
 import type { ExternalAsFormNotice } from './ExternalAsForm';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 export type ExternalAsDeleteDialogProps = {
   /** 지울 건 요약 */
@@ -22,12 +23,17 @@ export default function ExternalAsDeleteDialog({
 }: ExternalAsDeleteDialogProps) {
   const byOk = by.trim().length >= 1 && by.trim().length <= 20;
   const ready = confirmText === EXTERNAL_AS_DELETE_CONFIRM_WORD && byOk && !busy;
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className="modal-overlay open xa-form-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal xa-del-modal" role="dialog" aria-modal="true" aria-label="외부AS 건 지우기">
         <h2>이 건을 지울까요?</h2>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Asset } from '@/lib/types';
 import './reserveDialog.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 예약 팝업 창 하나 — 목록 줄 `예약`·상세 창 `예약`·`일괄 예약 n대`·예약된 줄의 `✎`(고치기)가 **같은 창**을 씀
@@ -93,6 +94,13 @@ export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   const items = state.items;
@@ -153,9 +161,7 @@ export default function ReserveDialog({ state, onSubmit, onClose }: Props) {
   return createPortal(
     <div
       className="modal-overlay open rsv-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <form
         className="modal rsv-modal"

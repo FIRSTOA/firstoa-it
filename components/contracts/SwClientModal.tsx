@@ -7,6 +7,7 @@ import type { ClientDetail, ClientInput, ClientSummary, LineSeatInfo, WorksLine 
 import SwContractCard from './SwContractCard';
 import { readStoredName, requireActor, useContractsCtx } from './UnlockDialog';
 import './swSeats.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   clientKey: string;
@@ -273,12 +274,17 @@ export default function SwClientModal({ clientKey, clients, onClose, onChanged }
         ? 'WORK 를 읽지 못해 아래 임대 줄을 보여 드릴 수 없어요. 저장된 정보만 보여요.'
         : '';
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!saving) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ct-modal sws-modal">
         <div className="ct-modal-head">

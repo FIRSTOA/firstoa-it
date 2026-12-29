@@ -15,6 +15,7 @@ import type { Asset } from '@/lib/types';
 import { ymdFromSheetText } from '@/lib/stockReserve/due';
 import SpecChangeDialog from './inventory/SpecChangeDialog';
 import AssetIdChangeDialog from './inventory/AssetIdChangeDialog';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -256,6 +257,11 @@ export default function AssetDetailModal({
     setAddingNote(false);
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   if (!item) return null;
 
   // 사양을 바꾼 직후엔 서버가 목록을 다시 그려 주기 전까지 새 글자를 바로 보여 줌(목록 값이 바뀌면 그쪽을 씀)
@@ -267,9 +273,7 @@ export default function AssetDetailModal({
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '620px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>

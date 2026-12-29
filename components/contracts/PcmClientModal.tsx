@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { addPcmVisit, getPcmClientDetail, voidPcmVisit } from '@/app/contracts/pcmActions';
 import type { PcmClientDetail, PcmLine, PcmSpec } from '@/lib/contracts/types';
 import './pcm.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   clientKey: string;
@@ -269,14 +270,19 @@ export default function PcmClientModal({ clientKey, name, onClose, onChanged }: 
         ? 'works를 읽지 못해 기기 목록을 보여 드릴 수 없어요.'
         : '';
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!saving && !voiding) {
+      close();
+    }
+  });
+
   if (!mounted) return null;
 
   return createPortal(
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving && !voiding) close();
-      }}
+      {...overlay}
     >
       <div className="modal ct-modal pcm-modal" role="dialog" aria-label="PC 유지보수 거래처">
         <div className="ct-modal-head">

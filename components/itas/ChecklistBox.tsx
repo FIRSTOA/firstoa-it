@@ -13,6 +13,7 @@ import type { ChecklistFail } from '@/lib/itas/checklist';
 import type { ChecklistFull, ChecklistHead, ChecklistListRow } from '@/lib/itas/checklists/types';
 import ChecklistPaper from './ChecklistPaper';
 import ChecklistPickDialog from './ChecklistPickDialog';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * ITAS ⑥-a 상세 오른쪽 "📋 점검표" 상자 — 목록은 열 때 1번 + 🔄 + 쓰기 뒤에만 읽음(폴링·setInterval·revalidatePath 0).
@@ -117,14 +118,19 @@ function ViewDialog({
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!saving) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
   const upd = (k: keyof ChecklistHead, v: string) => setHead((h) => ({ ...h, [k]: v }));
   return createPortal(
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal itas-ck-dialog" role="dialog" aria-label="점검표 미리 보기">
         <h2>📋 {row.title}</h2>

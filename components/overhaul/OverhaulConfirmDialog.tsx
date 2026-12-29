@@ -17,6 +17,7 @@ import { OVERHAUL_SERIAL_WHY } from '@/lib/overhaulSpec/diff';
 import type { OverhaulConfirmView, OverhaulOverrideCode } from '@/lib/overhaulSpec/types';
 import OverhaulDiffBox from './OverhaulDiffBox';
 import './overhaulDiff.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   row: OverhaulConfirmView;
@@ -43,6 +44,11 @@ export default function OverhaulConfirmDialog({ row, busy, onConfirm, onFix, onC
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   if (!mounted) return null;
 
   const codes = row.blockers.map((b) => b.code);
@@ -54,7 +60,7 @@ export default function OverhaulConfirmDialog({ row, busy, onConfirm, onFix, onC
   const toggle = (c: string) => setChecked((p) => (p.includes(c) ? p.filter((x) => x !== c) : [...p, c]));
 
   const body = (
-    <div className="oh-df-dim" role="dialog" aria-modal="true" aria-label="IT재고에 넣기 전 확인" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="oh-df-dim" role="dialog" aria-modal="true" aria-label="IT재고에 넣기 전 확인" {...overlay}>
       <div className="oh-df-win">
         <h3>{row.assetId || '번호 없음'} — IT재고에 넣을까요?</h3>
         <div className="oh-df-sub">

@@ -7,6 +7,7 @@ import { checkSeries, nextNo, remainingCount, type AssetNoSeries } from '@/lib/a
 import { formatAssetNo } from '@/lib/assetNo/rules';
 import { parseNoText, seriesCalc } from './helpers';
 import type { AssetNoAdjustInput, AssetNoAdjustResult, AssetNoSeriesRow } from './types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const REASON_MAX = 60;
 const REASON_CHIPS = ['처음 입력이 틀렸어요', '다른 곳에서 쓴 번호를 맞춰요', '새 구간을 받았어요'];
@@ -79,6 +80,13 @@ export default function AdjustDialog({ series, defaultBy, onAdjust, onDone, onRe
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   const fmt = (n: number | null) => (n === null ? '없음' : formatAssetNo(series.prefix, series.digits, n));
@@ -86,9 +94,7 @@ export default function AdjustDialog({ series, defaultBy, onAdjust, onDone, onRe
   return createPortal(
     <div
       className="modal-overlay open ano-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ano-modal" role="dialog" aria-label="마지막 번호 고치기">
         <h2>✎ {series.slotNo}번 줄 마지막 번호 고치기</h2>

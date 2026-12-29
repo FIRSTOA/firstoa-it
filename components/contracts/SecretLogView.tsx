@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { listSecretLog } from '@/app/contracts/secretActions';
 import { SECRET_FIELD_LABEL, type SecretField, type SecretLogRow } from '@/lib/contracts/types';
 import { useContractsCtx } from './UnlockDialog';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const KST_FORMAT = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
@@ -69,12 +70,15 @@ export default function SecretLogView({ open, onClose }: Props) {
     if (open) void load();
   }, [open, load]);
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal ct-modal">
         <div className="ct-modal-head">

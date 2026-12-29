@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './categoryMove.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 품목 바꾸기 확인 창(설계 F2-e) — 기기 수정 창에서 품목 칸을 바꿔 저장할 때, 저장 직전에 한 번.
@@ -22,14 +23,19 @@ export default function CategoryMoveConfirm({ assetId, from, to, busy, onCancel,
   const [mounted, setMounted] = useState(false);
   const [agree, setAgree] = useState(false);
   useEffect(() => setMounted(true), []);
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onCancel();
+    }
+  });
+
   if (!mounted) return null;
 
   return createPortal(
     <div
       className="modal-overlay open spec-dialog-overlay cmv-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel();
-      }}
+      {...overlay}
     >
       <div className="modal cmv-modal" role="dialog" aria-label="품목 바꾸기 확인">
         <h2>품목을 바꿀까요?</h2>

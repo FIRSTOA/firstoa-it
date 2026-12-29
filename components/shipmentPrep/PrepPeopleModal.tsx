@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { savePrepPeople, type PrepPerson } from '@/app/shipment-prep/actions';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = { open: boolean; people: PrepPerson[]; onClose: () => void; onSaved: () => void };
 
@@ -43,8 +44,15 @@ export default function PrepPeopleModal({ open, people, onClose, onSaved }: Prop
     else onSaved();
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!saving) {
+      onClose();
+    }
+  });
+
   return (
-    <div className={`modal-overlay${open ? ' open' : ''}`} onClick={(e) => e.target === e.currentTarget && !saving && onClose()}>
+    <div className={`modal-overlay${open ? ' open' : ''}`} {...overlay}>
       <div className="modal" style={{ width: 420 }}>
         <h2>👥 준비 담당자 관리</h2>
         <div className="sub">리스트의 체크 칸과 네이버 제목 태그("이름준비중")에 쓰이는 이름이에요.</div>

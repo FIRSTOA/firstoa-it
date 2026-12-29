@@ -12,6 +12,7 @@ import type { ChecklistFail } from '@/lib/itas/checklist';
 import type { ChecklistPickRow } from '@/lib/itas/checklistPick';
 import type { ChecklistHead } from '@/lib/itas/checklists/types';
 import ChecklistPaper from './ChecklistPaper';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * ITAS ⑥-a [📋 점검표 만들기] 창 — 왼쪽: 추천 3 + [전체 양식 보기] + 머리 칸 / 오른쪽: 고른 양식 종이 미리 보기 / 바닥 [만들기].
@@ -103,6 +104,13 @@ export default function ChecklistPickDialog({ ticketId, by, onClose, onCreated, 
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!creating) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
   const upd = (k: keyof ChecklistHead, v: string) => setHead((h) => ({ ...h, [k]: v }));
   const pickKeys = new Set((picks ?? []).map((p) => `${p.key}#${p.rev}`));
@@ -110,9 +118,7 @@ export default function ChecklistPickDialog({ ticketId, by, onClose, onCreated, 
   return createPortal(
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !creating) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal itas-ck-dialog" role="dialog" aria-label="점검표 만들기">
         <h2>📋 점검표 만들기</h2>

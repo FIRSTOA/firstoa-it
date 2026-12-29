@@ -7,6 +7,7 @@ import { moneyText } from '@/lib/aiSubscription/money';
 import { AI_VOID_REASONS, type AiFx, type AiReceiptRow } from '@/lib/aiSubscription/types';
 import { vendorName } from '@/lib/aiSubscription/vendors';
 import { callAction, typedBy } from './aiSubShared';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const OTHER = '그 밖';
 /** 칩 글자 + 적은 글을 합쳐 이유 한도(200자)를 안 넘게 */
@@ -55,12 +56,17 @@ export default function ReceiptVoidDialog({
     else setFail({ text: r.error, reload: r.code !== 'invalid' });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   return createPortal(
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal xa-del-modal" role="dialog" aria-modal="true" aria-label="숫자에서 빼기">
         <h2>숫자에서 빼기</h2>

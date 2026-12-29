@@ -2,6 +2,7 @@
 
 import type { CalendarEvent } from '@/lib/calendar';
 import DayEventList from './DayEventList';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -16,10 +17,15 @@ type Props = {
 
 /** 날짜 칸을 눌렀을 때 뜨는 팝업 — 그 날 일정 전체를 한눈에 보여줍니다. */
 export default function DayEventsModal({ open, dateLabel, events, calendarIds, onClose, onToggleStatus, onEdit, onAddNew }: Props) {
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    onClose();
+  });
+
   if (!open) return null;
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '460px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>

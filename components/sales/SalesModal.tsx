@@ -5,6 +5,7 @@ import { normalizeWonInput } from '@/lib/currency';
 import { resizeImageFile } from '@/lib/imageResize';
 import { scanLabelImage } from '@/lib/ocrClient';
 import type { SaleEntry, SaleInput } from '@/lib/sales';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const BLANK: SaleInput = {
   purchaseVendor: '',
@@ -90,12 +91,17 @@ export default function SalesModal({ open, editing, pending, onClose, onSave }: 
     });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '560px' }}>
         <h2>{editing ? '판매 건 수정' : '판매 등록'}</h2>

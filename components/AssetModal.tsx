@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { lookupRentalAsset } from '@/app/actions';
 import { upsertAssetPurchaseInfo } from '@/app/billing/actions';
 import type { DataSource } from '@/lib/dataSource';
@@ -11,6 +11,7 @@ import CategoryMoveConfirm from './inventory/CategoryMoveConfirm';
 import './inventory/categoryMove.css';
 import { ScreenInchHint } from './inventory/ScreenInchFix';
 import SpecSlotsEditor, { type SpecEditorResult } from './inventory/SpecSlotsEditor';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const BLANK: Asset = {
   assetId: '',
@@ -80,13 +81,18 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
     sheetsMode && isPcCategory(form.category) && (editing ? isPcCategory(editing.category) : true);
 
   // 모달을 열 때마다 수정 대상(또는 빈 값)으로 폼을 다시 채웁니다.
+  // 창을 연 순간의 값 — 사람이 뭔가 적었는지(dirty) 보려고 담아 둠(2026-12-29)
+  const openedSnap = useRef('');
+
   useEffect(() => {
     if (open) {
-      setForm(editing ?? BLANK);
+      const next = editing ?? BLANK;
+      setForm(next);
       setRentalLookup({ status: 'idle' });
       setSpecEdit(null);
       setSpecError('');
       setMoveAsk(null);
+      openedSnap.current = JSON.stringify(next);
     }
   }, [open, editing]);
 
@@ -172,12 +178,29 @@ export default function AssetModal({ open, editing, pending, dataSource, knownBr
     onSave(payload);
   }
 
+  /**
+   * 글자를 끌어 고르다 손을 창 밖에서 떼도, 다른 창(엑셀)에서 복사하고 돌아와 브라우저 창을
+   * 다시 누르는 클릭이 어두운 곳에 떨어져도 안 닫히게(2026-12-29 신고 "시리얼 고치려면 자꾸 닫혀").
+   * 적던 값이 있으면 바깥 클릭을 무시 — 닫으려면 창 아래 `취소`.
+   */
+  // ★ specEdit.changed 를 그대로 쓰면 안 됨 — 사양 칸이 전부 빈 새 등록 창에서 편집기가 마운트되는
+  //   것만으로 changed=true 가 되어(label 이 '//////') 창을 열자마자 못 닫게 됨(2026-12-29 검사실).
+  //   창을 열 때 값(before)과 견줌 — 사양을 지운 경우도 잡힘.
+  const blankLabel = (x: string) => x.replace(/\//g, '').trim() === '';
+  const specNow = specEdit?.label ?? '';
+  const specBefore = editing?.specLabel ?? '';
+  const specChanged = specEdit ? (blankLabel(specNow) ? !blankLabel(specBefore) : specNow !== specBefore) : false;
+  const dirty = JSON.stringify(form) !== openedSnap.current || specChanged;
+  const overlay = useOverlayClose(() => {
+    if (!pending && !dirty) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal">
         <h2>{editing ? '자산 수정' : '재고입력'}</h2>

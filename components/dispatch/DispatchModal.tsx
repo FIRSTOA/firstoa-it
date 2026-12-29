@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { DISPATCH_STATUSES, DISPATCH_TYPES, type DispatchEntry, type DispatchInput } from '@/lib/dispatch';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const BLANK: DispatchInput = {
   deliveryDate: '',
@@ -60,12 +61,17 @@ export default function DispatchModal({ open, editing, pending, onClose, onSave 
     });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '600px' }}>
         <h2>{editing ? '접수 건 수정' : '출고/접수 등록'}</h2>

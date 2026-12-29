@@ -22,6 +22,7 @@ import {
   type RentalGapRegisterOk,
   type RentalGapResult,
 } from '@/lib/inventory/rentalGapRules';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const COOLDOWN_SEC = 60;
 import './rentalGap.css';
@@ -408,6 +409,13 @@ export default function RentalStockGapBox() {
   const locked = busy || registering;
   const confirmOk = confirmText.trim() === REGISTER_CONFIRM_TEXT;
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!registering) {
+      setConfirmKeys(null);
+    }
+  });
+
   return (
     <div className="panel rg-box">
       <button type="button" className="rg-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -608,7 +616,7 @@ export default function RentalStockGapBox() {
       )}
 
       {confirmKeys && (
-        <div className="modal-overlay open rg-pc-only" onClick={(e) => e.target === e.currentTarget && !registering && setConfirmKeys(null)}>
+        <div className="modal-overlay open rg-pc-only" {...overlay}>
           <div className="modal" style={{ width: '520px', maxWidth: '95%' }}>
             <h2>{n(confirmKeys.length)}대를 IT재고에 등록할까요?</h2>
             <div className="rg-confirm-text">

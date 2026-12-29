@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { expandParsedSaleGroup, parseSalesPaste, type ParsedSaleGroup } from '@/lib/salesParser';
 import type { SaleInput } from '@/lib/sales';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -43,6 +44,14 @@ export default function PasteImportModal({ open, pending, onClose, onImport }: P
     onImport(groups.flatMap(expandParsedSaleGroup));
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      reset();
+      onClose();
+    }
+  });
+
   if (!open) return null;
 
   const totalRows = groups?.reduce((sum, g) => sum + Math.max(Math.trunc(g.quantity) || 1, 1), 0) ?? 0;
@@ -50,12 +59,7 @@ export default function PasteImportModal({ open, pending, onClose, onImport }: P
   return (
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) {
-          reset();
-          onClose();
-        }
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '680px', maxWidth: '95vw' }}>
         <h2>붙여넣기로 판매 등록</h2>

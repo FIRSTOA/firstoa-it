@@ -34,6 +34,7 @@ import {
   type PrepStockIssues,
   type PrepUnit,
 } from '@/lib/shipmentPrep';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** 확인서 모드 안내 문구용 — 뺀 확인서 이유 */
 const EXCLUDED_TEXT: Record<'deleted' | 'cancelled' | 'other', string> = {
@@ -469,8 +470,15 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
     setChecked((c) => c.filter((x) => x !== label));
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy && !uploading) {
+      onClose();
+    }
+  });
+
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !busy && !uploading && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal pr-modal" style={{ width: 760, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto' }}>
         <h2>📷 완료 보고</h2>
         <div className="sub">

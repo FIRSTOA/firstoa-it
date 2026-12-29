@@ -10,6 +10,7 @@ import {
   type ExternalAsWriteField,
   type ExternalAsWriteValue,
 } from '@/lib/externalAs/types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /** 24칸 값(키 snake_case). 없는 키는 빈 글로 봄 */
 export type ExternalAsFormValues = Partial<Record<ExternalAsWriteField, ExternalAsWriteValue>>;
@@ -150,12 +151,17 @@ export default function ExternalAsForm(props: ExternalAsFormProps) {
   const byOk = by.trim().length >= 1 && by.trim().length <= MAX_BY;
   const title = mode === 'create' ? 'IT 건 등록' : '외부AS 고치기';
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!busy) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className="modal-overlay open xa-form-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal xa-form-modal" role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>

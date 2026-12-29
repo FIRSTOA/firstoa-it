@@ -7,6 +7,7 @@ import MobileFilterRows from '@/components/MobileFilterRows';
 import RenewalNoticeBox from './RenewalNoticeBox';
 import { requireActor, useContractsCtx } from './UnlockDialog';
 import './swSeats.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Filter = 'all' | 'needsDetail' | 'due30' | 'expired' | 'shortage' | 'workEnded' | 'ended' | 'notInWorks';
 
@@ -125,6 +126,13 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
       setAdding(false);
     }
   }
+
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!adding) {
+      setAddOpen(false);
+    }
+  });
 
   return (
     <>
@@ -276,9 +284,7 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
       {addOpen && (
         <div
           className="modal-overlay open"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !adding) setAddOpen(false);
-          }}
+          {...overlay}
         >
           <form
             className="modal"

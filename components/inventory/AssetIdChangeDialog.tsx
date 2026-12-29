@@ -16,6 +16,7 @@ import {
   type AssetIdReason,
 } from '@/lib/inventory/assetIdRules';
 import './assetIdChange.css';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 /**
  * 자산번호 바꾸기 창 — 설계 docs/tasks/2026-12-17-asset-id-change.md §5.
@@ -241,15 +242,20 @@ export default function AssetIdChangeDialog({ assetId, categoryHint, onClose }: 
     }
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (closeOk) {
+      onClose();
+    }
+  });
+
   if (!mounted) return null;
 
   const closeOk = !busy;
   return createPortal(
     <div
       className="modal-overlay open spec-dialog-overlay aid-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && closeOk) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal aid-modal" role="dialog" aria-label="자산번호 바꾸기">
         <h2>🔢 자산번호 바꾸기 — {assetId}</h2>

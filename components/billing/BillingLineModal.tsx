@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { lookupKnownAsset } from '@/app/actions';
 import { BILLING_STATUSES, type BillingLine, type BillingLineInput } from '@/lib/billing';
 import { normalizeWonInput } from '@/lib/currency';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 const BLANK: BillingLineInput = {
   sourceInvoiceId: '',
@@ -87,12 +88,17 @@ export default function BillingLineModal({ open, editing, pending, onClose, onSa
     });
   }
 
+  // 글자를 끌어 고르다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!pending) {
+      onClose();
+    }
+  });
+
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal">
         <h2>{editing ? '청구 명세 수정' : '청구 명세 추가'}</h2>
