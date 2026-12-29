@@ -809,6 +809,14 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     칸이 없으면(SQL 전) "기기 − stock_applied"로만 셈 — 없음 판정은 `isMissingStockIssuesColumn`(42703/PGRST204·문구에 stock_issues)만, 권한 오류는 오류로.
     완료 보고 창이 발송 뒤 3초마다 `getPrepStock`으로 "📦 IT재고 반영" 상자를 갱신(90초), 결과 없는 기기는 5분 지나면 "끊김"(`prepStockView`). 목록 버튼·홈 카드에 "재고 반영 안 됨 n대".
     `retryPrepStock`("🔁 재고 다시 반영") = 카톡 안 보냄, 같은 `applyStockUnit`, 한 번에 6대. 쓰기 전 읽은 줄의 자산번호가 다르면(10분 행 번호 기억이 밀림) 안 쓰고 error.
+  - **반영한 뒤 사람이 되돌린 기기 알리기**(2026-12-29 — 실제 사고: 납품일 나흘 전에 보고를 보내 임대중이 됐는데 사람이 창고 자리로 되돌림 → 그 뒤 `고치기만`·`🔁` 을 눌러도 `stock_applied` 때문에 건너뛰면서 화면은 `✅ 3대 모두 바꿨어요` 라고 **거짓**을 말했음. 사용자가 고른 ①안 "알려만 주고 그 기기만 다시 반영"):
+    - 판정은 순수 `lib/shipmentPrep.ts prepStockDrifts({applied, locations, statuses?, recovered?, baseYmd, todayYmd})` **한 곳** — 화면·서버가 같은 함수를 봄(`getPrepStock`·`retryPrepStock` 둘 다 서버 helper `driftsFrom` 를 지남). **화면이 따로 판정하는 두 번째 길을 만들지 말 것.**
+    - **★ 거르는 네 가지**(하나라도 걸리면 어긋남 아님): ⓐ **기간 지남** — 기준일(= `sent_at` 한국 날짜와 일정 날짜 중 **늦은 쪽**)부터 `PREP_DRIFT_MAX_DAYS`(14일), **기준일을 모르면 판정 안 함** ⓑ 위치를 못 읽음 ⓒ `PREP_DRIFT_SKIP_STATUSES`(판매·폐기 — `overhaulSpec/apply.ts BLOCKED_STATUSES` 에서 임대중을 뺀 것과 같아야 함, 그 상수가 export 가 아니라 사본) ⓓ **기준일 이후 `… 회수` 토막**(= 정상적으로 돌아온 기기). **이 넷이 없으면 옛 보고 창을 열기만 해도 정상 회수·판매·폐기 기기가 뜨고, 누르면 창고 기기가 임대중이 됨**(2026-12-29 연동희가 푸시를 막은 지적).
+    - 비고 판정은 **서버에서만**(`reportActions.driftsFrom` — `overhaulSpec/judge.ts historySegments` 를 **import**, 사본 금지). `lib/shipmentPrep.ts` 는 **import 0 순수 파일**이라 거기에 정규식·날짜 토막을 만들지 말 것. **비고 원문은 브라우저로 안 감**.
+    - **`[이 기기 다시 반영]` = `retryPrepStock(eventId, [], { refix:[번호] })`** — refix 를 보내면 **그 기기들만** batch(6대 자르기에 밀리지 않게 · `clearStockIssues` 도 그 기기에만). `refixMode` 는 **"화면이 보냈는가"로 판단**(서버 검사 통과 수로 하면 떨어졌을 때 엉뚱한 6대가 돎). 떨어진 번호는 `refixSkipped` 로 돌려줘 화면이 네 갈래로 갈라 말함. **refix 를 안 보내는 기존 `🔁` 는 식까지 예전 그대로.**
+    - **위치만 바꾸고 비고 꼬리는 다시 안 붙임**(`applyStockUnit(…, { locationOnly:true })` — 꼬리가 둘이면 `stockRules` 의 "다시 나감" 판정·`outboundClear` 배지 숨김이 흔들림). **예약도 안 풂**(그 사이 다음 고객용으로 걸어 둔 예약 보호). 이력 메모 = `PREP_STOCK_REFIX_MEMO`(`prepStockMemo` 머리말과 달라 `parsePrepStockMemo`·`assetOutboundSource` 의 `like` 질의에 **안 걸림**, from/to 둘 다 null).
+    - 지금 위치 읽기는 **창을 열 때 1번**(반영한 기기가 있을 때만) + `🔁`·`[이 기기 다시 반영]` 뒤. **발송 직후 3초 폴링(90초)에는 붙이지 말 것**(`refreshStock()` 을 인자 없이). 읽기는 `findInventoryAssets('prep-stock', …)` — **`prep-stock` 이 `INVENTORY_DB_SCOPES` 에 있어 구글 호출 0**. ★ 누가 그 scope 를 빼면 **창을 열 때마다 `listAllAssets` batchGet 1회**가 돎.
+    - **알고 감**: 보낸 지 **3일 넘어** 바로잡으면 `updateInventoryAsset` 이 남기는 `위치 수정`(→ 임대중) 이력이 `assetOutbound` 의 "손으로 나감"으로 잡혀 **그달 나감 수가 1 늘어남**(`MERGE_MS` 3일 밖). 사람이 기기 수정 창에서 되돌릴 때와 **같은 성질**이라 안 막음 · **14일이 지난 뒤 진짜로 되돌려진 기기는 이 화면이 안 알려 줌**(일부러 — IT 재고 화면에서 직접 고침) · 판매·폐기로 옮긴 기기는 애초에 어긋남에 안 뜸.
 - **택배·퀵·누가 가는지(★·위탁)**(2026-12-10, 설계 `docs/tasks/2026-12-10-delivery-mode-badges.md` — 맨 위 사용자 답·DM1~DM20 우선. 신고: 택배 건을 운영팀 배송으로 준비, 위탁사가 가는 건을 우리가 준비):
   - 판정 한 곳 = `lib/salesConfirms/deliveryMode.ts`(순수, import 없음 — 화면·서버 공용). **제목 맨 앞 ★(U+2605, 준비 태그 뗀 뒤) = 상대방(위탁사)이 감**이 기본값(팀 규칙 "우리가 안 가는 건은 검정 별표" — 3주 실데이터 ★ 17건 전부 위탁·직송). ⭐·☆·중간 ★ 는 아님.
     저장값 `it_prep_events.consign_prep`(''/ours/consignor·_by·_at, SQL 블록 W)이 기본값보다 우선(`whoGoes`) — [우리가 가요]/[상대방이 가요]/[기본값으로] 단추(출고 준비·확인서 상세), `setConsignPrep` = DB만(네이버·시트·카톡 0, revalidatePath 없음).
@@ -1687,6 +1695,9 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
   자산번호 → S/N 하나로 찾아 **지금 임대중인 것만** 구분별(`bucketOf`)로 셈. 계산 = 순수 `lib/stockForecast/incoming.ts`(buildIncoming·**mergeIncoming — forecast.ts 는 안 고침, 출고 숫자 글자까지 그대로**),
   읽기 = `incomingLoad.ts`(Supabase 만, 반출 보고는 confirm_ids·missing_units·report_date 세 칸 — `pendingConfirmIds` 와 같은 근거). 화면 "들어오면 m" = free + 들어옴.
   빼는 것: 이미 재고 · 비고 회수 토막 뒤 다시 나감 · 다른 출고에 배정 · 중복 · 분실/고객 보관 · notOurs/직송 · 고장 교체. 늦음 = 지난 2주, 다음에 회수 = 보고 이유.
+  **반출로 들어왔다가 바로 다시 나간 기기는 경고에서 뺌**(2026-12-29 사용자 "반출 날짜와 출고 날짜 비교해서 출고된 날짜가 반출보다 이후면 저런 메세지 띄울필요없어 제외 시켜" — 운영 실측 72대): `reportedIn` 갈래에서 **반출일(`c.report.reportDate` = `it_withdrawal_reports.report_date`) 이후(같은 날 포함) 출고 토막**이 비고에 있으면 `reportedButRented`(경고) 대신 새 열쇠 **`reportedThenOut`**(`반출로 들어왔다가 다시 나감 — 정상(지금 임대중)`, order 7.5)으로. **대수는 그대로 보임**(숫자를 없애지 않음).
+  판정은 `lib/withdrawal/stockRules.ts reshippedAfterRecovery` 를 **import**(정규식 사본 금지 — `outboundAfter` 는 날짜→꼬리 글자만 맞춰 주는 겉옷). **반출 ③ `judgeStockRow` 가 `skipped + reshipped` 로 일부러 건너뛴 기기와 같은 기준**이라야 "우리가 안 쓴 기기한테 재고 넣기를 확인하라"는 모순이 없음(같은 날도 "뒤"로 침 — 그쪽 규칙 그대로).
+  **날짜를 못 읽으면 예전처럼 경고**(반출일 없음·꼴 다름·비고에 날짜 토막 없음 — 모름을 "정상"으로 바꾸지 말 것). 못 잡는 경우: 사람이 비고에 **날짜 없이** 업체명만 적은 출고. `EX_META` 기존 label·order 는 안 바꿈. 영업웹 창구는 `excluded` 를 안 옮기므로 `it-stock/1` 에 **안 나감**.
   확인서 목록 철수·교체 줄 구분 요약 = `returnDeviceActions.listReturnDeviceSummaries`(listAllAssets batchGet 1회) — **열 때 1번 + 새 id·ver 오른 줄만 0.45초 뒤 + 🔄 — 60초 가져오기·폴링·필터에 붙이지 말 것**.
   상세 '회수할 기기'(`ReturnDevicesPanel`) = 열 때·ver 바뀜·🔄 만. 영업웹 창구 `incoming` 칸(구분별 숫자·salesId·날짜·when 만 — 업체명·자산번호 없음, it-stock/1 그대로).
   로그인 붙일 때 같이 막을 곳: `app/confirm-form/returnDeviceActions.ts`(상세에 자산번호·S/N).

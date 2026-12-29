@@ -8,6 +8,8 @@ import { updateInventoryAsset } from '@/lib/inventory/rowUpdate';
 import { logAssetMovement } from '@/lib/inventory/movements';
 import { whatOf } from '@/lib/inventory/assetWhat';
 import { stripNewTag } from '@/lib/inventory/history';
+// 비고 날짜 토막 가르기의 **원본**(사본 금지 — CLAUDE.md). 순수 파일이라 서버에서 그냥 부릅니다
+import { historySegments, kstDateOf, kstTodayOf } from '@/lib/overhaulSpec/judge';
 import {
   OUTBOUND_CLEAR_NEW_TAG,
   OUTBOUND_NEW_TAG_MEMO,
@@ -26,7 +28,10 @@ import {
   eventKindOf,
   isMissingStockIssuesColumn,
   KAKAO_ROOM,
+  PREP_STOCK_REFIX_MEMO,
+  prepStockDrifts,
   stockTargetIds,
+  type PrepStockDrift,
   type PrepPhoto,
   type PrepReport,
   type PrepReportAckKind,
@@ -670,12 +675,62 @@ async function releaseReservationAfterOutbound(
 type PrepStockRead = { found: Map<string, Asset>; readFailed: boolean };
 
 /**
+ * ── 반영한 뒤 되돌려진 기기 찾기(2026-12-29) — **서버 한 곳** ────────────────────────
+ * 판정 자체는 순수 `prepStockDrifts` 하나가 하고(화면·서버 공용), 여기서는 그 함수에 넣을 재료만 모읍니다.
+ * 비고 읽기는 **서버에서만** — `lib/overhaulSpec/judge.ts historySegments`(날짜 토막 가르기의 원본, 사본 금지)를
+ * 그대로 import 합니다. `lib/shipmentPrep.ts` 는 import 0 순수 파일이라 거기에 정규식을 베끼지 않습니다.
+ */
+
+/** 기준 날짜 = 보낸 날(한국)과 일정 날짜 중 **늦은 쪽** — 보고를 납품일 며칠 전에 보내는 일이 실제로 있음 */
+function driftBaseYmd(sentAt: string | null | undefined, eventDate: string): string {
+  const sent = kstDateOf(sentAt ?? '');
+  const ev = /^\d{4}-\d{2}-\d{2}$/.test(String(eventDate ?? '')) ? String(eventDate) : '';
+  return sent > ev ? sent : ev;
+}
+
+/** 읽은 줄로 어긋남 판정 — `철수`(targets 0대)·기간 지남·판매/폐기·정상 회수는 순수 함수가 거름 */
+function driftsFrom(input: {
+  applied: readonly string[];
+  inv: PrepStockRead;
+  sentAt: string | null | undefined;
+  eventDate: string;
+  nowMs?: number;
+}): PrepStockDrift[] {
+  const locations: Record<string, string> = {};
+  const statuses: Record<string, string> = {};
+  const baseYmd = driftBaseYmd(input.sentAt, input.eventDate);
+  const recovered = new Set<string>();
+  for (const [id, asset] of input.inv.found) {
+    locations[id] = asset.location ?? '';
+    statuses[id] = asset.status ?? '';
+    // 기준 날짜 이후(같은 날 포함) `… 회수` 토막 = 정상적으로 반출 회수되어 돌아온 기기(위치만으로는 못 가림)
+    if (baseYmd && historySegments(asset.history ?? '').some((s) => s.recovery && s.date >= baseYmd)) recovered.add(id);
+  }
+  return prepStockDrifts({
+    applied: input.applied,
+    locations,
+    statuses,
+    recovered,
+    baseYmd,
+    todayYmd: kstTodayOf(input.nowMs ?? Date.now()),
+  });
+}
+
+/**
  * 한 대 반영 — 예전 after() 안의 동작 그대로(무엇을·어디에 쓰는지 같음) + 읽은 줄 재확인.
  * ③ W-E1 ⓑ: IT재고 "지금 값"은 기기마다 읽지 않고 **보고 하나에 한 번 읽은 것**(inv)을 씁니다
  * (반출 회수 lib/withdrawal/stock.ts · 실재고 조사와 같은 모양 — 구글 읽기 N회 → 1회).
  * 쓰기 직전 그 줄 다시 읽기·자산번호 확인·동시 수정 검사는 updateAssetInSheet 가 **그대로** 합니다.
+ *
+ * `opts.locationOnly` = 반영한 뒤 **사람이 되돌린 위치를 바로잡는 길**(2026-12-29 — 아래 retryPrepStock 의 refix).
+ * 안 넘기면 지금까지와 **글자까지 같습니다**.
  */
-async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead): Promise<StockOutcome> {
+async function applyStockUnit(
+  id: string,
+  ctx: StockContext,
+  inv: PrepStockRead,
+  opts?: { locationOnly?: boolean },
+): Promise<StockOutcome> {
   try {
     const asset = inv.found.get(id);
     if (!asset) {
@@ -702,7 +757,12 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
     // ③ 출고될 때 비고의 `새기기` 토막만 뗌(스위치 — 설계 2026-12-15 §3-5·§6).
     //   지금 쓰는 비고 칸에 묻어가므로 **시트 호출 추가 0**. 스위치가 꺼져 있으면 removed=false → 예전과 같은 글자·같은 호출.
     const stripped = OUTBOUND_CLEAR_NEW_TAG ? stripNewTag(asset.history) : { history: asset.history, removed: false };
-    const history = already ? stripped.history : [stripped.history.trim(), tag].filter(Boolean).join(' / ');
+    // ★ 되돌린 위치를 바로잡을 때(locationOnly)는 **비고 꼬리를 다시 붙이지 않음** — tag 에 오늘 날짜가 들어가
+    //   또 붙이면 비고에 출고 토막이 둘이 되어 ⓐ 반출 회수 입고의 "다시 나감" 판정(stockRules.reshippedAfterRecovery)과
+    //   ⓑ `새기기`·`실재고체크완료` 배지 숨김(outboundClear)·오버홀 "다시 나감"(judge.reshippedAfterOverhaul)이 흔들립니다.
+    //   (나간 기기 집계 lib/assetOutbound.ts 는 비고를 안 읽고 asset_movements 만 봅니다 — 아래 memo 주석 참고)
+    const locationOnly = opts?.locationOnly === true;
+    const history = already || locationOnly ? stripped.history : [stripped.history.trim(), tag].filter(Boolean).join(' / ');
     if (!already || stripped.removed) await updateInventoryAsset(id, { ...asset, location: '임대중', history }, asset);
     if (!already)
       await logAssetMovement({
@@ -712,7 +772,10 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
         toLocation: null,
         fromStatus: null,
         toStatus: null,
-        memo: prepStockMemo({ company: ctx.company, date: ctx.date, kind: ctx.kind }),
+        // 바로잡기 줄은 **다른 머리말** — prepStockMemo 글자를 쓰면 parsePrepStockMemo 가 읽어 같은 보고를 두 번 셉니다.
+        // (알고 감: 이 줄과 별개로 updateInventoryAsset 이 `위치 수정`(→ 임대중) 이력을 스스로 남겨서, 보낸 지 3일 넘어
+        //  바로잡으면 그달 "나간 기기" 수가 1 늘어납니다 — 사람이 기기 수정 창에서 손으로 되돌릴 때와 같은 성질이라 안 막습니다)
+        memo: locationOnly ? PREP_STOCK_REFIX_MEMO : prepStockMemo({ company: ctx.company, date: ctx.date, kind: ctx.kind }),
         what: whatOf(asset),
       });
     if (stripped.removed)
@@ -726,8 +789,9 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
         toStatus: null,
         memo: OUTBOUND_NEW_TAG_MEMO,
       });
-    // ③ 예약 풀기는 시트 쓰기가 끝난 뒤 — 실패해도 재고 반영은 성공 그대로
-    await releaseReservationAfterOutbound(id, asset);
+    // ③ 예약 풀기는 시트 쓰기가 끝난 뒤 — 실패해도 재고 반영은 성공 그대로.
+    //   바로잡기(locationOnly)에서는 **부르지 않음** — 출고 때 이미 풀렸고, 그 사이 사람이 다음 고객용으로 걸어 둔 예약을 또 풀면 안 됩니다.
+    if (!locationOnly) await releaseReservationAfterOutbound(id, asset);
     return { id, result: 'applied', message: '' };
   } catch (err) {
     console.error('[prep] 재고 위치 변경 실패:', id, err);
@@ -779,7 +843,17 @@ async function clearStockIssues(reportId: string, ids: string[]): Promise<void> 
   if (error) throw new Error(`예전 반영 결과 지우기 실패: ${error.message}`);
 }
 
-async function applyStockForReport(reportId: string, ids: string[], ctx: StockContext): Promise<StockOutcome[]> {
+/**
+ * opts.refix = **되돌린 위치를 바로잡을 자산번호**(비고 꼬리를 다시 안 붙임 — applyStockUnit locationOnly).
+ * opts.inv   = 이미 읽어 둔 IT재고 "지금 값"(refix 를 서버에서 검사하며 읽은 것 재사용 — 읽기 1회 유지).
+ * 둘 다 안 넘기면 지금까지와 **같은 동작**입니다.
+ */
+async function applyStockForReport(
+  reportId: string,
+  ids: string[],
+  ctx: StockContext,
+  opts?: { refix?: ReadonlySet<string>; inv?: PrepStockRead },
+): Promise<StockOutcome[]> {
   const out: StockOutcome[] = [];
   // 예전 이유 지우기는 화면 표시용 — 실패해도 재고 반영(본 일)은 그대로 하고, 새 결과가 옛 이유를 덮어씀
   try {
@@ -790,14 +864,18 @@ async function applyStockForReport(reportId: string, ids: string[], ctx: StockCo
   const unique = [...new Set(ids)];
   // ③ W-E1 ⓑ — IT재고는 **이 보고에 한 번만** 읽습니다. 읽기가 통째로 실패하면 기기마다 '못 읽음'으로 적고 계속
   let inv: PrepStockRead;
-  try {
-    inv = await findPrepAssets(unique);
-  } catch (err) {
-    console.error('[prep] IT재고 읽기 실패(기기마다 못 읽음으로 적음):', err instanceof Error ? err.name : 'unknown');
-    inv = { found: new Map(), readFailed: true };
+  if (opts?.inv) {
+    inv = opts.inv; // refix 검사에서 방금 읽은 것(같은 보고 안 — 읽기 횟수 그대로)
+  } else {
+    try {
+      inv = await findPrepAssets(unique);
+    } catch (err) {
+      console.error('[prep] IT재고 읽기 실패(기기마다 못 읽음으로 적음):', err instanceof Error ? err.name : 'unknown');
+      inv = { found: new Map(), readFailed: true };
+    }
   }
   for (const id of unique) {
-    const o = await applyStockUnit(id, ctx, inv);
+    const o = await applyStockUnit(id, ctx, inv, opts?.refix?.has(id) ? { locationOnly: true } : undefined);
     try {
       await recordStockOutcome(reportId, o);
     } catch (err) {
@@ -809,23 +887,62 @@ async function applyStockForReport(reportId: string, ids: string[], ctx: StockCo
   return out;
 }
 
-/** 재고 반영 상태만 다시 읽기(완료 보고 창이 발송 뒤 몇 초마다 확인) — 사진 항목은 안 읽음. */
-export async function getPrepStock(eventId: string): Promise<Result<{ report: PrepReport | null }>> {
+/**
+ * 재고 반영 상태만 다시 읽기(완료 보고 창이 발송 뒤 몇 초마다 확인) — 사진 항목은 안 읽음.
+ *
+ * `opts.withLocations` 를 켜면 **반영한 뒤 사람이 위치를 되돌린 기기**(drifts)까지 서버가 찾아 줍니다(2026-12-29).
+ * ★ 이 옵션은 **창을 열 때 1번 · 사람이 [재고 다시 반영]을 눌렀을 때만** — 발송 직후 3초마다 도는 폴링에는 붙이지 마세요
+ *   (lib/inventory/readSource.ts 의 "폴링 금지" 약속 · Supabase 전송량). 기본값은 꺼짐이라 폴링은 지금까지와 같이 DB 한 줄만 읽습니다.
+ * 판정은 서버에서 끝냅니다 — 지금 위치·상태·**비고**를 봐야 해서, 그 값들을 브라우저로 보내지 않으려고요.
+ * `driftsFailed` = IT재고를 못 읽어 **확인을 못 함**(어긋남 0과 다릅니다 — 화면이 갈라서 알림).
+ */
+export async function getPrepStock(
+  eventId: string,
+  opts?: { withLocations?: boolean },
+): Promise<Result<{ report: PrepReport | null; drifts?: PrepStockDrift[]; driftsFailed?: boolean }>> {
   await requireUser();
-  const { data, error } = await createAdminClient().from(REPORTS_TABLE).select('*').eq('event_id', eventId).maybeSingle();
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.from(REPORTS_TABLE).select('*').eq('event_id', eventId).maybeSingle();
   if (error) return { ok: false, error: error.message };
-  return { ok: true, report: data ? toReport(data as ReportRow) : null };
+  const report = data ? toReport(data as ReportRow) : null;
+  if (!opts?.withLocations || !report || report.stockApplied.length === 0) return { ok: true, report };
+  try {
+    const { data: ev, error: evError } = await supabase.from(CALENDAR_TABLE).select('date,title').eq('id', eventId).maybeSingle();
+    const evRow = (ev ?? null) as { date: string; title: string } | null;
+    // 일정을 못 읽으면 기준 날짜를 몰라 판정 자체를 못 함 → 어긋남을 "없다"고 말하지 않고 "확인 못 했어요"로.
+    // (drifts: [] 만 돌려주면 화면이 ✅ n대 모두 바꿨어요 초록 글을 띄워 거짓이 됨 — 2026-12-29 연동희)
+    if (evError || !evRow) return { ok: true, report, drifts: [], driftsFailed: true };
+    const applied = stockTargetIds(eventKindOf(evRow.title), report.units).filter((id) => report.stockApplied.includes(id));
+    if (!applied.length) return { ok: true, report, drifts: [] };
+    const inv = await findPrepAssets(applied);
+    return {
+      ok: true,
+      report,
+      drifts: driftsFrom({ applied, inv, sentAt: report.sentAt, eventDate: evRow.date }),
+      driftsFailed: inv.readFailed,
+    };
+  } catch (err) {
+    console.warn('[prep] 되돌려진 기기 확인 실패:', err instanceof Error ? err.name : 'unknown');
+    return { ok: true, report, drifts: [], driftsFailed: true };
+  }
 }
 
 /**
  * "재고 다시 반영" — 아직 IT재고에 반영 안 된 기기만 지금 바로 다시(카톡은 안 보냄). 발송 때와 같은 반영 함수,
  * stock_applied 에 있는 번호는 건너뜀. skip = 이번에 창에서 이미 시도한 번호(같은 번호를 되풀이하지 않게).
  * 한 번에 최대 6대(한 대에 시트 3번 — 응답이 30초를 안 넘게). 남으면(remaining) 창이 이어서 부름.
+ *
+ * `opts.refix` = **반영한 뒤 사람이 위치를 되돌린 기기**(2026-12-29) — stock_applied 거르기에서 빼서 다시 대상이 되게.
+ * ★ 화면 말을 믿지 않습니다 — 정말 stock_applied 에 있고 `driftsFrom`(기간 14일·판매/폐기·정상 회수까지 봄)이
+ *   어긋남이라고 할 때만 통과하고, 아니면 `refixSkipped` 로 돌려줍니다(조용히 다른 기기를 대신 돌리지 않음).
+ * ★ **refix 를 보내면 그 기기들만** batch 에 듭니다 — 아직 반영 안 된 기기가 6대 넘어도 누른 기기가 꼭 이번에 처리돼요.
+ *   refix 를 안 보내면 지금까지와 **같은 동작**(targets 차례로 앞 6대).
  */
 export async function retryPrepStock(
   eventId: string,
   skip: string[] = [],
-): Promise<Result<{ outcomes: StockOutcome[]; remaining: number }>> {
+  opts?: { refix?: string[] },
+): Promise<Result<{ outcomes: StockOutcome[]; remaining: number; refixSkipped?: string[] }>> {
   await requireUser();
   try {
     const supabase = createAdminClient();
@@ -840,12 +957,36 @@ export async function retryPrepStock(
     if (kind === '철수') return { ok: false, error: '철수 건은 IT재고 위치를 바꾸지 않아요.' };
     const done = new Set(report.stock_applied ?? []);
     const tried = new Set(skip);
-    const pending = stockTargetIds(kind, report.units ?? []).filter((id) => !done.has(id) && !tried.has(id));
+    const targets = stockTargetIds(kind, report.units ?? []);
+
+    // ── 되돌린 위치 바로잡기(refix) — 서버가 지금 위치·상태·비고를 읽어 스스로 판단 ──
+    const wanted = [...new Set((opts?.refix ?? []).map((s) => String(s ?? '').trim().toUpperCase()).filter(Boolean))];
+    const refixMode = wanted.length > 0;
+    const asked = wanted.filter((id) => done.has(id) && targets.includes(id) && !tried.has(id));
+    let refix = new Set<string>();
+    let inv: PrepStockRead | undefined;
+    if (asked.length) {
+      try {
+        inv = await findPrepAssets(asked);
+      } catch (err) {
+        console.error('[prep] 되돌려진 기기 확인 실패(바로잡기 안 함):', err instanceof Error ? err.name : 'unknown');
+        inv = { found: new Map(), readFailed: true };
+      }
+      refix = new Set(
+        driftsFrom({ applied: asked, inv, sentAt: report.sent_at, eventDate: evRow.date }).map((d) => d.id),
+      );
+    }
+
+    // refix 를 보냈으면 **그 기기들만** — 안 보냈으면 예전 그대로(아직 반영 안 된 기기 차례로)
+    const pending = refixMode
+      ? targets.filter((id) => refix.has(id))
+      : targets.filter((id) => !done.has(id) && !tried.has(id));
     const batch = pending.slice(0, 6);
     const outcomes = batch.length
-      ? await applyStockForReport(report.id, batch, { company: report.company, date: evRow.date, kind })
+      ? await applyStockForReport(report.id, batch, { company: report.company, date: evRow.date, kind }, { refix, inv })
       : [];
-    return { ok: true, outcomes, remaining: pending.length - batch.length };
+    const refixSkipped = refixMode ? wanted.filter((id) => !refix.has(id)) : undefined;
+    return { ok: true, outcomes, remaining: pending.length - batch.length, ...(refixSkipped?.length ? { refixSkipped } : {}) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

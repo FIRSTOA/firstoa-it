@@ -31,6 +31,7 @@ import {
   type PrepReport,
   type PrepReportAckKind,
   type PrepReportSaved,
+  type PrepStockDrift,
   type PrepStockIssues,
   type PrepUnit,
 } from '@/lib/shipmentPrep';
@@ -118,6 +119,11 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
   const [retryIssues, setRetryIssues] = useState<PrepStockIssues>({});
   const [stockNotes, setStockNotes] = useState<string[]>([]);
   const [stockReadError, setStockReadError] = useState('');
+  // 반영한 뒤 **위치가 되돌려진 기기** — 서버가 찾아 줌(지금 위치·상태·비고를 봐야 해서 판정은 서버에서).
+  // 창을 열 때 1번 + [재고 다시 반영]·[이 기기 다시 반영] 뒤에만 읽음(폴링 금지)
+  const [drifts, setDrifts] = useState<PrepStockDrift[]>([]);
+  const [driftsFailed, setDriftsFailed] = useState(false);
+  const [refixing, setRefixing] = useState('');
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -173,6 +179,8 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
       setChecked(r.checkedItems);
       setSentAt(r.sentAt);
       setStock(toStockRecord(r));
+      // 반영한 기기가 있으면 **창을 열 때 한 번만** 지금 위치도 읽어 봄(되돌려진 기기 알리기 — 폴링엔 안 붙임)
+      if (r.stockApplied.length > 0) void refreshStock({ withLocations: true });
     } else {
       setAuthor((cur) => cur || doneBy);
       setUnits(lk?.mode === 'confirm' ? lk.units : Array.from({ length: countUnits(event.items) }, blankUnit));
@@ -372,11 +380,17 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
     }
   }
 
-  /** 저장된 재고 반영 기록을 다시 읽음. 못 읽으면 상자 안에 이유를 띄우고(다음에 읽히면 사라짐) null. */
-  async function refreshStock(): Promise<StockRecord | null> {
+  /**
+   * 저장된 재고 반영 기록을 다시 읽음. 못 읽으면 상자 안에 이유를 띄우고(다음에 읽히면 사라짐) null.
+   *
+   * `withLocations` = **되돌려진 기기**(drifts)까지 서버가 찾아 줌(2026-12-29).
+   * ★ **창을 열 때 1번 · [재고 다시 반영]·[이 기기 다시 반영]을 누른 뒤에만** 켭니다 — 발송 직후 3초마다 도는 watchStock 폴링에는 켜지 마세요.
+   * 안 켜면 drifts 는 **지우지 않고 그대로 둡니다**(열 때 읽어 둔 것이 사라져 경고가 깜빡이지 않게).
+   */
+  async function refreshStock(opts?: { withLocations?: boolean }): Promise<StockRecord | null> {
     let res: Awaited<ReturnType<typeof getPrepStock>>;
     try {
-      res = await getPrepStock(event.id);
+      res = await getPrepStock(event.id, opts?.withLocations ? { withLocations: true } : undefined);
     } catch (err) {
       if (alive.current) setStockReadError(err instanceof Error ? err.message : String(err));
       return null;
@@ -387,6 +401,10 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
       return null;
     }
     setStockReadError('');
+    if (res.drifts) {
+      setDrifts(res.drifts);
+      setDriftsFailed(!!res.driftsFailed);
+    }
     if (!res.report) return null;
     const rec = toStockRecord(res.report);
     setStock(rec);
@@ -444,12 +462,53 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
     } catch (err) {
       setError(`재고 다시 반영 중 오류가 났어요: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      await refreshStock();
+      // 사람이 누른 뒤 한 번 — 지금 위치까지 다시 읽어 "되돌려진 기기" 경고를 갱신
+      await refreshStock({ withLocations: true });
       if (alive.current) {
         setRetryIssues(failed);
         setStockNotes(notes);
         setStockRetrying('');
         setStockWatched(true);
+        setBusy(false);
+      }
+    }
+  }
+
+  /**
+   * [이 기기 다시 반영] — 반영한 뒤 사람이 되돌린 기기 **한 대만** 위치를 임대중으로 되돌림(카톡 안 보냄).
+   * 비고 꼬리는 다시 안 붙이고(서버 locationOnly), 서버가 지금 위치를 다시 읽어 정말 되돌려졌을 때만 씁니다.
+   */
+  async function refixStock(id: string) {
+    if (!confirm(`${id} 의 IT재고 위치를 다시 '임대중'으로 바꿀까요?\n(카톡은 안 보내고, 비고는 안 건드려요)`)) return;
+    setError('');
+    setStockNotes([]);
+    setRefixing(id);
+    setBusy(true);
+    const notes: string[] = [];
+    try {
+      const res = await retryPrepStock(event.id, [], { refix: [id] });
+      if (!res.ok) setError(`다시 반영을 못 했어요: ${res.error}`);
+      else {
+        const o = res.outcomes.find((x) => x.id === id);
+        if (o) {
+          if (o.result !== 'applied') notes.push(`${id}: ${o.message}`);
+          if (o.recordError) notes.push(`${id}: 처리 결과를 보고에 못 적었어요(${o.recordError}) — IT 재고 리스트에서 직접 확인해 주세요.`);
+        } else if (res.refixSkipped?.includes(id)) {
+          // 서버가 다시 보니 바꿀 상태가 아니었음(이미 임대중 / 판매·폐기 / 정상 회수 / 보낸 지 오래됨)
+          notes.push(`${id}: 지금은 바꿀 게 없었어요 — 이미 임대중이거나, 판매·폐기·정상 회수된 기기이거나, 보낸 지 14일이 지난 보고예요.`);
+        } else if (res.remaining > 0) {
+          notes.push(`${id}: 이번엔 차례가 안 왔어요 — 한 번 더 눌러 주세요.`);
+        } else {
+          notes.push(`${id}: 바뀌었는지 확실하지 않아요 — 아래 숫자를 확인하고 IT 재고 리스트에서도 봐 주세요.`);
+        }
+      }
+    } catch (err) {
+      setError(`다시 반영 중 오류가 났어요: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      await refreshStock({ withLocations: true });
+      if (alive.current) {
+        setStockNotes(notes);
+        setRefixing('');
         setBusy(false);
       }
     }
@@ -745,8 +804,10 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
         {stockView && stockView.targets.length > 0 && (() => {
           const v = stockView;
           const pendingShown = v.pending.length > 0 && (v.pendingStale || stockWatched);
-          const problem = v.issues.length > 0 || pendingShown;
-          const idle = !stockWatching && !stockRetrying;
+          // 예전부터 있던 [🔁 재고 다시 반영] 조건은 그대로 — 되돌려진 기기는 줄마다 따로 단추를 둠
+          const needRetry = v.issues.length > 0 || pendingShown;
+          const problem = needRetry || drifts.length > 0;
+          const idle = !stockWatching && !stockRetrying && !refixing;
           return (
             <div
               role={problem && idle ? 'alert' : undefined}
@@ -765,8 +826,31 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
               </div>
               {stockWatching && <div>IT재고 위치를 바꾸는 중… {v.applied.length}/{v.targets.length} (창을 닫아도 계속돼요)</div>}
               {stockRetrying && <div>{stockRetrying}</div>}
-              {idle && v.applied.length === v.targets.length && (
+              {refixing && <div>{refixing} 위치를 다시 임대중으로 바꾸는 중…</div>}
+              {/* 되돌려진 기기가 있거나 **확인을 못 했으면** "모두 바꿨어요" 초록 글을 띄우지 않음 — 거짓말이 됨(2026-12-29) */}
+              {idle && v.applied.length === v.targets.length && drifts.length === 0 && !driftsFailed && (
                 <div style={{ color: '#166534' }}>✅ {v.targets.length}대 모두 IT재고 위치를 임대중으로 바꿨어요.</div>
+              )}
+              {drifts.map((d) => (
+                <div key={`drift-${d.id}`} style={{ color: '#b45309', marginTop: 4 }}>
+                  ⚠️ {d.id} — 반영한 뒤 위치가 바뀌었어요 (지금 {d.now || '빈칸'})
+                  {idle && (
+                    <button
+                      type="button"
+                      className="chip"
+                      style={{ marginLeft: 6 }}
+                      onClick={() => void refixStock(d.id)}
+                      disabled={busy}
+                    >
+                      이 기기 다시 반영
+                    </button>
+                  )}
+                </div>
+              ))}
+              {driftsFailed && (
+                <div style={{ color: 'var(--ink-500)' }}>
+                  지금 IT재고를 다 못 읽어서 되돌려진 기기가 있는지는 확인 못 했어요(위 숫자는 보고에 적힌 것이에요).
+                </div>
               )}
               {v.issues.map((i) => (
                 <div key={i.id} style={{ color: '#b45309' }}>
@@ -790,7 +874,7 @@ export default function PrepReportModal({ event, people, onClose, currentConfirm
                   반영 상태를 다시 읽지 못했어요({stockReadError}) — 위 숫자는 마지막으로 읽은 것이에요. 창을 닫았다 다시 열어 보세요.
                 </div>
               )}
-              {idle && problem && (
+              {idle && needRetry && (
                 <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <button type="button" className="btn btn-ghost" onClick={retryStock} disabled={busy}>
                     🔁 재고 다시 반영
