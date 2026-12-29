@@ -693,7 +693,7 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
       return {
         id,
         result: 'error',
-        message: `IT재고 시트 줄 위치가 바뀌어 다른 줄(${asset.assetId || '빈 줄'})이 읽혀서 안 썼어요 — 10분쯤 뒤 다시 반영해 주세요`,
+        message: `IT재고 줄이 밀려 다른 기기(${asset.assetId || '빈 줄'})가 읽혀서 안 썼어요 — 10분쯤 뒤 다시 반영해 주세요`,
       };
     }
     const tag = `${kstStamp()} ${ctx.company || '출고'}`;
@@ -731,7 +731,8 @@ async function applyStockUnit(id: string, ctx: StockContext, inv: PrepStockRead)
     return { id, result: 'applied', message: '' };
   } catch (err) {
     console.error('[prep] 재고 위치 변경 실패:', id, err);
-    return { id, result: 'error', message: `IT재고 시트에 못 썼어요(${sheetFailReason(err)})` };
+    // 2026-12-20 ③ 이후 재고는 앱 DB 가 원본 — '시트'라고 적으면 사람이 구글시트를 열어 보러 감(2026-12-29 신고)
+    return { id, result: 'error', message: `IT재고에 못 썼어요(${sheetFailReason(err)})` };
   }
 }
 
