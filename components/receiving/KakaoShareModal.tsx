@@ -8,6 +8,7 @@ import {
   type PurchaseMessageLine,
 } from '@/lib/kakaoTemplates';
 import type { PurchaseLineItem } from './PurchaseEntryModal';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Template = 'approval' | 'order';
 
@@ -93,6 +94,9 @@ export default function KakaoShareModal({
     });
   }
 
+  // 글자를 끌어 선택하다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(onClose);
+
   if (!open) return null;
 
   async function handleCopy() {
@@ -153,7 +157,7 @@ export default function KakaoShareModal({
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '520px' }} onPaste={handlePasteImage}>
         <h2>📤 카톡으로 보내기</h2>
         <div className="sub">양식을 골라 내용을 확인하고 복사하거나 공유해요. 이미지는 Ctrl+V로 붙여넣을 수도 있어요.</div>

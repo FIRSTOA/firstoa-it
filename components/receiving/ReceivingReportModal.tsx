@@ -6,6 +6,7 @@ import type { ReceivingEntry } from '@/lib/receiving';
 import { reportUnitFrom } from '@/lib/receivingReport/message';
 import ReceivingReportBox from './ReceivingReportBox';
 import { describeSendResult, useReceivingPhotos } from './useReceivingPhotos';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Props = {
   open: boolean;
@@ -28,6 +29,11 @@ export default function ReceivingReportModal({ open, entries, skippedNote, onClo
     if (open) void begin();
     else end();
   }, [open, begin, end]);
+
+  // 글자를 끌어 선택하다 손을 창 밖에서 떼도 안 닫히게(2026-12-29) — lib/useOverlayClose.ts
+  const overlay = useOverlayClose(() => {
+    if (!sending) handleCancel();
+  });
 
   if (!open || entries.length === 0) return null;
 
@@ -68,7 +74,7 @@ export default function ReceivingReportModal({ open, entries, skippedNote, onClo
   const previewUnits = () => entries.map((e) => reportUnitFrom(e));
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !sending && handleCancel()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '620px' }}>
         <h2>📨 입고 보고 보내기</h2>
         <div className="sub">

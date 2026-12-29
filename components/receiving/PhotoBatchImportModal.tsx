@@ -15,6 +15,7 @@ import { findPendingDuplicates } from '@/app/receiving/dupActions';
 import ReceivingDupDialog, { type DupAnswer } from './ReceivingDupDialog';
 import ReceivingReportBox from './ReceivingReportBox';
 import { describeSendResult, useReceivingPhotos } from './useReceivingPhotos';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Row = { assetId: string; serialNumber: string };
 
@@ -92,6 +93,19 @@ export default function PhotoBatchImportModal({
     if (open) void beginReport();
     else endReport();
   }, [open, beginReport, endReport]);
+
+  /**
+   * 적은 값·읽은 줄·올린 사진이 있으면 바깥을 눌러도 안 닫음 — 닫으면 handleCancel() 이
+   * 사진 폴더까지 지우던 신고(2026-12-29). 닫으려면 창 아래 `취소`(또는 `닫기`).
+   */
+  const dirty =
+    rows.length > 0 ||
+    pastedText.trim() !== '' ||
+    JSON.stringify(header) !== JSON.stringify(BLANK_HEADER) ||
+    rr.photos.length > 0;
+  const overlay = useOverlayClose(() => {
+    if (!submitting && !dirty) handleCancel();
+  });
 
   if (!open) return null;
 
@@ -279,7 +293,7 @@ export default function PhotoBatchImportModal({
 
   return (
     <>
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !submitting && handleCancel()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '680px' }}>
         <h2>📷 사진으로 일괄 등록</h2>
         <div className="sub">공통 정보를 한 번만 입력하고, 자산 스티커 사진 여러 장을 넣으면 자산번호/시리얼을 순서대로 읽어 행을 만들어요. 위치까지 입력하고 등록하면 바로 입고완료 처리돼요.</div>

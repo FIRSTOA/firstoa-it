@@ -19,6 +19,7 @@ import { isLikelyAssetId } from '@/lib/stocktake';
 import { BRAND_MAX, BRANDS, CATEGORIES } from '@/lib/types';
 import ReceivingReportBox from './ReceivingReportBox';
 import { useReceivingPhotos } from './useReceivingPhotos';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 
 type Row = {
   id: string;
@@ -128,6 +129,8 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 스캔 한 번마다 번호 — 창을 닫거나 다시 열면 바뀌어, 돌던 스캔이 새 창의 줄을 덮어쓰지 않고 멈춤
   const scanRunRef = useRef(0);
+  // 창을 연 순간의 값 — 사람이 뭔가 적었는지(dirty) 보려고 담아 둠(2026-12-29)
+  const openedSnap = useRef('');
   // 입고 보고 카톡 상자 — 창을 열 때 보고 id 를 받고 닫으면 정리(사진 폴더는 [취소]·카톡 끄고 [확인]일 때만 지움)
   const rr = useReceivingPhotos();
   const { begin: beginReport, end: endReport } = rr;
@@ -139,15 +142,30 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   useEffect(() => {
     scanRunRef.current++;
     if (open) {
-      setRows(rowsFromEntries(entries));
-      setLocation(entries.find((e) => e.location.trim())?.location ?? '');
+      const nextRows = rowsFromEntries(entries);
+      const nextLoc = entries.find((e) => e.location.trim())?.location ?? '';
+      setRows(nextRows);
+      setLocation(nextLoc);
       setScanReport(null);
       setScanProgress(null);
       setPcSpec(null);
+      openedSnap.current = JSON.stringify([nextRows, nextLoc]);
     }
     // entries는 매 렌더 새 배열이라 open에만 반응 — 모달이 열릴 때 한 번만 초기화합니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  /**
+   * 적던 값·올린 사진이 있으면 바깥을 눌러도 안 닫음 — 닫으면 handleCancel() 이 사진 폴더까지 지우던
+   * 신고(2026-12-29). 닫으려면 창 아래 `취소`(또는 `닫기`).
+   */
+  const dirty =
+    JSON.stringify([rows, location]) !== openedSnap.current ||
+    Boolean(pcSpec?.changed) ||
+    rr.photos.length > 0;
+  const overlay = useOverlayClose(() => {
+    if (!pending && !dirty) handleCancel();
+  });
 
   if (!open || entries.length === 0) return null;
 
@@ -303,7 +321,7 @@ export default function ReceivingCompleteModal({ open, entries, locations, pendi
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && handleCancel()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '620px' }}>
         <h2>입고완료 처리</h2>
         <div className="sub">

@@ -92,8 +92,10 @@ export default function ReceivingDupDialog({ mode, groups, totalInputs, truncate
     });
   }
 
+  // 저장을 누른 뒤 한가운데 뜨는 확인 창이라 바깥 클릭으로 닫지 않음(2026-12-29) —
+  // 밖에서 손을 떼거나 창을 다시 누르는 클릭에 저장이 통째로 취소되던 신고. 닫으려면 아래 단추로.
   return (
-    <div className="modal-overlay rdup-overlay open" onClick={(e) => e.target === e.currentTarget && onDone({ action: 'cancel' })}>
+    <div className="modal-overlay rdup-overlay open">
       <div className="modal rdup-modal" role="dialog" aria-modal="true" aria-label="입고대기에 같은 기기가 있어요">
         <h2>입고대기에 같은 기기가 있어요</h2>
         <div className="sub">

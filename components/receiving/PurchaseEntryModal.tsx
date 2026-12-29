@@ -3,6 +3,7 @@
 import { Fragment, useState } from 'react';
 import type { ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES } from '@/lib/types';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 import KakaoShareModal from './KakaoShareModal';
 
 export type PurchaseLineItem = {
@@ -71,6 +72,25 @@ export default function PurchaseEntryModal({ open, pending, onClose, onSave }: P
     setLines([{ ...BLANK_LINE }]);
   }
 
+  /**
+   * 적던 값이 있으면 바깥을 눌러도 안 닫음 — 닫으면 reset() 으로 통째로 사라지던 신고(2026-12-29).
+   * 닫으려면 창 아래 `취소`(또는 `닫기`).
+   */
+  const dirty =
+    vendor.trim() !== '' ||
+    manager.trim() !== '' ||
+    department.trim() !== '' ||
+    expectedDate.trim() !== '' ||
+    deliveryPlace.trim() !== '' ||
+    priceCompared !== PRICE_COMPARED_OPTIONS[0] ||
+    JSON.stringify(lines) !== JSON.stringify([{ ...BLANK_LINE }]);
+  const overlay = useOverlayClose(() => {
+    if (!pending && !dirty) {
+      reset();
+      onClose();
+    }
+  });
+
   function updateLine(index: number, patch: Partial<PurchaseLineItem>) {
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
   }
@@ -129,12 +149,7 @@ export default function PurchaseEntryModal({ open, pending, onClose, onSave }: P
     <Fragment>
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) {
-          reset();
-          onClose();
-        }
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '820px', maxWidth: '95vw' }}>
         <h2>구매입력</h2>

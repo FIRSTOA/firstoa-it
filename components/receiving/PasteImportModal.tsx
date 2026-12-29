@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { lookupKnownAsset } from '@/app/actions';
 import { RECEIVING_KINDS } from '@/lib/receiving';
 import { parseReceivingPaste, type ParsedReceivingGroup } from '@/lib/receivingParser';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 import { CATEGORIES, SPECS } from '@/lib/types';
 
 type Props = {
@@ -29,6 +30,18 @@ export default function PasteImportModal({ open, pending, onClose, onImport }: P
     setGroups(null);
     setKind(RECEIVING_KINDS[0]);
   }
+
+  /**
+   * 붙여넣은 글이 있으면 바깥을 눌러도 안 닫음 — 닫으면 reset() 으로 통째로 사라지던 신고(2026-12-29).
+   * 닫으려면 창 아래 `취소`(또는 `닫기`).
+   */
+  const dirty = text.trim() !== '' || groups !== null;
+  const overlay = useOverlayClose(() => {
+    if (!pending && !dirty) {
+      reset();
+      onClose();
+    }
+  });
 
   // 자산번호가 이미 정해진 그룹(형식 C — 귀환자산일 수 있음)은 그 번호로 기존 데이터를 조회해서
   // 비어있는 품목/브랜드/사양 칸을 채워줍니다. 첫 번째 자산번호만 대표로 조회합니다(같은 묶음은
@@ -94,12 +107,7 @@ export default function PasteImportModal({ open, pending, onClose, onImport }: P
   return (
     <div
       className="modal-overlay open"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) {
-          reset();
-          onClose();
-        }
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '760px', maxWidth: '95vw' }}>
         <h2>붙여넣기로 입고 등록</h2>

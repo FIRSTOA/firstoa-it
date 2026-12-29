@@ -1761,6 +1761,19 @@ PC 화면은 그대로 두고 `app/globals.css` 의 "핸드폰 화면(≤640px)"
 - 출고 준비는 원래 900px 미만에서 자체 카드 화면(`isMobile`) — 바깥 여백만 `.prep-page`.
 - 확인: Supabase 키가 로컬 `.env.local`에 비어 있어 Supabase 화면은 로컬에서 안 보임 → 배포 화면을 Playwright로 열어 새 CSS를 덧입혀 봄.
 
+## 팝업(모달) 바깥 클릭으로 닫기 — 2026-12-29
+
+신고 "입고등록이나 수정할때 다른데서 복사 붙여넣기 하려고 하면 팝업창이 자주 닫혀". 원인 둘:
+- **ⓐ 글자를 끌어 고르다 손을 모달 밖에서 뗌** — mousedown(입력칸)과 mouseup(overlay) 타깃이 다르면 브라우저가 **가장 가까운 공통 조상**에서 click 을 냄 = overlay 자신 → `e.target === e.currentTarget` 이 참이 되어 닫힘. 입고 등록 창은 1920 폭에서 입력칸 끝이 모달 끝에서 **20px 남짓**이라 아주 쉽게 걸림. `.modal` 스크롤바를 끌다 밖에서 떼도 같음.
+- **ⓑ 다른 창(엑셀)에 갔다가 브라우저 창을 다시 누르는 클릭**이 어두운 영역에 떨어짐 — mousedown·click 이 둘 다 overlay 라 ⓐ 고침으로는 **못 막음**.
+
+**규칙**: 바깥 클릭으로 닫는 창은 **`lib/useOverlayClose.ts` 를 쓸 것**(overlay 에 `onClick` 만 달지 말 것 — 안 그러면 ⓐ 가 그대로 복제됨). mousedown 도 overlay 에서 시작했을 때만 닫고, **닫기는 click 시점 그대로**(mousedown 에서 닫으면 입력칸 `blur` 가 안 돌아 금액 콤마 같은 값 정리가 빠짐). "모달 안인가"를 `ref.contains(e.target)` 으로 재지 말 것 — `createPortal` 로 overlay 밖에 그려지는 자식이 "밖"으로 잡힘.
+- **ⓑ 는 `dirty` 로 막음** — 적던 값이 있으면 바깥 클릭을 무시(닫기는 창 아래 `취소`(또는 `닫기`)). 선례 `components/aiSubscription/ReceiptEditDialog.tsx` 의 `!busy && !dirty`. **창을 열자마자 `dirty` 가 참이 되면 영영 안 닫혀 보이므로** 초기값 스냅샷(`openedSnap` ref)과 견줄 것.
+- **훅이라 `if (!open) return null` 보다 앞**에서 불러야 함(조건부 호출 금지). 훅 콜백이 보는 `const dirty` 도 훅보다 **앞**에 선언(TDZ).
+- 저장 흐름 한가운데 뜨는 **확인 창은 바깥 클릭 닫기를 아예 빼는 쪽**(`components/receiving/ReceivingDupDialog.tsx` — 밖에서 손을 떼면 저장이 통째로 취소됐음).
+- **2026-12-29 고친 범위 = 입고 9곳**(`components/receiving/*`). 나머지 **45곳은 아직 옛 모양** — `grep -rn "e.target === e.currentTarget" components/ app/ --include=*.tsx` 로 남은 곳을 찾을 수 있음. 손으로 옮겨야 하는 예외: 닫으면서 `reset()` 도 하는 창 · 닫기가 `onClose()` 가 아닌 창(15곳) · 클래스가 `modal-overlay` 가 아닌 창(`oh-df-dim`·`opr-dw-back`) · **이미 `onMouseDown` 인 두 곳**(`components/opsReport/OpsDrawer.tsx`·`components/withdrawal/ui/VoidSheet.tsx` — 바꾸면 "누를 때 → 뗄 때"로 동작이 미세하게 달라짐).
+- 핸드폰(≤640)은 `.modal-overlay{align-items:flex-end}` 라 어두운 영역이 좁아 ⓐ 가 거의 안 걸림. 터치는 호환 마우스 이벤트가 나와 그대로 동작.
+
 ## 홈 대시보드 (/home) — 2026-11-18
 
 위 탭 맨 앞 "홈". 참고: 점검AS(inspection-finder) 홈 구성을 IT팀 업무에 맞춰 밝은 화면으로(사용자 결정: 새 탭, 밝게).

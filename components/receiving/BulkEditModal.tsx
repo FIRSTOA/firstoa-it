@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+
+import { useOverlayClose } from '@/lib/useOverlayClose';
 import { checkSpecLabel, upperSpecLabel } from '@/lib/inventory/specLabel';
 import { RECEIVING_KINDS, RECEIVING_STATUSES, type ReceivingInput } from '@/lib/receiving';
 import { CATEGORIES, SPECS } from '@/lib/types';
@@ -94,6 +96,11 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
       setForm(BLANK_FORM);
     }
   }, [open]);
+
+  // 체크한 칸이 있으면 바깥을 눌러도 안 닫음(2026-12-29) — 닫으려면 창 아래 `취소`(또는 `닫기`)
+  const overlay = useOverlayClose(() => {
+    if (!pending && !FIELD_ORDER.some((key) => enabled[key])) onClose();
+  });
 
   if (!open) return null;
 
@@ -217,7 +224,7 @@ export default function BulkEditModal({ open, pending, count, locations, onClose
   }
 
   return (
-    <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !pending && onClose()}>
+    <div className="modal-overlay open" {...overlay}>
       <div className="modal" style={{ width: '560px' }}>
         <h2>일괄 수정</h2>
         <div className="sub">선택한 {count}건에 체크한 항목만 같은 값으로 적용돼요. 나머지 값은 그대로 유지돼요.</div>

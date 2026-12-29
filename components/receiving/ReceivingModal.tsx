@@ -5,6 +5,7 @@ import { lookupKnownAsset, searchRentalAssets } from '@/app/actions';
 import type { RentalAssetHit } from '@/lib/rentals/spec';
 import SpecSlotsEditor, { type SpecEditorResult } from '@/components/inventory/SpecSlotsEditor';
 import { normalizeWonInput } from '@/lib/currency';
+import { useOverlayClose } from '@/lib/useOverlayClose';
 import { splitSpecLabel, SPEC_SLOTS, type SpecPatch } from '@/lib/inventory/specLabel';
 import { inchLabel } from '@/lib/receivingDetail';
 import { RECEIVING_KINDS, type ReceivingEntry, type ReceivingInput } from '@/lib/receiving';
@@ -78,16 +79,32 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
   const [specSeed, setSpecSeed] = useState(0);
   const [specError, setSpecError] = useState('');
 
+  // 창을 연 순간의 값 — 사람이 뭔가 적었는지(dirty) 보려고 담아 둠(2026-12-29)
+  const openedSnap = useRef('');
+
   useEffect(() => {
     if (open) {
-      setForm(editing ?? BLANK);
-      setQuantity(editing?.quantity ?? 1);
+      const next = editing ?? BLANK;
+      const qty = editing?.quantity ?? 1;
+      setForm(next);
+      setQuantity(qty);
       setKnownLookup({ status: 'idle' });
       setSpecEdit(null);
       setSpecPatch(undefined);
       setSpecError('');
+      openedSnap.current = JSON.stringify([next, qty]);
     }
   }, [open, editing]);
+
+  /**
+   * 적던 값이 있으면 바깥을 눌러도 안 닫음 — 다른 창(엑셀 등)에서 복사하고 돌아와
+   * 브라우저 창을 다시 누르는 클릭이 어두운 영역에 떨어져 적던 것이 날아가던 신고(2026-12-29).
+   * 닫으려면 창 아래 `취소`(또는 `닫기`).
+   */
+  const dirty = JSON.stringify([form, quantity]) !== openedSnap.current || Boolean(specEdit?.changed);
+  const overlay = useOverlayClose(() => {
+    if (!pending && !dirty) onClose();
+  });
 
   const isPc = form.category === '노트북' || form.category === '데스크탑';
   const isMonitor = form.category === '모니터';
@@ -253,9 +270,7 @@ export default function ReceivingModal({ open, editing, pending, locations, onCl
   return (
     <div
       className={`modal-overlay${open ? ' open' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
-      }}
+      {...overlay}
     >
       <div className="modal" style={{ width: '600px' }}>
         <h2>{editing ? '입고 건 수정' : '입고 등록'}</h2>
