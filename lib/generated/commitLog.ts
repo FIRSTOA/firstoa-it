@@ -3,6 +3,30 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "616ba1f9ee",
+    "date": "2026-12-29",
+    "time": "18:59",
+    "subject": "출고 준비 — 재고가 \"시트에 못 썼어요\" 라고 하던 안내 글 고침",
+    "crew": []
+  },
+  {
+    "hash": "0d8d5f5d1e",
+    "date": "2026-12-29",
+    "time": "18:59",
+    "subject": "원격 IT 통계 — 📡 원격 담당자별 표를 FIRSTOA CS 통계 창구 숫자로",
+    "crew": [
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "15d46a3645",
+    "date": "2026-12-29",
+    "time": "17:09",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "362e81cac0",
     "date": "2026-12-29",
     "time": "17:09",
