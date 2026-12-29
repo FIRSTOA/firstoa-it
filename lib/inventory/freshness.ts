@@ -66,7 +66,7 @@ export function stockFreshnessView(f: StockFreshness, now: number): StockFreshne
   if (!f.readAt || Number.isNaN(at)) {
     return {
       tone: 'warn',
-      text: '📦 앱에 담아 둔 재고로 보고 있어요 — 언제 담았는지는 못 읽었어요. 구글시트에서 바로 고친 것은 조금 늦게 보여요.',
+      text: '📦 앱에 담아 둔 재고로 보고 있어요 — 언제 담았는지는 못 읽었어요. 앱에서 고친 것은 바로 보여요 · 구글시트에서 바로 고친 것은 조금 늦게 보여요.',
     };
   }
   const age = Math.max(0, now - at);
@@ -74,6 +74,6 @@ export function stockFreshnessView(f: StockFreshness, now: number): StockFreshne
   const tail =
     age >= STOCK_FRESH_BAD_MS
       ? ' 하루가 넘었어요 — 재고 DB 옮기기 화면에서 [지금 담기]를 눌러 주세요.'
-      : ' 구글시트에서 바로 고친 것은 다음에 담을 때 보여요.';
+      : ' 앱에서 고친 것은 바로 보여요 · 구글시트에서 바로 고친 것은 다음에 담을 때 보여요.';
   return { tone, text: `📦 ${agoText(age)} 재고 기준(${kstStamp(at)} 담음).${tail}` };
 }

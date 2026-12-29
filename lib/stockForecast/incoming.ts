@@ -1,6 +1,6 @@
 /**
  * 들어올 예정(회수) 기기 — 계산 한 곳 (설계 docs/tasks/2026-12-10-incoming-forecast.md IN1~IN24 · §4 — 맨 위 사용자 답 Q1~Q3 추천안).
- * 순수(import 는 타입·순수 파일만 — assetWhat·confirmLines·serialKey·specView·requestCode·receivingDetail·forecast). 화면·서버·영업웹 창구 공용.
+ * 순수(import 는 타입·순수 파일만 — assetWhat·confirmLines·serialKey·specView·stockRules·requestCode·receivingDetail·forecast). 화면·서버·영업웹 창구 공용.
  *
  * 쓰는 곳
  *   - IT 재고 상자: 화면이 가진 IT재고 items + getIncomingForecastData() 의 IncomingData + 출고 예정 ForecastData
@@ -12,6 +12,7 @@
  * 셈 규칙(§4, 위에서부터 첫 해당)
  *   확인서: 철수·교체만 · 영업에서 지움/③ 취소/날짜 < 오늘−30 은 안 봄 → ③ 보류·날짜 없음·직송/상대방이 회수·고장 교체는 목록만(안 셈)
  *   줄: 반출 보고(시험 아님) 가장 늦은 보고의 안 들어옴 `다음에 회수` → nextTime / 그 밖 이유 → 안 셈 / 안 들어옴에 없음 → 들어옴(안 셈)
+ *       들어옴인데 지금 임대중: 비고에 반출일 이후(같은 날 포함) 출고 토막 있음 → `다시 나감 — 정상`, 없으면 `재고 넣기 확인` 경고(둘 다 안 셈)
  *       보고 없음: 날짜 ≥ 오늘 → dated · 오늘−14 ≤ 날짜 < 오늘 → late(늦음) · 더 지남 → 안 봄
  *   기기: IT재고 지금 값(시트 추가 읽기 0) — 자산번호 → (못 찾으면) S/N 정확히 같은 기기 딱 1대.
  *       지금 상태 `임대중`일 때만 셈 · 비고에 확인서 날짜−7일 이후 회수 토막 → 안 셈 · 출고 확인서 칸에 배정 → 안 셈 · 같은 기기 두 장 → 빠른 날짜 한 번.
@@ -28,6 +29,7 @@ import { findLineByKey } from '@/lib/withdrawal/confirmLines';
 import type { ProgressReport } from '@/lib/withdrawal/returnProgress';
 import { sameSerialExact } from '@/lib/withdrawal/serialKey';
 import { simpleSpecOf } from '@/lib/withdrawal/specView';
+import { reshippedAfterRecovery } from '@/lib/withdrawal/stockRules';
 import type { ConfirmLine, MissingReason, WithdrawalCategory } from '@/lib/withdrawal/types';
 import { codeKey, FORECAST_CATEGORIES } from './forecast';
 import { inchLabel, inchOf } from './requestCode';
@@ -365,6 +367,20 @@ export function recoveryAfter(history: string, sinceYmd: string): string {
   return latest;
 }
 
+/**
+ * 반출 보고로 '들어옴'인 줄인데 지금 임대중 — 비고에 **반출일(회수일) 이후** 출고 토막(회수로 안 끝나는 `yy.mm.dd …`)이 있으면
+ * 그 날짜('yy.mm.dd'), 없으면 ''(2026-12-29 사용자 "반출 날짜와 출고 날짜 비교해서 출고된 날짜가 반출보다 이후면 … 제외").
+ * 규칙·정규식은 **withdrawal/stockRules.reshippedAfterRecovery 를 그대로 씀**(사본 금지). 그 함수는 꼬리(stockTail) 글자에서 맨 앞
+ * 'yy.mm.dd' 만 읽는데 꼬리 = `yy.mm.dd 업체명 회수`(회수일 = 이 reportDate)라 **날짜만 넘겨도 같은 판정** — 즉 반출 ③ 재고 넣기의
+ * judgeStockRow 가 `skipped + reshipped` 로 일부러 건너뛴 기기와 글자까지 같은 기준.
+ * **같은 날도 '이후'로 봄**(회수한 날 바로 다시 나가는 일이 있고, 우리 코드가 일부러 건너뛴 기기에 경고가 뜨면 안 됨 — stockRules 의 `d >= rec` 그대로).
+ * sinceYmd 가 'YYYY-MM-DD' 꼴이 아니면(반출일 모름) '' — 부르는 쪽이 예전처럼 경고를 그대로 둠.
+ */
+function outboundAfter(history: string, sinceYmd: string): string {
+  const since = shortYmd(sinceYmd);
+  return since ? reshippedAfterRecovery(history, since) : '';
+}
+
 const byDate = (a: { deliveryDate: string | null; company: string; id: string }, b: { deliveryDate: string | null; company: string; id: string }) =>
   (a.deliveryDate ?? '9999-99-99').localeCompare(b.deliveryDate ?? '9999-99-99') || a.company.localeCompare(b.company) || a.id.localeCompare(b.id);
 
@@ -617,6 +633,8 @@ const EX_META: Record<string, { label: string; unit: '건' | '대'; order: numbe
   brokenSwap: { label: '고장 교체(수리대기로 들어와 바로 재고가 아님)', unit: '대', order: 4 },
   reportedIn: { label: '반출 보고로 이미 들어옴', unit: '대', order: 6 },
   reportedButRented: { label: '반출 보고엔 들어옴인데 IT재고 위치가 아직 임대중 — 반출 보고의 재고 넣기를 확인해 주세요', unit: '대', order: 7 },
+  // 7.5 — 위 경고와 짝(같은 '반출 보고로 들어옴' 갈래에서 갈라짐)이라 바로 아래에 붙임. order 는 정렬 열쇠일 뿐이라 기존 값은 하나도 안 바뀜
+  reportedThenOut: { label: '반출로 들어왔다가 다시 나감 — 정상(지금 임대중)', unit: '대', order: 7.5 },
   alreadyIn: { label: '이미 들어옴(IT재고 위치가 임대중 아님 — 재고·수리 등)', unit: '대', order: 8 },
   reshipped: { label: '회수 기록 있음(회수 뒤 다시 나감)', unit: '대', order: 9 },
   assignedOut: { label: '다른 출고 확인서에 이미 배정', unit: '대', order: 10 },
@@ -730,8 +748,15 @@ export function buildIncoming(input: IncomingInput): IncomingForecast {
       const res = resolveReturnDevice(line, idx);
       const label = line.assetId || (line.serial ? `S/N ${line.serial}` : line.model || line.item);
       if (st.kind === 'reportedIn') {
-        if (res.kind === 'found' && String(res.asset.status ?? '').trim() === RENTED) addEx('reportedButRented', 1, b, `${res.asset.assetId} — ${c.company || '(업체 없음)'}`);
-        else addEx('reportedIn', 1, b);
+        if (res.kind === 'found' && String(res.asset.status ?? '').trim() === RENTED) {
+          // 반출일 이후(같은 날 포함) 출고 토막 = 회수해 왔다가 다시 나간 기기 → 경고가 아니라 '정상' 줄로(숫자는 그대로 보임).
+          // 반출일은 그 확인서의 **가장 늦게 저장된** 보고 날짜(IncomingReport.reportDate) — 실제 그 줄이 들어온 보고보다 늦을 수 있는데,
+          // 늦을수록 '이후'로 보는 출고가 줄어 경고가 그대로 남는 쪽(안전)이라 그대로 씀.
+          const rd = c.report?.reportDate ?? '';
+          const out = outboundAfter(res.asset.history, rd);
+          if (out) addEx('reportedThenOut', 1, b, `${res.asset.assetId} — 반출 ${shortYmd(rd)} → ${out} 출고`);
+          else addEx('reportedButRented', 1, b, `${res.asset.assetId} — ${c.company || '(업체 없음)'}`);
+        } else addEx('reportedIn', 1, b);
         continue;
       }
       const { when, band } = st;
