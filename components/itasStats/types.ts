@@ -14,4 +14,14 @@ export type {
   StatBlock as StatBlockData,
   ItasStatsView as ItasStatsViewData,
   FlowUnit as RangeUnit,
+  // 2026-12-29 더함(설계 docs/tasks/2026-12-29-itas-stats-redesign.md) — 표 넷이 쓰는 모양
+  AuthorRouteRow,
+  RemoteHandlerRow,
+  PersonDuration,
+  DurationStat,
+  DurationStats,
+  DoneApproxStat,
+  PeriodHead,
+  ItasRoute,
+  ItasHalfDay,
 } from '@/lib/itas/stats';

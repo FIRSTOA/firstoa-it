@@ -1,7 +1,17 @@
 'use client';
 
-import { useState } from 'react';
-import type { HandlerRow, PersonRow, StatBlockData } from './types';
+import { useState, type ReactNode } from 'react';
+import type {
+  AuthorRouteRow,
+  DurationStat,
+  HandlerRow,
+  PeriodHead,
+  PersonDuration,
+  PersonRow,
+  RemoteHandlerRow,
+  StatBlockData,
+} from './types';
+import StatTable, { type StatTableCol, type StatTableRow } from './StatTable';
 import { C_MAIN, C_REST, C_SECOND, Legend, Panel, PairBars, VBars, type BarRow, type PairBar, type PairRow } from './Bars';
 
 export function pct(rate: number | null): string {
@@ -131,6 +141,28 @@ function unitNote(r: { done: number; doneUnits: number } | undefined) {
   ) : null;
 }
 
+/**
+ * ② 숫자 한 줄 — 📡 원격 / 🛠 IT(AS) 의 접수·끝남(설계 §4-3 ②).
+ * 2026-12-29 **그래프 밖으로 뺌** — 그래프를 접으니 같이 숨어 "원격 건수가 안 보인다"가 다시 났음.
+ * 값은 서버 `byKind` 그대로(새 계산 0), 점 색은 아래 그래프 막대 색과 같음.
+ */
+function KindSum({ data }: { data: StatBlockData }) {
+  const kRemote = data.byKind.find((r) => r.key === 'remote');
+  const kAs = data.byKind.find((r) => r.key === 'as');
+  return (
+    <p className="ist-kindsum">
+      <span>
+        <i className="ist-dot" style={{ background: C_SECOND }} aria-hidden="true" />
+        📡 원격 — 접수 <b>{kRemote?.total ?? 0}</b> · 끝남 <b>{kRemote?.done ?? 0}</b>{unitNote(kRemote)}
+      </span>
+      <span>
+        <i className="ist-dot" style={{ background: C_MAIN }} aria-hidden="true" />
+        🛠 IT(AS) — 접수 <b>{kAs?.total ?? 0}</b> · 끝남 <b>{kAs?.done ?? 0}</b>{unitNote(kAs)}
+      </span>
+    </p>
+  );
+}
+
 function PeopleCharts({ data }: { data: StatBlockData }) {
   const a = authorBars(data.byAuthor);
   const pairs = pairRows(data.byHandlerKind.as, data.byHandlerKind.remote);
@@ -139,11 +171,6 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
   const doneAll = data.byHandler.reduce((n, r) => n + r.done, 0);
   const doneKind = [...data.byHandlerKind.as, ...data.byHandlerKind.remote].reduce((n, r) => n + r.done, 0);
   const offKind = Math.max(0, doneAll - doneKind);
-  // 종류별 막대는 사용자가 빼라고 했지만(2026-12-23 "전체 종류별 유입경로별은 필요없어"),
-  // 그 뒤 "원격처리 건수가 안보여" — 끝낸 건이 0 이면 막대가 안 서서 접수 건수까지 화면에서 사라졌음.
-  // 그래서 **숫자 한 줄**로만 되살림(막대 아님). 값은 서버 byKind 그대로 — 새 계산 0.
-  const kRemote = data.byKind.find((r) => r.key === 'remote');
-  const kAs = data.byKind.find((r) => r.key === 'as');
   return (
     <div className="ist-stack">
       {offKind > 0 ? (
@@ -152,16 +179,6 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
         </p>
       ) : null}
       <Panel title="📊 처리한 사람별 끝낸 건수">
-        <p className="ist-kindsum">
-          <span>
-            <i className="ist-dot" style={{ background: C_SECOND }} aria-hidden="true" />
-            📡 원격 — 접수 <b>{kRemote?.total ?? 0}</b> · 끝남 <b>{kRemote?.done ?? 0}</b>{unitNote(kRemote)}
-          </span>
-          <span>
-            <i className="ist-dot" style={{ background: C_MAIN }} aria-hidden="true" />
-            🛠 IT(AS) — 접수 <b>{kAs?.total ?? 0}</b> · 끝남 <b>{kAs?.done ?? 0}</b>{unitNote(kAs)}
-          </span>
-        </p>
         <Legend
           items={[
             { name: '📡 원격', color: C_SECOND },
@@ -189,17 +206,349 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
   );
 }
 
+// ───────── B0 기간 머리(설계 §4-2) — 덩이마다 "이 숫자가 며칠치인가" ─────────
+
+/** `2026-12-01 ~ 12-29 · 29일 중 평일 21일 · 12월 5주차`. 공휴일 안내는 화면 맨 위에 한 줄(V8) */
+function PeriodHeadLine({ head }: { head: PeriodHead }) {
+  if (head.days === 0) return null;
+  const span = head.from === head.to ? head.from : `${head.from} ~ ${head.to.slice(5)}`;
+  return (
+    <p className="ist-period">
+      📆 {span}
+      {head.days > 1 ? ` · ${head.days}일 중 평일 ${head.weekdays}일` : ''}
+      {head.month > 0 ? ` · ${head.month}월 ${head.weekOfMonth}주차` : ''}
+    </p>
+  );
+}
+
+// ───────── ⑤ (어림) 이 기간에 처리한 건 — R5 ─────────
+
+/**
+ * ★ 이름 그대로 **어림**입니다 — 완료 시각 칸이 없어 "사람이 마지막으로 저장한 때"로 셉니다.
+ * 그 건을 나중에 또 고치면 날짜가 뒤로 밀려요. 위 카드 `끝남`(접수한 날 기준)과 **숫자가 다른 게 정상**.
+ */
+function DoneApproxLine({ data }: { data: StatBlockData }) {
+  const d = data.doneApprox;
+  if (d.done === 0 && d.noSavedTime === 0) return null;
+  return (
+    <p className="ist-approx">
+      <b>(어림)</b> 이 기간에 <b>처리한</b> 건 {d.done}건
+      {d.doneUnits > d.done ? ` (대수 ${d.doneUnits})` : ''}
+      {d.fromOtherDays > 0 ? ` · 그중 며칠 전 접수 ${d.fromOtherDays}건` : ''}
+      {d.noSavedTime > 0 ? ` · 날짜 모름 ${d.noSavedTime}건` : ''} — 끝낸 날짜를 적는 칸이 없어{' '}
+      <b>마지막으로 저장한 때</b>로 어림한 값이에요. 위 카드 `끝남 {data.all.done}건` 은 <b>접수한 날</b> 기준이라 두
+      숫자가 다른 게 정상이에요.
+    </p>
+  );
+}
+
+// ───────── 소요시간 칸 두 개(§4-5 — 먼저 "적힌 건 n / 전체 m" 을 보고 보일지 정함) ─────────
+
+/** 분 → `시간:분`(시트 ① 과 같은 꼴) */
+function fmtHm(min: number): string {
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
+}
+/** 적힌 건이 없으면 `-` 둘 — **0분으로 안 보여 줌** */
+function durationCells(d: DurationStat | undefined): ReactNode[] {
+  if (!d || d.filled === 0 || d.avgMin === null) return ['-', '-'];
+  return [fmtHm(d.sumMin), `${d.avgMin}분`];
+}
+function durationNote(d: DurationStat): string {
+  return ` 소요시간이 적힌 건 ${d.filled} / 전체 ${d.total}.`;
+}
+function personDuration(list: readonly PersonDuration[], key: string): DurationStat | undefined {
+  return list.find((p) => p.key === key)?.duration;
+}
+/**
+ * 사람별 소요시간을 그대로 **더하기만** 함(새 세는 규칙 0) — 사람마다 줄이 하나이고 한 접수에 이름도 하나라 겹치지 않음.
+ * 총합 줄이 **아래 줄과 같은 기준**이어야 하는 표(원격 담당자별)에서만 씀.
+ */
+function sumDurations(list: readonly PersonDuration[]): DurationStat {
+  let filled = 0;
+  let total = 0;
+  let sumMin = 0;
+  for (const p of list) {
+    filled += p.duration.filled;
+    total += p.duration.total;
+    sumMin += p.duration.sumMin;
+  }
+  return { filled, total, sumMin, avgMin: filled === 0 ? null : Math.round(sumMin / filled) };
+}
+/** `▸ 자세히` 를 펴야 보이는 칸 — 핸드폰에서도 펴면 보이게 `m` 을 안 적음(hide 로 두면 단추를 눌러도 아무것도 안 나옴) */
+const DURATION_COLS: StatTableCol[] = [
+  { label: '시간:분', num: true, more: true, hint: '소요시간이 적힌 건들의 합' },
+  { label: '평균소요', num: true, more: true, hint: '적힌 건들의 평균(분)' },
+];
+
+// ───────── ③ 📥 접수 통계 표(§4-3 ③ · 시트 ③④) ─────────
+
+type RouteTab = 'all' | 'as' | 'remote';
+const ROUTE_TABS: readonly [RouteTab, string][] = [
+  ['as', 'A/S'],
+  ['remote', '원격'],
+  ['all', '전체'],
+];
+const ROUTE_TAB_EMPTY: Record<RouteTab, string> = {
+  all: '이 기간에 들어온 접수가 없어요.',
+  as: '이 기간에 `IT` 탭 접수가 없어요.',
+  remote: '원격 접수는 지금 한조처리에 `IT` 가 적힌 것만 들어와요 — 이 기간에는 없어요.',
+};
+const AUTHOR_ROUTE_COLS: StatTableCol[] = [
+  { label: '접수자', m: 'title' },
+  { label: '전화', m: 'inline', num: true },
+  { label: '카카오', m: 'inline', num: true },
+  // '그 밖'·'안 적음' 은 0 이어도 칸을 보여 줌 — 유입 글자를 못 읽고 있는지 바로 보이게(§4-5). 390px 에서만 숨김
+  { label: '그 밖', m: 'hide', num: true, hint: '유입 글자가 전화·카카오가 아닌 것' },
+  { label: '안 적음', m: 'hide', num: true, hint: '유입 칸이 비어 있는 것' },
+  { label: '총계', m: 'badge', num: true },
+];
+function authorRouteCells(r: AuthorRouteRow): ReactNode[] {
+  return [r.label, r.counts.phone, r.counts.kakao, r.counts.other, r.counts.none, r.total];
+}
+
+/** 칩은 **이 덩이 안에서만** 바뀜(서버를 다시 안 부름 — 세 갈래를 서버가 미리 세어 보냄) */
+function AuthorRouteTable({ data }: { data: StatBlockData }) {
+  const [tab, setTab] = useState<RouteTab>('all');
+  const rows = data.byAuthorRoute[tab];
+  const total = rows.find((r) => r.kind === 'total') ?? null;
+  const rest = rows.find((r) => r.kind === 'rest') ?? null;
+  const people = rows.filter((r) => r.kind === 'person');
+  // 전화·카카오가 둘 다 0 인데 접수는 있음 = 유입 글자를 못 읽고 있을 수 있음(§4-5)
+  const noRoute = (total?.total ?? 0) > 0 && (total?.counts.phone ?? 0) === 0 && (total?.counts.kakao ?? 0) === 0;
+  return (
+    <div className="ist-stable-wrap">
+      <div className="ist-tabs">
+        <h5 className="ist-stable-title">📥 접수 통계 — 누가 받았나 · 어떤 길로</h5>
+        <div className="ist-chips">
+          {ROUTE_TABS.map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              className={`chip${tab === k ? ' active' : ''}`}
+              aria-pressed={tab === k}
+              onClick={() => setTab(k)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <StatTable
+        cols={AUTHOR_ROUTE_COLS}
+        rows={people.map((r) => ({ key: r.key, cells: authorRouteCells(r) }))}
+        total={total ? { key: total.key, cells: authorRouteCells(total) } : null}
+        empty={ROUTE_TAB_EMPTY[tab]}
+        more={
+          rest
+            ? `${rest.label} 합쳐 ${rest.total}건 (전화 ${rest.counts.phone} · 카카오 ${rest.counts.kakao} · 그 밖 ${rest.counts.other} · 안 적음 ${rest.counts.none})`
+            : undefined
+        }
+        note={
+          <>
+            누가 접수를 받았나와 어떤 길로 들어왔나예요(끝남·완료율이 아니에요). 맨 윗줄이 총합이에요.
+            {noRoute ? (
+              <>
+                {' '}
+                <b>전화·카카오가 둘 다 0 이에요</b> — 유입 글자를 못 읽고 있을 수 있어요. 맨 아래{' '}
+                <a href="#ist-values">유입 글자별 건수</a> 표에서 실제 글자를 봐 주세요.
+              </>
+            ) : null}
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+// ───────── ④ 🛠 IT 처리자별 표(§4-3 ④ · 시트 ①②) ─────────
+
+function HandlerTable({ data, showDuration }: { data: StatBlockData; showDuration: boolean }) {
+  const a = data.all;
+  const cols: StatTableCol[] = [
+    { label: '담당자', m: 'title' },
+    { label: '맡음', m: 'inline', num: true, hint: '사람이 한 번이라도 저장한 건(열어만 본 건은 뺌)' },
+    { label: '끝남', m: 'inline', num: true },
+    { label: '대수', m: 'hide', num: true, hint: '끝낸 건마다 1 + 추가대수' },
+    { label: '남음', m: 'inline', num: true },
+    { label: '주요업체', m: 'hide', num: true, hint: '끝낸 것 중 S·SS·V·VV' },
+    { label: '완료율', m: 'badge', num: true },
+    { label: '열어만 본 건', num: true, more: true, hint: '상세를 열기만 하고 저장한 적 없는 건 — 실적에 안 셈' },
+    ...(showDuration ? DURATION_COLS : []),
+  ];
+  const rows: StatTableRow[] = data.byHandler.map((r: HandlerRow) => ({
+    key: r.key,
+    href: `/itas?handler=${encodeURIComponent(r.label)}`,
+    cells: [
+      r.label,
+      r.total,
+      r.done,
+      r.doneUnits,
+      r.open,
+      r.top,
+      pct(r.rate),
+      r.openedOnly,
+      ...(showDuration ? durationCells(personDuration(data.byHandlerDuration, r.key)) : []),
+    ],
+  }));
+  // 맨 윗줄은 **덩이 전체**(data.all) — 아무도 안 맡은 건·열어만 본 건이 들어 있어 아래 줄 합보다 큼(note 에 적음)
+  const total: StatTableRow = {
+    key: '__all',
+    cells: [
+      '총합',
+      a.total,
+      a.done,
+      a.doneUnits,
+      a.open,
+      data.top.done,
+      pct(a.rate),
+      data.openedOnly,
+      ...(showDuration ? durationCells(data.duration.any) : []),
+    ],
+  };
+  return (
+    <StatTable
+      title="🛠 IT 처리자별"
+      cols={cols}
+      rows={rows}
+      total={rows.length > 0 ? total : null}
+      empty="이 기간에 접수된 것 중 우리가 맡은 건이 없어요 — 끝낸 날짜를 적는 칸이 없어 이 표는 '이 기간에 접수된 것'만이에요. 며칠 전 접수를 오늘 끝낸 건은 이번 주·이번 달 쪽에 있어요."
+      note={
+        <>
+          맨 윗줄 <b>총합</b> 은 이 기간 <b>처리 대상 전체</b>예요 — 아직 아무도 안 맡은 건·열어만 본 건이 들어 있어
+          아래 사람 줄을 더한 것보다 커요. 이름을 누르면 `ITAS 접수·처리` 가 그 사람 것만 걸러 열려요.
+          {showDuration ? durationNote(data.duration.any) : ''}
+        </>
+      }
+    />
+  );
+}
+
+// ───────── ④' 📡 원격 담당자별 표(§4-3 ④' · 시트 ①②) ─────────
+
+function RemoteHandlerTable({ data, showDuration }: { data: StatBlockData; showDuration: boolean }) {
+  const list = data.byRemoteHandler;
+  // 우리가 ITAS 에서 저장하면 처리자 이름이 FIRSTOA CS 로 돌아가므로, 이 표에 우리 이름이 섞일 수 있음(V2)
+  const anySame = list.some((r: RemoteHandlerRow) => r.sameAsIt > 0);
+  const cols: StatTableCol[] = [
+    { label: '담당자', m: 'title' },
+    { label: '맡음', m: 'inline', num: true, hint: '그 사람 이름이 적힌 접수' },
+    { label: '끝남', m: 'inline', num: true },
+    { label: '대수', m: 'hide', num: true, hint: '끝낸 건마다 1 + 추가대수' },
+    { label: '남음', m: 'inline', num: true },
+    { label: '주요업체', m: 'hide', num: true, hint: '끝낸 것 중 S·SS·V·VV' },
+    { label: '완료율', m: 'badge', num: true },
+    ...(anySame
+      ? [{ label: '이름 겹침', num: true, more: true, hint: '우리 IT 처리자 이름과 글자가 같은 건' } as StatTableCol]
+      : []),
+    ...(showDuration ? DURATION_COLS : []),
+  ];
+  const rows: StatTableRow[] = list.map((r: RemoteHandlerRow) => ({
+    key: r.key,
+    cells: [
+      r.label,
+      r.total,
+      r.done,
+      r.doneUnits,
+      r.open,
+      r.top,
+      pct(r.rate),
+      ...(anySame ? [r.sameAsIt] : []),
+      ...(showDuration ? durationCells(personDuration(data.byRemoteHandlerDuration, r.key)) : []),
+    ],
+  }));
+  // 이름마다 줄이 하나씩이고 한 접수에 이름도 하나라 **더하기가 맞음**(IT 표와 달리 덩이 전체가 아님)
+  const sum = (pick: (r: RemoteHandlerRow) => number) => list.reduce((n, r) => n + pick(r), 0);
+  const sTotal = sum((r) => r.total);
+  const sDone = sum((r) => r.done);
+  // 총합 줄의 소요시간도 **아래 줄과 같은 기준**(이름이 적힌 줄만) — 덩이 전체 duration 과 섞지 않음
+  const sDur = sumDurations(data.byRemoteHandlerDuration);
+  const total: StatTableRow = {
+    key: '__sum',
+    cells: [
+      '총합',
+      sTotal,
+      sDone,
+      sum((r) => r.doneUnits),
+      sum((r) => r.open),
+      sum((r) => r.top),
+      pct(sTotal === 0 ? null : Math.round((sDone / sTotal) * 100)),
+      ...(anySame ? [sum((r) => r.sameAsIt)] : []),
+      ...(showDuration ? durationCells(sDur) : []),
+    ],
+  };
+  return (
+    <StatTable
+      title="📡 원격 담당자별"
+      cols={cols}
+      rows={rows}
+      total={rows.length > 0 ? total : null}
+      empty={
+        data.remoteNoHandler > 0
+          ? `원격 담당자 이름이 안 적힌 ${data.remoteNoHandler}건뿐이에요. 원격 접수는 지금 한조처리에 \`IT\` 가 적힌 것만 들어와요 — 원격 탭 전체는 아직 안 들어와요.`
+          : '원격 담당자 이름이 적힌 접수가 없어요. 원격 접수는 지금 한조처리에 `IT` 가 적힌 것만 들어와요 — 원격 탭 전체는 아직 안 들어와요.'
+      }
+      note={
+        <>
+          FIRSTOA CS 가 적어 준 원격 담당자 이름이에요 — <b>위 IT 처리자와 다른 사람</b>이에요. 맨 윗줄은 이름이 적힌
+          줄을 더한 것이고, 이름이 안 적힌 {data.remoteNoHandler}건은 표에 없어요.
+          {anySame ? ' 우리 IT 팀원 이름이 섞일 수 있어요 — 우리가 ITAS 에서 저장하면 그 이름이 FIRSTOA CS 로 돌아가거든요(`이름 겹침` 칸).' : ''}
+          {showDuration ? durationNote(sDur) : ''}
+        </>
+      }
+    />
+  );
+}
+
+// ───────── 🕒 접수 시각 오전/오후(시트 ① · §3-6 ⓐ) ─────────
+
+const HALF_DAY_COLS: StatTableCol[] = [
+  { label: '때', m: 'title' },
+  { label: '접수', m: 'inline', num: true },
+  { label: '끝남', m: 'inline', num: true },
+  { label: '완료율', m: 'badge', num: true },
+];
+function HalfDayTable({ data }: { data: StatBlockData }) {
+  const rows = data.byHalfDay;
+  const sum = rows.reduce((n, r) => n + r.total, 0);
+  const unknown = rows.find((r) => r.key === 'unknown')?.total ?? 0;
+  const mostlyUnknown = sum > 0 && unknown * 2 > sum;
+  return (
+    <StatTable
+      title="🕒 접수 시각 — 오전 / 오후"
+      cols={HALF_DAY_COLS}
+      rows={rows.map((r) => ({ key: r.key, cells: [r.label, r.total, r.done, pct(r.rate)] }))}
+      empty="이 기간에 들어온 접수가 없어요."
+      note={
+        mostlyUnknown ? (
+          <>
+            <b>창구가 접수 시각을 안 줘서 모르는 게 많아요</b> — 시각이 없는 줄은 받기가 한국 00:00 으로 채워서, 오전으로
+            쏠려 보이지 않게 `시각 모름(00:00)` 으로 따로 셌어요.
+          </>
+        ) : (
+          '낮 12시를 기준으로 나눴어요. 시각이 없는 줄은 한국 00:00 으로 채워져 오므로 `시각 모름(00:00)` 으로 따로 셌어요.'
+        )
+      }
+    />
+  );
+}
+
 export default function StatBlock({
   data,
   icon,
   sub,
   defaultOpen = true,
+  showDuration = false,
 }: {
   data: StatBlockData;
   icon: string;
   /** 제목 옆 작은 글씨 (지난주 41건 · 완료율 88%) */
   sub?: string;
   defaultOpen?: boolean;
+  /**
+   * 소요시간 칸·표를 그릴지 — ★ **덩이 값이 아니라 `view.duration.any.filled` 로 판단해 넘길 것**(§4-5).
+   * 덩이는 건수가 적어 0 이 나오기 쉬워, 덩이 값으로 정하면 어떤 날은 칸이 사라지고 어떤 날은 생김.
+   */
+  showDuration?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [vendorsOpen, setVendorsOpen] = useState(false);
@@ -220,6 +569,9 @@ export default function StatBlock({
 
       {open ? (
         <div className="ist-block-body">
+          {/* B0 — 이 덩이가 며칠치인가(설계 §4-2). 공휴일 안내는 화면 맨 위에 한 줄만 */}
+          <PeriodHeadLine head={data.head} />
+
           <div className="ist-cards">
             <div className="ist-card">
               <span>접수</span>
@@ -242,9 +594,31 @@ export default function StatBlock({
             </div>
           </div>
 
+          {/* ⑤ (어림) 이 기간에 처리한 건 — 접수일 기준인 위 카드와 뜻이 다름(R5) */}
+          <DoneApproxLine data={data} />
+
           {noneAtAll ? <p className="ist-empty">이 기간에 들어온 접수가 없어요.</p> : null}
 
-          <PeopleCharts data={data} />
+          {/* ② 숫자 한 줄 — 2026-12-29 그래프 밖으로 빼 **늘 보이게**(설계 §4-3 ②) */}
+          <KindSum data={data} />
+
+          {/* ③ 접수 통계 표 → ④ IT 처리자별 → ④' 원격 담당자별 → 🕒 오전/오후(설계 §4-3).
+              접수가 아예 0 이면 네 표가 모두 "없어요" 가 되어 같은 말이 네 번 보임 → 위 한 줄만 두고 통째로 숨김 */}
+          {noneAtAll ? null : (
+            <>
+              <AuthorRouteTable data={data} />
+              <HandlerTable data={data} showDuration={showDuration} />
+              <RemoteHandlerTable data={data} showDuration={showDuration} />
+              <HalfDayTable data={data} />
+            </>
+          )}
+
+          {/* ⑤ 그래프는 표 아래로(설계 §4-3 ⑤) — 그래프 자체(PeopleCharts·Bars.tsx·색 셋)는 한 글자도 안 고치고
+              자리만 <details> 안으로 옮김. 표가 붙었으니 **접어 둠**(펴고 싶으면 제목을 누르면 됨). */}
+          <details className="ist-fold-charts">
+            <summary>📊 그래프로 보기</summary>
+            <PeopleCharts data={data} />
+          </details>
 
           <div className="ist-top">
             <button

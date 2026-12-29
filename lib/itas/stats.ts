@@ -12,7 +12,16 @@
  *  - 사람별(접수자·IT 처리자)은 authorRowsOf·handlerRowsOf **두 함수뿐** — 전체와 종류별(as·remote)이
  *    같은 함수를 인자만 달리해 씀(사본을 만들면 두 숫자가 갈라짐). 줄마다 top = **그 수에 이미 든** 주요 업체 몫(쌓기 막대)
  *
- * ★ 안 하는 것: DB·시트·창구 읽기, 저장, 완료한 날짜로 세기(그 칸이 없음 — D7: 접수한 달 기준 완료율).
+ * 2026-12-29 더함(설계 docs/tasks/2026-12-29-itas-stats-redesign.md §5 1·2차 — **더하기만 했고 위 함수들의 숫자는 그대로**)
+ *  - authorRouteRowsOf: 접수자 × 유입(전화·카카오) 교차표(시트 ③④, R1)
+ *  - periodHeadOf: 시작·끝·평일 수·주차(§4-2 B0) — ★ 공휴일은 못 뺌(V8 — 이 파일은 공휴일 목록을 import 하지 않음)
+ *  - remoteHandlerRowsOf: 원격 담당자(cs_handling.handler)별 표(시트 ①②, R1) — IT 처리자와 **다른 사람**
+ *  - halfDayOf: 접수 시각 오전 / 오후 / **시각 모름(00:00)**(V3 — 창구가 시각을 안 주면 한국 00:00 으로 채워져 옴)
+ *  - durationOf: 'HH:mm' 둘 → 분(거꾸로·8시간 초과는 버림) + "적힌 건 n / 전체 m"(§4-5 — 먼저 재고 쓸지 정함)
+ *  - doneDayApproxOf: "처리한 날" **어림**(R5 — 완료 시각 칸이 없어 마지막 저장 때로 대신, 고치면 날짜가 밀림)
+ *
+ * ★ 안 하는 것: DB·시트·창구 읽기, 저장, 완료한 날짜로 **정확히** 세기(그 칸이 없음 — D7: 접수한 달 기준 완료율.
+ *   doneApprox 는 이름 그대로 어림이라 all.done 과 다를 수 있고, 어느 쪽도 상대를 고치지 않음).
  */
 import { isOpenForIt } from './rules';
 import type { ItasStatus } from './types';
@@ -20,13 +29,28 @@ import type { ItasStatus } from './types';
 // ───────── 들어오는 줄(서버가 만들어 넘김 — statsQuery.ts) ─────────
 
 /** 처리 줄 요약 — humanSaved = 사람이 한 번이라도 [저장](updated_by 가 비지 않음). 이름 원문은 handler 만 */
-export type ItasStatWork = { status: ItasStatus; handler: string; humanSaved: boolean };
+export type ItasStatWork = {
+  status: ItasStatus;
+  handler: string;
+  humanSaved: boolean;
+  /** 시작 'HH:mm' 또는 ''(it_itas_work.start_hm — 상세를 열 때 원격팀 값으로 미리 채워질 수 있음) */
+  startHm: string;
+  /** 종료 'HH:mm' 또는 '' */
+  endHm: string;
+  /** 처리 줄을 마지막으로 바꾼 때(ISO) — ★ **완료 시각이 아님**. "처리한 날" 어림에만 씀(R5) */
+  updatedAt: string;
+};
 
 /** 통계 한 줄 — 주소·연락처·증상·메모·처리내용 칸이 **없음**(타입으로 막음). vendor 는 주요 업체 줄에만 담김(D10) */
 export type ItasStatSource = {
   id: string;
   /** 접수일(한국 'YYYY-MM-DD') */
   receiptDate: string;
+  /**
+   * 접수 시각(ISO 글자, '' = 못 읽음) — 오전/오후 가름에만 씀(halfDayOf).
+   * ★ 창구 줄에 시각이 없으면 받기가 **한국 00:00** 으로 채웁니다(feedRow.ts) → 00:00 은 '오전'이 아니라 '시각 모름'(V3).
+   */
+  receivedAt: string;
   /** 접수 종류 원문('IT'·'원격이관' … — 옛 줄은 빈 값일 수 있음, §4-3) */
   csType: string;
   hanjo: string;
@@ -44,6 +68,16 @@ export type ItasStatSource = {
   sheetGone: boolean;
   /** 추가대수 원문(cs_handling.extraCount — 글자, 20자) — 끝낸 건의 '대수' 계산에만 씀 */
   extraCount: string;
+  /**
+   * 원격 담당자(cs_handling.handler) — 시트 ①② 의 '담당자'.
+   * ★ IT 처리자(work.handler)와 **다른 사람**이고, 우리가 ITAS 에서 저장하면 처리자 이름을 CS 로 돌려보내므로
+   *   **우리 팀원 이름이 섞여 돌아올 수 있음**(V2 — remoteHandlerRowsOf 의 sameAsIt 로 셈).
+   */
+  remoteHandler: string;
+  /** 원격팀이 적은 시작 시각 글자(cs_handling.start — 보통 'HH:mm', 빈 값 많음) */
+  remoteStart: string;
+  /** 원격팀이 적은 종료 시각 글자(cs_handling.end) */
+  remoteEnd: string;
   work: ItasStatWork | null;
 };
 
@@ -146,6 +180,115 @@ export function routeOf(raw: string | null | undefined): ItasRoute {
   return 'other';
 }
 
+// ───────── 접수 시각 오전/오후(시트 ① · 설계 §3-6 ⓐ) ─────────
+
+export const ITAS_HALF_DAYS = ['am', 'pm', 'unknown'] as const;
+export type ItasHalfDay = (typeof ITAS_HALF_DAYS)[number];
+
+const HALF_DAY_LABEL: Record<ItasHalfDay, string> = { am: '오전', pm: '오후', unknown: '시각 모름(00:00)' };
+export function halfDayLabel(h: ItasHalfDay): string {
+  return HALF_DAY_LABEL[h] ?? '시각 모름(00:00)';
+}
+
+/** ISO 글자 → 한국 시각 조각(못 읽으면 null) — 시간대 라이브러리 없이 +9시간(normalize.kstYmd 와 같은 방식) */
+function kstPartsOf(iso: string | null | undefined): { ymd: string; hour: number; minute: number } | null {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms + 9 * 3_600_000);
+  return { ymd: d.toISOString().slice(0, 10), hour: d.getUTCHours(), minute: d.getUTCMinutes() };
+}
+
+/**
+ * 접수 시각 → 오전(12시 앞) / 오후 / **시각 모름**.
+ * ★ 한국 **00:00 은 '오전'이 아니라 '모름'**(V3) — 창구 줄에 시각이 없으면 받기가 그 값으로 채우기 때문(feedRow.ts).
+ *   그래서 진짜 자정 접수도 '모름'으로 셉니다(드물고, 오전으로 쏠려 보이는 것보다 안전).
+ * 가르는 기준 12:00 은 시트와 같게 **이 함수 한 곳**에만.
+ */
+export function halfDayOf(receivedAt: string | null | undefined): ItasHalfDay {
+  const p = kstPartsOf(receivedAt);
+  if (!p) return 'unknown';
+  if (p.hour === 0 && p.minute === 0) return 'unknown';
+  return p.hour < 12 ? 'am' : 'pm';
+}
+
+// ───────── 소요시간(시트 ① '시간:분'·'분'·'평균소요' · 설계 §3-1) ─────────
+
+/**
+ * 시각만 있고 날짜가 없어 자정을 넘긴 작업을 알 수 없음 — 이보다 길면 안 씀.
+ * lib/opsReport/detail.ts 의 WORK_MIN_MAX 와 **같은 생각·같은 값**(이 파일은 값 import 가 isOpenForIt 하나뿐이라 사본 — 한쪽을 고치면 같이 볼 것).
+ */
+export const ITAS_DURATION_MAX_MIN = 480;
+
+const HM_RE = /^\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*$/;
+function hmMinutes(raw: string | null | undefined): number | null {
+  const m = HM_RE.exec(raw ?? '');
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  return h < 24 && mi < 60 ? h * 60 + mi : null;
+}
+
+/**
+ * 'HH:mm' 둘 → 걸린 분. 한쪽이 없거나·같거나·**거꾸로**이거나·8시간을 넘으면 null(= 미기록. **0분으로 안 셈**).
+ */
+export function durationOf(start: string | null | undefined, end: string | null | undefined): number | null {
+  const a = hmMinutes(start);
+  const b = hmMinutes(end);
+  if (a === null || b === null) return null;
+  const n = b - a;
+  return n >= 1 && n <= ITAS_DURATION_MAX_MIN ? n : null;
+}
+
+/** 그 줄의 IT 처리 소요시간(it_itas_work.start_hm·end_hm) */
+export function itDurationOf(row: Pick<ItasStatSource, 'work'>): number | null {
+  return row.work ? durationOf(row.work.startHm, row.work.endHm) : null;
+}
+/** 그 줄의 원격팀 소요시간(cs_handling.start·end) */
+export function remoteDurationOf(row: Pick<ItasStatSource, 'remoteStart' | 'remoteEnd'>): number | null {
+  return durationOf(row.remoteStart, row.remoteEnd);
+}
+/** 둘 중 적힌 것 — IT 처리 줄 먼저(상세를 열면 원격팀 값으로 미리 채워 두므로 보통 같은 값) */
+export function rowDurationOf(row: Pick<ItasStatSource, 'work' | 'remoteStart' | 'remoteEnd'>): number | null {
+  return itDurationOf(row) ?? remoteDurationOf(row);
+}
+
+/** ★ 화면은 **먼저 filled / total 을 보고** 칸을 보일지 정할 것(§4-5 — 0 이면 칸을 통째로 숨김) */
+export type DurationStat = {
+  /** 소요시간이 적힌 건 수 */
+  filled: number;
+  /** 재려고 본 건 수 */
+  total: number;
+  /** 적힌 건들의 분 합 */
+  sumMin: number;
+  /** 평균(분, 반올림) — filled 가 0 이면 null(0분으로 안 보여 줌) */
+  avgMin: number | null;
+};
+
+export function durationStatOf(
+  members: readonly ItasStatSource[],
+  pick: (r: ItasStatSource) => number | null = rowDurationOf,
+): DurationStat {
+  let filled = 0;
+  let sumMin = 0;
+  for (const r of members) {
+    const n = pick(r);
+    if (n === null) continue;
+    filled += 1;
+    sumMin += n;
+  }
+  return { filled, total: members.length, sumMin, avgMin: filled === 0 ? null : Math.round(sumMin / filled) };
+}
+
+/** 세 갈래를 한 번에 — it(우리 처리 줄) · remote(원격팀이 적은 시각) · any(둘 중 적힌 것) */
+export type DurationStats = { it: DurationStat; remote: DurationStat; any: DurationStat };
+function durationStatsOf(members: readonly ItasStatSource[]): DurationStats {
+  return {
+    it: durationStatOf(members, itDurationOf),
+    remote: durationStatOf(members, remoteDurationOf),
+    any: durationStatOf(members, rowDurationOf),
+  };
+}
+
 // ───────── 등급(U3) ─────────
 
 /** ★ 이 목록이 원본 — 주요 업체를 바꾸려면 여기만. 순서(이상/이하)로 계산하지 않음 */
@@ -246,6 +389,44 @@ function inRange(ymd: string, from: string, to: string): boolean {
   return ymd !== '' && ymd >= from && ymd <= to;
 }
 
+/** 기간 머리(설계 §4-2 B0) — '2026-12-01 ~ 12-29 · 평일 21일 · 12월 5주차' 를 그리는 재료 */
+export type PeriodHead = {
+  from: string;
+  to: string;
+  /** 시작·끝을 넣은 날 수(기간이 이상하면 0) */
+  days: number;
+  /**
+   * 주말(토·일)만 뺀 날 수.
+   * ★ **공휴일은 안 뺐습니다**(V8 — 이 파일은 `lib/notice/duty.ts` 같은 값을 import 하지 않기로 약속).
+   *   화면에 "공휴일은 안 뺐어요" 를 꼭 같이 적을 것.
+   */
+  weekdays: number;
+  /** 끝 날 기준 달(1~12) */
+  month: number;
+  /** 끝 날이 그 달 **몇째 주**인가(그 달 1일이 든 주 = 1주차, 주 시작은 월요일 — weekMondayOf 와 같은 기준) */
+  weekOfMonth: number;
+  /** 기간이 걸친 주 수(월요일 기준, 1부터) — '주간평균' 나누기에 씀 */
+  weeks: number;
+};
+
+/** 기간 머리 계산(순수 — 날짜 글자만 봄). from > to 이거나 꼴이 틀리면 숫자는 전부 0 */
+export function periodHeadOf(from: string, to: string): PeriodHead {
+  const bad: PeriodHead = { from, to, days: 0, weekdays: 0, month: 0, weekOfMonth: 0, weeks: 0 };
+  if (!isYmd(from) || !isYmd(to) || from > to) return bad;
+  let days = 0;
+  let weekdays = 0;
+  for (let cur = from; cur <= to; cur = addDays(cur, 1)) {
+    days += 1;
+    const d = new Date(utcOf(cur)).getUTCDay();
+    if (d !== 0 && d !== 6) weekdays += 1;
+  }
+  const monToTo = weekMondayOf(to);
+  const monthFirstMon = weekMondayOf(`${to.slice(0, 7)}-01`);
+  const weekOfMonth = Math.round((utcOf(monToTo) - utcOf(monthFirstMon)) / (7 * 86_400_000)) + 1;
+  const weeks = Math.round((utcOf(monToTo) - utcOf(weekMondayOf(from))) / (7 * 86_400_000)) + 1;
+  return { from, to, days, weekdays, month: Number(to.slice(5, 7)), weekOfMonth, weeks };
+}
+
 // ───────── 줄 하나 판정 ─────────
 
 export type ItasStatFlag = '' | 'cs_deleted' | 'cs_not_it' | 'sheet_gone';
@@ -302,6 +483,55 @@ export type HandlerRow = StatRow & {
   topUnits: number;
 };
 
+/**
+ * 한 표에 보여 주는 사람 수 — 넘으면 마지막 줄이 '그 밖 n명'(V7 — 서버에서 줄임).
+ * ★ 그래프 쪽 `components/itasStats/StatBlock.tsx MAX_PEOPLE` 과 **같은 수**여야 합니다(표와 그래프에 다른 사람이 보이지 않게).
+ */
+export const ITAS_STAT_MAX_PEOPLE = 10;
+
+/** 접수자 × 유입 교차표 한 줄(시트 ③④) */
+export type AuthorRouteRow = {
+  key: string;
+  label: string;
+  /** 유입별 접수 수 — 네 갈래가 **늘 다 있음**(0 이어도 칸을 보여 주려고, §4-5) */
+  counts: Record<ItasRoute, number>;
+  /** 그 줄 합계 */
+  total: number;
+  /** 'total' 맨 윗줄 총합 · 'person' 사람 · 'rest' 그 밖 n명 */
+  kind: 'total' | 'person' | 'rest';
+  /** kind 가 'rest' 일 때 합친 사람 수 — 아니면 0 */
+  people: number;
+};
+
+/**
+ * 원격 담당자 한 줄(시트 ①②) — ★ IT 처리자(HandlerRow)와 **다른 사람**.
+ * top = 끝낸 것 중 주요 업체(done 에 든 일부) — handlerRowsOf 의 top 과 같은 뜻.
+ */
+export type RemoteHandlerRow = StatRow & {
+  top: number;
+  topUnits: number;
+  /** 그중 우리 IT 처리자 이름과 **글자가 같은** 건수(V2 — 우리가 CS 로 돌려보낸 이름). total 에 든 일부 */
+  sameAsIt: number;
+};
+
+/** 사람별 소요시간 — byHandler·byRemoteHandler 의 **같은 key** 로 이어 붙여 쓸 것(표 칸 하나) */
+export type PersonDuration = { key: string; label: string; duration: DurationStat };
+
+/**
+ * (어림) 그 기간에 **처리한** 건 — 접수일이 아니라 처리 줄을 **마지막으로 저장한** 한국 날짜 기준(R5).
+ * ★ 완료 시각 칸이 없어서 쓰는 임시값입니다. 그 건을 나중에 또 고치면 날짜가 **밀립니다** — 화면에 "어림"이라고 꼭 적을 것.
+ */
+export type DoneApproxStat = {
+  /** 이 기간에 마지막 저장된 끝난 건 */
+  done: number;
+  /** 그 건들의 대수 합(1 + 추가대수) */
+  doneUnits: number;
+  /** 그중 **접수일이 이 기간 밖**인 것(= 접수일 기준 숫자 all.done 에는 안 든 건) */
+  fromOtherDays: number;
+  /** 사람이 저장한 적이 없어 날짜를 모르는 끝난 건(접수일이 이 기간 안인 것만 셈) */
+  noSavedTime: number;
+};
+
 export type StatBlock = {
   label: string;
   from: string;
@@ -325,6 +555,26 @@ export type StatBlock = {
   openedOnly: number;
   /** ⭐ 주요 업체(U7) — 숫자만 보이고 누르면 vendors 펼침 */
   top: { total: number; done: number; vendors: TopVendor[]; more: number };
+
+  // ── 2026-12-29 더함(설계 §5 1·2차) — 위 칸은 하나도 안 바뀜 ──
+  /** 기간 머리(B0) — 시작·끝·평일 수·주차. ★ 공휴일은 안 뺐음 */
+  head: PeriodHead;
+  /** 접수자 × 유입 교차표(시트 ③④) — 전체 / AS / 원격. 맨 윗줄이 '총합', 10명 넘으면 끝 줄 '그 밖 n명' */
+  byAuthorRoute: { all: AuthorRouteRow[]; as: AuthorRouteRow[]; remote: AuthorRouteRow[] };
+  /** 원격 담당자별(cs_handling.handler — 시트 ①②). 이름이 빈 줄은 표에 없음(remoteNoHandler 로 셈) */
+  byRemoteHandler: RemoteHandlerRow[];
+  /** 원격 담당자 이름이 비어 있는 처리 대상 줄 수 — 표가 비어 보이는 까닭을 화면이 말할 수 있게 */
+  remoteNoHandler: number;
+  /** 접수 시각 오전·오후·시각 모름(00:00) — ITAS_HALF_DAYS 차례, 0건도 줄이 있음(byRoute 와 같은 규칙) */
+  byHalfDay: StatRow[];
+  /** 소요시간(처리 대상 기준) — ★ 먼저 `filled / total` 을 보고 칸을 보일지 정할 것(§4-5) */
+  duration: DurationStats;
+  /** byHandler 와 **같은 key** 로 이어 붙이는 사람별 소요시간(rowDurationOf 기준) */
+  byHandlerDuration: PersonDuration[];
+  /** byRemoteHandler 와 **같은 key** */
+  byRemoteHandlerDuration: PersonDuration[];
+  /** (어림) 이 기간에 처리한 건 — R5. all.done(접수일 기준)과 **다른 숫자이고, 서로를 고치지 않음** */
+  doneApprox: DoneApproxStat;
 };
 
 export type FlowRow = { key: string; label: string; total: number; as: number; remote: number; done: number; rate: number | null };
@@ -352,6 +602,11 @@ export type ItasStatsView = {
   /** 최근 12개월 */
   monthly: FlowRow[];
   values: ItasStatValues;
+  /**
+   * (2026-12-29 더함) 읽은 기간 **전부**(최근 12개월)의 소요시간 — "이 칸을 아예 보여 줄 만한가"를 먼저 재는 용도(§4-5).
+   * 덩이 하나의 `duration` 은 건수가 적어 0 이 나오기 쉬우므로, 칸을 숨길지는 **이 숫자**로 정할 것.
+   */
+  duration: DurationStats;
   /** cs_type 이 비어 hanjo 로 어림잡은 줄 수(§4-3) */
   guessed: number;
   excluded: { csDeleted: number; csNotIt: number; sheetGone: number; withWork: number };
@@ -441,6 +696,150 @@ function handlerRowsOf(target: readonly ItasStatSource[]): HandlerRow[] {
     .sort((a, b) => (b.total !== a.total ? b.total - a.total : b.openedOnly !== a.openedOnly ? b.openedOnly - a.openedOnly : a.label.localeCompare(b.label, 'ko')));
 }
 
+function emptyRouteCounts(): Record<ItasRoute, number> {
+  return { phone: 0, kakao: 0, other: 0, none: 0 };
+}
+function sumRouteCounts(c: Record<ItasRoute, number>): number {
+  return ITAS_ROUTES.reduce((n, k) => n + c[k], 0);
+}
+
+/**
+ * 접수자 × 유입(전화·카카오·그 밖·안 적음) 교차표 — 시트 ③④(R1).
+ * 차례 = 맨 윗줄 '총합' → 사람(접수 많은 순 → 이름) → 10명 넘으면 끝 줄 '그 밖 n명'.
+ * ★ 넘기는 줄은 **counted**(깃발 없는 줄, countOnly 포함 — 접수 세기라서 U10. byAuthor 와 같은 기준).
+ * ★ 유입 네 갈래는 0 건이어도 칸이 있습니다 — 유입 글자를 못 읽고 있는지 바로 보이게(§4-5).
+ */
+export function authorRouteRowsOf(members: readonly ItasStatSource[]): AuthorRouteRow[] {
+  const map = new Map<string, Record<ItasRoute, number>>();
+  const total = emptyRouteCounts();
+  for (const r of members) {
+    const name = personOf(r.csAuthor);
+    const cur = map.get(name) ?? emptyRouteCounts();
+    const route = routeOf(r.route);
+    cur[route] += 1;
+    total[route] += 1;
+    map.set(name, cur);
+  }
+  const people: AuthorRouteRow[] = [...map.entries()]
+    .map(([name, counts]) => ({ key: name, label: name, counts, total: sumRouteCounts(counts), kind: 'person' as const, people: 0 }))
+    .sort((a, b) => (b.total !== a.total ? b.total - a.total : a.label.localeCompare(b.label, 'ko')));
+  const head: AuthorRouteRow = { key: '__total', label: '총합', counts: total, total: members.length, kind: 'total', people: 0 };
+  if (people.length <= ITAS_STAT_MAX_PEOPLE) return [head, ...people];
+  const shown = people.slice(0, ITAS_STAT_MAX_PEOPLE - 1);
+  const rest = people.slice(ITAS_STAT_MAX_PEOPLE - 1);
+  const restCounts = emptyRouteCounts();
+  for (const p of rest) for (const k of ITAS_ROUTES) restCounts[k] += p.counts[k];
+  return [
+    head,
+    ...shown,
+    { key: '__rest', label: `그 밖 ${rest.length}명`, counts: restCounts, total: sumRouteCounts(restCounts), kind: 'rest', people: rest.length },
+  ];
+}
+
+/** 원격 담당자 이름 — 앞뒤 공백만 뗌(personOf 와 같은 생각이되, **빈 이름은 줄을 안 만듦**) */
+function remoteNameOf(r: Pick<ItasStatSource, 'remoteHandler'>): string {
+  return (r.remoteHandler ?? '').trim();
+}
+
+/**
+ * 원격 담당자(cs_handling.handler)별 — 시트 ①②(R1).
+ * ★ IT 처리자 표(handlerRowsOf)와 **섞지 말 것** — 다른 사람입니다.
+ * ★ 이름이 빈 줄은 표에 안 넣음(대부분이 빈 값일 수 있어 '(이름 없음)' 한 줄이 표를 덮지 않게) → 건수는 remoteNoHandler.
+ * ★ 넘기는 줄은 **처리 대상**(countsToward 로 거른 것) — byHandler 와 같은 기준이라 완료율이 견줄 만함.
+ * 숫자는 전부 기존 statOf·topOfDone·topUnitsOfDone 을 그대로 씀(V9 — 사본 금지).
+ */
+export function remoteHandlerRowsOf(target: readonly ItasStatSource[]): RemoteHandlerRow[] {
+  const map = new Map<string, ItasStatSource[]>();
+  for (const r of target) {
+    const name = remoteNameOf(r);
+    if (name === '') continue;
+    const arr = map.get(name);
+    if (arr) arr.push(r);
+    else map.set(name, [r]);
+  }
+  return [...map.entries()]
+    .map(([name, ms]) => ({
+      ...statOf(name, name, ms),
+      top: topOfDone(ms),
+      topUnits: topUnitsOfDone(ms),
+      sameAsIt: ms.filter((r) => (r.work?.handler ?? '').trim() === name).length,
+    }))
+    .sort(byDescThenName);
+}
+
+function personDurationsOf(groups: Map<string, ItasStatSource[]>): PersonDuration[] {
+  return [...groups.entries()]
+    .map(([name, ms]) => ({ key: name, label: name, duration: durationStatOf(ms, rowDurationOf) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ko'));
+}
+
+/**
+ * IT 처리자별 소요시간 — ★ byHandler 와 **같은 열쇠·같은 줄 묶기**.
+ * 열어만 본 줄도 **이름 칸은 만들고**(byHandler 가 그 사람 줄을 만들므로 — 열쇠가 모자라면 안 됨) 시간은 [저장]한 줄만 셈
+ * → `duration.total === byHandler 그 줄의 total`.
+ */
+function handlerDurationsOf(target: readonly ItasStatSource[]): PersonDuration[] {
+  const map = new Map<string, ItasStatSource[]>();
+  for (const r of target) {
+    if (!r.work) continue;
+    const name = personOf(r.work.handler);
+    const arr = map.get(name) ?? [];
+    if (r.work.humanSaved) arr.push(r);
+    map.set(name, arr);
+  }
+  return personDurationsOf(map);
+}
+
+/** 원격 담당자별 소요시간 — ★ byRemoteHandler 와 같은 열쇠·같은 줄 묶기 */
+function remoteHandlerDurationsOf(target: readonly ItasStatSource[]): PersonDuration[] {
+  const map = new Map<string, ItasStatSource[]>();
+  for (const r of target) {
+    const name = remoteNameOf(r);
+    if (name === '') continue;
+    const arr = map.get(name);
+    if (arr) arr.push(r);
+    else map.set(name, [r]);
+  }
+  return personDurationsOf(map);
+}
+
+/**
+ * "처리한 날" **어림**(R5) — 사람이 처리 줄을 마지막으로 저장한 한국 날짜. '' = 모름(처리 줄 없음·사람이 저장한 적 없음·시각 못 읽음).
+ * ★ 완료 시각이 아닙니다 — 그 건을 나중에 또 고치면 날짜가 뒤로 밀립니다.
+ */
+export function doneDayApproxOf(row: Pick<ItasStatSource, 'work'>): string {
+  const w = row.work;
+  if (!w || !w.humanSaved) return '';
+  return kstPartsOf(w.updatedAt)?.ymd ?? '';
+}
+
+/**
+ * (어림) 그 기간에 처리한 건 — 접수일이 아니라 doneDayApproxOf 기준(R5).
+ * ★ rows 는 **읽어 온 기간 전부**(최근 12개월)를 넘길 것 — 며칠 전 접수를 오늘 끝낸 건을 세려는 것이라
+ *   접수일로 먼저 거르면 뜻이 없어집니다. 그래도 **12개월보다 옛 접수**를 오늘 끝낸 건은 읽지 않아 안 들어옵니다.
+ */
+export function doneApproxOf(rows: readonly ItasStatSource[], from: string, to: string): DoneApproxStat {
+  let done = 0;
+  let doneUnits = 0;
+  let fromOtherDays = 0;
+  let noSavedTime = 0;
+  for (const r of rows) {
+    if (flagOf(r) !== '') continue;
+    if (!countsToward(kindOf(r))) continue;
+    if (!isDoneRow(r)) continue;
+    const day = doneDayApproxOf(r);
+    if (day === '') {
+      if (inRange(r.receiptDate, from, to)) noSavedTime += 1;
+      continue;
+    }
+    if (day < from || day > to) continue;
+    done += 1;
+    doneUnits += unitsOf(r);
+    if (!inRange(r.receiptDate, from, to)) fromOtherDays += 1;
+  }
+  return { done, doneUnits, fromOtherDays, noSavedTime };
+}
+
 /** 덩이 하나 — 오늘·이번 주·이번 달이 **같은 함수**(§5-1) */
 export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange): StatBlock {
   const counted = countedIn(rows, range.from, range.to);
@@ -509,6 +908,28 @@ export function buildStatBlock(rows: readonly ItasStatSource[], range: StatRange
       vendors: vendorRows.slice(0, TOP_VENDOR_MAX),
       more: Math.max(0, vendorRows.length - TOP_VENDOR_MAX),
     },
+    // ── 2026-12-29 더함 — 위 칸을 하나도 안 건드림 ──
+    head: periodHeadOf(range.from, range.to),
+    byAuthorRoute: {
+      all: authorRouteRowsOf(counted),
+      as: authorRouteRowsOf(counted.filter((r) => kindOf(r) === 'as')),
+      remote: authorRouteRowsOf(counted.filter((r) => kindOf(r) === 'remote')),
+    },
+    byRemoteHandler: remoteHandlerRowsOf(target),
+    remoteNoHandler: target.filter((r) => remoteNameOf(r) === '').length,
+    // 0건이어도 줄을 보여 줌(byRoute 와 같은 규칙) — '시각 모름(00:00)' 이 몇 건인지 늘 보이게(V3)
+    byHalfDay: ITAS_HALF_DAYS.map((h) =>
+      statOf(
+        h,
+        halfDayLabel(h),
+        counted.filter((r) => halfDayOf(r.receivedAt) === h),
+      ),
+    ),
+    duration: durationStatsOf(target),
+    byHandlerDuration: handlerDurationsOf(target),
+    byRemoteHandlerDuration: remoteHandlerDurationsOf(target),
+    // ★ 기간으로 먼저 거르지 않은 rows 전부를 넘김 — 며칠 전 접수를 이 기간에 끝낸 건을 세려는 것(R5)
+    doneApprox: doneApproxOf(rows, range.from, range.to),
   };
 }
 
@@ -610,6 +1031,8 @@ export function buildItasStats(rows: readonly ItasStatSource[], opts: { today: s
       ),
       extra: valueCounts(counted, (r) => r.extraCount),
     },
+    // 처리 대상(countOnly 뺀 것) 기준 — 덩이 안 duration 과 같은 기준
+    duration: durationStatsOf(counted.filter((r) => countsToward(kindOf(r)))),
     guessed: counted.filter((r) => kindGuessed(r)).length,
     excluded,
   };

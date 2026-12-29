@@ -127,6 +127,46 @@
 .ist-pick input{border:1px solid var(--ink-200); border-radius:8px; padding:7px 10px; font-size:14px; font-family:inherit; min-height:38px;}
 .ist-chips{display:flex; gap:6px; flex-wrap:wrap;}
 
+/* ── 표 한 장(StatTable) · 접기 없이 늘 보이는 상자(B5 월별 표 · B7 값 글자별) ── */
+.ist-sheet{background:#fff; border:1px solid var(--ink-200); border-radius:12px; padding:12px 16px; min-width:0; display:flex; flex-direction:column; gap:8px;}
+.ist-sheet > h4{font-size:13px; font-weight:800; margin:0; color:var(--ink-900);}
+.ist-stable{display:flex; flex-direction:column; gap:6px; min-width:0;}
+.ist-stable-head{display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0;}
+.ist-stable-title{font-size:13px; font-weight:800; margin:0; color:var(--ink-900);}
+/* `▸ 자세히` — <details> 가 아니라 뒤쪽 칸을 보이기/숨기기(줄이 아래로 안 늘어나게) */
+.ist-stable-more{
+  margin-left:auto; flex:0 0 auto; background:#fff; border:1px solid var(--ink-200); border-radius:999px;
+  padding:4px 12px; font-size:12px; font-family:inherit; color:var(--ink-700); cursor:pointer;
+  min-height:32px; white-space:nowrap;
+}
+.ist-stable-more:hover{background:var(--ink-100);}
+.ist-stable-note{margin:0; flex:1 1 100%; font-size:12px; color:var(--ink-500); line-height:1.6; overflow-wrap:anywhere;}
+/* 숫자 칸 — 자리 수를 맞춰 눈으로 더하기 쉽게 */
+.ist-table th.ist-num, .ist-table td.ist-num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
+/* 맨 윗줄 총합 — 시트와 같게 굵게(머리줄 회색과 섞이지 않게 옅은 남색) */
+.ist-table tr.ist-strong{background:var(--indigo-50);}
+.ist-table tr.ist-strong td{font-weight:800; color:var(--ink-900);}
+/* 덩이 안 표 한 장 — 제목 줄 + 칩(③ 접수 통계) */
+.ist-stable-wrap{display:flex; flex-direction:column; gap:6px; min-width:0;}
+.ist-tabs{display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0;}
+.ist-tabs .ist-stable-title{flex:0 0 auto;}
+/* B0 — 덩이 제목 바로 아래 기간 한 줄 */
+.ist-period{margin:0; font-size:12px; color:var(--ink-500); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;}
+/* ⑤ (어림) 이 기간에 처리한 건 — 접수일 기준 숫자와 뜻이 달라 눈에 띄되 조용하게 */
+.ist-approx{
+  margin:0; font-size:12px; line-height:1.6; color:var(--ink-700);
+  background:var(--ink-100); border:1px solid var(--ink-200); border-radius:8px; padding:7px 10px; overflow-wrap:anywhere;
+}
+.ist-approx b{color:var(--ink-900);}
+/* B0 화면 맨 위 — 읽어 온 기간 */
+.ist-range{margin:0; font-size:12.5px; line-height:1.6; color:var(--ink-500); overflow-wrap:anywhere;}
+.ist-range b{color:var(--ink-900); font-weight:700;}
+.ist-stable-note a{color:var(--indigo-700);}
+/* ⑤ 그래프 묶음(표 아래) */
+.ist-fold-charts{border:1px solid var(--ink-200); border-radius:10px; padding:8px 12px; min-width:0;}
+.ist-fold-charts > summary{cursor:pointer; font-size:13px; font-weight:800; color:var(--ink-900); min-height:32px; display:flex; align-items:center;}
+.ist-fold-charts[open] > summary{margin-bottom:8px;}
+
 @media (max-width:1280px){
   .ist-two{grid-template-columns:minmax(0,1fr);}
 }
@@ -143,6 +183,26 @@
   .ist-cmp{grid-template-columns:minmax(0,1fr);}
   .ist-hbars li{grid-template-columns:minmax(64px,96px) minmax(0,1fr) 44px; gap:8px;}
   .ist-fold{padding:8px 12px;}
+  .ist-sheet{padding:10px 12px;}
+  .ist-fold-charts{padding:8px 10px;}
+  /* 카드에서는 "이름 / 값" 이라 오른쪽 맞춤을 풂(배지 칸은 globals 의 !important 가 그대로 이김) */
+  table.m-cards td.ist-num{text-align:left;}
+  /* 총합 줄도 카드 한 장 — 바탕을 옅게 해서 다른 줄과 구분 */
+  table.m-cards tr.ist-strong{background:var(--indigo-50); border-color:var(--indigo-100);}
+  .ist-stable-more{min-height:40px;}
+  /* 칩 줄이 제목 아래로 내려가 손가락에 닿는 크기로 */
+  .ist-tabs{gap:6px;}
+  .ist-tabs .ist-stable-title{flex:1 1 100%;}
+  .ist-tabs .chip{min-height:40px;}
+  /*
+   * 카드에서 `inline` 칸은 globals 가 이름(::before)을 지워 숫자만 남음 — 통계 표는 숫자가 여럿이라
+   * `39 31 8` 로 보이면 뜻을 알 수 없음. **우리 표(.ist-table)에서만** 이름을 다시 보이게 함
+   * (globals.css 는 안 건드림 — 다른 화면 카드는 그대로).
+   */
+  table.ist-table.m-cards td[data-mr~="inline"][data-ml]:not([data-ml=""])::before{
+    display:inline-block !important; content:attr(data-ml); margin-right:4px;
+    font-size:11.5px; font-weight:600; color:var(--ink-400);
+  }
 }
 
 /* 처리 그래프 제목 아래 한 줄 — 원격·IT 의 접수/끝남 숫자(막대가 0 이어도 보이게) */

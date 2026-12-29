@@ -21,7 +21,11 @@ import type { ItasStatus } from './types';
  * ITAS 통계 읽기 한 곳 — 읽기만. 설계 docs/tasks/2026-12-23-itas-stats.md §7(D2·D3·D4).
  *  - 우리 Supabase 두 표(it_itas_tickets·it_itas_work)만. **창구(R1)·구글시트·네이버·카톡·works·영업웹 호출 0**(D3)
  *  - 쓰기 0 · revalidatePath 0 · 폴링 0(화면이 열 때 1번 + 🔄, §7-4)
- *  - select 는 §7-2 칸만(`select('*')` 금지) — 주소·연락처·접수자 성함·증상·메모·처리내용·사진은 **안 읽음**(cs_handling 은 통째로 안 읽고 extraCount 키 하나만)
+ *  - select 는 §7-2 칸만(`select('*')` 금지) — 주소·연락처·접수자 성함(receiver_name)·증상·메모·처리내용·사진은 **안 읽음**
+ *    (cs_handling 은 통째로 안 읽고 **키 네 개만** ->> 로)
+ *  - 2026-12-29 더한 칸(설계 2026-12-29-itas-stats-redesign.md §5 2차): received_at(오전/오후) · cs_handling 의 handler·start·end(원격 담당자·소요시간)
+ *    · work 의 start_hm·end_hm·updated_at(소요시간·"처리한 날" 어림). **전부 짧은 값**(시각 글자 5자 · ISO 32자 · 이름 50자까지 자름)이라
+ *    줄당 약 150~180바이트(대부분 빈 값이면 ~110) 늘어남 = 12개월 2,200줄 기준 0.3~0.4MB. 이 값들은 **서버에서 집계로 접혀** 브라우저로는 안 감
  *  - 업체명(vendor)은 **주요 업체(S·SS·V·VV) 줄에만** 담고 나머지는 '' 로 버림(D10·§7-3)
  *  - 1000줄 페이지로 끝까지 + 5,000줄 상한 → 넘으면 숫자를 아예 안 보여 줌('too_many', R6)
  *  - 로그는 [itas-stats] + code·건수·ms 만(값 금지, Supabase 오류는 code 만 — details 에 줄 값이 통째로 들어감)
@@ -87,6 +91,7 @@ async function readAllPages<T>(
 type TicketDbRow = {
   id: string;
   receipt_date: string | null;
+  received_at: string | null;
   cs_type: string | null;
   hanjo: string | null;
   app_key: string | null;
@@ -102,14 +107,30 @@ type TicketDbRow = {
   sheet_gone: boolean | null;
   has_work: boolean | null;
   extra: string | number | null;
+  rhandler: string | null;
+  rstart: string | null;
+  rend: string | null;
 };
-// 주소·연락처·증상·메모·처리내용·사진·sheet_handling 은 **없음**(D13) — cs_handling 은 jsonb 키 extraCount 하나만 `extra` 로
+/*
+ * 주소·연락처·증상·메모·처리내용·사진·sheet_handling 은 **없음**(D13).
+ * ★ cs_handling 은 **통째로 읽지 말 것** — `->>키` 로 필요한 키만(extraCount·handler·start·end 넷).
+ *   그 jsonb 에는 처리내용(handled)이 들어 있어 통째로 읽으면 고객 글이 서버로 따라옵니다.
+ */
 const TICKET_COLS =
-  'id, receipt_date, cs_type, hanjo, app_key, sheet_key, route, grade, vendor, cs_author, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, extra:cs_handling->>extraCount';
+  'id, receipt_date, received_at, cs_type, hanjo, app_key, sheet_key, route, grade, vendor, cs_author, cs_done, cs_deleted, cs_not_it, sheet_gone, has_work, extra:cs_handling->>extraCount, rhandler:cs_handling->>handler, rstart:cs_handling->>start, rend:cs_handling->>end';
 
-type WorkDbRow = { ticket_id: string; status: string | null; handler: string | null; result: string | null; updated_by: string | null };
+type WorkDbRow = {
+  ticket_id: string;
+  status: string | null;
+  handler: string | null;
+  result: string | null;
+  updated_by: string | null;
+  start_hm: string | null;
+  end_hm: string | null;
+  updated_at: string | null;
+};
 /** result 는 설계 §7-2 목록 그대로 읽되 세기에는 안 씀(끝남은 status + humanSaved — isOpenForIt) */
-const WORK_COLS = 'ticket_id, status, handler, result, updated_by';
+const WORK_COLS = 'ticket_id, status, handler, result, updated_by, start_hm, end_hm, updated_at';
 
 const STATUSES: readonly ItasStatus[] = ['대기', '처리중', '보류', '이관', '완료'];
 function statusOf(v: unknown): ItasStatus {
@@ -164,6 +185,8 @@ async function readRows(sb: Supa, from: string, to: string): Promise<{ rows: Ita
     return {
       id: t.id,
       receiptDate: text(t.receipt_date, 10),
+      // 접수 시각 ISO(오전/오후 가름에만 — halfDayOf). 창구가 시각을 안 주면 한국 00:00 으로 채워져 옴(= '시각 모름')
+      receivedAt: text(t.received_at, 40),
       csType: text(t.cs_type, 50),
       hanjo: text(t.hanjo, 50),
       hasAppKey: !!t.app_key,
@@ -179,7 +202,21 @@ async function readRows(sb: Supa, from: string, to: string): Promise<{ rows: Ita
       csNotIt: t.cs_not_it === true,
       sheetGone: t.sheet_gone === true,
       extraCount: typeof t.extra === 'number' ? String(t.extra).slice(0, 20) : text(t.extra, 20),
-      work: w ? { status: statusOf(w.status), handler: text(w.handler, 20), humanSaved: text(w.updated_by, 20).trim() !== '' } : null,
+      // 원격 담당자·원격팀이 적은 시각(cs_handling 의 키 셋) — 이름은 50자, 시각 글자는 10자까지만
+      remoteHandler: text(t.rhandler, 50),
+      remoteStart: text(t.rstart, 10),
+      remoteEnd: text(t.rend, 10),
+      work: w
+        ? {
+            status: statusOf(w.status),
+            handler: text(w.handler, 20),
+            humanSaved: text(w.updated_by, 20).trim() !== '',
+            startHm: text(w.start_hm, 10),
+            endHm: text(w.end_hm, 10),
+            // 완료 시각이 아님 — "처리한 날" 어림에만 씀(R5)
+            updatedAt: text(w.updated_at, 40),
+          }
+        : null,
     };
   });
   return { rows, truncated: false };
