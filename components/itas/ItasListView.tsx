@@ -170,7 +170,10 @@ export default function ItasListView({ initial, staffNames }: Props) {
   useEffect(() => {
     try {
       setActor(window.localStorage.getItem(ACTOR_KEY) ?? '');
-      setHandler(window.localStorage.getItem(HANDLER_KEY) ?? '');
+      // 원격 IT 통계 화면의 막대가 /itas?handler=<이름> 으로 보냄 — 주소에 있으면 그 사람으로 거름(2026-12-29).
+      // 기억(localStorage)에는 **안 남김** — 다음에 그냥 /itas 로 들어왔을 때까지 걸러져 있으면 혼란스러움.
+      const fromUrl = (new URLSearchParams(window.location.search).get('handler') ?? '').trim().slice(0, 50);
+      setHandler(fromUrl || (window.localStorage.getItem(HANDLER_KEY) ?? ''));
     } catch {
       /* 저장소를 못 쓰는 브라우저 */
     }

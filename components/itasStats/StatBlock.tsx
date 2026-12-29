@@ -170,10 +170,19 @@ function PeopleCharts({ data }: { data: StatBlockData }) {
           ]}
         />
         <p className="ist-legend-note">※ 막대 아래쪽 진한 색이 S급 이상(S·SS·V·VV)이에요.</p>
-        <PairBars rows={pairs} emptyText="이 기간에는 끝낸 건이 없어요." />
+        {/* 통계는 접수한 날 기준이라(it_itas_work 에 완료 시각 칸이 없음) "오늘" 칸이 비기 쉬움 —
+            고장으로 오해하지 않게 어디를 봐야 하는지까지 적음(2026-12-29) */}
+        <PairBars
+          rows={pairs}
+          emptyText="이 기간에 접수된 것 중 끝낸 건이 없어요 — 며칠 전 접수를 오늘 끝낸 건은 이번 주·이번 달 쪽에 있어요."
+        />
       </Panel>
-      <details className="ist-fold-who">
-        <summary>👥 접수한 사람별 접수 건수</summary>
+      {/* 2026-12-29 — 접혀 있어 "접수자별 통계가 없다"고 보였음. 펴 두되 접을 수는 있게 둠 */}
+      <details className="ist-fold-who" open>
+        <summary>
+          👥 접수한 사람별 접수 건수
+          {data.byAuthor.length > 0 ? ` · ${data.byAuthor.length}명` : ''}
+        </summary>
         <VBars rows={a} names mobileFirstNewest={false} emptyText="이 기간에는 접수가 없어요." />
       </details>
     </div>

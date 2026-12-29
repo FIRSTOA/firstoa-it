@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export default function Page() {
   return (
-    <Shell activeMenu="ITAS 통계" title="📊 ITAS 통계">
+    <Shell activeMenu="원격 IT 통계" title="📊 원격 IT 통계">
       <ItasStatsClient />
     </Shell>
   );

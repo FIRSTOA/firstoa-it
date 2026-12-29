@@ -41,7 +41,8 @@ const SIDEBAR_SECTIONS = [
       // 2026-12-16 사용자 요청 — ITAS 접수·처리 바로 아래(업체별 월간·연간 보고서, CLAUDE.md "IT 운영 보고서")
       { label: 'IT 운영 보고서', href: '/ops-report' },
       // 2026-12-23 사용자 요청 — 접수자·IT 처리자별 통계(오늘·이번 주·이번 달). 위 메뉴 탭은 더하지 않음(1280px 자리 없음)
-      { label: 'ITAS 통계', href: '/itas-stats' },
+      // 2026-12-29 사용자 "원격 IT 통계라고 이름바꿔주고" — 주소 /itas-stats 와 설명서 key 는 그대로(링크가 깨짐)
+      { label: '원격 IT 통계', href: '/itas-stats' },
       { label: '외부AS이관', href: '/external-as' },
     ],
   },

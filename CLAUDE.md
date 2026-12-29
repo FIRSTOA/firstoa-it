@@ -596,7 +596,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - 코드: 순수 `lib/customerEnv/{types,rules}.ts` · 서버 `store.ts`(우리 표 한 곳)·`photos.ts`·`sources.ts`(works·계약 읽기만 — 계약은 상품·매입처·이용 형태·수량·날짜·상태만, 비밀 칸·관리자 주소·메모 안 읽음) · 액션 `app/customer-env/actions.ts` · 화면 `components/customerEnv/*`(CSS 는 `customerEnv.css`, 접두 `.ce-`) · 설명서 `customer-env`.
 - **로그인 붙일 때 같이 막을 곳**: `app/customer-env/actions.ts` 전부 · `/customer-env` · `/api/customer-env/photo`. 지금은 로그인 시험 모드라 주소를 아는 사람은 이 화면에서 사진을 볼 수 있음(저장소 자체는 비공개). 이름 = 로그인 이름 → 없으면 '쓰는 분'(localStorage `it_customer_env_by`).
 
-## ITAS 통계 (/itas-stats — 접수자·IT 처리자별, 오늘·이번 주·이번 달) — 2026-12-23, 1차
+## 원격 IT 통계 (/itas-stats — 접수자·IT 처리자별, 오늘·이번 주·이번 달) — 2026-12-23, 1차 · 2026-12-29 이름 바꿈
+
+**2026-12-29 사용자 "원격 IT 통계라고 이름바꿔주고 진행해"** — 사람이 보는 이름만 `ITAS 통계` → **`원격 IT 통계`**(왼쪽 메뉴 `Shell.tsx` label · `app/itas-stats/page.tsx` 의 `activeMenu`·`title` · 설명서 `docs/itasStats.ts` title). **주소 `/itas-stats` 와 설명서 key `itas-stats` 는 그대로**(카톡·즐겨찾기 링크가 깨짐). `activeMenu` 글자는 Shell 의 label 과 **같아야** 왼쪽 메뉴가 강조됨 — 한쪽만 고치지 말 것. 지난 릴리스 글(`lib/releases.ts` 의 2026-12-23 줄)은 **그때 이름이 맞으므로 안 고침**.
 
 설계 `docs/tasks/2026-12-23-itas-stats.md`(**맨 위 §0 결정 표 U1~U13·D1~D15 → §13 "★ 2026-12-23 답" 상자가 본문보다 우선**). 사용자 요청 "원격 부분과 it 부분 접수,처리 각 처리자 접수자 별로 통계 · 페이지 따로 · 업체 등급 S 이상은 한번더".
 **읽기만**(우리 표 `it_itas_tickets`·`it_itas_work` 둘) · **SQL 0 · 새 표·새 칸 0 · 새 환경값 0** · 바깥(FIRSTOA CS 창구·구글시트·네이버·카톡·works·영업웹) 호출 **0** · `revalidatePath` 0 · **폴링 0**(열 때 1번 + 🔄, 접은 `기간을 직접 골라 보기`를 쓸 때만 1번 더).
