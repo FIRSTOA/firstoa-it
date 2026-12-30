@@ -30,6 +30,7 @@ import 'server-only';
  */
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { GAP_ITEM_PATTERNS } from '@/lib/externalAs/gapSource';
+import { isOddAssetId } from '@/lib/inventory/assetIdDup';
 import { inventoryCreateToDb } from '@/lib/inventory/config';
 import { checkNewAssetIds, createGuardKey } from '@/lib/inventory/createGuard';
 import { createInventoryAsset } from '@/lib/inventory/createRow';
@@ -47,14 +48,14 @@ import {
   looksLikeAssetId,
   registerMovementMemo,
   canRegisterCategory,
-  REGISTER_BATCH_MAX,
+  registerBatchMax,
+  registerRestMs,
   REGISTER_CATEGORIES,
   REGISTER_CATEGORY_TEXT,
   REGISTER_CONFIRM_TEXT,
   REGISTER_INPUT_MAX,
   REGISTER_MEMO_HEAD,
   REGISTER_REMARK,
-  REGISTER_REST_MS,
   type GapCategory,
   type GapRegisterRow,
   type GapRegisterStatus,
@@ -235,7 +236,9 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
   for (const l of inScope) if (l.key) keyCount.set(l.key, (keyCount.get(l.key) ?? 0) + 1);
   const candidate = new Map<string, GapRentalLine>();
   for (const l of inScope) {
-    if (!l.key || !looksLikeAssetId(l.key)) continue;
+    // ★ 점검(rentalGapRules)과 **같은 거르기** — 영문이 하나도 없는 번호(`0`·`1234`)는 만들지 않습니다.
+    //   한쪽만 고치면 화면에는 '등록 못 하는 줄'로 보이는데 서버는 만들어 버립니다.
+    if (!l.key || !looksLikeAssetId(l.key) || isOddAssetId(l.key)) continue;
     if ((keyCount.get(l.key) ?? 0) !== 1) continue;
     if (!candidate.has(l.key)) candidate.set(l.key, l);
   }
@@ -254,8 +257,10 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
     });
   };
 
-  const head = keys.slice(0, REGISTER_BATCH_MAX);
-  const over = keys.slice(REGISTER_BATCH_MAX);
+  // 지금 길(앱 DB ↔ 구글시트)에 맞는 한도 — 화면이 보는 registerBatchMax() 와 같은 함수
+  const batchMax = registerBatchMax();
+  const head = keys.slice(0, batchMax);
+  const over = keys.slice(batchMax);
 
   // 3') ③ W-F1 — 이번에 만들 기기마다 **어디에 만들지**(구글시트 ↔ 앱 DB)를 먼저 정합니다(createRow 와 같은 스위치).
   //     앱 DB 길 기기는 아래 4) 의 시트 판정을 **쓰지 않습니다** — 켠 뒤로 시트는 낡기만 해서
@@ -335,12 +340,14 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
     targets.push({ key, line, category: line.category, toDb });
   }
   for (const key of over) {
-    put(key, candidate.get(key) ?? null, 'left', `한 번에 ${REGISTER_BATCH_MAX}대까지만 만들어요 — 남은 것은 [🔁 다시] 로 이어서 해 주세요.`);
+    put(key, candidate.get(key) ?? null, 'left', `한 번에 ${batchMax}대까지만 만들어요 — 남은 것은 [🔁 다시] 로 이어서 해 주세요.`);
   }
 
   // 6) 차례로 만들기 — 기기 사이 쉼, 429 면 남은 기기는 시트를 부르지 않음, 시간이 모자라면 남김
   const warnings: string[] = [];
   const createdIds: string[] = [];
+  /** 기기 사이 쉼 — 앱 DB 길이면 0(구글시트를 안 부르므로 쉴 까닭이 없음) */
+  const restMs = registerRestMs();
   /** 자동 수식 붙이기 대상 — **품목(탭)마다 따로** 모읍니다(fillAutoFormulas 는 탭 하나를 받음) */
   const fillByCategory = new Map<GapCategory, { assetId: string; rowHint?: number }[]>();
   let stopped: GapRegisterStop = over.length > 0 ? 'batch' : '';
@@ -352,7 +359,7 @@ export async function registerRentalGapAssets(input: RentalGapRegisterInput): Pr
       stopped = 'time';
       break;
     }
-    if (i > 0) await sleep(REGISTER_REST_MS);
+    if (i > 0 && restMs > 0) await sleep(restMs);
 
     try {
       const out = await createInventoryAsset(

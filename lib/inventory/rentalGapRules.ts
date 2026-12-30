@@ -3,13 +3,17 @@
  * 설계 docs/tasks/2026-12-16-rental-to-stock-register.md §4.
  *
  * **순수 함수만** — Supabase·구글시트·works 를 부르지 않습니다(읽기는 rentalGapSource.ts 한 곳).
- * Node 로 바로 돌려 볼 수 있어야 하므로 실행 import 는 기존 순수 파일만 씁니다.
+ * 실행 import 는 **import 가 거의 없는 순수 파일만** 씁니다(지금 다섯 개 — 순환 없음).
+ * ※ 그 import 들이 별칭 `@/` 를 쓰므로 `node --experimental-strip-types` 로 **이 파일을 바로는 못 돌립니다**
+ *   (별칭을 푸는 로더가 필요). 값 한두 개만 시험하려면 import 0 인 `assetIdDup.ts` 처럼 더 아래 파일로 내려가세요.
  *
  * 쓰는 곳: lib/inventory/rentalGapSource.ts(서버) · components/rentals/RentalStockGapBox.tsx(화면).
  */
 import { singleAssetKey, hasManyAssetIds } from '@/lib/pcLifecycle/rules';
 import { rentalItemToCategory } from '@/lib/rentals/spec';
 import { overhaulAssetKey } from '@/lib/overhaulSpec/config';
+import { isOddAssetId } from '@/lib/inventory/assetIdDup';
+import { inventoryCreateToDb } from '@/lib/inventory/config';
 
 /** 이번 점검이 보는 품목 — 사용자가 말한 세 가지만(빔프로젝트·기타주변기기는 숫자만 따로 셈) */
 export const GAP_CATEGORIES = ['데스크탑', '노트북', '모니터'] as const;
@@ -47,12 +51,13 @@ export type GapRentalLine = {
 };
 
 /** 등록 대상이 못 되는 까닭 */
-export type GapIssueKind = 'no_asset_id' | 'many_asset_ids' | 'bad_format' | 'dup_in_works';
+export type GapIssueKind = 'no_asset_id' | 'many_asset_ids' | 'bad_format' | 'odd_asset_id' | 'dup_in_works';
 
 export const GAP_ISSUE_LABEL: Record<GapIssueKind, string> = {
   no_asset_id: '자산번호가 비어 있어요',
   many_asset_ids: '한 칸에 자산번호가 여러 개예요',
   bad_format: '자산번호 꼴이 이상해요',
+  odd_asset_id: '자산번호에 영문이 없어요(0 · 1234 같은 값)',
   dup_in_works: '임대리스트에 같은 번호가 여러 줄 있어요',
 };
 
@@ -200,6 +205,7 @@ export function buildRentalGap(input: BuildInput): RentalGapResult {
     no_asset_id: [],
     many_asset_ids: [],
     bad_format: [],
+    odd_asset_id: [],
     dup_in_works: [],
   };
 
@@ -213,6 +219,13 @@ export function buildRentalGap(input: BuildInput): RentalGapResult {
     }
     if (!looksLikeAssetId(line.key)) {
       issueLines.bad_format.push(line);
+      continue;
+    }
+    // 영문이 하나도 없는 번호(`0`·`1234`)는 **등록 대상에서 뺍니다**(2026-12-30 사용자 "자산번호 0이나
+    // 미부착 같은 확인안되는거 빼고"). 겹침 판정(assetIdDup)에서는 일부러 안 빼지만, 새 줄을 **만드는**
+    // 쪽은 되돌리기 어려워 여기서 막고 사람에게 보여 줍니다. 판정은 `isOddAssetId` 한 곳 — 사본 금지.
+    if (isOddAssetId(line.key)) {
+      issueLines.odd_asset_id.push(line);
       continue;
     }
     if ((keyCount.get(line.key) ?? 0) > 1) {
@@ -295,14 +308,47 @@ export function canRegisterCategory(c: string): c is GapCategory {
 /** 안내 글에 쓰는 품목 이름(예: `데스크탑·노트북·모니터`) */
 export const REGISTER_CATEGORY_TEXT = REGISTER_CATEGORIES.join('·');
 
-/** 한 요청에서 새로 만드는 최대 대수 — 구글시트 쓰기 분당 60회를 앱 전체가 같이 씀(반출 12대·일괄 예약 10대와 같은 감각) */
+/** 한 요청에서 새로 만드는 최대 대수(**구글시트 길일 때**) — 시트 쓰기 분당 60회를 앱 전체가 같이 씀 */
 export const REGISTER_BATCH_MAX = 20;
 
 /** 화면이 보낸 열쇠를 몇 개까지 볼지(그 뒤는 아예 안 봄 — 응답이 커지지 않게) */
 export const REGISTER_INPUT_MAX = 200;
 
-/** 기기 사이 쉼(ms) — 다른 사람 화면이 시트를 못 읽는 일이 없게 */
+/** 기기 사이 쉼(ms, **구글시트 길일 때**) — 다른 사람 화면이 시트를 못 읽는 일이 없게 */
 export const REGISTER_REST_MS = 1200;
+
+/**
+ * ★ ③ W-F1 뒤 — 등록 세 품목이 **전부 앱 DB 길**이면 이 길은 구글시트를 한 번도 부르지 않습니다
+ * (`rentalGapRegister` 의 `needSheetGuard` 와 **같은 판정**). 그래서 바로 위 두 한도의 까닭
+ * (시트 쓰기 분당 60회 · 다른 사람이 시트를 못 읽는 일)이 통째로 사라집니다.
+ *
+ * 아래 세 함수는 **지금 길을 보고** 값을 고릅니다 — `INVENTORY_DB_WRITE_SCOPES` 에서 `'create'` 를 빼거나
+ * `INVENTORY_DB_WRITE_CATEGORIES` 에서 품목을 빼면 **저절로 예전 값**으로 돌아갑니다(되돌리기 한 줄).
+ */
+export function registerAllToDb(): boolean {
+  return REGISTER_CATEGORIES.every((c) => inventoryCreateToDb(c));
+}
+
+/** 앱 DB 길일 때 한 요청 최대 대수 — 드는 것은 Supabase 왕복뿐(기기당 2~3번, 100대면 15초쯤) */
+export const REGISTER_BATCH_MAX_DB = 100;
+
+/** 지금 길에서 한 요청 최대 대수 — 화면·서버가 **같이** 보는 한 곳 */
+export function registerBatchMax(): number {
+  return registerAllToDb() ? REGISTER_BATCH_MAX_DB : REGISTER_BATCH_MAX;
+}
+
+/** 지금 길에서 기기 사이 쉼(ms) — 앱 DB 길이면 쉬지 않습니다 */
+export function registerRestMs(): number {
+  return registerAllToDb() ? 0 : REGISTER_REST_MS;
+}
+
+/**
+ * 묶음이 끝난 뒤 다시 누를 수 있을 때까지(초).
+ * ★ 0 으로 두지 말 것 — 사람이 **결과를 보고** 다음으로 가게 하는 장치입니다(자동 연속 금지, 설계 §6-3 ⓕ).
+ */
+export function registerCooldownSec(): number {
+  return registerAllToDb() ? 10 : 60;
+}
 
 /** 확인 창에 사람이 직접 치는 글자 — 서버가 이것과 같을 때만 만듦 */
 export const REGISTER_CONFIRM_TEXT = '등록';
@@ -384,7 +430,7 @@ export type RentalGapRegisterOk = {
   readAt: string;
   /** 화면이 보낸 열쇠 수(같은 열쇠 합친 뒤) */
   asked: number;
-  /** 이번에 만들어 보기로 한 수(최대 REGISTER_BATCH_MAX) */
+  /** 이번에 만들어 보기로 한 수(최대 `registerBatchMax()` — 지금 길에 따라 20 또는 100) */
   taken: number;
   /** 보낸 열쇠 차례 그대로 — 기기마다 한 줄 */
   rows: GapRegisterRow[];

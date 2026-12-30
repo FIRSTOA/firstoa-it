@@ -9,7 +9,9 @@ import {
   GAP_ISSUE_LABEL,
   GAP_LIST_PER_CATEGORY,
   GAP_REGISTER_STATUS_LABEL,
-  REGISTER_BATCH_MAX,
+  registerBatchMax,
+  registerCooldownSec,
+  registerRestMs,
   canRegisterCategory,
   REGISTER_CATEGORY_TEXT,
   REGISTER_CONFIRM_TEXT,
@@ -24,7 +26,13 @@ import {
 } from '@/lib/inventory/rentalGapRules';
 import { useOverlayClose } from '@/lib/useOverlayClose';
 
-const COOLDOWN_SEC = 60;
+/**
+ * 한도·쉼·쿨다운은 **지금 길**(앱 DB ↔ 구글시트)에 따라 달라집니다 — 값은 rentalGapRules 한 곳이 고르고
+ * 서버(rentalGapRegister)도 같은 함수를 봅니다. 스위치를 시트로 되돌리면 저절로 예전 값으로 돌아갑니다.
+ */
+const BATCH_MAX = registerBatchMax();
+const REST_MS = registerRestMs();
+const COOLDOWN_SEC = registerCooldownSec();
 import './rentalGap.css';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
@@ -176,7 +184,7 @@ const STOP_NOTE: Record<'batch' | 'quota' | 'time', { cls: string; text: string 
   },
   batch: {
     cls: 'rg-band-amber',
-    text: `한 번에 ${REGISTER_BATCH_MAX}대까지만 만들어요 — 넘친 기기는 '남음' 이에요. [🔁 못 한 것만 다시] 로 이어서 만들어요.`,
+    text: `한 번에 ${BATCH_MAX}대까지만 만들어요 — 넘친 기기는 '남음' 이에요. [🔁 못 한 것만 다시] 로 이어서 만들어요.`,
   },
 };
 
@@ -402,7 +410,7 @@ export default function RentalStockGapBox() {
     [result, filter],
   );
   const selCount = selected.size;
-  const tooMany = selCount > REGISTER_BATCH_MAX;
+  const tooMany = selCount > BATCH_MAX;
   const retryKeys = regRes
     ? regRes.rows.filter((r) => r.status === 'failed' || r.status === 'unknown' || r.status === 'left').map((r) => r.key)
     : [];
@@ -489,9 +497,9 @@ export default function RentalStockGapBox() {
                     type="button"
                     className="btn btn-ghost"
                     disabled={locked}
-                    onClick={() => setSelected(new Set(shownKeys.slice(0, REGISTER_BATCH_MAX)))}
+                    onClick={() => setSelected(new Set(shownKeys.slice(0, BATCH_MAX)))}
                   >
-                    전체 선택 (앞 {REGISTER_BATCH_MAX}대까지)
+                    전체 선택 (앞 {BATCH_MAX}대까지)
                   </button>
                   <button type="button" className="btn btn-ghost" disabled={locked || selCount === 0} onClick={() => setSelected(new Set())}>
                     선택 해제
@@ -511,13 +519,15 @@ export default function RentalStockGapBox() {
                   </button>
                 </div>
               )}
-              {canRegister && tooMany && <div className="rg-band rg-band-amber rg-pc-only">한 번에 {REGISTER_BATCH_MAX}대까지예요. 몇 대를 빼 주세요.</div>}
+              {canRegister && tooMany && <div className="rg-band rg-band-amber rg-pc-only">한 번에 {BATCH_MAX}대까지예요. 몇 대를 빼 주세요.</div>}
               {coolLeft > 0 && (
                 <div className="rg-note rg-pc-only">{inventoryCreateToDb(filter) ? '잠깐 쉬는 중이에요' : '시트를 쉬게 하는 중이에요'} — {coolLeft}초 뒤에 다시 등록할 수 있어요.</div>
               )}
               {registering && (
                 <div className="rg-band rg-band-amber rg-pc-only">
-                  만드는 중… 한 대에 1.2초씩 쉬어요({REGISTER_BATCH_MAX}대면 40초쯤). <strong>창을 닫거나 새로 고침하지 마세요.</strong>
+                  만드는 중…{' '}
+                  {REST_MS > 0 ? `한 대에 ${(REST_MS / 1000).toFixed(1)}초씩 쉬어요(${BATCH_MAX}대면 ${Math.round((BATCH_MAX * REST_MS) / 1000)}초쯤).` : `${BATCH_MAX}대면 20초쯤 걸려요.`}{' '}
+                  <strong>창을 닫거나 새로 고침하지 마세요.</strong>
                 </div>
               )}
               {regError && <div className="rg-band rg-band-red rg-pc-only">{regError}</div>}
@@ -540,13 +550,13 @@ export default function RentalStockGapBox() {
                   onRetry={() => {
                     setConfirmText('');
                     setRegError('');
-                    setConfirmKeys(retryKeys.slice(0, REGISTER_BATCH_MAX));
+                    setConfirmKeys(retryKeys.slice(0, BATCH_MAX));
                   }}
                 />
               )}
               {missingTotal > result.missing.length && (
                 <div className="rg-note">
-                  목록은 품목마다 {n(GAP_LIST_PER_CATEGORY)}줄까지만 보여 줘요 — {REGISTER_BATCH_MAX}대씩 등록하고 <strong>🔄 다시 점검</strong> 을
+                  목록은 품목마다 {n(GAP_LIST_PER_CATEGORY)}줄까지만 보여 줘요 — {BATCH_MAX}대씩 등록하고 <strong>🔄 다시 점검</strong> 을
                   누르면 다음 기기가 나와요.
                 </div>
               )}
@@ -610,7 +620,7 @@ export default function RentalStockGapBox() {
 
           <div className="rg-foot">
             점검은 <strong>세어 보기만</strong> 해요. 등록은 <strong>한 번에 한 품목씩</strong>({REGISTER_CATEGORY_TEXT}),
-            한 번에 {REGISTER_BATCH_MAX}대까지, PC 에서만 할 수 있어요.
+            한 번에 {BATCH_MAX}대까지, PC 에서만 할 수 있어요.
           </div>
         </div>
       )}
@@ -652,7 +662,7 @@ export default function RentalStockGapBox() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={registering || !confirmOk || confirmKeys.length === 0 || confirmKeys.length > REGISTER_BATCH_MAX}
+                disabled={registering || !confirmOk || confirmKeys.length === 0 || confirmKeys.length > BATCH_MAX}
                 onClick={() => doRegister(confirmKeys)}
               >
                 {registering ? '만드는 중…' : `${n(confirmKeys.length)}대 등록`}
