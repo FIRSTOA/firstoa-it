@@ -103,7 +103,8 @@ steps (no, label) as (
     (69, 'ops_report_schema.sql 블록 F (IT 운영 보고서 통합 보고서 — 묶은 지점·변경 이력 칸)'),
     (70, 'pcm_visits_schema.sql (PC 유지보수 점검 기록)'),
     (71, 'ops_report_schema.sql 블록 G (IT 운영 보고서 신규 업체 수동 등록 — 업체 정보 칸)'),
-    (72, 'model_dict_schema.sql (모델 사전 — 앱에서 넣고 고치는 인치 표)')
+    (72, 'model_dict_schema.sql (모델 사전 — 앱에서 넣고 고치는 인치 표)'),
+    (74, 'ai_subscription_schema.sql 블록 C (AI 자동 받기 멈춤 카톡 — 점검 기록 표·로그인 끝 칸. 깨움 일은 블록 C 끝 확인 표로)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -968,7 +969,25 @@ want (no, kind, tbl, item, needle) as (
     (72, 'con',   'it_model_dict',           'it_model_dict_inch_ok',                     null),
     (72, 'con',   'it_model_dict',           'it_model_dict_use_inch',                    null),
     (72, 'con',   'it_model_dict',           'it_model_dict_from_ok',                     null),
-    (72, 'trg',   'it_model_dict',           'it_model_dict_set_updated_at',              null)
+    (72, 'trg',   'it_model_dict',           'it_model_dict_set_updated_at',              null),
+    -- 74 ai_subscription_schema.sql 블록 C (자동 받기 멈춤 카톡 — 새 표 하나 + 실행 기록 칸 하나. 검사는 DO 블록으로 더해서 하나씩.
+    --    깨움 일(cron.job 의 it-ai-auto-watch)은 표 안의 줄이라 안 봄 — 블록 C 끝 확인 표로. 확장·Vault 는 44번이 만들고 이 블록은 켜지 않아 안 봄)
+    (74, 'table', 'it_ai_auto_watch',        null,                                        null),
+    (74, 'col',   'it_ai_auto_runs',         'session_until',                             null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_mode_values',              null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_outcome_values',           null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_skip_reason_form',         null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_skip_pair',                null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_reasons_form',             null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_reasons_pair',             null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_message_shape',            null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_message_no_at',            null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_room_len',                 null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_kakao_only_on_alert',      null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_kakao_error_form',         null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_kakao_confirmed_by_len',   null),
+    (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_confirm_has_sent',         null),
+    (74, 'trg',   'it_ai_auto_watch',        'it_ai_auto_watch_set_updated_at',           null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

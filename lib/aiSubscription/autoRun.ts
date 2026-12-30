@@ -92,11 +92,15 @@ const codeOf = (err: unknown) => String((err as { code?: unknown } | null)?.code
 /** 글을 못 읽은 까닭 중 실행으로 안 적는 것(빈칸으로 [저장]을 잘못 누른 것) */
 const NOT_A_RUN: ReadonlySet<AiParseFailCode> = new Set<AiParseFailCode>(['empty']);
 
-export async function runAuto(input: { text: string; planKey: string | null; today: string; mode: 'test' | 'on' }): Promise<AiAutoOutcome> {
-  const { today, mode } = input;
+/**
+ * sessionUntil = 넣은 브라우저(어사이드)의 IT 웹앱 로그인 끝(ISO) — 실행 기록에 같이 적어 멈춤 카톡 알림의 "전날 예고" 재료로(설계 2026-12-30-ai-auto-stop-kakao §3 끝).
+ * 안 주면 예전과 같음(칸을 안 보냄).
+ */
+export async function runAuto(input: { text: string; planKey: string | null; today: string; mode: 'test' | 'on'; sessionUntil?: string | null }): Promise<AiAutoOutcome> {
+  const { today, mode, sessionUntil } = input;
   const parsed = parseAutoImport(input.text, today);
   if (!parsed.ok) {
-    if (!NOT_A_RUN.has(parsed.code)) await insertRun({ day: today, mode, status: 'failed', code: parsed.code });
+    if (!NOT_A_RUN.has(parsed.code)) await insertRun({ day: today, mode, status: 'failed', code: parsed.code, sessionUntil });
     return { ok: false, stage: 'parse', code: parsed.code };
   }
 
@@ -145,7 +149,7 @@ export async function runAuto(input: { text: string; planKey: string | null; tod
   const holdReasons = tally(r.holds.flatMap((h) => h.reasons));
   let complete = missed === 0;
 
-  const runId = await insertRun({ day: today, mode, status: 'running', promptVersion: parsed.run.promptVersion, boxes, missed, signals: parsed.signals });
+  const runId = await insertRun({ day: today, mode, status: 'running', promptVersion: parsed.run.promptVersion, boxes, missed, signals: parsed.signals, sessionUntil });
   if (mode === 'test') {
     await finishRun(runId, { status: 'saved', complete, counts, holdReasons });
     return { ok: true, complete, missed, counts };

@@ -126,6 +126,8 @@ export const AI_AUTO_BOXES_TABLE = 'it_ai_auto_boxes';
 export const AI_HOLDS_TABLE = 'it_ai_holds';
 /** AI 구독 결제 — 하루 한 줄 비용 예상(SQL 54 — 같은 파일 블록 B) — lib/aiSubscription/outlookStore.ts 만 읽고 씀 */
 export const AI_OUTLOOKS_TABLE = 'it_ai_outlooks';
+/** AI 구독 결제 — 자동 받기 멈춤 카톡 점검 기록, 점검일 하루 한 줄(SQL 74 — 같은 파일 블록 C, 설계 docs/tasks/2026-12-30-ai-auto-stop-kakao.md §4) — lib/aiSubscription/watchStore.ts 만 읽고 씀 */
+export const AI_AUTO_WATCH_TABLE = 'it_ai_auto_watch';
 /** IT 운영 보고서 — 업체 × 기간 보고서·초안 만들기 기록(SQL 49 — supabase/ops_report_schema.sql 블록 A) — lib/opsReport/store.ts 만 읽고 씀 */
 export const OPS_REPORTS_TABLE = 'it_ops_reports';
 export const OPS_REPORT_RUNS_TABLE = 'it_ops_report_runs';

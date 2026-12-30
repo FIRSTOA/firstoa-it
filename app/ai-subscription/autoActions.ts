@@ -30,7 +30,10 @@ import type {
   AiHoldDecideInput,
   AiHoldDecideResult,
   AiHoldDecideRow,
+  AiWatchConfirmInput,
+  AiWatchConfirmResult,
 } from '@/lib/aiSubscription/autoTypes';
+import { confirmAiWatch, isWatchMissingTable } from '@/lib/aiSubscription/watchStore';
 import { cleanText, cutText, maskSensitive } from '@/lib/aiSubscription/importParse';
 import { isAiMissingTable } from '@/lib/aiSubscription/store';
 import { AI_BY_MAX } from '@/lib/aiSubscription/types';
@@ -102,7 +105,9 @@ function lineOf(mode: 'test' | 'on', c: AiAutoCounts, missed: number): string {
 
 /** 2) 답 받기 — 시험이면 실행 기록만, 켰으면 저장까지. 같은 글을 또 넣어도 영수증은 두 번 안 들어감 */
 export async function submitAutoReceipts(input: AiAutoSubmitInput): Promise<AiAutoSubmitResult> {
-  await requireUser();
+  const u = await requireUser();
+  // 넣는 브라우저(어사이드)의 로그인 끝 시각 — 멈춤 카톡 알림의 "전날 예고" 재료. 로그인이 꺼져 있거나 모르면 null(오류 아님 — C15). 답에는 안 실음(C9)
+  const sessionUntil = u && Number.isFinite(u.exp) && u.exp > 0 ? new Date(u.exp).toISOString() : null;
   const g = await ready();
   if (g === 'denied') return runFail('denied');
   const mode: AiAutoMode = AI_AUTO_MODE;
@@ -116,7 +121,7 @@ export async function submitAutoReceipts(input: AiAutoSubmitInput): Promise<AiAu
       console.warn('[ai-auto] 받기 code=limit');
       return runFail('limit');
     }
-    const r = await runAuto({ text: input.text, planKey, today, mode });
+    const r = await runAuto({ text: input.text, planKey, today, mode, sessionUntil });
     if (!r.ok) {
       console.warn(`[ai-auto] 받기 code=${r.stage}:${r.code} ms=${Date.now() - t0}`);
       if (r.stage === 'store') return runFail('store', 'store');
@@ -249,6 +254,28 @@ export async function saveAutoBox(input: AiAutoBoxInput): Promise<AiAutoBoxResul
   } catch (err) {
     if (isAiMissingTable(err)) return say('no_table');
     console.warn(`[ai-auto] 메일함 고치기 실패 code=${codeOf(err)}`);
+    return say('error');
+  }
+}
+
+/**
+ * 6) 멈춤 카톡 알림 [확인함] — 카톡이 '갔는지 모름'일 때 사람이 IT 공지방을 보고 누름(outbox 안 부름). 설계 docs/tasks/2026-12-30-ai-auto-stop-kakao.md §2 '사람'.
+ * 화면이 본 updated_at 그대로일 때만(그 사이 바뀌면 conflict). revalidatePath 없음.
+ */
+export async function confirmAiWatchKakao(input: AiWatchConfirmInput): Promise<AiWatchConfirmResult> {
+  const u = await requireUser();
+  const g = await ready();
+  if (g !== 'ok') return say(g);
+  const day = typeof input?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : null;
+  const at = stamp(input?.expectedUpdatedAt);
+  if (!day || !at) return say('invalid');
+  try {
+    const ok = await confirmAiWatch(day, at, nameOf(u, input.by));
+    console.info(`[ai-watch] 확인함 code=${ok ? 'ok' : 'conflict'}`);
+    return ok ? { ok: true, day } : say('conflict');
+  } catch (err) {
+    if (isWatchMissingTable(err)) return fail('no_table', '멈춤 알림 표가 아직 없어요 — 순서표 74번 SQL 먼저 실행해 주세요.');
+    console.warn(`[ai-watch] 확인함 실패 code=${codeOf(err)}`);
     return say('error');
   }
 }

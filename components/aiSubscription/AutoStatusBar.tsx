@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { saveAutoBox } from '@/app/ai-subscription/autoActions';
+import { useState, type ReactNode } from 'react';
+import { confirmAiWatchKakao, saveAutoBox } from '@/app/ai-subscription/autoActions';
 import {
   AI_AUTO_WHY_TEXT,
   AI_BOX_ALIAS_MAX,
@@ -9,8 +9,11 @@ import {
   type AiAutoBoxView,
   type AiAutoRun,
   type AiAutoStatus,
+  type AiAutoTone,
+  type AiWatchLine,
+  type AiWatchView,
 } from '@/lib/aiSubscription/autoTypes';
-import { callAction, kstFull, mdText } from './aiSubShared';
+import { callAction, kstFull, mdText, typedBy } from './aiSubShared';
 
 /** 못 본 칸인가 — 못 봤거나 밀린 날이 있음 */
 const isMissed = (b: AiAutoBoxView) => b.done === false || b.late !== null || (b.why !== '' && b.done !== true);
@@ -100,6 +103,74 @@ function BoxRow({ b, onChanged }: { b: AiAutoBoxView; onChanged: () => Promise<v
         </div>
       ) : null}
     </li>
+  );
+}
+
+const WATCH_MARK: Record<AiAutoTone, string> = { good: '✓', warn: '!', bad: '✕', muted: '…' };
+
+/**
+ * 멈춤 카톡 알림 두 줄(설계 docs/tasks/2026-12-30-ai-auto-stop-kakao.md D11) — "카톡 멈춤 알림: …" · "어사이드 로그인: …까지".
+ * 글·색은 서버(autoWatch.watchView)가 만든 것 그대로. 카톡이 갔는지 모를 때만 [확인함](outbox 안 부름 — 카톡방을 보고 누름).
+ * 시험이면 "보냈을 글", 켜졌으면 "보낸 글"을 접어 둠. 새 CSS 없음(이미 있는 .ais-* 만).
+ */
+function WatchLines({ watch, onChanged }: { watch: AiWatchView; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+
+  async function confirm() {
+    const c = watch.confirm;
+    if (!c || busy) return;
+    if (!window.confirm('IT 공지방에 멈춤 알림 카톡이 왔는지 보셨나요?\n왔으면 [확인]을 눌러 주세요. 안 왔으면 [취소]를 누르고 그대로 두세요.')) return;
+    setBusy(true);
+    setNote(null);
+    const r = await callAction(() => confirmAiWatchKakao({ day: c.day, expectedUpdatedAt: c.updatedAt, by: typedBy() }), '확인했는지 알 수 없어요');
+    setBusy(false);
+    if (!r.ok) {
+      setNote({ tone: 'bad', text: r.error });
+      return;
+    }
+    setNote({ tone: 'good', text: '✓ 확인했어요.' });
+    await onChanged();
+  }
+
+  const row = (key: 'kakao' | 'login', l: AiWatchLine, extra?: ReactNode) => (
+    <li key={key} className={`ais-box tone-${l.tone}`}>
+      <div className="ais-box-main">
+        <span className="ais-box-mark" aria-hidden="true">
+          {WATCH_MARK[l.tone]}
+        </span>
+        <span className="ais-box-text">{l.text}</span>
+        {extra}
+      </div>
+      {key === 'kakao' && note ? (
+        <p className={`ais-help ${note.tone === 'bad' ? 'ais-bad' : 'ais-ok'}`} role={note.tone === 'bad' ? 'alert' : 'status'}>
+          {note.text}
+        </p>
+      ) : null}
+    </li>
+  );
+
+  return (
+    <>
+      <ul className="ais-auto-alerts" aria-label="멈춤 카톡 알림">
+        {row(
+          'kakao',
+          watch.kakao,
+          watch.confirm ? (
+            <button type="button" className="ais-box-edit" disabled={busy} onClick={() => void confirm()}>
+              {busy ? '확인하는 중…' : '확인함'}
+            </button>
+          ) : null,
+        )}
+        {watch.login ? row('login', watch.login) : null}
+      </ul>
+      {watch.message ? (
+        <details className="ct-details ais-runsbox">
+          <summary>{watch.mode === 'on' ? '오늘 카톡 글 보기' : '보냈을 카톡 글 보기(시험 — 카톡은 안 갔어요)'}</summary>
+          <pre className="ais-pre">{watch.message}</pre>
+        </details>
+      ) : null}
+    </>
   );
 }
 
@@ -222,6 +293,7 @@ export default function AutoStatusBar({
           ))}
         </ul>
       ) : null}
+      {status.watch ? <WatchLines watch={status.watch} onChanged={onChanged} /> : null}
       {live.length > 0 ? (
         <>
           {okCount > 0 && missedCount > 0 ? <p className="ais-only-m ais-auto-okcount">{okCount}곳은 다 봤어요</p> : null}

@@ -1464,3 +1464,504 @@ comment on column public.it_ai_outlooks.lean         is 'AI 의견 — more · s
 comment on column public.it_ai_outlooks.tries        is '그날 AI 를 부른 횟수 — 다시 쓰기 한도';
 
 notify pgrst, 'reload schema';
+
+
+-- ==================================================================
+-- 블록 C (2026-12-30) — 자동 받기 멈춤 카톡: 점검 기록 표 · 실행 기록 로그인 끝 칸 · 깨움 일
+--
+-- ※ 위 블록 A(순서표 53번)와 공지 블록 W(44번)를 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요
+--   (New query 에 붙여넣고 Run — "-- 블록 C (2026-12-30)" 줄부터 파일 끝까지). 순서표 74번.
+--   파일 전체를 다시 실행해도 결과는 같습니다(본문·블록 A·B 도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase**(서울) SQL Editor 입니다.
+--    그룹웨어·영업웹·CS 앱·카톡 메신저·카드 결의서 화면 쪽 Supabase 에서 실행하지 마세요. !!
+--
+-- 사용자 말(12-30, 글자 그대로): "멈추면 카톡으로 알려주는거 만들어줘" → 설계안에 "추천대로 해줘"
+--   (Q1 IT 공지방 · Q2 평일 10:40, 공휴일 뺌, 놓치면 11:40 · Q3 로그인 풀리기 전날 미리 알림 예).
+--   설계: docs/tasks/2026-12-30-ai-auto-stop-kakao.md (맨 위 사용자 답 → §0 D5·D6 → §4 → §9).
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   12-29·12-30 아침 10시 어사이드(AI 브라우저) 매일 받기가 IT 웹앱 로그인 풀림(7일마다 새벽 4시)으로 멈췄는데,
+--   사람이 앱을 열기 전까지 아무도 몰랐습니다. 그래서 **매일 한국 10:40(놓치면 11:40)에 앱이 스스로 점검**하고,
+--   멈췄거나 메일함 로그인이 풀렸거나 **내일 로그인이 끝날 예정이면** IT 공지방에 카톡 한 통을 보냅니다.
+--   이 블록이 만드는 것 셋:
+--     C-① it_ai_auto_watch           점검한 날 하루 = 한 줄. **하루 한 줄 = 카톡 하루 한 통의 열쇠**(10:40·11:40 두 번 깨워도 한 통).
+--                                     점검 결과(이상 없음·알림·건너뜀) · 보낸(보낼) 글 · 카톡 차지·[확인함]. 진짜 삭제 없음.
+--     C-② it_ai_auto_runs.session_until  자동 받기 한 번마다 "어사이드 브라우저의 IT 웹앱 로그인이 언제 끝나나"(null = 모름).
+--                                     "내일 새벽 4시에 로그인이 풀려요 — 오늘 다시 로그인해 두세요" 예고의 근거.
+--     C-③ pg_cron 일 it-ai-auto-watch  매일 UTC 01:40·02:40(= 한국 10:40·11:40)에 우리 앱 /api/cron/ai-auto-watch 를 한 번 부름.
+--                                     **점검일(평일·공휴일 아님)인지는 앱이 판단** — 이 일은 매일 두 번 부르기만 합니다.
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표·기존 칸·기존 검사는 한 글자도 안 바꿉니다
+--   (it_ai_auto_runs 에는 **빈 칸 하나만 더함** — 이미 있는 실행 줄은 그 칸이 null 일 뿐 그대로).
+--
+-- 실행 전에도 앱이 도나요: 네.
+--   · 지금 돌고 있는 앱은 이 표와 새 칸을 모릅니다 — 먼저 실행해도 그대로입니다(실행 기록 읽기는 칸 이름을 하나씩 적어 읽음).
+--   · 멈춤 알림 판이 이 블록보다 먼저 배포되면: 점검 라우트만 503 no_table(표 없음 판정 42P01/PGRST205 만 — 부르는 일도 아직 없음),
+--     자동 받기는 새 칸이 없으면(42703/PGRST204 + 칸 이름 session_until) 그 칸만 빼고 한 번 다시 넣어 **그대로 돕니다**.
+--   · 이 블록을 실행하고 코드가 아직이면: 10:40·11:40 에 부르는 주소가 404 — 아무것도 안 바뀌고 pg_net 응답 기록에 404 만 남습니다.
+--
+-- 먼저 있어야 하는 것(없으면 맨 앞 확인에서 쉬운 말로 멈춤 — 아무것도 바꾸기 전에):
+--   · 53번(블록 A — 실행 기록 표 it_ai_auto_runs) · updated_at 함수(본문 48번)
+--   · 44번(공지 블록 W) — pg_cron·pg_net 확장 + Vault 이름 두 개 it_notice_cron_base · it_notice_cron_secret
+--     (**새로 넣을 Vault 값 없음** — 공지 예약·IT 운영 보고서 예약과 같은 두 값을 그대로 씀. 이 블록은 확장을 켜지 않습니다.)
+--   · pg_cron 시각 기준이 UTC 인가(cron.timezone) — 다르면 10:40 이 아니라 엉뚱한 시각(예: 새벽 1:40)에 깨워
+--     루틴이 돌기도 전에 "오늘 받은 기록이 없어요" 헛알림이 매일 갑니다 → 맨 앞 확인에서 멈춤.
+--
+-- 여러 번 실행해도 안전합니다: create table / add column 은 if not exists, 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦
+--   (검사는 DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   일(job)은 cron.schedule 이 **같은 이름이면 그 일을 고쳐 씀**(일이 두 개로 늘지 않고 일 번호도 그대로 — 실행 기록 정리 일이 계속 따라감).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: drop constraint if exists · drop trigger if exists 줄과
+--   아래 되돌리기 예시 글자 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+--   맨 앞 확인에서 **아무것도 바꾸기 전에** 멈추는 경우: 53·44번이 없음 · updated_at 함수가 없거나 내용이 다름 · cron 시각 기준이 UTC 아님 ·
+--   새 표 이름이 표가 아닌 것(뷰 등)으로 있음 · 새 표·새 칸이 이미 다른 모양으로 있음 · 열쇠·검사 이름이 다른 것에 쓰여 있음.
+--
+-- 73번(모델 사전 거울 옮기기)과 한 붙여넣기로 묶을 때: **이 블록(74) → 73 차례**. 73 은 두 번째 실행이면 맨 앞에서 멈추고,
+--   SQL Editor 는 한 번에 한 트랜잭션이라 그때 74 까지 같이 취소됩니다 → 73 을 이미 했으면 이 블록만.
+--
+-- 보안: 이 파일의 다른 표와 같은 모델 — **RLS 켜고 정책 없음** + anon·authenticated 권한 회수 → 서버(관리자 키, service_role)로만.
+--   service_role 에도 **select·insert·update 만** 적습니다 — 진짜 삭제 없음(점검 기록은 지우지 않음. 하루 한 줄이라 1년에 365줄).
+--   (Supabase 관리 화면 Table Editor 에서는 사람이 지울 수 있습니다 — 그러지 마세요. 그날 줄을 지우면 그날 카톡이 한 번 더 갈 수 있음.)
+--   **카톡 글(message)에 '@' 가 들어가면 DB 가 거절**(검사) — 메일 주소가 카톡방에 새지 않게(설계 D10).
+--   글에 들어가는 것은 메일함 번호 이름(지메일 3)·사람이 붙인 별명·날짜·할 일·앱 주소뿐 — 금액·메일 제목·상품 이름·사람 이름 없음.
+--   일 글자(cron.job.command)엔 Vault **이름**만 있고 주소·비밀값은 Vault 에만(이 파일·저장소에 없음).
+--   앱 라우트는 CRON_SECRET 이 없거나 32자 미만이면 503, 다르면 401 — DB 를 읽기 전에. 응답·로그 [ai-watch] 엔 code·숫자·ms 만.
+--   Supabase 오류의 details("Failing row contains (…)")에는 줄 값(카톡 글 포함)이 통째로 들어 있음 — 로그·응답엔 code 만.
+--   번호 시퀀스 없음(열쇠 = 날짜).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 새 표 읽고 쓰기는 lib/aiSubscription/watchStore.ts 한 곳):
+--   · 점검 줄 넣기 = insert(day = 오늘 한국 날짜). **23505(같은 날 줄이 이미 있음) = 다른 깨움이 맡음 → 카톡 보내지 않음**.
+--     upsert·update 로 그날 줄을 덮어쓰지 말 것(덮으면 하루 한 통이 깨짐). 도는 중(wait)이면 **줄을 넣지 않고** 끝(11:40 이 다시 봄).
+--   · 기본값을 **일부러 안 둔** 칸(빼먹으면 23502): day · mode · outcome. 글자 칸(skip_reason·message·room·kakao_error·kakao_confirmed_by)에
+--     null 을 보내면 23502 → ''. reasons 는 빈 배열 '{}'.
+--   · 칸끼리 짝(검사 — 어기면 23514):
+--       outcome 'skipped' ⇔ skip_reason 이 비지 않음(소문자·밑줄 24자, 예 day_off · auto_off)
+--       outcome 'alert'   ⇔ reasons 1개 이상(no_run · failed · box_logged_out · box_missed · login_soon 같은 우리 code — 꼴만 봄, 20개까지)
+--       outcome 'alert'   ⇔ message 1~1,000자 / 그 밖(ok·skipped)은 message ''
+--       카톡 칸(sent_at · kakao_tried_at · kakao_error)은 **mode 'on' 이고 outcome 'alert' 인 줄에만** — 시험(test) 줄·이상 없음 줄은 늘 비움
+--       [확인함](kakao_confirmed_at)은 sent_at 이 있는 줄에만
+--   · 카톡 한 길 = deliverAiWatchKakao(반출·입고·ITAS·공지·자산기번과 같은 규칙):
+--       차지 = update … set sent_at = now(), kakao_tried_at = now(), kakao_error = 'in_flight'
+--              where day = 그날 and sent_at is null and mode = 'on' and outcome = 'alert'   → 1줄 바뀜 = 내가 보냄 / 0줄 = 이미 보냄
+--       → outbox 1번 → 확실한 거절(408 뺀 4xx·키 없음)만 **내가 차지한 값일 때** sent_at 을 되돌림 · 시간 초과·끊김·5xx 는 '모름'(uncertain_*)
+--       · 자동 재시도 0 · 다시 보내기는 저장된 message 그대로(이 기능은 다시 보내기 단추 없음 — 다음 점검일이 새 글을 보냄).
+--   · [확인함] = update … set kakao_confirmed_at = now(), kakao_confirmed_by = 이름(20자)
+--              where day = 그날 and sent_at is not null and kakao_confirmed_at is null and updated_at = 화면이 본 값(DB 문자열 그대로).
+--   · message 는 넣기 전에 앱이 '@'·1,000자를 먼저 봄(DB 거절은 마지막 울타리 — 거절되면 그날 알림이 안 남음).
+--   · session_until 은 실행 줄을 넣을 때 값이 있을 때만 보냄. 칸이 없으면(42703/PGRST204 + 'session_until') 그 칸만 빼고 **한 번** 다시 —
+--     매일 받기의 뜨거운 길이라 이 갈래를 틀리면 자동 받기 자체가 멈춤.
+--   · 새 표에 delete 를 쓰는 코드를 만들지 말 것(권한도 없음 — 42501).
+--
+-- 되돌리기(롤백) — 이 블록 맨 끝의 **실행 금지 예시**를 보세요. 보통은 앱 스위치(AI_WATCH_MODE = 'off' 한 줄 커밋)로 충분합니다
+--   (라우트가 DB 도 안 읽음 — 깨움은 계속 와도 200 switch_off 만). 확장(pg_cron·pg_net)과 Vault 값은 공지 예약이 같이 쓰므로 건드리지 않습니다.
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- C 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만 — 표 안의 줄은 안 읽음, Vault 는 **이름만** 봄·값은 안 읽음)
+--   (가) 53번: 실행 기록 표(it_ai_auto_runs)가 표로 있나
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 44번: pg_cron·pg_net 확장이 켜져 있나 · Vault 에 이름 두 개가 있나
+--   (라) pg_cron 시각 기준이 UTC 인가(아래 일 시각 '40 1,2 * * *' 은 UTC 로 적었음)
+--   (마) 새 표 이름이 표가 아닌 것(뷰 등)으로 있나 · 새 표가 이미 있으면 칸 모양(종류·not null·기본값 있음/없음)·기본 열쇠(day)
+--   (바) 새 칸(session_until)이 이미 있으면 모양(timestamptz · null 허용 · 기본값 없음)
+--   (사) 열쇠 이름이 다른 것에 쓰였나 · 아래에서 "지우고 다시 만들" 검사 이름이 검사 아닌 것에 쓰였나
+--   처음 실행이면 (마)(바)의 "이미 있으면"은 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과(나중 블록이 칸을 더해도 통과).
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  missing text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+  tz      text;
+begin
+  -- (가) 53번 — 실행 기록 표
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ai_auto_runs');
+  if rk is null or rk not in ('r', 'p') then
+    raise exception 'AI 결제 자동 받기 실행 기록 표(it_ai_auto_runs)가 아직 없어요 — 이 파일 블록 A(순서표 53번)를 먼저 실행한 뒤 블록 C 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  -- (나) updated_at 함수
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_src is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행한 뒤 블록 C 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 44번 — 확장 · Vault 이름(값은 안 읽음)
+  select string_agg(w.name, ', ' order by w.name)
+    into missing
+    from (values ('pg_cron'), ('pg_net')) as w(name)
+   where not exists (select 1 from pg_extension x where x.extname = w.name);
+
+  if missing is not null then
+    raise exception '확장이 꺼져 있어요: % — 공지 예약(순서표 44번 — notice_schema.sql 블록 W)을 먼저 실행하거나 Supabase 화면 Database → Extensions 에서 켠 뒤 다시 실행해 주세요. 아무것도 바꾸지 않았어요.', missing;
+  end if;
+
+  if to_regclass('vault.secrets') is null then
+    raise exception 'Vault(비밀값 보관함 — 확장 supabase_vault)가 꺼져 있어요 — 공지 예약(순서표 44번) 머리 주석대로 Vault 를 켜고 값 2개를 넣은 뒤 다시 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+
+  missing := null;
+  select string_agg(w.name, ', ' order by w.name)
+    into missing
+    from (values ('it_notice_cron_base'), ('it_notice_cron_secret')) as w(name)
+   where not exists (select 1 from vault.secrets s where s.name = w.name);
+
+  if missing is not null then
+    raise exception 'Vault 에 이 이름의 값이 아직 없어요: % — 공지 예약(순서표 44번 — notice_schema.sql 블록 W) 머리 주석 ①②대로 넣은 뒤 다시 실행해 주세요. 아무것도 바꾸지 않았어요.', missing;
+  end if;
+
+  -- (라) pg_cron 시각 기준 — 설정이 없으면(옛 pg_cron) 늘 UTC
+  tz := current_setting('cron.timezone', true);
+  if tz is not null and tz <> ''
+     and lower(tz) not in ('gmt', 'utc', 'etc/utc', 'etc/gmt', 'gmt0', 'etc/gmt0', 'utc0', 'universal', 'etc/universal', 'zulu', 'etc/zulu', 'z') then
+    raise exception 'pg_cron 시각 기준(cron.timezone)이 UTC 가 아니에요(지금: %) — 이 블록의 깨움 시각은 UTC 로 적어서 한국 10:40 이 아닌 다른 시각에 깨우게 됩니다. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', tz;
+  end if;
+
+  -- (마) 새 표 — 같은 이름이 표가 아닌 것으로 · 이미 있으면 모양
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ai_auto_watch');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_ai_auto_watch 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  if rk is not null then
+    bad := null;
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'day',                'date',                     true,  false),
+        ( 2, 'mode',               'text',                     true,  false),
+        ( 3, 'outcome',            'text',                     true,  false),
+        ( 4, 'skip_reason',        'text',                     true,  true ),
+        ( 5, 'reasons',            'text[]',                   true,  true ),
+        ( 6, 'message',            'text',                     true,  true ),
+        ( 7, 'room',               'text',                     true,  true ),
+        ( 8, 'sent_at',            'timestamp with time zone', false, false),
+        ( 9, 'kakao_tried_at',     'timestamp with time zone', false, false),
+        (10, 'kakao_error',        'text',                     true,  true ),
+        (11, 'kakao_confirmed_at', 'timestamp with time zone', false, false),
+        (12, 'kakao_confirmed_by', 'text',                     true,  true ),
+        (13, 'created_at',         'timestamp with time zone', true,  true ),
+        (14, 'updated_at',         'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = to_regclass('public.it_ai_auto_watch')
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception '점검 기록 표(it_ai_auto_watch)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = day(하루 한 줄 — "카톡 하루 한 통"이 이것에 기댐)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'day' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = to_regclass('public.it_ai_auto_watch') and c.contype = 'p'
+            and c.conname = 'it_ai_auto_watch_pkey' and c.conkey = array[a.attnum]) then
+      raise exception '점검 기록 표(it_ai_auto_watch)에 기본 열쇠(day)가 없거나 모양이 달라요 — 하루 한 통을 못 지켜요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (바) 새 칸 — 이미 있으면 모양
+  bad := null;
+  select format_type(a.atttypid, a.atttypmod)
+           || case when a.attnotnull then ' not null' else '' end
+           || case when a.atthasdef then ' default' else '' end
+    into bad
+    from pg_attribute a
+   where a.attrelid = to_regclass('public.it_ai_auto_runs')
+     and a.attname = 'session_until'
+     and a.attnum > 0
+     and not a.attisdropped
+     and (format_type(a.atttypid, a.atttypmod) <> 'timestamp with time zone' or a.attnotnull or a.atthasdef);
+
+  if bad is not null then
+    raise exception '실행 기록 표(it_ai_auto_runs)에 session_until 칸이 이미 다른 모양으로 있어요(지금: %) — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+
+  -- (사-1) 열쇠 이름: 있으면 그 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  if to_regclass('public.it_ai_auto_watch_pkey') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_ai_auto_watch_pkey')
+                        and i.indrelid   = to_regclass('public.it_ai_auto_watch')) then
+    raise exception 'it_ai_auto_watch_pkey 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (사-2) 검사 이름이 검사 아닌 종류로 쓰였으면 멈춤(아래 drop constraint if exists 가 그것을 지우지 않게)
+  bad := null;
+  select string_agg(k.conname, ', ' order by k.conname)
+    into bad
+    from pg_constraint k
+   where k.conrelid = to_regclass('public.it_ai_auto_watch')
+     and k.contype <> 'c'
+     and k.conname in (
+       'it_ai_auto_watch_mode_values',
+       'it_ai_auto_watch_outcome_values',
+       'it_ai_auto_watch_skip_reason_form',
+       'it_ai_auto_watch_skip_pair',
+       'it_ai_auto_watch_reasons_form',
+       'it_ai_auto_watch_reasons_pair',
+       'it_ai_auto_watch_message_shape',
+       'it_ai_auto_watch_message_no_at',
+       'it_ai_auto_watch_room_len',
+       'it_ai_auto_watch_kakao_only_on_alert',
+       'it_ai_auto_watch_kakao_error_form',
+       'it_ai_auto_watch_kakao_confirmed_by_len',
+       'it_ai_auto_watch_confirm_has_sent');
+
+  if bad is not null then
+    raise exception '점검 기록 표에 검사 이름과 같은 이름의 다른 제약(열쇠·연결 등)이 있어요 — %: 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- C-① 점검 기록 — 점검한 날(한국) 하루 = 한 줄. **하루 한 줄 = 카톡 하루 한 통의 열쇠**(10:40·11:40 두 번 깨워도 둘째는 23505).
+--    도는 중(wait)이면 줄을 안 넣음 · 이상 없음(ok)·건너뜀(skipped — 주말·공휴일·자동 받기 꺼짐)도 한 줄(감시가 살아 있다는 표시).
+--    진짜 삭제 없음(service_role 에 지우기 권한 없음).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_auto_watch (
+  day                 date not null
+                      constraint it_ai_auto_watch_pkey primary key,  -- 점검한 날(한국 날짜). 기본값 없음 — 앱이 오늘(한국)을 넣음
+  mode                text not null,                      -- 그때 스위치 AI_WATCH_MODE: test(판정·기록만 — 카톡 안 감) · on(카톡까지). 기본값 없음
+  outcome             text not null,                      -- ok 이상 없음 · alert 알림 · skipped 건너뜀(skip_reason). 기본값 없음
+  skip_reason         text not null default '',           -- 건너뛴 까닭 code(day_off 점검일 아님 · auto_off 자동 받기 꺼짐) — skipped 일 때만
+  reasons             text[] not null default '{}',       -- 알린 까닭 code(no_run · failed · box_logged_out · box_missed · login_soon) — alert 일 때만, 쉬운 말은 글·화면이
+  message             text not null default '',           -- 보낸(보낼) 카톡 글 그대로(1,000자, '@' 금지 — 메일 주소 막기). alert 일 때만. 시험이면 "보냈을 글"
+  room                text not null default '',           -- 그때 카톡 방 글자(상수를 나중에 바꿔도 어디로 갔는지 남음, 60자)
+  sent_at             timestamptz,                        -- 카톡 차지 = 보냄(sent_at is null 조건부). on + alert 줄에만. 차지 뒤 다시 안 씀
+  kakao_tried_at      timestamptz,                        -- 마지막으로 outbox 에 넣으려 한 때(on + alert 줄에만)
+  kakao_error         text not null default '',           -- '' | in_flight · uncertain_timeout · uncertain_disconnected · uncertain_http_5xx · uncertain_unknown ·
+                                                          --   rejected_no_key · rejected_http_4xx · revert_failed (소문자·숫자·밑줄 40자 — 쉬운 말은 화면이 코드로)
+  kakao_confirmed_at  timestamptz,                        -- "갔는지 모름"을 사람이 카톡방을 보고 [확인함](sent_at 이 있어야 — 검사)
+  kakao_confirmed_by  text not null default '',           -- [확인함] 누른 사람(20자 — 본인 확인 아님)
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()  -- 트리거가 모든 update 에서 갱신([확인함] 동시 수정 확인용 — DB 문자열 그대로 비교)
+);
+
+
+-- ------------------------------------------------------------------
+-- C-② 실행 기록에 칸 하나 — 어사이드 브라우저의 IT 웹앱 로그인이 끝나는 때(null = 모름: 예전 줄·로그인 꺼짐·사람이 넣은 줄).
+--    전용 화면에서 넣을 때 그 브라우저 로그인의 끝 시각을 앱이 적음. 이미 있는 줄은 null 로 남음(데이터 안 바꿈).
+-- ------------------------------------------------------------------
+alter table public.it_ai_auto_runs add column if not exists session_until timestamptz;
+
+
+-- ------------------------------------------------------------------
+-- C 검사 — DO 블록 하나 = 한 트랜잭션(틈 없음, 중간에 실패하면 전부 원래대로). 글자 수는 char_length(한글 한 글자 = 1).
+--   기존 표(it_ai_auto_runs 등)의 검사는 하나도 안 건드림. 값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수(lib/aiSubscription/watchConfig.ts)와 같이.
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_mode_values;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_mode_values
+    check (mode in ('test', 'on'));
+
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_outcome_values;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_outcome_values
+    check (outcome in ('ok', 'alert', 'skipped'));
+
+  -- 건너뛴 까닭 code: 소문자·밑줄 24자(예 day_off · auto_off)
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_skip_reason_form;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_skip_reason_form
+    check (skip_reason ~ '^[a-z_]{0,24}$');
+
+  -- 건너뜀 ⇔ 까닭이 있음
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_skip_pair;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_skip_pair
+    check ((outcome = 'skipped') = (skip_reason <> ''));
+
+  -- 알린 까닭: 우리 code 만 20개까지(블록 A it_ai_holds_reasons_form 과 같은 꼴 — 값 목록은 안 묶음: 이유를 더해도 SQL 이 필요 없게).
+  --   null 원소는 '!' 로 바뀌어 거절
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_reasons_form;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_reasons_form
+    check (cardinality(reasons) <= 20
+           and array_to_string(reasons, ',', '!') ~ '^([a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39})*)?$');
+
+  -- 알림 ⇔ 까닭 1개 이상(이상 없음·건너뜀은 빈 배열)
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_reasons_pair;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_reasons_pair
+    check ((outcome = 'alert') = (cardinality(reasons) >= 1));
+
+  -- 알림 줄은 글 1~1,000자, 그 밖은 '' (case 로 순서를 정함 — 오류 대신 23514)
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_message_shape;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_message_shape
+    check (case when outcome = 'alert' then char_length(message) between 1 and 1000
+                else message = '' end);
+
+  -- 카톡 글에 '@' 금지 — 메일 주소가 여러 사람이 보는 카톡방에 새지 않게(설계 D10. 별명 칸도 블록 A 에서 '@' 금지)
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_message_no_at;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_message_no_at
+    check (strpos(message, '@') = 0);
+
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_room_len;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_room_len
+    check (char_length(room) <= 60);
+
+  -- 카톡 칸(보냄·시도·오류 code)은 on + alert 줄에만 — 시험(test) 줄·이상 없음·건너뜀 줄은 늘 비움(시험 모드가 카톡방에 새지 않게)
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_kakao_only_on_alert;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_kakao_only_on_alert
+    check ((mode = 'on' and outcome = 'alert')
+           or (sent_at is null and kakao_tried_at is null and kakao_error = ''));
+
+  -- 우리 code 만(소문자·숫자·밑줄) — 카톡 글·방 이름·outbox 오류 글이 못 들어가게
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_kakao_error_form;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_kakao_error_form
+    check (kakao_error ~ '^[a-z0-9_]{0,40}$');
+
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_kakao_confirmed_by_len;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_kakao_confirmed_by_len
+    check (char_length(kakao_confirmed_by) <= 20);
+
+  -- [확인함]은 보낸 줄에만
+  alter table public.it_ai_auto_watch drop constraint if exists it_ai_auto_watch_confirm_has_sent;
+  alter table public.it_ai_auto_watch add constraint it_ai_auto_watch_confirm_has_sent
+    check (kakao_confirmed_at is null or sent_at is not null);
+end
+$$;
+
+-- 색인은 기본 열쇠(day)로 충분 — 1년에 365줄, 최근 줄 = order by day desc limit 1.
+
+
+-- C updated_at 자동 갱신 — 본문과 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+drop trigger if exists it_ai_auto_watch_set_updated_at on public.it_ai_auto_watch;
+create trigger it_ai_auto_watch_set_updated_at
+  before update on public.it_ai_auto_watch
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- C 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만(이 파일의 다른 표와 같은 방식).
+--   진짜 삭제 없음 → service_role 도 전부 거둔 뒤 select·insert·update 만 다시 줌(delete·truncate 없음 — 자산기번 표와 같은 방식).
+--   (Supabase 는 public 스키마의 새 표에 anon·authenticated·service_role 권한을 저절로 주므로 글자로 거둠.)
+-- ------------------------------------------------------------------
+alter table public.it_ai_auto_watch enable row level security;
+
+revoke all on table public.it_ai_auto_watch from anon, authenticated, service_role;
+
+grant select, insert, update on table public.it_ai_auto_watch to service_role;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_ai_auto_watch                    is 'AI 구독 결제 — 자동 받기 멈춤 점검 하루 한 줄(= 카톡 하루 한 통의 열쇠). 이상 없음·알림·건너뜀 + 보낸 글·카톡 차지·[확인함]. 진짜 삭제 없음. lib/aiSubscription/watchStore.ts 만 읽고 씀. 서버만';
+comment on column public.it_ai_auto_watch.day                is '점검한 날(한국 날짜) — 기본 열쇠. 같은 날 두 번째 넣기는 23505 → 카톡 안 보냄';
+comment on column public.it_ai_auto_watch.mode               is '그때 스위치 — test(판정·기록만, 카톡 칸 늘 비움) · on(카톡까지)';
+comment on column public.it_ai_auto_watch.outcome            is 'ok 이상 없음 · alert 알림(reasons·message) · skipped 건너뜀(skip_reason)';
+comment on column public.it_ai_auto_watch.skip_reason        is '건너뛴 까닭 code — day_off(주말·공휴일) · auto_off(자동 받기 꺼짐). skipped 일 때만';
+comment on column public.it_ai_auto_watch.reasons            is '알린 까닭 code — no_run · failed · box_logged_out · box_missed · login_soon. alert 일 때만(쉬운 말은 글·화면이)';
+comment on column public.it_ai_auto_watch.message            is '보낸(보낼) 카톡 글 그대로(1,000자) — 메일 주소(@)·금액·메일 제목·상품 이름·사람 이름 금지. 로그·응답에 싣지 말 것';
+comment on column public.it_ai_auto_watch.room               is '그때 카톡 방 글자(IT 공지방 — lib/notice/config.ts NOTICE_IT_ROOM)';
+comment on column public.it_ai_auto_watch.sent_at            is '카톡 차지 = 보냄(is null 조건부, on + alert 줄에만). 확실한 거절 + 내가 차지한 값일 때만 되돌림';
+comment on column public.it_ai_auto_watch.kakao_error        is '우리 code 만(소문자·숫자·밑줄 40자) — in_flight · uncertain_* · rejected_* · revert_failed. 카톡 글·outbox 오류 글 금지';
+comment on column public.it_ai_auto_watch.kakao_confirmed_at is '"갔는지 모름"을 사람이 카톡방을 보고 [확인함] — sent_at 이 있어야(검사)';
+comment on column public.it_ai_auto_watch.kakao_confirmed_by is '[확인함] 누른 사람(20자) — 본인 확인 아님, 권한 판단에 쓰지 말 것';
+
+comment on column public.it_ai_auto_runs.session_until       is '어사이드 브라우저의 IT 웹앱 로그인이 끝나는 때(전용 화면에서 넣을 때 앱이 적음) — "로그인 곧 끝남" 예고의 근거. null = 모름';
+
+
+-- ------------------------------------------------------------------
+-- C-③ 깨움 일 — it-ai-auto-watch: 매일 UTC 01:40·02:40(= 한국 10:40·11:40). pg_cron 시각은 UTC(맨 앞 확인 (라)).
+--   어사이드 루틴이 10:00 에 시작해 보통 3~7분 — 40분 여유. 10:40 에 도는 중이면 앱이 줄 없이 끝내고 11:40 이 다시 봄,
+--   10:40 호출이 배포·순간 장애로 실패해도 11:40 이 메움. 둘 다 같은 날 열쇠라 카톡은 하루 최대 한 통.
+--   점검일(평일·공휴일 아님)인지는 앱이 판단(lib/notice/duty.ts DUTY_HOLIDAYS) — 여기선 매일 두 번 부르기만.
+--   주소·비밀값은 공지 예약(44번)이 쓰는 Vault 값 두 개를 **그대로**(새로 넣을 것 없음). 일 글자엔 Vault **이름**만.
+--   timeout 60초 = 앱 라우트 최대 시간(maxDuration 60). 응답은 읽지 않음(pg_net 이 몇 시간 뒤 스스로 지움).
+--   이름이 'it-' 로 시작 → 44번의 it-cron-history-cleanup 이 7일 넘은 실행 기록을 저절로 지움.
+--   같은 이름으로 다시 실행하면 그 일을 고쳐 씀(두 개로 안 늘어남). 다른 예약(it-notice-dispatch · it-cron-history-cleanup ·
+--   it-ops-report-draft · Vercel 네이버 동기화)과 이름·주소가 달라 겹치지 않음.
+-- ------------------------------------------------------------------
+select cron.schedule(
+  'it-ai-auto-watch',
+  '40 1,2 * * *',
+  $job$
+  select net.http_get(
+           url := (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'it_notice_cron_base')
+                  || '/api/cron/ai-auto-watch',
+           headers := jsonb_build_object(
+                        'Authorization',
+                        'Bearer ' || (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'it_notice_cron_secret')),
+           timeout_milliseconds := 60000);
+  $job$
+);
+
+notify pgrst, 'reload schema';
+
+
+-- ------------------------------------------------------------------
+-- C 확인(읽기만 — 사람이 보는 표, 표 안의 줄·Vault 값은 안 읽음). 세 줄 다 아래처럼 나오면 끝:
+--   표 it_ai_auto_watch        → '있음 · RLS 켬 · 정책 0 · 서버 권한 INSERT, SELECT, UPDATE'(DELETE 없음)
+--   칸 it_ai_auto_runs.session_until → '있음'
+--   일 it-ai-auto-watch        → '40 1,2 * * * · 켜짐'
+-- ------------------------------------------------------------------
+select '표' as "무엇",
+       'it_ai_auto_watch' as "이름",
+       coalesce((select '있음 · RLS ' || case when c.relrowsecurity then '켬' else '꺼짐(팀장에게)' end
+                        || ' · 정책 ' || (select count(*) from pg_policy p where p.polrelid = c.oid)
+                        || ' · 서버 권한 ' || coalesce((select string_agg(e.privilege_type, ', ' order by e.privilege_type)
+                                                       from aclexplode(c.relacl) e
+                                                       join pg_roles ro on ro.oid = e.grantee
+                                                      where ro.rolname = 'service_role'), '없음')
+                   from pg_class c
+                  where c.oid = to_regclass('public.it_ai_auto_watch')), '없음') as "상태"
+union all
+select '칸', 'it_ai_auto_runs.session_until',
+       case when exists (select 1 from pg_attribute a
+                          where a.attrelid = to_regclass('public.it_ai_auto_runs') and a.attname = 'session_until'
+                            and a.attnum > 0 and not a.attisdropped) then '있음' else '없음' end
+union all
+select '일', 'it-ai-auto-watch',
+       coalesce((select j.schedule || case when j.active then ' · 켜짐' else ' · 꺼짐' end
+                   from cron.job j where j.jobname = 'it-ai-auto-watch'), '없음');
+
+
+-- ------------------------------------------------------------------
+-- 끄기·되돌리기 — **실행 금지: 예시입니다.** 필요할 때 팀장이 확인하고(지우는 것은 sql-review 를 거쳐) 그 줄만.
+--   보통은 앱 스위치(lib/aiSubscription/watchConfig.ts AI_WATCH_MODE = 'off' 커밋)로 충분합니다 — 깨움이 와도 DB 를 안 읽음.
+--   (가) 잠시 멈추기(일은 남김 — 다시 켜기는 active := true):
+--     select cron.alter_job((select jobid from cron.job where jobname = 'it-ai-auto-watch'), active := false);
+--   (나) 일 지우기(깨움이 완전히 멈춤 — 다시 켜려면 C-③ 을 다시 Run):
+--     select cron.unschedule('it-ai-auto-watch');
+--   (다) 표·칸까지 지우기 — 앱을 멈춤 알림 전 판으로 되돌리고 (나)를 먼저 한 뒤에만.
+--     !! 지우면 날마다의 점검 기록(언제 무엇을 알렸나·보낸 글·[확인함])이 영구히 사라지고, 칸을 지우면 로그인 끝 예고가 다음 실행까지 멈춤.
+--        영수증·실행 기록 줄은 영향 없음(칸 하나만 빠짐). !!
+--     drop table if exists public.it_ai_auto_watch;
+--     alter table public.it_ai_auto_runs drop column if exists session_until;
+--     notify pgrst, 'reload schema';
+--   Vault 값·확장(pg_cron·pg_net)은 공지 예약도 쓰므로 건드리지 않습니다.
+--
+-- 잘 돌았는지 볼 때(읽기만 — 예시, 필요할 때만. 카톡 글(message)은 별명이 들어 있어 안 뽑음):
+--   최근 점검:
+--     select day, mode, outcome, skip_reason, reasons, sent_at, kakao_error, kakao_confirmed_at from public.it_ai_auto_watch order by day desc limit 7;
+--   최근 깨움 실행 기록:
+--     select j.jobname, d.status, d.start_time from cron.job_run_details d join cron.job j using (jobid)
+--      where j.jobname = 'it-ai-auto-watch' order by d.start_time desc limit 6;
+--   최근 앱 응답 번호(200 = 됨 · 401 = Vault 비밀값이 Vercel CRON_SECRET 과 다름 · 503 = Vercel 에 CRON_SECRET 없음·표 없음 · 404 = 코드 배포 전/주소 틀림):
+--     select id, status_code, timed_out, created from net._http_response order by created desc limit 10;
+-- ------------------------------------------------------------------

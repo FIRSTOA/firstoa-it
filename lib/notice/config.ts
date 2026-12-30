@@ -17,6 +17,7 @@ import { ITAS_REPORT_KAKAO_ROOM } from '@/lib/itas/reportConfig';
 /**
  * 공지 전용 카톡방 — 공지만 쓰는 방이라 이 상수 한 줄이 원본(2026-12-14 사용자가 카톡에 보이는 글자 그대로 확인 + 봇 초대함).
  * 글자는 소문자 it · 띄어쓰기 하나 · 반각 괄호. 바꾸면 카톡이 안 감 — 사용자에게 글자를 다시 받은 뒤에만.
+ * AI 구독 결제 자동 받기 멈춤 알림도 이 방을 씀(lib/aiSubscription/watchConfig.ts AI_WATCH_ROOM 이 import — 2026-12-30, 사용자 답 Q1).
  */
 export const NOTICE_IT_ROOM = 'it 공지(신)';
 

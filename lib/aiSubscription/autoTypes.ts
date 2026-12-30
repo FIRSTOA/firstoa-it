@@ -7,6 +7,7 @@
  */
 import type { AiAutoMode } from './autoConfig';
 import type { AiSignal } from './outlookTypes';
+import type { AiWatchMode } from './watchConfig';
 import { AI_CHECK_REASON_TEXT } from './types';
 import type { AiActionResult, AiCheckReason, AiMailbox, AiParsedBatch, AiParsedRow, AiReceiptClean } from './types';
 
@@ -222,8 +223,38 @@ export type AiAutoStatus = {
   openHolds: number;
   /** 안 보이는 다달이 결제 — name 은 정해진 글자 */
   overdue: { name: string; on: string }[];
+  /**
+   * 멈춤 카톡 알림 줄 두 개(autoWatch.watchView) — **로그인 대시보드 전용**(전용 화면·그 액션 답에는 싣지 않음 — C9).
+   * null = 못 읽음(화면은 줄을 숨김). 설계 docs/tasks/2026-12-30-ai-auto-stop-kakao.md D11.
+   */
+  watch: AiWatchView | null;
+  /** 어사이드가 마지막으로 넣을 때의 IT 웹앱 로그인 끝 시각(ISO) — null = 모름 */
+  sessionUntil: string | null;
 };
 export type AiAutoStatusResult = AiActionResult<{ status: AiAutoStatus }>;
+
+// ═════════════════════════ 멈춤 카톡 알림(점검) ═════════════════════════
+
+/** 대시보드 한 줄(글·색) */
+export type AiWatchLine = { tone: AiAutoTone; text: string };
+/** 대시보드 자동 받기 상자의 두 줄 + [확인함] — 글은 autoWatch.watchView 한 곳에서 */
+export type AiWatchView = {
+  mode: AiWatchMode;
+  /** 점검 기록 표가 아직 없음(순서표 74번 전) */
+  noTable: boolean;
+  /** "카톡 멈춤 알림: 오늘 10:40 점검 — 이상 없음 / 보냄 / 갔는지 모름" */
+  kakao: AiWatchLine;
+  /** "어사이드 로그인: 1월 6일(수) 새벽 4시까지" — null = 숨김 */
+  login: AiWatchLine | null;
+  /** 시험이면 보냈을 글 · 켜졌으면 보낸 글('' = 없음). 메일 주소·금액·제목 없는 글(서버가 만든 것) */
+  message: string;
+  /** 갔는지 모름일 때만 — [확인함]에 그대로 돌려보낼 값 */
+  confirm: { day: string; updatedAt: string } | null;
+};
+
+/** 6) confirmAiWatchKakao — 카톡이 '갔는지 모름'일 때 사람이 카톡방을 보고 누름(outbox 안 부름). expectedUpdatedAt = AiWatchView.confirm.updatedAt 그대로 */
+export type AiWatchConfirmInput = { day: string; expectedUpdatedAt: string; by?: string };
+export type AiWatchConfirmResult = AiActionResult<{ day: string }>;
 
 /** 4) decideAutoHolds — 남겨 둠 [넣기](add)/[버리기](drop), 한 번에 100개까지. 한 줄이 실패해도 나머지는 함 */
 export type AiHoldDecideInput = { items: { id: string; expectedUpdatedAt: string }[]; action: 'add' | 'drop'; by?: string };

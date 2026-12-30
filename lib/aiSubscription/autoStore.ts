@@ -138,23 +138,68 @@ export async function insertRun(input: {
   missed?: number;
   signals?: readonly AiSignal[];
   code?: string;
+  /**
+   * 어사이드 브라우저의 IT 웹앱 로그인 끝(ISO) — 멈춤 카톡 알림의 "전날 예고" 재료(설계 docs/tasks/2026-12-30-ai-auto-stop-kakao.md §4 C-②).
+   * 안 주거나 null 이면 칸을 아예 안 보냄(예전 insert 와 글자까지 같음). 칸이 아직 없으면(순서표 74번 전) 그 칸만 빼고 한 번 다시 — **매일 받기를 멈추지 않음**.
+   */
+  sessionUntil?: string | null;
 }): Promise<string> {
-  const { data, error } = await createAdminClient()
-    .from(AI_AUTO_RUNS_TABLE)
-    .insert({
-      run_day: input.day,
-      mode: input.mode,
-      status: input.status,
-      prompt_version: input.promptVersion ?? null,
-      boxes: input.boxes ?? [],
-      missed: input.missed ?? 0,
-      signals: input.signals ?? [], // AiSignal 모양 그대로 {vendorKey, date, type}
-      code: codeText(input.code),
-    })
-    .select('id')
-    .single();
+  const row: Db = {
+    run_day: input.day,
+    mode: input.mode,
+    status: input.status,
+    prompt_version: input.promptVersion ?? null,
+    boxes: input.boxes ?? [],
+    missed: input.missed ?? 0,
+    signals: input.signals ?? [], // AiSignal 모양 그대로 {vendorKey, date, type}
+    code: codeText(input.code),
+  };
+  const until = sessionUntilText(input.sessionUntil);
+  const send = (cols: Db) => createAdminClient().from(AI_AUTO_RUNS_TABLE).insert(cols).select('id').single();
+  let { data, error } = await send(until ? { ...row, session_until: until } : row);
+  if (error && until && isMissingSessionUntil(error)) {
+    // 칸 없음(42703/PGRST204 + 칸 이름) — 그 칸만 빼고 딱 한 번 다시
+    console.warn(`[ai-auto] 실행 기록 넣기 code=no_session_until_column`);
+    ({ data, error } = await send(row));
+  }
   if (error) throw storeError('실행 기록 넣기', error);
   return str((data as unknown as Db).id);
+}
+
+/** ISO 시각만(못 읽으면 null — 그 칸을 안 보냄) */
+function sessionUntilText(v: string | null | undefined): string | null {
+  if (typeof v !== 'string' || v.length > 40) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/**
+ * session_until 칸이 아직 없음(순서표 74번 전) — 코드 42703(Postgres)·PGRST204(PostgREST 스키마 캐시) **이고** 오류 글에 그 칸 이름이 낱말로 있을 때만.
+ * 오류 글은 판정에만 쓰고 로그·응답에 싣지 않음.
+ */
+function isMissingSessionUntil(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  const code = err?.code;
+  return (code === '42703' || code === 'PGRST204') && /\bsession_until\b/.test(String(err?.message ?? ''));
+}
+
+/**
+ * 가장 최근에 적힌 어사이드 로그인 끝 시각(ISO) — 저장('on') 실행 중 값이 있는 최신 한 줄. 없으면 null.
+ * 칸이 아직 없으면(순서표 74번 전) null(던지지 않음). 그 밖 DB 오류는 던짐(code 만).
+ */
+export async function readLatestSessionUntil(): Promise<string | null> {
+  const { data, error } = await createAdminClient()
+    .from(AI_AUTO_RUNS_TABLE)
+    .select('session_until')
+    .eq('mode', 'on')
+    .not('session_until', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) {
+    if (isMissingSessionUntil(error)) return null;
+    throw storeError('로그인 끝 시각 읽기', error);
+  }
+  const hit = ((data ?? []) as unknown as Db[])[0];
+  return hit ? strOrNull(hit.session_until) : null;
 }
 
 const codeText = (code: string | undefined) => String(code ?? '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 60);
