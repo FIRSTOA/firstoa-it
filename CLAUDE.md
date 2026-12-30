@@ -438,7 +438,7 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
     - 카톡 한 길 = `lib/itas/reportStore.ts deliverItasReportKakao`(반출·입고와 같은 규칙 — sent_at 조건부 차지 뒤에만 outbox, 확실한 거절만 되돌림, 모름은 [확인함], 다시 보내기는 저장된 글). 방 이름 상수는 `lib/itas/reportConfig.ts` 한 곳(바꾸면 설명서 `docs/itas.ts` 와 이 절의 글자도 같이). 글은 **서버가 DB 값으로**(`reportDraft`·`reportMessage` — 화면 seenMessage 는 비교만), 연락처·주소·자산번호·시리얼 0, 1,500자. 접수마다 `n번째` 보고(같은 글·모름 남음이면 거절).
       가리기(12-11 사용자 Q3): 접수자 칸이 직함·부서뿐(`FILLER_WORDS` — 실장·행정실 등, "행정실 실장"처럼 조각 전부)이면 가리기 목록에서 뺌("홍길동 과장"은 통째로 가림 그대로) · 숫자 6자리 이상 덩어리는 (번호)인데 **영문 바로 뒤 9자리까지는 살림**(KB5034441·0x80070005 — 10자리부터·한글 뒤는 가림, 전화는 maskPhones 가 먼저). 이 접수 자산번호·시리얼은 정확히 가림 그대로. AI 쪽 `scrubForAi` 는 안 바꿈.
       **스위치 `ITAS_REPORT_KAKAO_ENABLED` — 2026-12-11 켬**(사용자 "사용자가 난데 누구 허락이 필요함?" = 승인, 봇 초대함, 방 이름은 끝 공백 없는 글자 그대로, integration-rules 뒤 — 첫 1건은 사용자와 같이). 비상 끄기 = 그 줄 false(보내기·다시 보내기만 막힘 — 미리 보기·📋 보고 글 복사·[확인함]·사진은 그대로, 설명서 `docs/itas.ts` 카톡 팁 줄도 되돌릴 것).
-    - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts`·공지 `lib/notice/sendStore.ts`·자산기번 `lib/assetNo/kakaoStore.ts` 다섯**(+ 출고 `reportActions` 의 비공개 함수 · 구매 승인방은 옛 길 `lib/kakaoBot.ts` 따로) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
+    - **outbox(`enqueueOutbox`)를 부르는 파일 = 반출 `lib/withdrawal/store.ts`·입고 `lib/receivingReport/store.ts`·ITAS `lib/itas/reportStore.ts`·공지 `lib/notice/sendStore.ts`·자산기번 `lib/assetNo/kakaoStore.ts` · AI 결제 멈춤 알림 `lib/aiSubscription/watchStore.ts` 여섯**(2026-12-30 여섯째)(+ 출고 `reportActions` 의 비공개 함수 · 구매 승인방은 옛 길 `lib/kakaoBot.ts` 따로) — `lib/messengerOutbox.ts` 머리 주석 목록과 같게, 새로 부르는 곳을 만들면 둘 다 고칠 것.
     - SQL 순서표 40번(블록 B2 — `it_itas_ai_runs`·`it_itas_albums`·`it_itas_reports`). 실행 전이면 세 상자에 "SQL 40번 먼저". 화면 `AiGuidePanel`·`ItasPhotoBox`·`ItasReportBox`·`useItasPhotos`(상세가 한 번 부르고 사진·카톡 상자가 같이 씀), ③-a 는 3건 먼저 + `나머지 n건 더 보기`(similarQuery SHOW_MAX 8).
   - **⏸ 멈춘 이유 · 며칠째(D+n)**(2026-12-11, 설계 `docs/tasks/2026-12-11-stalled-reasons.md` — 맨 위 사용자 답 Q1~Q3 → ST 표 우선. 사용자 "추천 순서대로 1번부터" — 다른 A/S 솔루션 비교 추천 1번. 답: Q1 이유 6개 그대로 · Q2 **7일 이상** = 오래 멈춤 · Q3 CS·카톡에 **이번엔 안 붙임**):
     - 표 `it_itas_stall`(SQL 순서표 41번 = `itas_schema.sql` 블록 B3 — 블록 이름 B3 은 예전에 ⑥-c 자리였음, ⑥-c 는 만들 때 다른 이름) — **우리 DB 에만**. 이 값은 CS 보내기(push·pushPlan)·붙일 값(copyFields)·카톡 보고·AI 안내에 **넣지 말 것**(사용자 Q3 — 붙이려면 따로 설계·승인). 처리 표 `it_itas_work` 와 따로라 저장이 CS 보내기 잠금·가짜 충돌을 안 만듦.
@@ -802,6 +802,16 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   AI 는 하루 한 번(자동 받기가 끝난 뒤 `after()`, 시험이어도) + [다시 쓰기] 1번까지 = 하루 2번. AI 에 가는 것은 서비스 이름·합계·날짜뿐(메일 제목·카드·주소 없음). 비상 끄기 = `outlookConfig.ts AI_OUTLOOK_AI=false`(숫자는 그대로).
 - 홈 카드 = 이번 달 합계 · 이번 달 예상(▲▼, 25일부터 다음 달) · 확인할 것. 홈은 AI 를 부르지 않고 적어 둔 값만 읽음.
 - 로그 `[ai-auto]`·`[ai-outlook]` code·건수·ms 만. **로그인 붙일 때 같이 막을 곳**: `autoActions.ts`·`outlookActions.ts`(첫 줄 `requireUser` — 'on' 이면 저절로), `/ai-subscription/auto` 는 어사이드 브라우저에도 로그인해 두어야 함. `after()` 안에서는 requireUser 를 부르지 말 것.
+
+### 자동 받기 멈춤 카톡 알림 — 2026-12-30 (시험 모드 — 카톡 안 감)
+
+설계 `docs/tasks/2026-12-30-ai-auto-stop-kakao.md`(§0 결정 표가 본문보다 우선). 사용자 요청 "멈추면 카톡으로 알려주는거 만들어줘" → 답 "추천대로"(IT 공지방 · 평일 10:40, 놓치면 11:40 · 로그인 풀리기 전날 예고 예). 배경: 12-29·30 어사이드가 IT 웹앱 로그인 풀림으로 멈췄는데 아무도 몰랐음(어사이드 스스로 로그인은 위험해서 막아 둠).
+- 깨움 = pg_cron `it-ai-auto-watch`(UTC `40 1,2 * * *` = 한국 10:40·11:40, 공지 Vault 값 두 개 그대로) → `GET /api/cron/ai-auto-watch`(CRON_SECRET — 503→401→DB→스위치, `lib/auth/session` import 금지). 토·일·공휴일(`duty.ts DUTY_HOLIDAYS`)은 앱이 건너뜀.
+- 판정 순수 `lib/aiSubscription/autoWatch.ts planWatch`(시계 없음) — 까닭 no_run(오늘 받은 기록 없음) · failed · box_logged_out · box_missed(2영업일) · login_soon(전용 화면이 넣을 때 적은 `it_ai_auto_runs.session_until` 로 **다음 점검 전에 로그인이 끝나면 전날 예고**). 다시 정상 알림은 안 보냄, 문제가 이어지면 점검일마다 한 통.
+- 표 `it_ai_auto_watch`(SQL 순서표 **74** — 하루 한 줄 = 카톡 하루 한 통의 열쇠, 지우기 권한 없음) — 읽고 쓰기 `lib/aiSubscription/watchStore.ts` **한 곳**, 카톡 한 길 `deliverAiWatchKakao`(**outbox 를 부르는 여섯째 파일** — 반출·공지와 같은 규칙: sent_at 조건부 차지 뒤 1번 · 확실한 거절만 되돌림 · 모름은 대시보드 [확인함] · 자동 재시도 0 · 11:40 은 차지 안 된 alert 줄만 이어받음). DB 검사가 글에 `@` 를 막고, 카톡 칸(sent_at·kakao_tried_at·kakao_error)은 on + alert 줄에만.
+- 글 = `autoWatch.watchMessage` 한 곳(1,000자) — 메일 주소·금액·메일 제목·상품 이름·사람 이름 금지, 메일함은 `지메일 n` + 별명(메일·전화·주소 꼴 별명은 뺌). 방 = `watchConfig.AI_WATCH_ROOM`(= `NOTICE_IT_ROOM` import — 방을 바꾸면 이 한 줄).
+- **스위치 `lib/aiSubscription/watchConfig.ts AI_WATCH_MODE`**: `'off'`(라우트가 DB 도 안 읽음) · **`'test'`(지금 — 판정과 "보냈을 글"만 기록, 대시보드 자동 받기 상자에 보임)** · `'on'`(카톡까지 — **사용자 "켜" + integration-rules 뒤**, 그때 설명서 about 첫 팁과 watch 꼭지의 "지금은 시험 중" 글을 같이 고칠 것). 예고만 끄기 = `AI_WATCH_LOGIN_SOON=false`.
+- 알고 감: 감시 장치 자체가 멈추면(Vercel·pg_cron·Vault ≠ CRON_SECRET) 카톡이 안 옴(화면으로만) · 카톡봇 폰이 꺼져 있어도 앱은 '보냄'으로 봄 · 목록에 없는 휴무일엔 헛알림 한 통 · 별명 글자가 카톡에 그대로 나감 · 전용 화면(`/ai-subscription/auto`) 답에는 watch 글을 안 실음(남이 쓴 글 금지 규칙 그대로).
 
 ## 출고 준비 리스트 (/shipment-prep) — 2026-11 구축
 
