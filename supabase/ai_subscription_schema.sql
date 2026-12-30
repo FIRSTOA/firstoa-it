@@ -1965,3 +1965,382 @@ select '일', 'it-ai-auto-watch',
 --   최근 앱 응답 번호(200 = 됨 · 401 = Vault 비밀값이 Vercel CRON_SECRET 과 다름 · 503 = Vercel 에 CRON_SECRET 없음·표 없음 · 404 = 코드 배포 전/주소 틀림):
 --     select id, status_code, timed_out, created from net._http_response order by created desc limit 10;
 -- ------------------------------------------------------------------
+
+
+-- ==================================================================
+-- 블록 D (2026-12-30) — 새 결제 카톡 보고: 보고 기록 표
+--
+-- ※ 위 본문(순서표 48번)을 이미 실행한 DB 는 **이 블록만** 복사해서 SQL Editor 에서 한 번 실행하세요
+--   (New query 에 붙여넣고 Run — "-- 블록 D (2026-12-30)" 줄부터 파일 끝까지). 순서표 75번.
+--   파일 전체를 다시 실행해도 결과는 같습니다(본문·블록 A·B·C 도 두 번 실행 안전) — 그래도 이 블록만이 빠르고 덜 헷갈립니다.
+--
+-- !! 어느 Supabase 에서 실행하나: **IT 웹앱(이 앱)의 Supabase**(서울) SQL Editor 입니다.
+--    그룹웨어·영업웹·CS 앱·카톡 메신저·카드 결의서 화면 쪽 Supabase 에서 실행하지 마세요. !!
+--
+-- 사용자 요청(12-30): AI 구독 결제에 새 데이터가 들어오면 사람이 안 해도 TFT 카톡방에 저절로 알림. 답: 금액 보여도 됨 ·
+--   멈춤 알림(74번)은 IT 공지방 그대로, 새 결제 보고만 TFT 방.
+--   설계: docs/tasks/2026-12-30-ai-new-payment-kakao.md (§0 N1~N12 — 특히 N4 하루 한 통 · N8 스위치 · N9 이 표).
+--
+-- 무엇을 위한 블록인가(쉬운 말):
+--   평일 10:40(놓치면 11:40) — 74번이 만든 깨움(it-ai-auto-watch)이 멈춤 점검을 한 **뒤에** — 지난 보고 뒤로 새로 들어온
+--   영수증(it_ai_receipts.created_at 기준 — 결제일 아님)을 모아 TFT 방에 카톡 한 통을 보냅니다. 새 영수증이 0건이면 안 보냄(줄도 안 만듦).
+--   이 블록이 만드는 것 하나:
+--     D-① it_ai_report_sends   보고한 날(한국) 하루 = 한 줄. **하루 한 줄 = 카톡 하루 한 통의 열쇠**(10:40·11:40 두 번 깨워도 한 통).
+--                               몇 건 · 다룬 구간(since_at, until_at] · 보낸(보낼) 글 · 방 · 카톡 차지 · [확인함]. 진짜 삭제 없음.
+--                               **다음 보고는 가장 늦은 줄의 until_at 부터** — 그래서 한 영수증이 두 번 보고되거나 빠지지 않음.
+--   **새 cron 일 없음** — 74번 it-ai-auto-watch 깨움을 같이 씀(새로 넣을 Vault 값도 없음).
+--   데이터를 바꾸는 문장 없음(insert·update·delete 없음). 기존 표·기존 칸·기존 검사는 한 글자도 안 바꿉니다(영수증 표는 읽기만 — 칸 0 더함).
+--
+-- 실행 전에도 앱이 도나요: 네.
+--   · 지금 돌고 있는 앱은 이 표를 모릅니다 — 먼저 실행해도 그대로입니다.
+--   · 새 결제 보고 판이 이 블록보다 먼저 배포되면: 깨움 안의 ②단계(새 결제 보고)만 no_table(표 없음 판정 42P01/PGRST205 만)로 끝나고,
+--     ①단계(멈춤 점검 — 74번)는 그대로 돕니다(설계 N11 — 서로 예외를 안 넘김).
+--
+-- 먼저 있어야 하는 것(없으면 맨 앞 확인에서 쉬운 말로 멈춤 — 아무것도 바꾸기 전에):
+--   · 48번(본문) — 영수증 표 it_ai_receipts(보고가 읽는 표 · 엉뚱한 Supabase 에서 실행하는 것도 이것으로 막음) · updated_at 함수.
+--   · 74번(블록 C — 깨움 일)은 이 표를 만드는 데는 안 기댐(확인 안 함). 다만 74번이 없으면 표만 생기고 아무도 부르지 않습니다(이미 ✅ 12-30).
+--
+-- 여러 번 실행해도 안전합니다: create table 은 if not exists, 검사·트리거는 같은 이름으로 지우고 바로 다시 만듦
+--   (검사는 DO 블록 하나 = 한 트랜잭션 — 틈 없음, 중간에 실패하면 그 블록 전부 원래대로).
+--   SQL Editor 가 "위험한 작업(destructive operation)" 확인 창을 띄우면: drop constraint if exists · drop trigger if exists 줄과
+--   아래 되돌리기 예시 글자 때문입니다 — 표·데이터는 지우지 않으니 그대로 실행하세요.
+--   맨 앞 확인에서 **아무것도 바꾸기 전에** 멈추는 경우: 48번이 없음 · updated_at 함수가 없거나 내용이 다름 ·
+--   새 표 이름이 표가 아닌 것(뷰 등)으로 있음 · 새 표가 이미 다른 모양으로 있음 · 열쇠·검사 이름이 다른 것에 쓰여 있음.
+--
+-- 보안: 이 파일의 다른 표와 같은 모델 — **RLS 켜고 정책 없음** + anon·authenticated 권한 회수 → 서버(관리자 키, service_role)로만.
+--   service_role 에도 **select·insert·update 만** 적습니다 — 진짜 삭제 없음(보고 기록은 지우지 않음. 하루 한 줄이라 1년에 많아야 365줄).
+--   (Supabase 관리 화면 Table Editor 에서는 사람이 지울 수 있습니다 — 그러지 마세요. 가장 늦은 줄을 지우면 그 줄이 다룬 영수증이
+--    다음 보고에 **한 번 더** 나갑니다.)
+--   **카톡 글(message)에 '@' 가 들어가면 DB 가 거절**(검사) — 메일 주소가 여러 사람이 보는 카톡방에 새지 않게(74번과 같은 결, 설계 N7).
+--   글에 들어가는 것 = 서비스 사전 이름·종류·결제일(MM-DD)·금액·이번 달 합계·앱 주소뿐 — 메일 주소·메일 제목·보낸 곳·카드 끝 4자리·
+--   영수증 번호·메모·사람 이름·어사이드가 적은 원문(vendor_text·product) 없음(설계 N7 — 앱이 지킴, DB 는 '@' 만 막음).
+--   앱 로그엔 code·숫자·ms 만. Supabase 오류의 details("Failing row contains (…)")에는 줄 값(카톡 글·금액 포함)이 통째로 들어 있음 — 로그·응답엔 code 만.
+--   번호 시퀀스 없음(열쇠 = 날짜).
+--
+-- 앱이 지킬 약속(이 블록이 막지 못하는 코드 쪽 — 새 표 읽고 쓰기는 lib/aiSubscription/watchStore.ts 한 곳):
+--   · 보고 줄 넣기 = insert(day = 오늘 한국 날짜). **23505(같은 날 줄이 이미 있음) = 다른 깨움이 맡음** → 그 줄의 글·구간은 덮지 않음.
+--     11:40 은 그 줄이 아직 차지 안 됐을 때(mode 'on' · sent_at null · kakao_error '')만 차지를 시도(멈춤 알림 C2 와 같은 결).
+--     upsert·update 로 그날 줄의 구간·글·건수를 덮어쓰지 말 것(덮으면 하루 한 통·구간 이어짐이 깨짐).
+--   · 새 영수증이 0건이면 **줄을 넣지 않음**(until_at 이 안 움직여 다음 보고가 같은 구간부터 다시 봄 — 설계 N3).
+--   · 다음 구간 시작(since_at) = 가장 늦은 줄(order by day desc limit 1)의 until_at, 줄이 하나도 없으면 그날 한국 00:00.
+--     읽기 = created_at > since_at and created_at <= until_at (구간 (since, until] — 경계 영수증이 두 번 안 나가게) · state 가 void 아님.
+--     until_at = 깨운 시각 − 5분(watchConfig.ts AI_REPORT_GRACE_MIN — 설계 N13·R7), 줄을 만들 때 한 번 정하고 안 바꿈.
+--     created_at 은 넣은 트랜잭션의 시작 시각이라, 읽는 순간 아직 커밋되지 않은 줄이 이미 지나간 구간에 떨어지면 영영 빠짐 → 5분 여유(그 안의 것은 다음 보고로).
+--   · 기본값을 **일부러 안 둔** 칸(빼먹으면 23502): day · mode · receipt_count · since_at · until_at · message · room.
+--     글자 칸(kakao_error·kakao_confirmed_by)에 null 을 보내면 23502 → ''.
+--   · 칸끼리 짝(검사 — 어기면 23514):
+--       receipt_count 1~500 · until_at > since_at · message 1~1,000자(그리고 '@' 없음) · room 1~60자
+--       카톡 칸(sent_at · kakao_tried_at · kakao_error · kakao_confirmed_at · kakao_confirmed_by)은 **mode 'on' 줄에만** — 시험(test) 줄은 늘 비움
+--       [확인함](kakao_confirmed_at)은 sent_at 이 있는 줄에만 · 확인한 사람 이름(kakao_confirmed_by)은 kakao_confirmed_at 이 있을 때만
+--       (이름 없이 [확인함]은 됨 — 74번 confirmAiWatch 가 이름 빈칸('')을 허용하므로 같게 둠)
+--       kakao_error 는 우리 code 만(소문자·숫자·밑줄 40자 — watchStore safeCode 와 같은 길이)
+--   · 카톡 한 길 = deliverAiReportKakao(watchStore.ts — deliverAiWatchKakao 와 같은 규칙):
+--       차지 = update … set sent_at = now(), kakao_tried_at = now(), kakao_error = 'in_flight'
+--              where day = 그날 and sent_at is null and mode = 'on' and kakao_error = '' and room = 지금 방 글자   → 1줄 = 내가 보냄 / 0줄 = 이미 보냄
+--       → outbox 1번 → 확실한 거절(408 뺀 4xx·키 없음)만 **내가 차지한 값일 때** sent_at 을 되돌림 · 시간 초과·끊김·5xx 는 '모름'(uncertain_*)
+--       · 자동 재시도 0 · 다시 보내기는 저장된 message 그대로.
+--   · [확인함] = update … set kakao_error = '', kakao_confirmed_at = now(), kakao_confirmed_by = 이름(20자, 빈칸 가능)
+--              where day = 그날 and mode = 'on' and sent_at is not null and updated_at = 화면이 본 값(DB 문자열 그대로).
+--   · message 는 넣기 전에 앱이 '@'·1,000자를 먼저 봄(DB 거절은 마지막 울타리 — 거절되면 그날 보고가 안 남음).
+--   · 새 표에 delete 를 쓰는 코드를 만들지 말 것(권한도 없음 — 42501).
+--
+-- 되돌리기(롤백) — 이 블록 맨 끝의 **실행 금지 예시**를 보세요. 보통은 앱 스위치(watchConfig.ts AI_REPORT_MODE = 'off' 한 줄 커밋)로 충분합니다
+--   (②단계가 표를 안 읽음 — 깨움·멈춤 점검은 그대로).
+-- ==================================================================
+
+
+-- ------------------------------------------------------------------
+-- D 먼저 확인 — 아무것도 바꾸기 전에(쉬운 말로 멈춤, 읽기만 — 표 안의 줄은 안 읽음)
+--   (가) 48번: 영수증 표(it_ai_receipts)가 표로 있나
+--   (나) updated_at 함수가 있고 다른 파일들과 같은 내용인가(새 표 트리거가 씀 — 이 블록은 함수를 다시 만들지 않음)
+--   (다) 새 표 이름이 표가 아닌 것(뷰 등)으로 있나 · 새 표가 이미 있으면 칸 모양(종류·not null·기본값 있음/없음)·기본 열쇠(day)
+--   (라) 열쇠 이름이 다른 것에 쓰였나 · 아래에서 "지우고 다시 만들" 검사 이름이 검사 아닌 것에 쓰였나
+--   처음 실행이면 (다)의 "이미 있으면"은 건너뜀. 다시 실행이면 이 블록이 만든 모양이라 늘 통과(나중 블록이 칸을 더해도 통과).
+-- ------------------------------------------------------------------
+do $$
+declare
+  bad     text;
+  rk      "char";
+  fn_ret  oid;
+  fn_lang text;
+  fn_src  text;
+begin
+  -- (가) 48번 — 영수증 표
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ai_receipts');
+  if rk is null or rk not in ('r', 'p') then
+    raise exception 'AI 구독 결제 영수증 표(it_ai_receipts)가 아직 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행한 뒤 블록 D 를 실행해 주세요(IT 웹앱 Supabase 가 맞는지도 확인). 아무것도 바꾸지 않았어요.';
+  end if;
+
+  -- (나) updated_at 함수
+  select p.prorettype, l.lanname, p.prosrc
+    into fn_ret, fn_lang, fn_src
+    from pg_proc p
+    join pg_language l on l.oid = p.prolang
+   where p.oid = to_regprocedure('public.set_updated_at()');
+
+  if fn_src is null then
+    raise exception 'updated_at 함수(public.set_updated_at)가 없어요 — 이 파일 본문(순서표 48번)을 먼저 실행한 뒤 블록 D 를 실행해 주세요. 아무것도 바꾸지 않았어요.';
+  end if;
+  if fn_ret <> 'trigger'::regtype
+     or fn_lang <> 'plpgsql'
+     or regexp_replace(lower(fn_src), '\s', '', 'g') <> 'beginnew.updated_at=now();returnnew;end;' then
+    raise exception 'updated_at 함수(public.set_updated_at)가 다른 파일들과 다른 내용으로 바뀌어 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (다) 새 표 — 같은 이름이 표가 아닌 것으로 · 이미 있으면 모양
+  rk := null;
+  select c.relkind into rk from pg_class c where c.oid = to_regclass('public.it_ai_report_sends');
+  if rk is not null and rk not in ('r', 'p') then
+    raise exception 'it_ai_report_sends 이(가) 표가 아닌 것(뷰 등)으로 이미 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  if rk is not null then
+    bad := null;
+    select string_agg(
+             w.col || coalesce(
+               ' (지금: ' || format_type(a.atttypid, a.atttypmod)
+                 || case when a.attnotnull then ' not null' else '' end
+                 || case when a.atthasdef then ' default' else '' end || ')',
+               ' (칸 없음)'),
+             ', ' order by w.ord)
+      into bad
+      from (values
+        ( 1, 'day',                'date',                     true,  false),
+        ( 2, 'mode',               'text',                     true,  false),
+        ( 3, 'receipt_count',      'integer',                  true,  false),
+        ( 4, 'since_at',           'timestamp with time zone', true,  false),
+        ( 5, 'until_at',           'timestamp with time zone', true,  false),
+        ( 6, 'message',            'text',                     true,  false),
+        ( 7, 'room',               'text',                     true,  false),
+        ( 8, 'sent_at',            'timestamp with time zone', false, false),
+        ( 9, 'kakao_tried_at',     'timestamp with time zone', false, false),
+        (10, 'kakao_error',        'text',                     true,  true ),
+        (11, 'kakao_confirmed_at', 'timestamp with time zone', false, false),
+        (12, 'kakao_confirmed_by', 'text',                     true,  true ),
+        (13, 'created_at',         'timestamp with time zone', true,  true ),
+        (14, 'updated_at',         'timestamp with time zone', true,  true )
+      ) as w(ord, col, typ, nn, def)
+      left join pg_attribute a
+        on a.attrelid = to_regclass('public.it_ai_report_sends')
+       and a.attname = w.col
+       and a.attnum > 0
+       and not a.attisdropped
+     where a.attname is null
+        or format_type(a.atttypid, a.atttypmod) <> w.typ
+        or a.attnotnull <> w.nn
+        or a.atthasdef  <> w.def;
+
+    if bad is not null then
+      raise exception '새 결제 보고 기록 표(it_ai_report_sends)가 이미 다른 모양으로 있어요 — 칸: % — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+    end if;
+
+    -- 기본 열쇠 = day(하루 한 줄 — "카톡 하루 한 통"이 이것에 기댐)
+    if not exists (
+         select 1 from pg_constraint c
+           join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'day' and a.attnum > 0 and not a.attisdropped
+          where c.conrelid = to_regclass('public.it_ai_report_sends') and c.contype = 'p'
+            and c.conname = 'it_ai_report_sends_pkey' and c.conkey = array[a.attnum]) then
+      raise exception '새 결제 보고 기록 표(it_ai_report_sends)에 기본 열쇠(day)가 없거나 모양이 달라요 — 하루 한 통을 못 지켜요. 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+    end if;
+  end if;
+
+  -- (라-1) 열쇠 이름: 있으면 그 표의 색인이어야 함(표가 없는데 이 이름이 있으면 다른 것)
+  if to_regclass('public.it_ai_report_sends_pkey') is not null
+     and not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.it_ai_report_sends_pkey')
+                        and i.indrelid   = to_regclass('public.it_ai_report_sends')) then
+    raise exception 'it_ai_report_sends_pkey 라는 이름이 이미 다른 것에 쓰여 있어요 — 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.';
+  end if;
+
+  -- (라-2) 검사 이름이 검사 아닌 종류로 쓰였으면 멈춤(아래 drop constraint if exists 가 그것을 지우지 않게)
+  bad := null;
+  select string_agg(k.conname, ', ' order by k.conname)
+    into bad
+    from pg_constraint k
+   where k.conrelid = to_regclass('public.it_ai_report_sends')
+     and k.contype <> 'c'
+     and k.conname in (
+       'it_ai_report_sends_mode_values',
+       'it_ai_report_sends_count_range',
+       'it_ai_report_sends_window_order',
+       'it_ai_report_sends_message_len',
+       'it_ai_report_sends_message_no_at',
+       'it_ai_report_sends_room_len',
+       'it_ai_report_sends_kakao_only_on',
+       'it_ai_report_sends_kakao_error_form',
+       'it_ai_report_sends_kakao_confirmed_by_len',
+       'it_ai_report_sends_confirm_has_sent',
+       'it_ai_report_sends_confirm_by_needs_at');
+
+  if bad is not null then
+    raise exception '새 결제 보고 기록 표에 검사 이름과 같은 이름의 다른 제약(열쇠·연결 등)이 있어요 — %: 아무것도 바꾸지 않았어요. 팀장에게 알려 주세요.', bad;
+  end if;
+end
+$$;
+
+
+-- ------------------------------------------------------------------
+-- D-① 보고 기록 — 보고한 날(한국) 하루 = 한 줄. **하루 한 줄 = 카톡 하루 한 통의 열쇠**(10:40·11:40 두 번 깨워도 둘째는 23505).
+--    새 영수증이 0건이면 줄을 안 넣음(until_at 이 안 움직임). 진짜 삭제 없음(service_role 에 지우기 권한 없음).
+-- ------------------------------------------------------------------
+create table if not exists public.it_ai_report_sends (
+  day                 date not null
+                      constraint it_ai_report_sends_pkey primary key,  -- 보고한 날(한국 날짜). 기본값 없음 — 앱이 오늘(한국)을 넣음
+  mode                text not null,                      -- 그때 스위치 AI_REPORT_MODE: test(판정·"보냈을 글"만 — 카톡 안 감) · on(카톡까지). 기본값 없음
+  receipt_count       integer not null,                   -- 이번 보고에 든 새 영수증 수(1~500 — 0건이면 줄을 안 만듦). 기본값 없음
+  since_at            timestamptz not null,               -- 이번 보고가 다룬 구간 시작(이 시각은 안 듦) = 지난 줄의 until_at, 첫 보고는 그날 한국 00:00. 기본값 없음
+  until_at            timestamptz not null,               -- 구간 끝(이 시각까지 듦) — 다음 보고는 여기부터. 영수증 created_at 기준. 기본값 없음
+  message             text not null,                      -- 보낸(보낼) 카톡 글 그대로(1~1,000자, '@' 금지 — 메일 주소 막기). 시험이면 "보냈을 글". 기본값 없음
+  room                text not null,                      -- 그때 카톡 방 글자(1~60자 — 상수를 나중에 바꿔도 어디로 갔는지 남음). 기본값 없음
+  sent_at             timestamptz,                        -- 카톡 차지 = 보냄(sent_at is null 조건부). on 줄에만. 차지 뒤 다시 안 씀
+  kakao_tried_at      timestamptz,                        -- 마지막으로 outbox 에 넣으려 한 때(on 줄에만)
+  kakao_error         text not null default '',           -- '' | in_flight · uncertain_timeout · uncertain_disconnected · uncertain_http_5xx · uncertain_unknown ·
+                                                          --   rejected_no_key · rejected_http_4xx · revert_failed (소문자·숫자·밑줄 40자 — 쉬운 말은 화면이 코드로)
+  kakao_confirmed_at  timestamptz,                        -- "갔는지 모름"을 사람이 카톡방을 보고 [확인함](sent_at 이 있어야 — 검사)
+  kakao_confirmed_by  text not null default '',           -- [확인함] 누른 사람(20자 — 본인 확인 아님, 빈칸 가능)
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()  -- 트리거가 모든 update 에서 갱신([확인함] 동시 수정 확인용 — DB 문자열 그대로 비교)
+);
+
+
+-- ------------------------------------------------------------------
+-- D 검사 — DO 블록 하나 = 한 트랜잭션(틈 없음, 중간에 실패하면 전부 원래대로). 글자 수는 char_length(한글 한 글자 = 1).
+--   기존 표(it_ai_receipts·it_ai_auto_watch 등)의 검사는 하나도 안 건드림. 값 목록·한도를 바꾸면 이 블록을 고쳐 다시 실행 — 앱 상수(lib/aiSubscription/watchConfig.ts)와 같이.
+-- ------------------------------------------------------------------
+do $$
+begin
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_mode_values;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_mode_values
+    check (mode in ('test', 'on'));
+
+  -- 0건이면 줄을 안 만듦 → 1 이상. 위는 한 번에 넉넉히 500(하루에 그만큼 들어올 일은 없음 — 숫자가 터무니없으면 거절)
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_count_range;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_count_range
+    check (receipt_count between 1 and 500);
+
+  -- 구간 (since_at, until_at] — 끝이 시작보다 뒤(같거나 거꾸로면 빈 구간·뒤집힌 구간)
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_window_order;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_window_order
+    check (until_at > since_at);
+
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_message_len;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_message_len
+    check (char_length(message) between 1 and 1000);
+
+  -- 카톡 글에 '@' 금지 — 메일 주소가 여러 사람이 보는 카톡방에 새지 않게(74번 it_ai_auto_watch_message_no_at 과 같은 결, 설계 N7)
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_message_no_at;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_message_no_at
+    check (strpos(message, '@') = 0);
+
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_room_len;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_room_len
+    check (char_length(room) between 1 and 60);
+
+  -- 카톡 칸(보냄·시도·오류 code·[확인함])은 on 줄에만 — 시험(test) 줄은 늘 비움(시험 모드가 카톡방에 새지 않게. 74번 kakao_only_on_alert 와 같은 결)
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_kakao_only_on;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_kakao_only_on
+    check (mode = 'on'
+           or (sent_at is null and kakao_tried_at is null and kakao_error = ''
+               and kakao_confirmed_at is null and kakao_confirmed_by = ''));
+
+  -- 우리 code 만(소문자·숫자·밑줄 40자 — watchStore safeCode 와 같은 길이) — 카톡 글·방 이름·outbox 오류 글이 못 들어가게
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_kakao_error_form;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_kakao_error_form
+    check (kakao_error ~ '^[a-z0-9_]{0,40}$');
+
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_kakao_confirmed_by_len;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_kakao_confirmed_by_len
+    check (char_length(kakao_confirmed_by) <= 20);
+
+  -- [확인함]은 보낸 줄에만
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_confirm_has_sent;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_confirm_has_sent
+    check (kakao_confirmed_at is null or sent_at is not null);
+
+  -- 확인한 사람 이름은 [확인함] 시각이 있을 때만(이름만 남은 줄 금지). 거꾸로(시각만 · 이름 '')는 허용 — 74번 [확인함]이 빈 이름을 받으므로 같게
+  alter table public.it_ai_report_sends drop constraint if exists it_ai_report_sends_confirm_by_needs_at;
+  alter table public.it_ai_report_sends add constraint it_ai_report_sends_confirm_by_needs_at
+    check (kakao_confirmed_by = '' or kakao_confirmed_at is not null);
+end
+$$;
+
+-- 색인은 기본 열쇠(day)로 충분 — 1년에 많아야 365줄, 가장 늦은 줄 = order by day desc limit 1.
+
+
+-- D updated_at 자동 갱신 — 본문과 같은 함수(맨 앞 확인에서 내용이 같은지 봤음 — 이 블록은 함수를 다시 만들지 않음)
+drop trigger if exists it_ai_report_sends_set_updated_at on public.it_ai_report_sends;
+create trigger it_ai_report_sends_set_updated_at
+  before update on public.it_ai_report_sends
+  for each row execute function public.set_updated_at();
+
+
+-- ------------------------------------------------------------------
+-- D 보안: RLS 켜고 정책은 만들지 않음 + anon·authenticated 권한 회수 → 서버(관리자 키)로만(이 파일의 다른 표와 같은 방식).
+--   진짜 삭제 없음 → service_role 도 전부 거둔 뒤 select·insert·update 만 다시 줌(delete·truncate 없음 — 74번 점검 기록 표와 같은 방식).
+--   (Supabase 는 public 스키마의 새 표에 anon·authenticated·service_role 권한을 저절로 주므로 글자로 거둠.)
+-- ------------------------------------------------------------------
+alter table public.it_ai_report_sends enable row level security;
+
+revoke all on table public.it_ai_report_sends from anon, authenticated, service_role;
+
+grant select, insert, update on table public.it_ai_report_sends to service_role;
+
+
+-- 표·칸 설명(Supabase Table Editor 에 보임)
+comment on table  public.it_ai_report_sends                    is 'AI 구독 결제 — 새 결제 카톡 보고 하루 한 줄(= 카톡 하루 한 통의 열쇠). 몇 건·다룬 구간(since, until]·보낸 글·방·카톡 차지·[확인함]. 다음 보고는 가장 늦은 줄의 until_at 부터. 진짜 삭제 없음. lib/aiSubscription/watchStore.ts 만 읽고 씀. 서버만';
+comment on column public.it_ai_report_sends.day                is '보고한 날(한국 날짜) — 기본 열쇠. 같은 날 두 번째 넣기는 23505 → 그 줄 글·구간은 안 덮음';
+comment on column public.it_ai_report_sends.mode               is '그때 스위치 — test(판정·"보냈을 글"만, 카톡 칸 늘 비움) · on(카톡까지)';
+comment on column public.it_ai_report_sends.receipt_count      is '이번 보고에 든 새 영수증 수(1~500). 0건이면 줄을 안 만듦';
+comment on column public.it_ai_report_sends.since_at           is '다룬 구간 시작(이 시각은 안 듦) — 지난 줄의 until_at, 첫 보고는 그날 한국 00:00. it_ai_receipts.created_at 기준';
+comment on column public.it_ai_report_sends.until_at           is '다룬 구간 끝(이 시각까지 듦) — 다음 보고의 since_at. 영수증을 읽기 전에 앱이 정함';
+comment on column public.it_ai_report_sends.message            is '보낸(보낼) 카톡 글 그대로(1,000자) — 메일 주소(@)·메일 제목·카드·영수증 번호·사람 이름 금지(금액은 사용자 허락). 로그·응답에 싣지 말 것';
+comment on column public.it_ai_report_sends.room               is '그때 카톡 방 글자(lib/aiSubscription/watchConfig.ts AI_REPORT_ROOM)';
+comment on column public.it_ai_report_sends.sent_at            is '카톡 차지 = 보냄(is null 조건부, on 줄에만). 확실한 거절 + 내가 차지한 값일 때만 되돌림';
+comment on column public.it_ai_report_sends.kakao_error        is '우리 code 만(소문자·숫자·밑줄 40자) — in_flight · uncertain_* · rejected_* · revert_failed. 카톡 글·outbox 오류 글 금지';
+comment on column public.it_ai_report_sends.kakao_confirmed_at is '"갔는지 모름"을 사람이 카톡방을 보고 [확인함] — sent_at 이 있어야(검사)';
+comment on column public.it_ai_report_sends.kakao_confirmed_by is '[확인함] 누른 사람(20자, 빈칸 가능) — 본인 확인 아님, 권한 판단에 쓰지 말 것';
+
+notify pgrst, 'reload schema';
+
+
+-- ------------------------------------------------------------------
+-- D 확인(읽기만 — 사람이 보는 표, 표 안의 줄은 안 읽음). 세 줄 다 아래처럼 나오면 끝:
+--   표 it_ai_report_sends → '있음 · RLS 켬 · 정책 0 · 서버 권한 INSERT, SELECT, UPDATE'(DELETE 없음)
+--   검사                   → '11개'
+--   트리거                 → '있음'
+-- ------------------------------------------------------------------
+select '표' as "무엇",
+       'it_ai_report_sends' as "이름",
+       coalesce((select '있음 · RLS ' || case when c.relrowsecurity then '켬' else '꺼짐(팀장에게)' end
+                        || ' · 정책 ' || (select count(*) from pg_policy p where p.polrelid = c.oid)
+                        || ' · 서버 권한 ' || coalesce((select string_agg(e.privilege_type, ', ' order by e.privilege_type)
+                                                       from aclexplode(c.relacl) e
+                                                       join pg_roles ro on ro.oid = e.grantee
+                                                      where ro.rolname = 'service_role'), '없음')
+                   from pg_class c
+                  where c.oid = to_regclass('public.it_ai_report_sends')), '없음') as "상태"
+union all
+select '검사', 'it_ai_report_sends_*',
+       (select count(*) from pg_constraint k
+         where k.conrelid = to_regclass('public.it_ai_report_sends') and k.contype = 'c') || '개'
+union all
+select '트리거', 'it_ai_report_sends_set_updated_at',
+       case when exists (select 1 from pg_trigger g
+                          where g.tgrelid = to_regclass('public.it_ai_report_sends')
+                            and g.tgname = 'it_ai_report_sends_set_updated_at' and not g.tgisinternal) then '있음' else '없음' end;
+
+
+-- ------------------------------------------------------------------
+-- 끄기·되돌리기 — **실행 금지: 예시입니다.** 필요할 때 팀장이 확인하고(지우는 것은 sql-review 를 거쳐) 그 줄만.
+--   보통은 앱 스위치(lib/aiSubscription/watchConfig.ts AI_REPORT_MODE = 'off' 커밋)로 충분합니다 — ②단계가 표를 안 읽음(깨움·멈춤 점검은 그대로).
+--   표 지우기 — 앱을 새 결제 보고 전 판으로 되돌린 뒤에만:
+--     !! 지우면 날마다의 보고 기록(언제 몇 건·다룬 구간·보낸 글·[확인함])이 영구히 사라지고, 다시 만들면 첫 보고가 그날 한국 00:00 부터라
+--        지운 때까지 보고 안 된 영수증은 카톡으로 안 나갑니다(영수증 자체는 그대로 — 화면에는 다 있음). !!
+--     drop table if exists public.it_ai_report_sends;
+--     notify pgrst, 'reload schema';
+--   깨움 일(it-ai-auto-watch)·Vault 값·확장은 74번·공지 예약이 같이 쓰므로 건드리지 않습니다.
+--
+-- 잘 돌았는지 볼 때(읽기만 — 예시, 필요할 때만. 카톡 글(message)은 금액이 들어 있어 안 뽑음):
+--   select day, mode, receipt_count, since_at, until_at, sent_at, kakao_error, kakao_confirmed_at from public.it_ai_report_sends order by day desc limit 7;
+-- ------------------------------------------------------------------

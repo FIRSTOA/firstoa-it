@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { confirmAiWatchKakao, saveAutoBox } from '@/app/ai-subscription/autoActions';
+import { confirmAiReportKakao, confirmAiWatchKakao, saveAutoBox } from '@/app/ai-subscription/autoActions';
 import {
   AI_AUTO_WHY_TEXT,
   AI_BOX_ALIAS_MAX,
@@ -10,6 +10,7 @@ import {
   type AiAutoRun,
   type AiAutoStatus,
   type AiAutoTone,
+  type AiReportView,
   type AiWatchLine,
   type AiWatchView,
 } from '@/lib/aiSubscription/autoTypes';
@@ -174,6 +175,64 @@ function WatchLines({ watch, onChanged }: { watch: AiWatchView; onChanged: () =>
   );
 }
 
+/**
+ * 새 결제 카톡 보고 한 줄(설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md N12) — "새 결제 카톡 보고(시험 — 카톡 안 감): 오늘 10:40 — 2건 …".
+ * 글·색은 서버(reportKakao.reportView)가 만든 것 그대로. 카톡이 갔는지 모를 때만 [확인함](outbox 안 부름 — 카톡방을 보고 누름).
+ * 시험이면 "보냈을 글", 켜졌으면 "보낸 글"을 접어 둠. 새 CSS 없음(멈춤 알림 줄과 같은 .ais-* 만).
+ */
+function ReportLine({ report, onChanged }: { report: AiReportView; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+
+  async function confirm() {
+    const c = report.confirm;
+    if (!c || busy) return;
+    if (!window.confirm('새 결제 보고 카톡방에 글이 왔는지 보셨나요?\n왔으면 [확인]을 눌러 주세요. 안 왔으면 [취소]를 누르고, 아래 글을 복사해 직접 붙여 넣어 주세요.')) return;
+    setBusy(true);
+    setNote(null);
+    const r = await callAction(() => confirmAiReportKakao({ day: c.day, expectedUpdatedAt: c.updatedAt, by: typedBy() }), '확인했는지 알 수 없어요');
+    setBusy(false);
+    if (!r.ok) {
+      setNote({ tone: 'bad', text: r.error });
+      return;
+    }
+    setNote({ tone: 'good', text: '✓ 확인했어요.' });
+    await onChanged();
+  }
+
+  const l = report.line;
+  return (
+    <>
+      <ul className="ais-auto-alerts" aria-label="새 결제 카톡 보고">
+        <li className={`ais-box tone-${l.tone}`}>
+          <div className="ais-box-main">
+            <span className="ais-box-mark" aria-hidden="true">
+              {WATCH_MARK[l.tone]}
+            </span>
+            <span className="ais-box-text">{l.text}</span>
+            {report.confirm ? (
+              <button type="button" className="ais-box-edit" disabled={busy} onClick={() => void confirm()}>
+                {busy ? '확인하는 중…' : '확인함'}
+              </button>
+            ) : null}
+          </div>
+          {note ? (
+            <p className={`ais-help ${note.tone === 'bad' ? 'ais-bad' : 'ais-ok'}`} role={note.tone === 'bad' ? 'alert' : 'status'}>
+              {note.text}
+            </p>
+          ) : null}
+        </li>
+      </ul>
+      {report.message ? (
+        <details className="ct-details ais-runsbox">
+          <summary>{report.mode === 'on' ? '새 결제 보고 카톡 글 보기' : '새 결제 보고 — 보냈을 카톡 글 보기(시험 — 카톡은 안 갔어요)'}</summary>
+          <pre className="ais-pre">{report.message}</pre>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
 /** 실행 한 줄의 구분 — 실패·멈춤·통째로 남김이 '저장'으로 보이지 않게 */
 function runBadge(r: AiAutoRun): { cls: string; text: string } {
   if (r.status === 'failed') return { cls: 'tone-bad', text: '실패' };
@@ -294,6 +353,7 @@ export default function AutoStatusBar({
         </ul>
       ) : null}
       {status.watch ? <WatchLines watch={status.watch} onChanged={onChanged} /> : null}
+      {status.report ? <ReportLine report={status.report} onChanged={onChanged} /> : null}
       {live.length > 0 ? (
         <>
           {okCount > 0 && missedCount > 0 ? <p className="ais-only-m ais-auto-okcount">{okCount}곳은 다 봤어요</p> : null}

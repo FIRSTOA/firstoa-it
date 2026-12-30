@@ -12,6 +12,7 @@ import 'server-only';
  */
 import { AI_FX_TABLE, AI_IMPORT_BATCHES_TABLE, AI_RECEIPTS_TABLE, createAdminClient } from '@/lib/supabase/server';
 import type { AiInsertPlan, AiLookupPlan, AiUpdatePlan } from './dedup';
+import type { AiReportReceipt } from './reportKakao';
 import { AI_CHECK_REASONS } from './types';
 import type {
   AiBatchCounts,
@@ -583,5 +584,34 @@ export async function readSumRows(from: string, to: string): Promise<AiSumRow[]>
     krwActual: numOrNull(r.krw_actual),
     seats: null,
     cardLast4: '',
+  }));
+}
+
+// ───────── 새 결제 카톡 보고(필요한 칸만) ─────────
+
+/**
+ * 들어온 때(created_at)가 [sinceAt, untilAt] 인 영수증(뺀 줄 빼고) — 새 결제 카톡 보고(설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md N2·R9).
+ * **경계를 포함해 넉넉히 읽고**, (since, until] 판정은 reportKakao.inReportWindow 한 곳이 함(R6). 1000줄 넘어도 끝까지.
+ * 메일 주소·제목·보낸 곳·카드·영수증 번호·메모·어사이드 원문(vendor_text)은 **안 읽음**(R18). product 는 종류 바로잡기(storedKind)에만 쓰고 안 돌려줌.
+ */
+export async function readReportRows(sinceAt: string, untilAt: string): Promise<AiReportReceipt[]> {
+  const sb = createAdminClient();
+  const rows = await readAll('새로 들어온 영수증 읽기', (a, b) =>
+    sb.from(AI_RECEIPTS_TABLE)
+      .select('id,created_at,state,vendor_key,kind,kind_override,product,paid_on,currency,total,krw_actual')
+      .gte('created_at', sinceAt).lte('created_at', untilAt).neq('state', 'void')
+      .order('created_at').order('id').range(a, b),
+  );
+  return rows.map((r) => ({
+    id: str(r.id),
+    createdAt: str(r.created_at), // DB 글자 그대로(µs 포함 — 구간 판정용)
+    state: str(r.state) as AiReceiptState,
+    vendorKey: str(r.vendor_key),
+    kind: storedKind(str(r.vendor_key), str(r.product), str(r.kind) as AiKind),
+    kindOverride: strOrNull(r.kind_override) as AiKind | null,
+    paidOn: ymd(r.paid_on) ?? '',
+    currency: str(r.currency),
+    total: numOrNull(r.total) ?? 0,
+    krwActual: numOrNull(r.krw_actual),
   }));
 }

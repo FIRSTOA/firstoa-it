@@ -43,3 +43,41 @@ export const AI_WATCH_MESSAGE_MAX = 1000;
 
 /** 로그 머리 — 뒤에는 code·건수·ms·outcome 만(별명·메일함 이름·글·방 글자 금지) */
 export const AI_WATCH_LOG = '[ai-watch]';
+
+// ═════════════════════════ 새 결제 카톡 보고(2026-12-30) ═════════════════════════
+// 설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md §0 N5·N8·N13 · 검사실 조건 R7·R13·R15.
+// 같은 깨움(it-ai-auto-watch)이 멈춤 점검 다음에 돎. 판정·글 reportKakao.ts(순수) · 표·카톡 한 길 watchStore.ts · 한 번 돌기 reportRun.ts.
+
+/**
+ * 새 결제 보고 스위치 — **멈춤 알림 AI_WATCH_MODE 와 따로**(R13 — 하나를 켜고 끄는 것이 다른 하나를 안 바꿈).
+ * 'off' 보고 단계가 DB 도 안 읽음 · 'test' 판정과 "보냈을 글"만 보고 기록 표에 남김(카톡 안 감 — **이 값으로 배포**) · 'on' 카톡까지.
+ * **'on' 으로 올리는 커밋은 봇 초대·방 글자 확인 + 사용자 "켜" + integration-rules 뒤에만**(R14 — 그때 설명서·lib/releases.ts 의 "시험 중" 글도 같이).
+ * 비상 끄기 = 'off' 한 줄.
+ */
+export type AiReportMode = 'off' | 'test' | 'on';
+export const AI_REPORT_MODE: AiReportMode = 'test';
+
+/**
+ * 새 결제 보고를 넣는 카톡방 — **이 한 줄이 원본**(사용자가 준 글자 그대로 — 띄어쓰기까지. 사본 금지, R15).
+ * 멈춤 알림 방(AI_WATCH_ROOM = IT 공지방)과 **다른 방**(사용자 답 2026-12-30). 보고 줄의 room 칸에 그때 값을 적고, 카톡 차지 때 이 값과 다르면 안 보냄.
+ * 바꿀 때는 사용자에게 카톡에 보이는 글자를 다시 받고 봇 초대를 확인한 뒤.
+ */
+export const AI_REPORT_ROOM: string = '퍼스트전산 ERP 구축 TFT';
+
+/** 글에 영수증 줄을 이만큼까지(넘으면 `외 n건`) */
+export const AI_REPORT_LINES_MAX = 10;
+
+/**
+ * 보고 구간 끝 = 깨운 시각 − 이만큼(분) — N13·R7. 영수증 넣기는 트랜잭션 시작 시각이 created_at 이라, 늦게 커밋된 묶음이
+ * 이미 지나간 구간에 떨어져 **영영 빠지는** 일을 막음(Vercel 함수 60초라 5분이면 넉넉). 그 5분 안에 들어온 것은 다음 보고로.
+ */
+export const AI_REPORT_GRACE_MIN = 5;
+
+/** 카톡 글 최대 글자(DB 검사 it_ai_report_sends 와 같은 값) */
+export const AI_REPORT_MESSAGE_MAX = 1000;
+
+/** 한 줄에 적는 건수 상한(DB 검사 receipt_count 1~500) — 더 많으면 줄에는 이 값, 글에는 실제 건수 */
+export const AI_REPORT_COUNT_MAX = 500;
+
+/** 로그 머리 — 뒤에는 code·건수·ms·mode 만(금액·서비스 이름·글·id·구간 날짜·방 글자 금지 — R21) */
+export const AI_REPORT_LOG = '[ai-report]';

@@ -104,7 +104,8 @@ steps (no, label) as (
     (70, 'pcm_visits_schema.sql (PC 유지보수 점검 기록)'),
     (71, 'ops_report_schema.sql 블록 G (IT 운영 보고서 신규 업체 수동 등록 — 업체 정보 칸)'),
     (72, 'model_dict_schema.sql (모델 사전 — 앱에서 넣고 고치는 인치 표)'),
-    (74, 'ai_subscription_schema.sql 블록 C (AI 자동 받기 멈춤 카톡 — 점검 기록 표·로그인 끝 칸. 깨움 일은 블록 C 끝 확인 표로)')
+    (74, 'ai_subscription_schema.sql 블록 C (AI 자동 받기 멈춤 카톡 — 점검 기록 표·로그인 끝 칸. 깨움 일은 블록 C 끝 확인 표로)'),
+    (75, 'ai_subscription_schema.sql 블록 D (AI 새 결제 카톡 보고 — 보고 기록 표)')
 ),
 -- 번호마다 그 SQL 이 만드는 대상. kind: fn 함수 · table 표 · col 칸 · idx 색인 · con 제약(검사·열쇠·연결) ·
 --   con_has 제약 내용에 needle 글자가 있어야 함(값 목록을 넓힌 블록) · trg 트리거 · ext 확장(tbl 없음, item = 확장 이름)
@@ -987,7 +988,21 @@ want (no, kind, tbl, item, needle) as (
     (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_kakao_error_form',         null),
     (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_kakao_confirmed_by_len',   null),
     (74, 'con',   'it_ai_auto_watch',        'it_ai_auto_watch_confirm_has_sent',         null),
-    (74, 'trg',   'it_ai_auto_watch',        'it_ai_auto_watch_set_updated_at',           null)
+    (74, 'trg',   'it_ai_auto_watch',        'it_ai_auto_watch_set_updated_at',           null),
+    -- 75 ai_subscription_schema.sql 블록 D (새 결제 카톡 보고 — 새 표 하나. 검사는 DO 블록으로 더해서 하나씩. 새 cron 일 없음 — 74번 깨움을 같이 씀)
+    (75, 'table', 'it_ai_report_sends',      null,                                        null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_mode_values',            null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_count_range',            null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_window_order',           null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_message_len',            null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_message_no_at',          null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_room_len',               null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_kakao_only_on',          null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_kakao_error_form',       null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_kakao_confirmed_by_len', null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_confirm_has_sent',       null),
+    (75, 'con',   'it_ai_report_sends',      'it_ai_report_sends_confirm_by_needs_at',    null),
+    (75, 'trg',   'it_ai_report_sends',      'it_ai_report_sends_set_updated_at',         null)
 ),
 -- 대상마다 있나 없나(카탈로그만 — 표 안의 줄은 안 읽음)
 eval as (

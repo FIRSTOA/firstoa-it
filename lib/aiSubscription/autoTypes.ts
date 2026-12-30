@@ -7,7 +7,7 @@
  */
 import type { AiAutoMode } from './autoConfig';
 import type { AiSignal } from './outlookTypes';
-import type { AiWatchMode } from './watchConfig';
+import type { AiReportMode, AiWatchMode } from './watchConfig';
 import { AI_CHECK_REASON_TEXT } from './types';
 import type { AiActionResult, AiCheckReason, AiMailbox, AiParsedBatch, AiParsedRow, AiReceiptClean } from './types';
 
@@ -230,6 +230,11 @@ export type AiAutoStatus = {
   watch: AiWatchView | null;
   /** 어사이드가 마지막으로 넣을 때의 IT 웹앱 로그인 끝 시각(ISO) — null = 모름 */
   sessionUntil: string | null;
+  /**
+   * 새 결제 카톡 보고 한 줄(reportKakao.reportView) — **로그인 대시보드 전용**(전용 화면·그 액션 답에는 싣지 않음 — R21).
+   * null = 못 읽음(화면은 줄을 숨김). 설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md N12.
+   */
+  report: AiReportView | null;
 };
 export type AiAutoStatusResult = AiActionResult<{ status: AiAutoStatus }>;
 
@@ -255,6 +260,25 @@ export type AiWatchView = {
 /** 6) confirmAiWatchKakao — 카톡이 '갔는지 모름'일 때 사람이 카톡방을 보고 누름(outbox 안 부름). expectedUpdatedAt = AiWatchView.confirm.updatedAt 그대로 */
 export type AiWatchConfirmInput = { day: string; expectedUpdatedAt: string; by?: string };
 export type AiWatchConfirmResult = AiActionResult<{ day: string }>;
+
+// ═════════════════════════ 새 결제 카톡 보고 ═════════════════════════
+
+/** 대시보드 자동 받기 상자의 한 줄 + [확인함] — 글은 reportKakao.reportView 한 곳에서 */
+export type AiReportView = {
+  mode: AiReportMode;
+  /** 보고 기록 표가 아직 없음(순서표 75번 전) */
+  noTable: boolean;
+  /** "새 결제 카톡 보고(시험 — 카톡 안 감): 오늘 10:40 — 2건 …" */
+  line: AiWatchLine;
+  /** 시험이면 보냈을 글 · 켜졌으면 보낸 글('' = 없음). 서버가 DB 값으로 만든 글(메일 주소·제목·카드·번호·메모 없음) */
+  message: string;
+  /** 갔는지 모름일 때만 — [확인함]에 그대로 돌려보낼 값 */
+  confirm: { day: string; updatedAt: string } | null;
+};
+
+/** 7) confirmAiReportKakao — 새 결제 보고 카톡이 '갔는지 모름'일 때 사람이 카톡방을 보고 누름(outbox 안 부름). expectedUpdatedAt = AiReportView.confirm.updatedAt 그대로 */
+export type AiReportConfirmInput = { day: string; expectedUpdatedAt: string; by?: string };
+export type AiReportConfirmResult = AiActionResult<{ day: string }>;
 
 /** 4) decideAutoHolds — 남겨 둠 [넣기](add)/[버리기](drop), 한 번에 100개까지. 한 줄이 실패해도 나머지는 함 */
 export type AiHoldDecideInput = { items: { id: string; expectedUpdatedAt: string }[]; action: 'add' | 'drop'; by?: string };

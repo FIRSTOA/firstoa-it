@@ -30,10 +30,12 @@ import type {
   AiHoldDecideInput,
   AiHoldDecideResult,
   AiHoldDecideRow,
+  AiReportConfirmInput,
+  AiReportConfirmResult,
   AiWatchConfirmInput,
   AiWatchConfirmResult,
 } from '@/lib/aiSubscription/autoTypes';
-import { confirmAiWatch, isWatchMissingTable } from '@/lib/aiSubscription/watchStore';
+import { confirmAiReport, confirmAiWatch, isReportMissingTable, isWatchMissingTable } from '@/lib/aiSubscription/watchStore';
 import { cleanText, cutText, maskSensitive } from '@/lib/aiSubscription/importParse';
 import { isAiMissingTable } from '@/lib/aiSubscription/store';
 import { AI_BY_MAX } from '@/lib/aiSubscription/types';
@@ -276,6 +278,29 @@ export async function confirmAiWatchKakao(input: AiWatchConfirmInput): Promise<A
   } catch (err) {
     if (isWatchMissingTable(err)) return fail('no_table', '멈춤 알림 표가 아직 없어요 — 순서표 74번 SQL 먼저 실행해 주세요.');
     console.warn(`[ai-watch] 확인함 실패 code=${codeOf(err)}`);
+    return say('error');
+  }
+}
+
+/**
+ * 7) 새 결제 카톡 보고 [확인함] — 카톡이 '갔는지 모름'일 때 사람이 보고 카톡방을 보고 누름(outbox 안 부름). 설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md N12 · R22.
+ * 첫 줄 requireUser + 같은 사이트 + 화면이 본 updated_at 그대로일 때만(그 사이 바뀌면 conflict). revalidatePath 없음.
+ * **전용 화면(/ai-subscription/auto)의 액션이 아님** — 그 화면 답에는 보고 글을 싣지 않음(R21).
+ */
+export async function confirmAiReportKakao(input: AiReportConfirmInput): Promise<AiReportConfirmResult> {
+  const u = await requireUser();
+  const g = await ready();
+  if (g !== 'ok') return say(g);
+  const day = typeof input?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : null;
+  const at = stamp(input?.expectedUpdatedAt);
+  if (!day || !at) return say('invalid');
+  try {
+    const ok = await confirmAiReport(day, at, nameOf(u, input.by));
+    console.info(`[ai-report] 확인함 code=${ok ? 'ok' : 'conflict'}`);
+    return ok ? { ok: true, day } : say('conflict');
+  } catch (err) {
+    if (isReportMissingTable(err)) return fail('no_table', '새 결제 보고 표가 아직 없어요 — 순서표 75번 SQL 먼저 실행해 주세요.');
+    console.warn(`[ai-report] 확인함 실패 code=${codeOf(err)}`);
     return say('error');
   }
 }

@@ -9,11 +9,12 @@ import { autoHealth, daysMissedOf } from './autoHealth';
 import { knownBoxes, lastFinished, lateFor, overdueServices, readDaysOf, readThrough } from './autoPeriod';
 import { countOpenHolds, listBoxes, listHolds, listRuns, readLastFinished, readLatestSessionUntil, readSignalsSince, type AiBoxRow, type AiHoldRow } from './autoStore';
 import { AI_AUTO_BOXES } from './autoTypes';
-import type { AiAutoBox, AiAutoBoxView, AiAutoHold, AiAutoRun, AiAutoStatus, AiAutoSummary, AiWatchView } from './autoTypes';
+import type { AiAutoBox, AiAutoBoxView, AiAutoHold, AiAutoRun, AiAutoStatus, AiAutoSummary, AiReportView, AiWatchView } from './autoTypes';
 import { watchView, type AiWatchRecord } from './autoWatch';
+import { reportView, type AiReportRecord } from './reportKakao';
 import { isAiMissingTable, listBatchRows, readExistingByIds, readHistoryRows } from './store';
-import { AI_WATCH_MODE, type AiWatchMode } from './watchConfig';
-import { isWatchMissingTable, readLatestWatch } from './watchStore';
+import { AI_REPORT_MODE, AI_WATCH_MODE, type AiReportMode, type AiWatchMode } from './watchConfig';
+import { isReportMissingTable, isWatchMissingTable, readLatestReport, readLatestWatch } from './watchStore';
 import type { AiBatchRow } from './types';
 import { addDaysYmd, addMonthsYmd } from '@/lib/contracts/renewal';
 
@@ -77,7 +78,7 @@ async function viewHolds(rows: readonly AiHoldRow[]): Promise<AiAutoHold[]> {
 const emptyStatus = (mode: AiAutoMode, today: string, noTable: boolean): AiAutoStatus => ({
   mode, noTable, today, promptVersion: AI_DAILY_PROMPT_VERSION,
   ...autoHealth({ mode, noTable, today, hour: 0, now: 0, runs: [], boxes: [], openHolds: 0, signals: [], overdue: [] }),
-  lastRun: null, runs: [], boxes: [], holds: [], openHolds: 0, overdue: [], watch: null, sessionUntil: null,
+  lastRun: null, runs: [], boxes: [], holds: [], openHolds: 0, overdue: [], watch: null, sessionUntil: null, report: null,
 });
 
 /**
@@ -109,6 +110,23 @@ async function watchPart(today: string, now: number): Promise<{ watch: AiWatchVi
 
 const codeOf = (err: unknown) => String((err as { code?: unknown } | null)?.code ?? 'exception').slice(0, 12);
 
+/**
+ * 새 결제 카톡 보고 한 줄(설계 docs/tasks/2026-12-30-ai-new-payment-kakao.md N12) — **던지지 않음**: 보고 표가 없으면 "SQL 75번 먼저" 줄,
+ * 그 밖에 못 읽으면 null(화면은 줄을 숨김). 'off' 면 표를 안 읽음. 홈 한 줄(loadAutoSummary)은 안 씀.
+ */
+async function reportPart(today: string, now: number): Promise<AiReportView | null> {
+  const mode: AiReportMode = AI_REPORT_MODE;
+  if (mode === 'off') return reportView({ mode, noTable: false, latest: null, today, now });
+  try {
+    const latest: AiReportRecord | null = await readLatestReport();
+    return reportView({ mode, noTable: false, latest, today, now });
+  } catch (err) {
+    if (isReportMissingTable(err)) return reportView({ mode, noTable: true, latest: null, today, now });
+    console.warn(`[ai-report] 상태 — 보고 줄 못 읽음 code=${codeOf(err)}`);
+    return null;
+  }
+}
+
 /** 대시보드 — 표가 없으면 noTable, 그 밖 DB 오류는 던짐. 꺼져 있어도 남겨 둔 줄은 보여 줌(정해야 하므로) */
 export async function loadAutoStatus(today: string, now: number = Date.now()): Promise<AiAutoStatus> {
   const mode: AiAutoMode = AI_AUTO_MODE;
@@ -117,7 +135,7 @@ export async function loadAutoStatus(today: string, now: number = Date.now()): P
       const rows = await listHolds();
       return { ...emptyStatus('off', today, false), holds: await viewHolds(rows), openHolds: await countOpenHolds() };
     }
-    const [runs, stored, batches, holdRows, openHolds, signals, history, watch] = await Promise.all([
+    const [runs, stored, batches, holdRows, openHolds, signals, history, watch, report] = await Promise.all([
       runsSince(addDaysYmd(today, -AI_AUTO_LOOKBACK_DAYS), mode),
       listBoxes(),
       listBatchRows({ limit: 1000, since: `${addDaysYmd(today, -AI_AUTO_LOOKBACK_DAYS)}T00:00:00+09:00` }),
@@ -126,6 +144,7 @@ export async function loadAutoStatus(today: string, now: number = Date.now()): P
       readSignalsSince(addDaysYmd(today, -SIGNAL_DAYS)),
       readHistoryRows(addMonthsYmd(today, -HISTORY_MONTHS)),
       watchPart(today, now),
+      reportPart(today, now),
     ]);
     const boxes = viewBoxes(today, mode, runs, stored, batches);
     const overdue = overdueServices(history, today).map((o) => ({ name: o.name, on: o.on }));
@@ -140,6 +159,7 @@ export async function loadAutoStatus(today: string, now: number = Date.now()): P
       overdue,
       watch: watch.watch,
       sessionUntil: watch.sessionUntil,
+      report,
     };
   } catch (err) {
     if (isAiMissingTable(err)) return emptyStatus(mode, today, true);
