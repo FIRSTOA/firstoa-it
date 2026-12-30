@@ -3,6 +3,46 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "6e82e10545",
+    "date": "2026-12-30",
+    "time": "19:04",
+    "subject": "업데이트 기록·CLAUDE.md — 재고 현황판 실재고 타일 · 품목 목록",
+    "crew": []
+  },
+  {
+    "hash": "2a3546e93f",
+    "date": "2026-12-30",
+    "time": "19:04",
+    "subject": "품목항목 — 첫 탭 '품목 목록' = IT 재고에 있는 모델",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "0c8570b225",
+    "date": "2026-12-30",
+    "time": "19:04",
+    "subject": "재고 현황판 — 실재고 조사로 본 대수를 구분코드 타일로",
+    "crew": [
+      "feature-planner",
+      "ui-designer",
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "36eb82db1e",
+    "date": "2026-12-30",
+    "time": "14:26",
+    "subject": "임대리스트 등록 — 비고에 업체명, 헷갈리던 점검 제목 고침",
+    "crew": [
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "c457842153",
     "date": "2026-12-30",
     "time": "11:55",
