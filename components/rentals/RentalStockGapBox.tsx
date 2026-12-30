@@ -15,6 +15,7 @@ import {
   canRegisterCategory,
   REGISTER_CATEGORY_TEXT,
   REGISTER_CONFIRM_TEXT,
+  registerDoneKeys,
   REGISTER_REMARK,
   type GapCategory,
   type GapElsewhere,
@@ -317,6 +318,8 @@ export default function RentalStockGapBox() {
   const [regError, setRegError] = useState('');
   const [coolUntil, setCoolUntil] = useState(0);
   const [now, setNow] = useState(0);
+  // 등록이 끝난 기기 — 화면에서만 목록에서 뺌(🔄 다시 점검 하면 비움). 서버 숫자 카드는 그대로예요.
+  const [doneKeys, setDoneKeys] = useState<Set<string>>(new Set());
 
   // 쿨다운 초읽기 — 이 상자를 접어도 상태는 그대로(컴포넌트가 살아 있는 동안)
   useEffect(() => {
@@ -357,6 +360,11 @@ export default function RentalStockGapBox() {
       const r = await registerRentalGapAssets({ keys, confirm: confirmText });
       if (r.ok) {
         setRegRes(r);
+        setDoneKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of registerDoneKeys(r.rows)) next.add(k);
+          return next;
+        });
         setSelected(new Set());
         setConfirmKeys(null);
         setConfirmText('');
@@ -387,6 +395,7 @@ export default function RentalStockGapBox() {
     if (busy || registering) return;
     setBusy(true);
     try {
+      setDoneKeys(new Set());
       setRead(await checkRentalStockGap());
     } catch {
       setRead({ ok: false, code: 'client', message: '점검을 못 했어요. 잠시 뒤 다시 눌러 주세요.' });
@@ -402,12 +411,16 @@ export default function RentalStockGapBox() {
 
   // 등록은 **한 번에 한 품목씩** — 품목 칩을 골랐고 그 품목이 등록할 수 있는 품목일 때만(전체 칩에서는 안내만)
   const canRegister = canRegisterCategory(filter);
+  // 방금 등록이 끝난 기기는 목록에서 바로 뺌 — 안 그러면 다음 100대를 고를 수가 없어요
+  const shownLines = useMemo(
+    () => (result ? result.missing.filter((l) => !(l.key && doneKeys.has(l.key))) : []),
+    [result, doneKeys],
+  );
+  const hiddenDone = result ? result.missing.length - shownLines.length : 0;
   const shownKeys = useMemo(
     () =>
-      result && canRegisterCategory(filter)
-        ? result.missing.filter((l) => l.category === filter && l.key).map((l) => l.key)
-        : [],
-    [result, filter],
+      canRegisterCategory(filter) ? shownLines.filter((l) => l.category === filter && l.key).map((l) => l.key) : [],
+    [shownLines, filter],
   );
   const selCount = selected.size;
   const tooMany = selCount > BATCH_MAX;
@@ -531,11 +544,15 @@ export default function RentalStockGapBox() {
                 </div>
               )}
               {regError && <div className="rg-band rg-band-red rg-pc-only">{regError}</div>}
-              {result.missing.length === 0 ? (
-                <div className="rg-none">IT재고에 줄이 없는 임대중 기기는 없어요.</div>
+              {shownLines.length === 0 ? (
+                <div className="rg-none">
+                  {hiddenDone > 0
+                    ? `보여 줄 기기를 다 등록했어요 — 위의 🔄 다시 점검 을 누르면 다음 기기가 나와요.`
+                    : 'IT재고에 줄이 없는 임대중 기기는 없어요.'}
+                </div>
               ) : (
                 <LineTable
-                  lines={result.missing}
+                  lines={shownLines}
                   filter={filter}
                   pick={canRegister ? { selected, onToggle: toggleKey, disabled: locked } : undefined}
                 />
@@ -553,6 +570,12 @@ export default function RentalStockGapBox() {
                     setConfirmKeys(retryKeys.slice(0, BATCH_MAX));
                   }}
                 />
+              )}
+              {hiddenDone > 0 && (
+                <div className="rg-note">
+                  방금 등록을 마친 <strong>{n(hiddenDone)}대</strong> 는 목록에서 뺐어요(화면에서만) — 위 <strong>숫자 카드</strong> 와
+                  남은 기기는 <strong>🔄 다시 점검</strong> 을 눌러야 새로 세어져요.
+                </div>
               )}
               {missingTotal > result.missing.length && (
                 <div className="rg-note">

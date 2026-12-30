@@ -465,6 +465,20 @@ export type RentalGapRegisterOk = {
 
 export type RentalGapRegisterResult = RentalGapRegisterOk | { ok: false; code: string; message: string };
 
+/**
+ * 등록이 끝난 열쇠 — 화면이 **목록에서 바로 빼는** 데 씁니다
+ * (2026-12-30 사용자 "100개는 목록에서 사라져야지 계속 있으면 다음꺼 어떻게 선택해").
+ *
+ * `created`(방금 만듦)·`exists`(이미 있음) 둘 다 IT재고에 줄이 있으니 뺍니다.
+ * `failed`·`unknown`·`left` 는 **남겨** 둡니다 — 다시 해야 하는 기기예요.
+ * 화면만 가리는 것이라 `🔄 다시 점검` 을 누르면 서버가 준 진짜 목록으로 돌아갑니다.
+ */
+export function registerDoneKeys(rows: readonly GapRegisterRow[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) if ((r.status === 'created' || r.status === 'exists') && r.key) out.push(r.key);
+  return out;
+}
+
 /** 결과 줄 → 상태별 수(화면·서버 공용) */
 export function countRegisterRows(rows: readonly GapRegisterRow[]): Record<GapRegisterStatus, number> {
   const counts: Record<GapRegisterStatus, number> = { created: 0, exists: 0, failed: 0, unknown: 0, left: 0 };
