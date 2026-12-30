@@ -3,6 +3,34 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "e050fc32f0",
+    "date": "2026-12-30",
+    "time": "20:14",
+    "subject": "업데이트 기록·CLAUDE.md — AI 자동 받기 멈춤 카톡 알림(시험)",
+    "crew": []
+  },
+  {
+    "hash": "dbe8774276",
+    "date": "2026-12-30",
+    "time": "20:14",
+    "subject": "AI 구독 결제 — 자동 받기가 멈추면 카톡으로 알리기(시험 모드 — 카톡 안 감)",
+    "crew": [
+      "feature-planner",
+      "db-schema",
+      "sql-review",
+      "integration-rules",
+      "developer",
+      "qa-checker"
+    ]
+  },
+  {
+    "hash": "d24fde847a",
+    "date": "2026-12-30",
+    "time": "20:01",
+    "subject": "커밋 기록 갱신(prebuild)",
+    "crew": []
+  },
+  {
     "hash": "dcc08ffba7",
     "date": "2026-12-30",
     "time": "19:59",
