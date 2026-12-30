@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { copyElementAsImage } from '@/lib/captureImage';
 import { buildDashboard } from '@/lib/aiSubscription/aggregate';
 import { formatOriginal, formatWon, wonOf } from '@/lib/aiSubscription/money';
 import { AI_PERIOD_LABEL, type AiPeriodKey, type AiServiceSummary, type AiSum } from '@/lib/aiSubscription/types';
@@ -13,6 +14,7 @@ import MonthBars from './MonthBars';
 import OutlookBox from './OutlookBox';
 import type { AiAutoData } from './useAiAuto';
 import type { AiSubData } from './useAiSubscription';
+import './aiReport.css';
 
 const PERIODS: AiPeriodKey[] = ['this', 'last', '3', '6', '12'];
 
@@ -56,6 +58,19 @@ export default function Dashboard({
   const [period, setPeriod] = useState<AiPeriodKey>('this');
   const d = useMemo(() => buildDashboard({ rows, fx, today, period }), [rows, fx, today, period]);
   const empty = useMemo(() => rows.every((r) => r.state === 'void'), [rows]);
+  // 카톡 보고용 그림 복사 — 기간 합계·숫자 카드·서비스별·월별만 찍힘(단추·기간 칩·카드 끝 4자리는 no-capture 로 빠짐)
+  const reportRef = useRef<HTMLDivElement>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [copyNote, setCopyNote] = useState<{ ok: boolean; text: string } | null>(null);
+  async function copyReport() {
+    if (!reportRef.current || capturing) return;
+    setCapturing(true);
+    setCopyNote(null);
+    const r = await copyElementAsImage(reportRef.current, `AI구독결제_${today}`);
+    setCapturing(false);
+    if (!r.ok) setCopyNote({ ok: false, text: r.error });
+    else setCopyNote({ ok: true, text: r.downloaded ? '그림을 내려받았어요(이 브라우저는 클립보드 복사를 지원하지 않아요).' : '그림을 복사했어요 — 카톡에 붙여 넣어 주세요.' });
+  }
 
   // 자동 받기가 켜져 있고 잘 돌면 "지난달 안 모음" 줄은 같은 말이라 숨김(문제가 있으면 둘 다 보임)
   const autoGood = auto.status !== null && auto.status.mode === 'on' && !auto.status.noTable && auto.status.tone === 'good';
@@ -131,8 +146,21 @@ export default function Dashboard({
         </div>
       ) : null}
 
+      <div className="ais-copybar">
+        <button type="button" className="btn btn-ghost" disabled={capturing} onClick={() => void copyReport()}>
+          {capturing ? '그림 만드는 중…' : '📋 이미지 복사 (카톡 보고용)'}
+        </button>
+        {copyNote ? (
+          <span className={copyNote.ok ? 'ais-ok' : 'ais-bad'} role={copyNote.ok ? 'status' : 'alert'}>
+            {copyNote.text}
+          </span>
+        ) : null}
+      </div>
+
+      <div ref={reportRef} className="ais-report">
+      <div className="ais-report-title">AI 구독 결제 · {today} 기준</div>
       <div className="ais-periodbar">
-        <div className="chip-group" role="group" aria-label="기간">
+        <div className="chip-group no-capture" role="group" aria-label="기간">
           {PERIODS.map((p) => (
             <button key={p} type="button" className={`chip${period === p ? ' active' : ''}`} aria-pressed={period === p} onClick={() => setPeriod(p)}>
               {AI_PERIOD_LABEL[p]}
@@ -238,7 +266,7 @@ export default function Dashboard({
                     <td>
                       <span className="ais-num">{s.lastPaidOn}</span>
                       {s.cards.length > 0 ? (
-                        <span className="ais-sub" title={`카드 끝 4자리 ${s.cards.join(' · ')}`}>
+                        <span className="ais-sub no-capture" title={`카드 끝 4자리 ${s.cards.join(' · ')}`}>
                           카드 {s.cards.slice(0, 2).join(' · ')}
                           {s.cards.length > 2 ? ` 외 ${s.cards.length - 2}` : ''}
                         </span>
@@ -286,6 +314,7 @@ export default function Dashboard({
           </span>
         </div>
         <MonthBars months={d.months} thisMonth={d.month} />
+      </div>
       </div>
     </>
   );

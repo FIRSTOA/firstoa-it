@@ -1,0 +1,31 @@
+/* AI 구독 결제 — 카톡 보고용 그림 복사(2026-12-30). app/globals.css 는 두 PC 가 같이 고쳐서 따로 둠.
+   .ais-report 안(기간 합계·숫자 카드·서비스별·월별)만 그림으로 찍히고, .no-capture 는 빠짐(lib/captureImage.ts). */
+.ais-copybar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 4px 0 8px;
+}
+.ais-copybar .ais-ok,
+.ais-copybar .ais-bad {
+  font-size: 12.5px;
+}
+.ais-report {
+  background: #fff;
+  border-radius: 12px;
+  padding: 2px 0;
+}
+.ais-report-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ink-600, #4b5563);
+  margin: 2px 2px 8px;
+}
+
+@media (max-width: 640px) {
+  .ais-copybar .btn {
+    width: 100%;
+    min-height: 40px;
+  }
+}
