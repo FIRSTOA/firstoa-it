@@ -18,6 +18,7 @@ import {
   type ModelDictRow,
 } from '@/lib/inventory/assetStore';
 import { MODEL_DICT_LOG_TAG } from '@/lib/inventory/itemCatalogConfig';
+import { MODEL_DICT_PASTE_MAX } from '@/lib/inventory/modelDictPaste';
 import { readModelDict, saveModelDictRow, type SaveModelDictResult } from '@/lib/inventory/modelDict';
 import {
   diffScreen,
@@ -283,4 +284,71 @@ export async function saveModelDict(input: ModelDictSaveInput): Promise<ModelDic
     console.warn(`${DICT_TAG} code=db_error rows=0 step=save`);
     return { ok: false, code: 'db_error', message: '저장하지 못했어요 — 잠시 뒤 다시 눌러 주세요.' };
   }
+}
+
+// ───────── 여러 줄 붙여넣기 저장(모델명·품목·인치 — 줄마다 saveModelDictRow 를 차례로 부름) ─────────
+//
+// 새 DB 쓰기 길 0 — 열쇠 만들기·검사·updated_at 조건은 전부 saveModelDictRow 가 합니다.
+// 동시 실행 금지(차례로) · 한 요청 60줄 · 시간 벽 50초 · 구글시트 0 · revalidatePath 0.
+
+export type ModelDictBatchLine = { model: string; item: string; inch: string };
+
+export type ModelDictBatchOutcome =
+  | { status: 'ok' }
+  | { status: 'exists' }
+  | { status: 'failed'; message: string }
+  | { status: 'left' };
+
+export type ModelDictBatchResult =
+  | { ok: true; outcomes: ModelDictBatchOutcome[]; tooMany: boolean }
+  | { ok: false; code: 'not_same_site' | 'not_configured' | 'no_name' | 'empty'; message: string };
+
+const BATCH_WALL_MS = 50_000;
+
+export async function saveModelDictBatch(input: { lines: ModelDictBatchLine[]; by: string }): Promise<ModelDictBatchResult> {
+  const user = await requireUser();
+  const h = await headers();
+  if (!isSameSiteRequest(h)) return { ok: false, code: 'not_same_site', message: '이 앱 화면에서만 할 수 있어요.' };
+  if (!isSupabaseConfigured()) {
+    return { ok: false, code: 'not_configured', message: '앱 DB 설정이 없어 저장하지 못해요.' };
+  }
+  const by = txt(user?.name).trim() || txt(input?.by).trim().slice(0, 50);
+  if (by === '') return { ok: false, code: 'no_name', message: '쓰는 분 이름을 적어 주세요.' };
+  const all = Array.isArray(input?.lines) ? input.lines : [];
+  if (all.length === 0) return { ok: false, code: 'empty', message: '저장할 줄이 없어요.' };
+  const lines = all.slice(0, MODEL_DICT_PASTE_MAX);
+
+  const t0 = Date.now();
+  const outcomes: ModelDictBatchOutcome[] = [];
+  let okN = 0;
+  for (const ln of lines) {
+    if (Date.now() - t0 > BATCH_WALL_MS) {
+      outcomes.push({ status: 'left' });
+      continue;
+    }
+    try {
+      const r = await saveModelDictRow({
+        model: txt(ln?.model),
+        item: txt(ln?.item),
+        inch: txt(ln?.inch),
+        maker: '',
+        state: 'use',
+        why: '여러 줄 붙여넣기',
+        decidedFrom: null,
+        by,
+      });
+      if (r.ok) {
+        okN += 1;
+        outcomes.push({ status: 'ok' });
+      } else if (r.code === 'exists') {
+        outcomes.push({ status: 'exists' });
+      } else {
+        outcomes.push({ status: 'failed', message: r.message });
+      }
+    } catch {
+      outcomes.push({ status: 'failed', message: '저장하지 못했어요 — 잠시 뒤 다시 눌러 주세요.' });
+    }
+  }
+  console.info(`${DICT_TAG} code=batch rows=${lines.length} ok=${okN} ms=${Date.now() - t0}`);
+  return { ok: true, outcomes, tooMany: all.length > MODEL_DICT_PASTE_MAX };
 }

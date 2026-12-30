@@ -9,6 +9,7 @@ import { searchText } from '@/lib/inventory/modelCatalogView';
 import type { DictOnlyLine, InchFrom, StockModelLine } from '@/lib/inventory/modelStockList';
 import { CATEGORIES } from '@/lib/types';
 import ModelDictDialog, { type ModelDictSeed } from './ModelDictDialog';
+import ModelDictPasteDialog from './ModelDictPasteDialog';
 
 /**
  * 품목항목 '품목 목록' 탭 — IT 재고에 있는 모델을 모아 인치(어디서 왔나)·대수·구분을 보여 줌.
@@ -68,6 +69,9 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
   const [limit, setLimit] = useState(SHOW_STEP);
   const [appRows, setAppRows] = useState<ModelDictRow[]>([]);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  /** 📋 여러 줄 붙여넣기 창 — 저장이 하나라도 됐으면 닫을 때 목록을 1번 다시 읽음 */
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const pasteSavedRef = useRef(false);
   /** 창에서 한 번이라도 저장했나 — 창을 닫을 때 목록을 1번만 다시 읽음 */
   const savedRef = useRef(false);
 
@@ -281,6 +285,7 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
         </button>
         {data ? (
           canEdit ? (
+            <>
             <button
               type="button"
               className="mc-btn mc-pc-only"
@@ -294,6 +299,10 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
             >
               ＋ 새 모델
             </button>
+            <button type="button" className="mc-btn mc-pc-only" onClick={() => setPasteOpen(true)}>
+              📋 여러 줄 붙여넣기
+            </button>
+            </>
           ) : (
             <span className="mc-nosql mc-pc-only">
               {data.appNoTable ? 'SQL 72번 먼저 — 그 전에는 못 고쳐요' : '앱 사전이 꺼져 있어요 — 보기만 돼요'}
@@ -442,6 +451,20 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
         </>
       )}
 
+      {pasteOpen ? (
+        <ModelDictPasteDialog
+          onSaved={() => {
+            pasteSavedRef.current = true;
+          }}
+          onClose={() => {
+            setPasteOpen(false);
+            if (pasteSavedRef.current) {
+              pasteSavedRef.current = false;
+              void load();
+            }
+          }}
+        />
+      ) : null}
       {dialog ? (
         <ModelDictDialog isNew={dialog.isNew} appRow={dialog.appRow} seed={dialog.seed} onClose={onClose} onSaved={onSaved} />
       ) : null}
