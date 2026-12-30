@@ -1653,6 +1653,7 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **Supabase 오류 글(message·details)을 화면에 그대로 내보내지 말 것** — 표의 줄 값이 섞여 옴. code 로 갈라 고정 문구만.
 - 겹친 모델 열쇠는 `compare.ts modelKeyOf` 와 **같은 규칙**이라 이 화면 '겹친 모델' 수와 `재고 DB 옮기기` 점검의 `dup_model_key` 가 **같아야 함**. 지금은 규칙이 두 곳에 있음(이사 작업과 파일이 겹쳐 안 합침) — 합칠 때 `compare.ts` 가 `modelCatalogView` 를 부르게.
 - 알고 감: 겹친 모델 26건은 **앱이 아예 못 고침**(`itemCatalogSheet` 가 `duplicate` 로 거절) → 1단계에서 가장 먼저 쓸모 있는 일 · 글자 인치 36줄은 **저절로 안 고침**(일부러 적은 줄일 수 있음) · `T칸 =IMAGE()` 182줄 때문에 **줄을 넣거나 지우면 자리가 틀어짐**(`appendDimension` 만, 진짜 지우기 없음).
+- **첫 탭 `품목 목록` = IT 재고에 있는 모델**(2026-12-30, 설계 `docs/tasks/2026-12-30-model-catalog-from-stock.md` — 사용자 "시트가 아니라 it 재고리스트에 갖춰와야" → 답 "추천대로": 다섯 품목 전부 · 재고에 없는 사전 줄은 지우지 않고 기본 숨김). 줄 = (품목, 모델 열쇠) — 계산 순수 `lib/inventory/modelStockList.ts buildStockModelList`, 읽기 `app/model-catalog/stockListActions.ts`(requireUser + 같은 사이트, 앱 DB 만, 비고는 **모니터 질의에만** — 파손 메모가 상태를 바꿈), 화면 `components/modelCatalog/StockModelList.tsx`. **인치는 IT 재고 리스트가 쓰는 계산기 그대로**(`readModelScreenEntries` + `deriveScreenInch`/`fillBlankScreen` — `screenOf` 느슨한 맞추기 금지), 대수·조립PC 판정은 `pcModelSpec.ts` 의 `modelCountBucket`·`isAssembledPc` 를 같이 씀(사본 금지 — PC 모델 사양 탭과 숫자가 같아야). 사전(앱 줄)을 못 읽으면 사전 전체를 "못 읽음"으로(앱이 정한 인치가 시트 값으로 잘못 보이지 않게). 카드 `시트 사본에서만 오는 인치` 가 **SQL 73번 실행 뒤 0** 이어야 `MODEL_DICT_USE_MIRROR=false` 로 끔(73번은 여전히 필요). 예전 목록은 맨 아래 `📄 옛 시트 사본 그대로 보기`(펼칠 때 1번 읽음) — 거울을 끈 뒤 다음 정리 때 지움.
 - **`PC 모델 사양` 탭**(2026-12-23 — 사용자 "품목항목에서는 스펙까지 표시 … 데스크탑이랑 노트북의 모델에서 CPU, RAM, SSD, HDD / 인치 / 조립PC일 경우에는 표시안해도됨" → 답 "추천대로"): 화면 위 탭 `[모델 사전(인치)] [PC 모델 사양]`. 값은 **IT재고 기기 사양을 모델마다 모은 것**(품목항목 시트 사양 칸 아님) — 계산 순수 `lib/inventory/pcModelSpec.ts`(판매·폐기 빼고 임대중 포함 `창고 n · 임대중 m`, 같은 모델 여러 사양은 많은 것 먼저 + `외 n가지`, 조립PC = 제조사 조립 또는 모델이 종류 이름뿐 → 표에서 빼고 대수만), 읽기 `app/model-catalog/pcSpecActions.ts loadPcModelSpec`(requireUser + 같은 사이트, 앱 DB 7칸만·구글시트 0, 탭을 **처음 누를 때 1번** + 🔄).
 - **재고 리스트 `구분` 칸**(같은 날 같은 요청): 글자는 `lib/inventory/gubunLabel.ts gubunLabelOf` **한 곳**(노트북·데스크탑 = 저장된 `gubunCode` 가 `isGubunCode` 꼴일 때만, 아니면 흐린 `구분 없음` · 모니터 = `whatOf` 화면크기+부가기능 · 기타주변기기 = 세부 품목 · 빔 = 빈칸 — **다시 계산하지 않음**). 표·상세 창·엑셀 내려받기(`EXCEL_DOWNLOAD_HEADERS` — 올리기·템플릿은 그대로)·확인서 종이 괄호(`gubunSuffix`)가 같은 함수.
 
@@ -1706,6 +1707,16 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - **되돌리기 없음 — "다시 바꾸기"뿐**(A10). 시트 꼬리·이력 줄은 지우지 않음.
 - 알고 감: 번호를 바꾸면 그 줄의 **업체명(K)·종료일(L)·오버홀(O~Y)이 빔**(자산번호로 다른 탭을 찾는 수식이라 — 창에서 미리 경고, 앱이 막을 방법 없음) · 중복 기기를 찾는 길은 **`/inventory-migration` 점검 목록**(IT 재고 리스트 맨 위 빨간 띠는 아직 없음) · 미리 보기의 jsonb 표 건수(반출 보고 등)는 대소문자가 다르면 조금 적게 나올 수 있음(많게는 안 나옴).
 - **로그인 붙일 때 같이 막을 곳**: `app/inventoryAssetIdActions.ts` 전부(이미 `requireUser`).
+
+## 재고 현황판 (/inventory-status) — 실재고 조사 기준 · 구분코드 타일 — 2026-12-30
+
+설계 `docs/tasks/2026-12-30-inventory-status-stocktake.md`(§0 결정 표가 본문보다 우선). 사용자 요청 "재고현황판 실재고 체크한 기준으로 보일수있게 해주고 대시보드 형식이 큰 틀이 아니라 구분코드로된 대시보드" → 답 "추천대로"(30일 · 재고 셋 = 상품화완료+준비중+창고 수리중 · 가장 최근 조사에서 못 찾은 기기는 실재고에서 뺌).
+- 맨 위 = 구분코드 타일(`components/inventoryStatus/StockCheckBoard.tsx` + CSS 따로 파일 `stockCheckBoard.css`, 접두 `.scb-`). 큰 숫자 = **실재고 조사로 실물을 본 대수**. 예전 화면(도넛·상태별 표·안전재고 입력)과 2차 검증 위치 표는 `<details>` 로 **접어 남김**(안쪽 코드 그대로, `it_safety_stock` 열쇠 안 바뀜).
+- **판정은 `lib/inventory/stockCheckBoard.ts` 한 곳**(순수): `stockCheckStateOf`(재고 셋 밖 → out · 업체 수리(`수리발주…`·수리 보냄으로만 들어옴) → offsite · 그 밖 `checkOfVerdict`) · `checkOfVerdict`(조사 없음 / 못 찾음 / 조사 중 / 30일 넘음 / 조사 뒤 나감(`outboundClear.showStocktakeCheck` 재사용) / 확인). 기간 숫자는 `STOCK_CHECK_VALID_DAYS` 한 곳. 품목마다 **확인 + 미확인 + 업체 수리 = 상세 표 가용재고**가 맞아야 함(Node 시험 12번).
+- 조사 결과 = `lib/stocktake.ts buildStocktakeVerdictMap`(장비마다 **가장 늦은 사건 하나** — 봄 = scannedAt, 못 봄 = 세션 started_at, 같은 시각이면 봄). 읽기 `stocktakeConfirmations.loadStocktakeVerdicts`(못 읽으면 `failed` → 화면 빨간 띠 — "조사 안 함"으로 보이지 않게).
+- 위치 표 `zoneStatus.buildLocationCheckTables(assets, judge)` 는 판정 함수를 인자로 받음(zoneStatus ↔ stockCheckBoard 고리 방지).
+- **IT 재고 리스트 `✅ 실재고체크완료` 배지(`loadStocktakeConfirmations`)는 예전 기준(기간 제한 없음) 그대로** — 두 화면 기준이 다른 것이 정상. 오늘 날짜는 서버(`page.tsx`)가 한 번 만들어 넘김.
+- 알고 감: 오래 조사 안 한 자리(오버홀대기 등)는 미확인으로 빠져 숫자가 예전 가용재고보다 작음 · 조사 중인 선반은 찍을 때까지 미확인 · 목록외발견인데 위치를 안 고친 기기는 원래 선반을 다시 조사하면 못 찾음 · 자산번호를 바꾼 기기는 다음 조사 전까지 미확인.
 
 ## 자산 이력 구분·사양 + 나간 기기 집계 (/asset-history) — 2026-12-03
 
