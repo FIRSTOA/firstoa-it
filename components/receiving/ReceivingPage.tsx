@@ -27,6 +27,7 @@ import {
   countReceivingExcluding,
   DETAIL_FROM_LABEL,
   filterReceiving,
+  hasOddReceivingAssetId,
   pendingReceivingFirst,
   receivingDetailOf,
   UNKNOWN_BUCKET,
@@ -200,6 +201,8 @@ export default function ReceivingPage({
     return out;
   }, [entries, inventory.live]);
   const detailOf = useCallback((e: ReceivingEntry) => detailById[e.id], [detailById]);
+  // 2026-12-30 사용자 "자산번호 영문1글자숫자4개 아닌 … 대기중에서 지워" — 보기만 거르고, 지우기는 기존 [선택 삭제]
+  const [oddOnly, setOddOnly] = useState(false);
   const tableDetailById = useMemo(() => {
     const out: Record<string, { bucket: string; from: string }> = {};
     for (const [id, d] of Object.entries(detailById)) out[id] = { bucket: d.bucket, from: DETAIL_FROM_LABEL[d.from] };
@@ -207,9 +210,11 @@ export default function ReceivingPage({
   }, [detailById]);
 
   const view: ReceivingView = useMemo(
-    () => ({ kind: filters.kind, status: filters.status, categories, details, term: searchTerm }),
-    [filters.kind, filters.status, categories, details, searchTerm],
+    () => ({ kind: filters.kind, status: filters.status, categories, details, term: searchTerm, oddAsset: oddOnly }),
+    [filters.kind, filters.status, categories, details, searchTerm, oddOnly],
   );
+  // 입고대기인데 자산번호 꼴이 이상한 줄 — 다른 거르기와 상관없이 전체에서 셈(몇 건인지 알아야 하니까)
+  const oddCount = useMemo(() => entries.filter(hasOddReceivingAssetId).length, [entries]);
   // 거른 뒤 **아직 입고 안 된 줄(입고대기)을 맨 위로** — 사용자 2026-12-17.
   // 같은 상태끼리 차례는 서버가 준 등록 최신순 그대로입니다(pendingReceivingFirst 가 안정 정렬).
   const visible = useMemo(() => pendingReceivingFirst(filterReceiving(entries, view, detailOf)), [entries, view, detailOf]);
@@ -682,6 +687,20 @@ export default function ReceivingPage({
         statusFilter={filters.status}
         onSelectStatus={(value) => setFilters((prev) => ({ ...prev, status: value }))}
       />
+
+      {oddCount > 0 && (
+        <div className="ct-band warn" role="status">
+          <span>
+            입고대기 중 <strong>자산번호 꼴이 이상한 줄 {oddCount}건</strong> 이 있어요 — <code>A0001</code> 처럼 영문 1글자 + 숫자 4개가
+            아닌 값이에요(보기 <code>AUTO-261021-A7M1</code>). 번호가 <strong>비어 있는 줄은 안 세요</strong>(나중에 붙여도 되는 정상
+            줄이에요).
+            {oddOnly && ' 체크해서 아래 [선택 삭제] 로 지우세요 — 되돌릴 수 없어요.'}
+          </span>
+          <button type="button" className="btn btn-ghost" onClick={() => setOddOnly((v) => !v)}>
+            {oddOnly ? '전체 보기' : '그 줄만 보기'}
+          </button>
+        </div>
+      )}
 
       <ReceivingCategoryCards cards={categoryCards} selected={categories} onToggle={toggleCategory} onClear={clearCategories} />
 

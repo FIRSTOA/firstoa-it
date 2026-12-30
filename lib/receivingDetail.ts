@@ -122,12 +122,36 @@ export type ReceivingView = {
   categories: string[];
   details: string[];
   term: string;
+  /** 입고대기인데 자산번호 꼴이 이상한 줄만 보기(기본 false) */
+  oddAsset?: boolean;
 };
+
+/**
+ * IT 자산번호 꼴 — **영문 1글자 + 숫자 4개**(`A0001`·`P1024`).
+ * `lib/inventory/assetIdDup.isOddAssetId`(영문이 하나도 없는 번호)와는 **다른 규칙**이라 사본이 아닙니다 —
+ * 그쪽은 "겹침을 셀 때 뺄 값"이고, 이쪽은 "입고 대장에 잘못 적힌 번호"예요.
+ */
+const RECEIVING_ASSET_ID_SHAPE = /^[A-Za-z]\d{4}$/;
+
+/**
+ * 입고대기인데 자산번호 꼴이 안 맞는 줄 — 지울 후보
+ * (2026-12-30 사용자 "자산번호 영문1글자숫자4개 아닌 … 대기중에서 지워", 보기 `AUTO-261021-A7M1`).
+ *
+ * **빈 칸은 안 셉니다** — 입고대기는 번호를 나중에 붙여도 되는 정상 줄이에요.
+ * **입고완료 줄도 안 셉니다** — 거기 붙은 `AUTO-` 는 소모품(기타주변기기) 자동 번호라
+ * 지우면 입고 기록이 사라집니다(사용자 답 2026-12-30 "입고대기만").
+ */
+export function hasOddReceivingAssetId(e: Pick<ReceivingEntry, 'status' | 'assetId'>): boolean {
+  if (e.status !== RECEIVING_PENDING_STATUS) return false;
+  const id = String(e.assetId ?? '').trim();
+  return id !== '' && !RECEIVING_ASSET_ID_SHAPE.test(id);
+}
 
 type FilterEntry = Pick<ReceivingEntry, 'kind' | 'status' | 'category' | 'assetId' | 'model' | 'brand' | 'vendor' | 'quantity'>;
 type DetailOfFn<T> = (e: T) => ReceivingDetail | undefined;
 
 function matches<T extends FilterEntry>(e: T, view: ReceivingView, detailOf: DetailOfFn<T>, skip?: 'categories' | 'details'): boolean {
+  if (view.oddAsset && !hasOddReceivingAssetId(e)) return false;
   if (view.kind && e.kind !== view.kind) return false;
   if (view.status && e.status !== view.status) return false;
   if (skip !== 'categories' && view.categories.length > 0 && !view.categories.includes(e.category)) return false;
