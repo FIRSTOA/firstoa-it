@@ -79,7 +79,10 @@ export const PC_VARIANT_MAX = 20;
 
 const t = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
-function mode(counts: Map<string, number>): string {
+/**
+ * 가장 많은 글자(동률이면 가나다·코드 순으로 앞) — 품목항목 '품목 목록'도 같은 규칙으로 대표 글자를 고릅니다(2026-12-30 export).
+ */
+export function mode(counts: ReadonlyMap<string, number>): string {
   let best = '';
   let bestN = 0;
   for (const [k, n] of counts) {
@@ -92,6 +95,28 @@ function mode(counts: Map<string, number>): string {
 }
 function bump(m: Map<string, number>, k: string) {
   m.set(k, (m.get(k) ?? 0) + 1);
+}
+
+/** 대수 칸 — soldOut = 판매·폐기(세지 않음) · stock = 내부재고 · rented = 임대중 · other = 그 밖 */
+export type ModelCountBucket = 'soldOut' | 'stock' | 'rented' | 'other';
+
+/**
+ * 기기 한 대가 어느 대수 칸에 드나 — 'PC 모델 사양'·'품목 목록' 두 탭이 **같은 함수**로 셉니다(숫자가 갈라지지 않게, 2026-12-30 export).
+ * 상태는 `parseLocationStatus_` 그대로(비고는 모니터 갈래에서만 쓰임 — PC 탭은 '' 를 넘김).
+ */
+export function modelCountBucket(category: string, location: string, history: string): ModelCountBucket {
+  const st = parseLocationStatus_(location, category, history).status;
+  if (st === '판매' || st === '폐기') return 'soldOut';
+  return INTERNAL_STOCK_STATUSES.includes(st) ? 'stock' : st === '임대중' ? 'rented' : 'other';
+}
+
+/**
+ * 조립PC(표에서 빼는 PC) — 모델이 비었거나 · 모델이 종류 이름뿐(`데스크탑` 등)이거나 · 제조사가 조립.
+ * 사용자 12-23 "조립PC일 경우에는 표시안해도됨". 두 탭이 같이 씁니다(2026-12-30 export).
+ */
+export function isAssembledPc(model: unknown, brand: string | null | undefined): boolean {
+  const m = t(model);
+  return m === '' || isGenericModel(m) || makerKey(brand) === '조립';
 }
 
 type Acc = {
@@ -120,12 +145,12 @@ export function buildPcModelSpec(rows: readonly PcModelInputRow[], dictKeys: Rea
     const category = t(r.category);
     if (category !== '노트북' && category !== '데스크탑') continue;
     const model = t(r.model);
-    const st = parseLocationStatus_(r.location, category, '').status;
-    if (st === '판매' || st === '폐기') {
+    const bucket = modelCountBucket(category, r.location, '');
+    if (bucket === 'soldOut') {
       excludedSoldOut += 1;
       continue;
     }
-    if (model === '' || isGenericModel(model) || makerKey(r.brand) === '조립') {
+    if (isAssembledPc(model, r.brand)) {
       excludedAssembled += 1;
       continue;
     }
@@ -153,8 +178,6 @@ export function buildPcModelSpec(rows: readonly PcModelInputRow[], dictKeys: Rea
     const scr = t(r.screen);
     if (category === '노트북' && scr !== '' && scr !== '-') bump(g.screens, scr);
 
-    const bucket: 'stock' | 'rented' | 'other' =
-      INTERNAL_STOCK_STATUSES.includes(st) ? 'stock' : st === '임대중' ? 'rented' : 'other';
     g[bucket] += 1;
 
     const s = specFromStockLabel(r.specLabel);

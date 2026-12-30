@@ -92,3 +92,35 @@
 
 /* 고치기 칸은 내용만큼만 — 칸을 하나 늘려도 모델명·비고가 밀리지 않게 */
 .mc-act { width: 1%; white-space: nowrap; }
+
+/* 품목 목록 탭(2026-12-30 — IT 재고에 있는 모델, 설계 docs/tasks/2026-12-30-model-catalog-from-stock.md §3)
+   폭 가정: 1920(표 약 1578px)·1280(약 938px)에서 8칸 — 모델명·표시 칸만 줄바꿈, 나머지는 한 줄.
+   핸드폰(≤640)은 m-cards 카드 + 칩 두 줄은 MobileFilterRows 로 접힘. */
+.mc-sl-chips { align-items: center; }
+.mc-sl-chiplabel { font-size: 12px; color: #6b7280; font-weight: 600; min-width: 28px; }
+.mc-sl-chip-dict:not(.on) { border-style: dashed; }
+.mc-sl-table td { white-space: nowrap; }
+.mc-sl-table td.mc-model,
+.mc-sl-table td:nth-last-child(2) { white-space: normal; }
+.mc-sl-table td.mc-model { min-width: 140px; }
+/* 인치 출처 배지 — 앱에서 정함(보라) · 시트에서 옮김(청록) · 인치 없음(앱)(회색) · 시트 사본(파랑) · 사전에 없음(주황) · 사전 못 읽음(빨강) */
+.mc-src { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; line-height: 1.6; vertical-align: 1px; white-space: nowrap; }
+.mc-src-app { background: #ede9fe; color: #5b21b6; }
+.mc-src-moved { background: #ccfbf1; color: #115e59; }
+.mc-src-off { background: #f3f4f6; color: #4b5563; }
+.mc-src-sheet { background: #e0f2fe; color: #075985; }
+.mc-src-none { background: #fef3c7; color: #92400e; }
+.mc-src-unknown { background: #fee2e2; color: #991b1b; }
+.mc-src-na { background: #f3f4f6; color: #6b7280; }
+/* 옛 시트 사본 접기 — 견주기 상자(.mc-sc)와 같은 결 */
+.mc-fold { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; }
+.mc-fold-head { padding: 9px 14px; background: #f9fafb; border-radius: 10px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.mc-fold[open] > .mc-fold-head { border-bottom: 1px solid #eef0f3; border-radius: 10px 10px 0 0; }
+.mc-fold-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: #6b7280; }
+.mc-page .mc-fold-body { padding: 10px 14px 14px; }
+@media (max-width: 640px) {
+  .mc-sl-table td,
+  .mc-sl-table td.mc-model { white-space: normal; min-width: 0; }
+  .mc-sl-chiplabel { min-width: 0; }
+  .mc-page .mc-fold-body { padding: 8px 10px 12px; }
+}

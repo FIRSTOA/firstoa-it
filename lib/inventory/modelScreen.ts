@@ -152,6 +152,15 @@ export function isBlankScreen(s: unknown): boolean {
   return t === '' || t === '-';
 }
 
+/**
+ * 모니터인데 지금 화면크기 칸이 "인치로 끝나지 않는 글자"(빈칸·'-' 아님) = 품목(G) 글자(모니터암 같은 줄)인가.
+ * `screenOf` 2번 갈래 그대로 — 품목항목 '품목 목록'이 그런 묶음에 '새 모델' 깃발을 안 붙이려고 같이 씁니다(2026-12-30 — 사본 금지).
+ */
+export function isItemTextScreen(category: unknown, screen: unknown): boolean {
+  const cur = typeof screen === 'string' ? screen : '';
+  return category === '모니터' && !isBlankScreen(cur) && !cur.trim().endsWith('인치');
+}
+
 function monitorSpec(brand: string, screen: string): string {
   return screen === '' ? '' : `${brand} ${screen}`.trim();
 }
@@ -167,7 +176,7 @@ export function screenOf(a: ScreenInput, dict: ModelDict): ScreenResult {
     return { screen: cur, specLabel: curSpec, reason: 'not_target' };
   }
   // 2) 모니터인데 지금 값이 "인치로 끝나지 않는 글자"(빈칸·'-' 아님) = 품목(G) 글자 → 지킴(모니터암 같은 줄)
-  if (isMonitor && !isBlankScreen(cur) && !cur.trim().endsWith('인치')) {
+  if (isItemTextScreen(a.category, cur)) {
     return { screen: cur, specLabel: curSpec, reason: 'item_text' };
   }
 

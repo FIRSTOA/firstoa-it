@@ -218,8 +218,8 @@ export default function ModelDictDialog({ isNew, appRow, seed, onClose, onSaved 
       <div className="modal mcd-modal" role="dialog" aria-label={isNew ? '새 모델 넣기' : '모델 인치 고치기'}>
         <h2>{isNew ? '➕ 새 모델 넣기' : '✎ 모델 인치 고치기'}</h2>
         <div className="mcd-lead">
-          여기서 정한 값은 <b>앱에만</b> 저장돼요(구글시트에는 안 써요). 앱 값이 시트 사본을 이겨서,{' '}
-          <b>이 모델을 쓰는 기기의 화면크기가 같이 바뀌어요.</b>
+          여기서 정한 값은 <b>앱에만</b> 저장돼요(구글시트에는 안 써요). 앱 값이 시트 사본을 이겨서, 이 모델 기기 중{' '}
+          <b>인치가 비어 있는 기기는 바로 채워지고, 이미 인치가 적힌 기기는 그대로예요.</b>
         </div>
 
         {done ? (

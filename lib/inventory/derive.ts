@@ -118,6 +118,20 @@ export function deriveSubItem(category: string, current: string): string {
 export type ModelScreenEntry = { model_key: string; screen: string };
 
 /**
+ * 사전 열쇠 — `deriveScreenInch` 가 사전 줄(`ModelScreenEntry.model_key` · 앱 줄 `match_key`)과 견주는 글자.
+ * 재고 모델명을 `tidySpace` 로 다듬은 뒤 `sheetMatchKey`(소문자만 — 시트 MATCH 와 같은 눈).
+ * 품목항목 '품목 목록'이 "이 모델 인치가 앱 줄에서 왔나"를 볼 때 같은 열쇠가 필요해 꺼냈습니다(2026-12-30 — 사본 금지).
+ * 예외를 던지지 않습니다(이상한 값은 '').
+ */
+export function screenEntryKey(model: unknown): string {
+  try {
+    return sheetMatchKey(tidySpace(model));
+  } catch {
+    return '';
+  }
+}
+
+/**
  * 모델명 → 화면크기. **'품목항목' 탭 사본**에서 찾습니다(시트 `MATCH(모델명, 품목항목!E:E, 0)` 와 같은 열쇠 규칙 =
  * `itemCatalog.sheetMatchKey`, 대소문자만 무시·공백은 그대로).
  *
@@ -129,7 +143,7 @@ export type ModelScreenEntry = { model_key: string; screen: string };
 export function deriveScreenInch(model: string, entries: readonly ModelScreenEntry[]): string {
   try {
     // 양쪽(재고 모델명·사전 열쇠)을 같은 규칙으로 다듬어 견줍니다 — 담기도 tidySpace 로 넣습니다.
-    const key = sheetMatchKey(tidySpace(model));
+    const key = screenEntryKey(model);
     if (key === '') return '';
     const hit = entries.find((e) => e.model_key === key);
     if (!hit) return '';

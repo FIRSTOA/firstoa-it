@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadModelCatalog } from '@/app/model-catalog/actions';
 import { loadModelDictRows } from '@/app/model-catalog/dictActions';
 import type { ModelDictRow } from '@/lib/inventory/assetStore';
 import { catalogModelKey, formatInch, isItemCatalogCategory } from '@/lib/inventory/itemCatalog';
+import { MODEL_DICT_USE_MIRROR } from '@/lib/inventory/itemCatalogConfig';
 import {
   buildCatalogView,
   filterByChip,
@@ -17,6 +18,7 @@ import {
 import ScreenCompareBox from './ScreenCompareBox';
 import PcModelSpecBox from './PcModelSpecBox';
 import ModelDictDialog, { type ModelDictSeed } from './ModelDictDialog';
+import StockModelList from './StockModelList';
 import './modelCatalog.css';
 
 const SHOW_STEP = 200;
@@ -50,14 +52,20 @@ export default function ModelCatalogPage() {
   // ④ 거울 끊김 — 아래 표가 **멈춘 옛 사본**이라 "하루 한 번 담아요" 가 거짓이 됩니다
   const [mirrorOff, setMirrorOff] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<CatalogChip>('all');
   const [limit, setLimit] = useState(SHOW_STEP);
-  const [tab, setTab] = useState<'dict' | 'pc'>('dict');
+  // 첫 탭 = 품목 목록(IT 재고에 있는 모델 — 2026-12-30 설계 M1). 옛 시트 사본 표는 그 아래 접기 안(M11)
+  const [tab, setTab] = useState<'list' | 'pc'>('list');
   // PC 모델 사양은 처음 누를 때 그리기 시작(그때 1번 읽음) — 그 뒤엔 숨기기만 해서 상태 유지
   const [pcOpened, setPcOpened] = useState(false);
-  // 앱에서 정한 줄(it_model_dict) — 배지·고치기 창용. 열 때 1번 + 🔄 + 저장 뒤만(폴링 없음)
+  // 옛 시트 사본 접기 — **처음 펼칠 때 1번** 읽음(열 때 자동으로 안 읽음)
+  const [foldOpened, setFoldOpened] = useState(false);
+  // 접기 안 ✎ 창에서 저장하면 창을 닫을 때 품목 목록을 1번 다시 읽게 올림
+  const [listToken, setListToken] = useState(0);
+  const foldSavedRef = useRef(false);
+  // 앱에서 정한 줄(it_model_dict) — 옛 시트 사본 접기 안 배지·고치기 창용. 접기를 처음 펼칠 때 1번 + 🔄 + 저장 뒤만(폴링 없음)
   const [appRows, setAppRows] = useState<ModelDictRow[]>([]);
   const [appNoTable, setAppNoTable] = useState(false);
   const [appOff, setAppOff] = useState(false);
@@ -90,10 +98,6 @@ export default function ModelCatalogPage() {
       setBusy(false);
     }
   }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const view = useMemo(() => (lines ? buildCatalogView(lines) : null), [lines]);
   const shown = useMemo(() => {
@@ -142,7 +146,8 @@ export default function ModelCatalogPage() {
     });
   }, []);
 
-  const onSaved = useCallback((row: ModelDictRow) => {
+  /** 앱 줄 하나를 이 화면 목록에 맞춰 넣기(접기 안 표 배지·앱 줄 표) — 품목 목록 ✎ 창에서 저장해도 부름 */
+  const mergeAppRow = useCallback((row: ModelDictRow) => {
     setAppRows((rows) => {
       const at = rows.findIndex((x) => x.modelKey === row.modelKey);
       if (at < 0) return [...rows, row].sort((a, b) => a.modelKey.localeCompare(b.modelKey));
@@ -150,6 +155,23 @@ export default function ModelCatalogPage() {
       next[at] = row;
       return next;
     });
+  }, []);
+
+  /** 접기 안 ✎ 창에서 저장 — 창을 닫을 때 품목 목록도 1번 다시 읽음 */
+  const onSaved = useCallback(
+    (row: ModelDictRow) => {
+      foldSavedRef.current = true;
+      mergeAppRow(row);
+    },
+    [mergeAppRow],
+  );
+
+  const onDialogClose = useCallback(() => {
+    setDialog(null);
+    if (foldSavedRef.current) {
+      foldSavedRef.current = false;
+      setListToken((n) => n + 1);
+    }
   }, []);
 
   const c = view?.counts;
@@ -164,8 +186,8 @@ export default function ModelCatalogPage() {
   return (
     <div className="mc-page">
       <div className="mc-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'dict'} className={`mc-tab${tab === 'dict' ? ' on' : ''}`} onClick={() => setTab('dict')}>
-          모델 사전(인치)
+        <button type="button" role="tab" aria-selected={tab === 'list'} className={`mc-tab${tab === 'list' ? ' on' : ''}`} onClick={() => setTab('list')}>
+          품목 목록
         </button>
         <button
           type="button"
@@ -185,7 +207,28 @@ export default function ModelCatalogPage() {
           <PcModelSpecBox />
         </div>
       ) : null}
-      <div hidden={tab !== 'dict'} className="mc-page">
+      <div hidden={tab !== 'list'} className="mc-page">
+      <StockModelList refreshToken={listToken} onDictSaved={mergeAppRow} />
+
+      <ScreenCompareBox />
+
+      <details
+        className="mc-fold"
+        onToggle={(e) => {
+          if (e.currentTarget.open && !foldOpened) {
+            setFoldOpened(true);
+            void load();
+          }
+        }}
+      >
+        <summary className="mc-fold-head">
+          📄 옛 시트 사본 그대로 보기
+          {lines ? ` (${lines.length}줄)` : ''}
+          <span className="mc-fold-sub">
+            {MODEL_DICT_USE_MIRROR ? '하루 한 번 담는 옛 사본' : '멈춘 옛 사본'}이에요 — 기기 인치는 위 목록과 같은 계산을 써요
+          </span>
+        </summary>
+        <div className="mc-fold-body mc-page">
       <div className="mc-intro">
         <p>
           <b>모델 이름으로 인치를 찾아 주는 사전</b>이에요. IT재고의 <b>모니터 화면크기·사양</b>과 <b>노트북 화면크기</b>가 여기서 계산돼요.
@@ -271,8 +314,6 @@ export default function ModelCatalogPage() {
         </div>
       ) : null}
 
-      <ScreenCompareBox />
-
       <div className="mc-bar">
         <input
           className="mc-search"
@@ -325,7 +366,7 @@ export default function ModelCatalogPage() {
         <p className="mc-muted">인치 칸에 숫자 대신 글자가 적힌 줄이에요(예: 24인치) — 시트가 &quot;인치&quot;를 한 번 더 붙일 수 있어요.</p>
       ) : null}
 
-      {lines === null && busy ? (
+      {lines === null && !error ? (
         <div className="mc-muted">읽는 중…</div>
       ) : (
         <>
@@ -390,13 +431,15 @@ export default function ModelCatalogPage() {
           ) : null}
         </>
       )}
+        </div>
+      </details>
       </div>
       {dialog ? (
         <ModelDictDialog
           isNew={dialog.isNew}
           appRow={dialog.appRow}
           seed={dialog.seed}
-          onClose={() => setDialog(null)}
+          onClose={onDialogClose}
           onSaved={onSaved}
         />
       ) : null}
