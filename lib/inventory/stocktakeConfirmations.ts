@@ -1,10 +1,14 @@
 import 'server-only';
 import {
   buildConfirmationMapFromRows,
+  buildStocktakeVerdictMap,
   readAllStocktakePages,
   STOCKTAKE_CONFIRMATION_COLUMNS,
+  STOCKTAKE_VERDICT_COLUMNS,
   type StocktakeConfirmation,
   type StocktakeConfirmationSourceRow,
+  type StocktakeVerdict,
+  type StocktakeVerdictSourceRow,
 } from '@/lib/stocktake';
 import { createAdminClient, isSupabaseConfigured, STOCKTAKE_TABLE } from '@/lib/supabase/server';
 
@@ -35,4 +39,36 @@ export async function loadStocktakeConfirmations(): Promise<Record<string, Stock
     return {};
   }
   return buildConfirmationMapFromRows(rows);
+}
+
+export type StocktakeVerdictLoad = {
+  /** 장비(자산번호 원문)마다 가장 최근 조사 사건 — 못 읽으면 빈 표 */
+  verdicts: Record<string, StocktakeVerdict>;
+  /** 조사 기록을 못 읽었음 — 화면이 "숫자가 전부 '조사 안 함'으로 보일 수 있어요" 띠를 띄움(빈 표를 성공처럼 넘기지 않게) */
+  failed: boolean;
+};
+
+/**
+ * 재고 현황판(2026-12-30 — 실재고 조사 기준 타일 판)이 쓰는 조사 결과 — 장비마다 **가장 최근 사건 하나**(봄·못 봄).
+ * 설계 docs/tasks/2026-12-30-inventory-status-stocktake.md §4-1. 위 loadStocktakeConfirmations(IT 재고 리스트 ✅ 배지)는
+ * 그대로 두고 옆에 따로 — 칸 2개(status·started_at)만 더 읽음, 페이지로 끝까지·순번 오름차순은 같음.
+ * 못 읽으면 빈 표 + failed(로그는 code 만).
+ */
+export async function loadStocktakeVerdicts(): Promise<StocktakeVerdictLoad> {
+  if (!isSupabaseConfigured()) return { verdicts: {}, failed: false };
+  const supabase = createAdminClient();
+  const { rows, error } = await readAllStocktakePages<StocktakeVerdictSourceRow>((from, to) =>
+    supabase
+      .from(STOCKTAKE_TABLE)
+      .select(STOCKTAKE_VERDICT_COLUMNS)
+      .order('seq', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to)
+      .returns<StocktakeVerdictSourceRow[]>(),
+  );
+  if (error) {
+    console.error('[stocktake] 재고 현황판 조사 결과 읽기 실패 code=', error.code ?? '-');
+    return { verdicts: {}, failed: true };
+  }
+  return { verdicts: buildStocktakeVerdictMap(rows), failed: false };
 }

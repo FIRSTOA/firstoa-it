@@ -4,7 +4,6 @@
  * 분리합니다. 구글시트 원장과 무관한 Supabase 전용 오버레이 데이터입니다.
  */
 import { assetHasStatus } from './filters';
-import type { StocktakeConfirmation } from './stocktake';
 import { STATUSES, type Asset } from './types';
 import { bucketOf, whatOf } from './inventory/assetWhat';
 import { isRepairPending, REPAIR_STATUS } from './inventory/repairPendingRules';
@@ -108,7 +107,7 @@ export function extractLocationCode(rawLocation: string): string {
 
 /**
  * 진짜 선반 위치 코드처럼 생겼는지("A1"/"B2"/"G3 오버홀"처럼 영문+숫자로 시작) 확인합니다.
- * "반출"/"분실"/"수리중"/"폐기"/"판매"/"김정식프로문의" 같은 값은 선반 위치가 아니라
+ * "반출"/"분실"/"수리중"/"폐기"/"판매"/"홍길동프로문의" 같은 값은 선반 위치가 아니라
  * 상태·메모성 텍스트라 걸러냅니다. "N층"으로 시작하는 값("2층 A1" 등)과 "K"·"I"로 시작하는
  * 코드(K1/K2·I1/I2 등)는 실제로 재고파악(실재고조사)을 하지 않는 위치라 둘 다 제외합니다.
  * (I 는 2026-12-16 사용자 "재고 조사할때 I열은 아예 빼줘" — 뺄 글자는 isNonStockShelf 한 곳에만 둡니다.)
@@ -324,23 +323,30 @@ export function buildLocationQuantitySummary(assets: Asset[], checks: QuantityCh
 export type LocationCheckRow = {
   location: string; // 실재고조사와 똑같이 쓰는 원문 위치값(예: "A1", "G3 오버홀") — 코드로 안 줄임
   systemCount: number; // 지금 시스템(구글시트) 기준 그 위치·품목의 대수
-  confirmedCount: number; // 그중 실재고조사로 실제 확인된 대수
-  lastScannedAt: string | null;
+  confirmedCount: number; // 그중 실재고조사로 실제 확인된 대수(판정 = 아래 LocationCheckJudge — 타일 판과 같은 함수)
+  lastScannedAt: string | null; // 그 위치 기기들의 가장 늦은 조사 사건(봄·못 봄) 시각
   verifiedBy: string;
   mismatch: boolean;
 };
 
 /**
+ * 기기 한 대의 조사 판정 — 재고 현황판이 `lib/inventory/stockCheckBoard.ts checkOfVerdict`(판정 3~7단계)로 만들어 넘김.
+ * checked = 확인으로 셈 · eventAt/by = 그 기기의 가장 늦은 조사 사건(봄·못 봄)과 담당자(없으면 null·'').
+ * (이 파일이 stockCheckBoard 를 import 하면 서로 부르는 고리가 생겨 판정을 인자로 받음 — 2026-12-30)
+ */
+export type LocationCheckJudge = (asset: Asset) => { checked: boolean; eventAt: string | null; by: string };
+
+/**
  * "1차 수량 체크" — 위치별/품목별로 시스템 수량과 실재고조사(2차 검증)로 실제 확인된
  * 수량을 나란히 비교합니다. 실재고조사가 이미 하는 자산 단위 스캔 결과를 그대로
- * 재사용하므로, 여기서 따로 숫자를 입력받지 않습니다(화면만 다르고 데이터 출처는
- * confirmationByAssetId = lib/stocktake.ts의 buildLatestConfirmationMap 결과 그대로).
+ * 재사용하므로, 여기서 따로 숫자를 입력받지 않습니다.
+ * '확인' 세는 법은 2026-12-30 부터 타일 판과 같은 판정(judge — 최근 30일·못 찾음 뺌·조사 뒤 나감 뺌).
  */
 export function buildLocationCheckTables(
   assets: Asset[],
-  confirmationByAssetId: Record<string, StocktakeConfirmation>,
+  judge: LocationCheckJudge,
 ): { category: string; rows: LocationCheckRow[]; total: { system: number; confirmed: number } }[] {
-  type Bucket = { system: number; confirmed: number; lastScannedAt: string | null; verifiedBy: string };
+  type Bucket = { system: number; confirmed: number; lastScannedAt: string | null; lastMs: number; verifiedBy: string };
   const byCategory = new Map<string, Map<string, Bucket>>();
 
   for (const asset of assets) {
@@ -351,15 +357,19 @@ export function buildLocationCheckTables(
 
     const byLocation = byCategory.get(asset.category) ?? new Map<string, Bucket>();
     byCategory.set(asset.category, byLocation);
-    const bucket = byLocation.get(location) ?? { system: 0, confirmed: 0, lastScannedAt: null, verifiedBy: '' };
+    const bucket =
+      byLocation.get(location) ?? { system: 0, confirmed: 0, lastScannedAt: null, lastMs: Number.NEGATIVE_INFINITY, verifiedBy: '' };
     bucket.system += 1;
 
-    const confirmation = confirmationByAssetId[asset.assetId];
-    if (confirmation) {
-      bucket.confirmed += 1;
-      if (!bucket.lastScannedAt || confirmation.scannedAt > bucket.lastScannedAt) {
-        bucket.lastScannedAt = confirmation.scannedAt;
-        bucket.verifiedBy = confirmation.startedBy;
+    const j = judge(asset);
+    if (j.checked) bucket.confirmed += 1;
+    if (j.eventAt) {
+      const t = Date.parse(j.eventAt);
+      const at = Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY;
+      if (!bucket.lastScannedAt || at > bucket.lastMs) {
+        bucket.lastScannedAt = j.eventAt;
+        bucket.lastMs = at;
+        bucket.verifiedBy = j.by;
       }
     }
     byLocation.set(location, bucket);

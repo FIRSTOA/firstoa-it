@@ -274,6 +274,103 @@ export function buildConfirmationMapFromRows(
   );
 }
 
+// ───────── 장비마다 "가장 최근 조사 결과" (재고 현황판 — 2026-12-30) ─────────
+//
+// 설계 docs/tasks/2026-12-30-inventory-status-stocktake.md §4-1. 위 buildLatestConfirmationMap(IT 재고 리스트 ✅ 배지 —
+// "본 적 있나"만, 기간 제한 없음)과 **따로** 둡니다 — 그 함수·칸 상수는 안 바꿈. 여기는 "못 봄"까지 사건으로 셉니다.
+//  - `확인됨`·`목록외발견`(scannedAt 있음) → 봄(seen), 시각 = scannedAt
+//  - `미확인` → 못 봄(missed), 시각 = 세션 started_at(세션이 진행중이면 inProgress)
+//  - 장비마다 **가장 늦은 사건 하나** — 같은 시각이면 '봄'이 이김.
+//  - 열쇠 = results 의 자산번호 원문(앞뒤 공백만 뗌). 재고와 맞출 때 assetIdKey 로 접는 일은 부르는 쪽(stockCheckBoard).
+
+/** 재고 현황판 조사 결과가 읽는 칸 — 위 STOCKTAKE_CONFIRMATION_COLUMNS + status·started_at */
+export const STOCKTAKE_VERDICT_COLUMNS = 'id,location,status,started_by,started_at,results';
+export type StocktakeVerdictSourceRow = Pick<
+  StocktakeSessionRow,
+  'id' | 'location' | 'status' | 'started_by' | 'started_at' | 'results'
+>;
+
+export type StocktakeVerdict = {
+  kind: 'seen' | 'missed';
+  /** ISO — 봄이면 scannedAt, 못 봄이면 세션 started_at */
+  at: string;
+  /** shelfKeyOf(세션 위치) */
+  shelf: string;
+  sessionId: string;
+  /** 담당자(세션 started_by) */
+  by: string;
+  /** missed 이고 세션이 진행중 */
+  inProgress: boolean;
+  /** missed 일 때 그 전 마지막 '봄'(시각·선반) — 없으면 null. seen 이면 늘 null */
+  seenBefore: { at: string; shelf: string } | null;
+};
+
+/** 사건 시각 비교용 ms — 못 읽으면 가장 이른 것으로(어떤 사건에도 짐) */
+function verdictMs(iso: string): number {
+  const t = Date.parse(String(iso ?? ''));
+  return Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY;
+}
+
+/** a 가 b 보다 늦은 사건인가 — 같은 시각이면 '봄'이 이김 */
+function verdictLater(a: { kind: 'seen' | 'missed'; at: string }, b: { kind: 'seen' | 'missed'; at: string }): boolean {
+  const ta = verdictMs(a.at);
+  const tb = verdictMs(b.at);
+  if (ta !== tb) return ta > tb;
+  return a.kind === 'seen' && b.kind === 'missed';
+}
+
+/**
+ * 조사 세션 줄들 → 장비(자산번호 원문)마다 가장 최근 사건 하나. 순수.
+ * 진짜 삭제된 세션은 줄이 없으니 저절로 빠짐. relocateMissingAsset(미확인 ✎ 고치기)는 세션 줄을 `확인됨 + 지금 시각` 으로
+ * 바꾸므로 저절로 '봄'이 됨.
+ */
+export function buildStocktakeVerdictMap(rows: readonly StocktakeVerdictSourceRow[]): Record<string, StocktakeVerdict> {
+  type Ev = { kind: 'seen' | 'missed'; at: string; shelf: string; sessionId: string; by: string; inProgress: boolean };
+  const latest = new Map<string, Ev>();
+  const latestSeen = new Map<string, Ev>();
+  for (const row of rows) {
+    const results: StocktakeItem[] = Array.isArray(row.results) ? row.results : [];
+    if (results.length === 0) continue;
+    const shelf = shelfKeyOf(String(row.location ?? ''));
+    const sessionId = String(row.id ?? '');
+    const by = String(row.started_by ?? '');
+    const inProgress = row.status !== '완료';
+    const startedAt = String(row.started_at ?? '');
+    for (const item of results) {
+      const assetId = String(item?.assetId ?? '').trim();
+      if (!assetId) continue;
+      let ev: Ev | null = null;
+      if (item.status === '확인됨' || item.status === '목록외발견') {
+        const scannedAt = String(item.scannedAt ?? '').trim();
+        if (scannedAt) ev = { kind: 'seen', at: scannedAt, shelf, sessionId, by, inProgress: false };
+      } else if (item.status === '미확인') {
+        ev = { kind: 'missed', at: startedAt, shelf, sessionId, by, inProgress };
+      }
+      if (!ev) continue;
+      const cur = latest.get(assetId);
+      if (!cur || verdictLater(ev, cur)) latest.set(assetId, ev);
+      if (ev.kind === 'seen') {
+        const s = latestSeen.get(assetId);
+        if (!s || verdictLater(ev, s)) latestSeen.set(assetId, ev);
+      }
+    }
+  }
+  const out: Record<string, StocktakeVerdict> = {};
+  for (const [assetId, ev] of latest) {
+    const before = ev.kind === 'missed' ? latestSeen.get(assetId) : undefined;
+    out[assetId] = {
+      kind: ev.kind,
+      at: ev.at,
+      shelf: ev.shelf,
+      sessionId: ev.sessionId,
+      by: ev.by,
+      inProgress: ev.kind === 'missed' && ev.inProgress,
+      seenBefore: before ? { at: before.at, shelf: before.shelf } : null,
+    };
+  }
+  return out;
+}
+
 export type StocktakeSummary = { total: number; confirmed: number; missing: number; unexpected: number };
 
 export function stocktakeSummary(results: StocktakeItem[]): StocktakeSummary {

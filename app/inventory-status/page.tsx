@@ -11,10 +11,12 @@ import Shell from '@/components/Shell';
 import { DATA_SOURCE } from '@/lib/dataSource';
 import { stockFreshnessView } from '@/lib/inventory/freshness';
 import { wakeInventoryImport } from '@/lib/inventory/importFromSheets';
+import { STOCK_CHECK_VALID_DAYS } from '@/lib/inventory/stockCheckBoard';
 import { readInventoryAssets, stockFreshnessOf, type InventoryReadResult } from '@/lib/inventory/readSource';
 import { withRepairPending } from '@/lib/inventory/repairPendingSource';
-import { loadStocktakeConfirmations } from '@/lib/inventory/stocktakeConfirmations';
+import { loadStocktakeVerdicts } from '@/lib/inventory/stocktakeConfirmations';
 import { failAllTabs } from '@/lib/inventory/tabRead';
+import { kstTodayOf } from '@/lib/overhaulSpec/judge';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -51,7 +53,7 @@ export default async function Page() {
     <Shell
       activeMenu="재고 현황판"
       title="📊 재고 현황판"
-      note="위치별/품목별 가용 재고 합산 — 렌탈 중 자산은 제외돼요."
+      note={`실재고 조사로 본 대수를 구분코드마다 보여 줘요(최근 ${STOCK_CHECK_VALID_DAYS}일 기준) — 임대중·폐기는 아래 상세 표에.`}
     >
       <Suspense fallback={<PageLoading label="IT 재고를 읽는 중이에요" />}>
         <InventoryStatusContent />
@@ -62,7 +64,9 @@ export default async function Page() {
 
 async function InventoryStatusContent() {
   const now = Date.now();
-  const [read, stocktakeConfirmations, safetyStock] = await Promise.all([
+  // 오늘(한국 날짜)은 서버에서 한 번만 — 브라우저가 따로 세면 자정 무렵 어긋남(설계 §4-4)
+  const todayKst = kstTodayOf(now);
+  const [read, stocktake, safetyStock] = await Promise.all([
     // 못 읽은 탭은 read.failed 로 옴 — 예전 .catch(() => []) 처럼 빈 현황판을 말없이 보여 주지 않고 위 띠로 알림
     readStatusInventory().catch(
       (err: unknown): InventoryReadResult => ({
@@ -72,7 +76,8 @@ async function InventoryStatusContent() {
         readAt: '',
       }),
     ),
-    loadStocktakeConfirmations(),
+    // 장비마다 가장 최근 조사 사건(봄·못 봄) — 실재고 타일 판·위치별 비교가 같이 씀
+    loadStocktakeVerdicts(),
     listSafetyStock(),
   ]);
   // 수리 보냄(입고 대장 수리입고예정·입고대기) 표시를 붙여 '가용재고'가 IT 재고 리스트 '수리중' 카드와 같은 합집합이 되게 —
@@ -87,7 +92,13 @@ async function InventoryStatusContent() {
         failed={read.from === 'db' ? [] : read.failed}
         consequence="현황판의 대수가 모자랄 수 있어요."
       />
-      <InventoryStatusPage assets={assets} stocktakeConfirmations={stocktakeConfirmations} safetyStock={safetyStock} />
+      <InventoryStatusPage
+        assets={assets}
+        stocktakeVerdicts={stocktake.verdicts}
+        stocktakeFailed={stocktake.failed}
+        todayKst={todayKst}
+        safetyStock={safetyStock}
+      />
     </>
   );
 }
