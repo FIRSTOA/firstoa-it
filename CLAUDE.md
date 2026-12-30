@@ -1600,6 +1600,25 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 - 막대 숫자 = `selectedItems.length`(= 실제로 보낼 수 있는 수), 단추에 `일괄 예약 n대`·`예약 취소 m대`. 거르기에 가린 선택은 `hiddenSelectedCount` 로 한 줄 안내.
 - **목록 줄의 `예약`·`취소` 칩도 일괄**(2026-12-17 사용자 "그냥 여러개 선택해서 예약 누르면 일괄예약으로 되게 해줘" — 위쪽 `일괄 예약` 단추를 못 찾고 줄 칩을 누르고 있었음): `handleReserveFromRow`·`handleCancelFromRow` 가 **그 줄이 선택에 있고** 대상이 2대 이상일 때만 `handleBulkReserve`·`handleBulkCancelReservation` 로 넘김, 아니면 예전 단건 그대로(체크해 둔 것이 엉뚱하게 같이 나가지 않게). **상세 창(`AssetDetailModal`)은 단건 그대로** — 그 기기 하나를 보는 화면이라. `InventoryTable` 에 넘기는 prop 두 줄만 바뀜.
 
+### 한 번에 바꾸기 — 위치·제조사·비고 덧붙이기 (/ 선택 막대 `✎ 한 번에 바꾸기`) — 2026-12-30
+
+설계 `docs/tasks/2026-12-30-inventory-bulk-edit.md`(§0 결정 표가 본문보다 우선) + **사용자 답 2026-12-30**: 바꿀 칸 **셋**(위치·제조사·**비고 덧붙이기** — 덮어쓰기 아님) · **PC 20대 · 핸드폰 10대** · **핸드폰에서도 씀**(설계 추천 "PC 만"을 뒤집음).
+**SQL 0 · 새 표·새 칸 0 · 새 환경값 0 · 새 스위치 0 · 구글시트·네이버·카톡·works·영업웹 쓰기 0**(쓰는 칸 셋 다 이미 `ROW_UPDATE_VALUE_FIELDS` 여덟 칸 안).
+- **쓰기는 `lib/inventory/rowUpdate.ts updateInventoryAsset` 한 길뿐** — 액션이 `assetStore`·`sheets.ts` 의 읽기·쓰기 함수를 **안 부름**(오류를 가르는 순수 판정 `isSheetWriteRefused` 하나만 import). 두 번째 길을 만들면 `writeThrough` 가 앱이 원본인 칸을 시트 낡은 값으로 덮음.
+- **★ `updateInventoryAsset` 의 새 선택 인자 `opts?: RowUpdateOpts`**(안 넘기는 기존 호출은 **예전과 글자까지 같음**):
+  `noMove` = 품목이 다르면 **쓰기 전에 거절**(묶음은 브라우저가 들고 있던 `category` 를 보내므로, 그 사이 누가 품목을 옮겼으면 **옛 품목으로 되돌리고 줄이 하나 더 생김**) ·
+  `noSheet` = **구글시트 길로 안 넘김**(`read.kind==='not_found'`·`duplicate`·`!inventoryRowUpdateToDb(품목)`·전부-시트 모드 **네 자리**. 안 막으면 "구글 쓰기 0" 이 깨지고, 2026-12-20 부터 낡은 시트 값을 `before` 로 견줘 거의 다 충돌로 거절됨) → 그 줄만 `not_found` 로 **건너뜀(skip)**.
+- 순수 규칙은 `lib/inventory/bulkEdit.ts` **한 곳**(화면·서버 공용 — 서버가 화면 값을 다시 이 함수로 봄). 실행 import 는 전부 재사용(**사본 금지**): `stocktake.checkStocktakeLocation`(빈 값·제어문자·30자·**`임대중` 금지**가 이미 들어 있음 = 비우기 금지도 이것)·`checkStocktakeHistory`·`STOCKTAKE_HISTORY_MAX` · `stockRules.appendTail`·`historyHasTail` · `assetIdDup` · `status.parseLocationStatus_`·`isNonStockShelf` · `repairPendingRules.RENTED_STATUS`.
+- **★ 비고 덧붙이기 거절 7개**(`checkHistoryAppend` ①~⑥ + 줄마다 `planHistoryAppend` ⑦) — 글은 **`.trim()` 만**(`tidySpace` 금지): ①빈 글 ②제어문자·줄바꿈 ③`/`(토막이 갈라져 날짜 토막·`/*` 가 생김) ④**`yy.mm.dd` 로 시작**(출고 기록으로 읽혀 **반출 회수 입고가 막히고** 배지가 숨음) ⑤`*` 로 시작(`stripNewTag` 가 멈춤) ⑥공백 뗀 값이 `새기기` ⑦`appendTail` 뒤 8000자 초과 = **자르지 않고 그 줄만 거절**.
+  ④ 정규식은 `stockRules.SEG_DATE_RE`·`judge.SEG_DATE_RE` 가 **둘 다 export 가 아니라** `bulkEdit.ts` 에 사본을 둠 — **사본이 네 곳**(+ `stockForecast/incoming.ts`)이라 **꼴을 바꾸면 네 곳을 같이 고칠 것**(파일 주석에도 적음). ★ 정리하는 길 = `stockRules.SEG_DATE_RE` 를 export 하고 나머지 셋이 import(2026-12-30 검사실 권고 — 반출·출고 예정까지 건드려야 해 이번 범위 밖으로 미룸).
+- **★ 위치를 바꿀 때만 임대중 기기를 건너뜀**(`planBulkRow` — 제조사·비고는 임대중이어도 그대로 바꿈. 오타 고치기는 나가 있는 기기에도 해야 함). 나가 있는 기기를 창고 자리로 돌리면 돌아온 것처럼 보임. 고른 것이 **전부** 임대중이고 위치만 바꾸려 하면 창이 막음.
+- 줄마다 **화면이 본 `before`(Asset 통째)** 를 그대로 보내 조건부로 씀 — 비고도 **서버가 `appendTail(before.history, 글)`** 로 만듦(브라우저가 완성한 비고를 안 받음). 그 사이 DB 가 바뀌었으면 `planCellWrites` 가 **그 줄만 충돌**로 거절(재시도 0, 두 번 안 써짐). 이미 같은 글이면 `unchanged`(DB 왕복 0).
+- 결과는 **다섯 갈래**(`done`·`unchanged`·`skipped`·`failed`·`stopped/notTried`) — `handled`(바뀜+이미 그 값)만 화면 `dropHandled` 가 체크에서 뺌. `SheetWriteRefused` 가 아닌 오류(표 없음·연결·"썼는지 모름")는 **남은 줄도 같은 까닭으로 막히므로 루프를 멈춤**. `revalidatePath('/')` 는 **루프 밖에서 한 번**(`done>0` 일 때만), 제조사를 바꿨으면 `forgetAssetBriefs()`.
+- 겹친 자산번호는 서버가 `duplicate` 로 거절 + 화면이 **보내기 전에** 이미 가진 `dupKeys` 로 미리 알림(서버 질의 0). 자산 이력(`위치 수정`)은 `updateRowInDb` 가 이미 남김 — **새 코드 0**.
+- 화면 `components/inventory/BulkEditDialog.tsx`(디자인실, `createPortal` + `useOverlayClose` + `dirty` 가드) + CSS 따로 파일 `bulkEdit.css`(접두 `.bed-` — `app/globals.css` 0줄). 창은 **값 검사를 안 함** — 부모가 순수 `bulkEditView` 로 계산한 `problem`·`notes` 를 그대로 보여 주기만. 서버가 요청째 거절한 글도 **창 안에** 보여 줌(알림 띠 z-index 60 < 창 80 이라 안 보임).
+- 막대 단추는 `✎ 출고일 바꾸기` 와 `🖨 선택 인쇄` 사이, **`selectedItems`(전체) 기준**(거른 `visibleItems` 아님 — 2026-12-17 교훈). 대수 초과는 **창보다 먼저** 기존 `askBatch`(`what` 에 `'한 번에 바꾸기'` 한 글자 더함). 핸드폰 상한은 `matchMedia('(max-width: 640px)')` 로 마운트 뒤에만 재서 하이드레이션이 안 깨짐 — **서버 상한은 늘 `BULK_EDIT_MAX`(20)**.
+- 알고 감: 되돌리기 없음(같은 방법으로 다시) · 바꾼 값은 영업웹에 **최대 1분 뒤** 보임(창구 60초 재사용) · 모니터는 제조사를 바꾸면 사양(B)이 같이 다시 계산됨(`deriveMonitorSpec` — 맞는 동작) · 한 번에 20대면 Supabase 왕복 최대 60(구글 0).
+
 ## 자산기번 발번 (/asset-no — 재고관리 › 자산기번 발번) — 2026-12-18, ①단계 + 카톡 켬
 
 설계 `docs/tasks/2026-12-18-asset-number-issue.md`(**맨 위 ⓘ 사용자 답 → §0-2 결정 표 D1~D23 → 본문** 차례로 우선). 사용자 요청 "카톡방에 붙여넣기 하면서 출력하고있는데 **카톡이 밀리거나 하면 중복으로 출력**을 해서 관리해줄 툴이 필요한데 **우리만 쓰는게 아니고 다른 부서에서도** 써야해" · "요청은 행별로 번호 붙여서 1 번 100개 이렇게 요청하면 요청자 기록하고 카톡방에 기록남기고 카톡방 이름은 **자산기번 출력방**" · 같은 날 "**자산번호 출력방에 자동으로 글쓰게 해줘**"(= 카톡 켜기 승인 — 방 이름 글자와 봇 초대는 그때 다시 확인받음, 카톡에 보이는 글자는 `자산기번 출력방`).

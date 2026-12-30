@@ -129,13 +129,44 @@ function sheetOpts(): { allowMove: boolean } {
 }
 
 /**
+ * 「✎ 한 번에 바꾸기」(묶음) 길이 넘기는 선택 칸 — **안 넘기면 예전과 글자까지 같습니다**(2026-12-30).
+ * 부르는 곳은 `app/inventoryBulkEditActions.ts` 하나입니다.
+ */
+export type RowUpdateOpts = {
+  /**
+   * 품목 바꾸기 금지. 묶음은 `before.category` 를 **브라우저가 들고 있던 값**으로 받으므로,
+   * 그 사이 다른 사람이 품목을 옮겼으면 위치만 바꾸려다 **품목을 옛 값으로 되돌리고 줄이 하나 더 생깁니다**.
+   */
+  noMove?: boolean;
+  /**
+   * 구글시트 길로 **넘기지 않음**. 2026-12-20 부터 시트 값은 낡아 있어, 넘어가면
+   * ⓐ "구글 쓰기 0" 약속이 깨지고 ⓑ 낡은 시트 값을 `before` 로 견주게 돼 거의 다 충돌로 거절됩니다.
+   * 그 줄만 `not_found` 로 거절하고 묶음은 다음 줄로 갑니다.
+   */
+  noSheet?: boolean;
+};
+
+const BATCH_NO_SHEET_TEXT =
+  '이 기기는 앱 재고에 줄이 없어 한 번에 바꾸기로는 못 바꿔요 — 🔄 다시 읽기 뒤에 기기 수정 창에서 해 주세요.';
+const BATCH_NO_MOVE_TEXT =
+  '그 사이 품목이 바뀌었어요 — 🔄 다시 읽기 뒤에 다시 해 주세요(한 번에 바꾸기는 품목을 못 바꿔요).';
+
+/**
  * 자산 한 줄 수정 — 시트 `updateAssetInSheet` 의 입구.
  * DB 길에서도 돌려주는 모양(`SheetUpdateOutcome`)과 던지는 오류(`SheetWriteRefused`)는 **그대로**입니다
  * (DB 길에선 `row_moved`·`formula` 가 안 납니다 — 앱 DB 엔 줄 밀림·수식 칸이 없어서.
  *  `partial` 은 **품목 바꾸기에서만** 납니다 — 새 줄은 만들었는데 옛 줄에 묘비를 못 찍은 경우).
  */
-export async function updateInventoryAsset(originalAssetId: string, asset: Asset, before?: Asset): Promise<SheetUpdateOutcome> {
-  if (!inventoryRowUpdateToDbAny()) return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
+export async function updateInventoryAsset(
+  originalAssetId: string,
+  asset: Asset,
+  before?: Asset,
+  opts?: RowUpdateOpts,
+): Promise<SheetUpdateOutcome> {
+  if (!inventoryRowUpdateToDbAny()) {
+    if (opts?.noSheet) throw new SheetWriteRefused('not_found', BATCH_NO_SHEET_TEXT);
+    return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
+  }
 
   const idKey = String(originalAssetId ?? '').trim();
   if (!idKey) throw new SheetWriteRefused('invalid', '자산번호가 비었어요.');
@@ -145,6 +176,8 @@ export async function updateInventoryAsset(originalAssetId: string, asset: Asset
 
   const read = await readRowUpdateRow(idKey);
   if (read.kind === 'app_deleted') throw new SheetWriteRefused('not_found', APP_DELETED_TEXT);
+  // 묶음 길은 앱 DB 줄이 아니면(없음·겹침·표 없음) **시트로 안 넘기고** 그 줄만 거절합니다
+  if (opts?.noSheet && read.kind !== 'ok') rowOrThrow(read, BATCH_NO_SHEET_TEXT);
   // 앱 DB 에 줄이 없으면(아직 안 담긴 새 줄 등) 시트 길로 — 시트가 "어느 탭에도 없음"까지 판단합니다
   if (read.kind === 'not_found') return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
   // 겹친 번호인데 그 줄들이 **전부 아직 시트 길인 품목**이면 예전 그대로 시트로(앱 DB 로 옮긴 품목만 막습니다)
@@ -159,6 +192,8 @@ export async function updateInventoryAsset(originalAssetId: string, asset: Asset
   //   ⓒ 스위치 `'move'` 가 꺼짐             → **지금과 글자까지 같은** 안내(MOVE_PAUSED_TEXT)
   //   ⓓ 전부 시트 품목                      → 예전 시트 길(그래도 sheetOpts 가 한 번 더 봅니다 — 설계 §7 넷째 줄)
   if (row.category !== asset.category) {
+    // 묶음 길은 품목을 **못 바꿉니다** — 쓰기 전에 그 줄만 거절(위 RowUpdateOpts.noMove 주석)
+    if (opts?.noMove) throw new SheetWriteRefused('invalid', BATCH_NO_MOVE_TEXT);
     if (inventoryMoveToDb(row.category, asset.category)) return moveCategoryInDb(row, asset, before);
     if (inventoryRowUpdateToDb(row.category) || inventoryRowUpdateToDb(asset.category)) {
       throw new SheetWriteRefused(
@@ -168,7 +203,10 @@ export async function updateInventoryAsset(originalAssetId: string, asset: Asset
     }
     return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
   }
-  if (!inventoryRowUpdateToDb(row.category)) return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
+  if (!inventoryRowUpdateToDb(row.category)) {
+    if (opts?.noSheet) throw new SheetWriteRefused('not_found', BATCH_NO_SHEET_TEXT);
+    return updateAssetInSheet(originalAssetId, asset, before, sheetOpts());
+  }
 
   return updateRowInDb(row, asset, before);
 }

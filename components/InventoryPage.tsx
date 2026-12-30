@@ -10,6 +10,7 @@ import {
   resetToSeed,
   updateAsset,
 } from '@/app/actions';
+import { bulkEditAssets } from '@/app/inventoryBulkEditActions';
 import {
   cancelReservation,
   cancelReservations,
@@ -18,6 +19,14 @@ import {
   setReserveDues,
   type ReserveBatchResult,
 } from '@/app/inventoryReserveActions';
+import {
+  BULK_EDIT_MAX,
+  BULK_EDIT_MAX_MOBILE,
+  bulkEditConfirmText,
+  bulkEditResultText,
+  bulkEditView,
+  type BulkEditValues,
+} from '@/lib/inventory/bulkEdit';
 import { RESERVE_IT_BATCH_MAX } from '@/lib/stockReserve/types';
 import {
   batchKeyOf,
@@ -54,6 +63,7 @@ import SpreadsheetLinkButton from './SpreadsheetLinkButton';
 import StatsRow from './StatsRow';
 import StockForecastBox from './StockForecastBox';
 import StockInquiryModal from './StockInquiryModal';
+import BulkEditDialog from './inventory/BulkEditDialog';
 import DupAssetWarn from './inventory/DupAssetWarn';
 import ScreenInchFix from './inventory/ScreenInchFix';
 import ReserveDialog, {
@@ -148,6 +158,13 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
   const [reserveDialog, setReserveDialog] = useState<ReserveDialogState | null>(null);
   // ✎ 로 방금 고친 업체명·출고일 — 구글시트를 다시 읽지 않고 바로 보이게 덧씌움(서버에서 새 items 가 오면 비움)
   const [dueOverrides, setDueOverrides] = useState<Map<string, ReserveDueMark>>(new Map());
+  // ✎ 한 번에 바꾸기 창 — null = 닫힘. 열 때마다 고른 줄을 그대로 담아 두고 값은 비웁니다
+  const [bulkEdit, setBulkEdit] = useState<{ items: Asset[] } | null>(null);
+  const [bulkValues, setBulkValues] = useState<BulkEditValues>({ location: '', brand: '', historyAppend: '' });
+  // 서버가 요청째 거절한 까닭 — 창 안에 보여 줍니다(알림 띠는 창보다 아래라 안 보임)
+  const [bulkError, setBulkError] = useState('');
+  // 한 번에 바꿀 수 있는 대수 — PC 20 · 핸드폰 10(서버 상한은 늘 BULK_EDIT_MAX). 마운트 뒤에만 재서 하이드레이션이 안 깨지게
+  const [bulkMax, setBulkMax] = useState(BULK_EDIT_MAX);
   const [pending, startTransition] = useTransition();
   const [refreshing, startRefresh] = useTransition();
   const router = useRouter();
@@ -160,6 +177,15 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
     });
   }, [serverItems, dueOverrides]);
   useEffect(() => setDueOverrides(new Map()), [serverItems]);
+
+  // 핸드폰 폭이면 한 번에 10대까지(잘못 누르면 되돌릴 일이 많아서). 서버는 늘 BULK_EDIT_MAX 로 봅니다
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)');
+    const apply = () => setBulkMax(mq.matches ? BULK_EDIT_MAX_MOBILE : BULK_EDIT_MAX);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
 
   // 자산번호가 겹친 줄 — 전체 목록으로 한 번만 셈(서버 질의 0). 규칙은 lib/inventory/assetIdDup 한 곳.
   const dupKeys = useMemo(() => dupAssetKeySet(items), [items]);
@@ -508,7 +534,11 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
   }
 
   /** 한 번에 보낼 수 있는 만큼만 자르고, 넘치면 먼저 물어봅니다(나머지는 선택에 남음) */
-  function askBatch(all: Asset[], what: '예약' | '예약 취소' | '출고일 고치기', max: number = RESERVE_IT_BATCH_MAX): Asset[] | null {
+  function askBatch(
+    all: Asset[],
+    what: '예약' | '예약 취소' | '출고일 고치기' | '한 번에 바꾸기',
+    max: number = RESERVE_IT_BATCH_MAX,
+  ): Asset[] | null {
     const batch = all.slice(0, max);
     if (all.length === batch.length) return batch;
     const rest = all.length - batch.length;
@@ -574,6 +604,47 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
     const batch = askBatch(selectedReserved, '출고일 고치기', RESERVE_DUE_BATCH_MAX);
     if (!batch) return;
     setReserveDialog({ mode: 'edit', items: batch });
+  }
+
+  /**
+   * 선택 막대 `✎ 한 번에 바꾸기 n대` — 고른 기기의 위치·제조사를 같은 값으로 바꾸고 비고 뒤에 한 줄 덧붙입니다.
+   * 대수가 넘치면 **창보다 먼저** 물어봅니다(창 안에 "n대만"이라고 적어 두면 나머지가 조용히 빠지므로).
+   */
+  function handleBulkEdit() {
+    if (selectedItems.length === 0) {
+      showToast('고른 기기가 없어요.');
+      return;
+    }
+    const batch = askBatch(selectedItems, '한 번에 바꾸기', bulkMax);
+    if (!batch) return;
+    setBulkValues({ location: '', brand: '', historyAppend: '' });
+    setBulkError('');
+    setBulkEdit({ items: batch });
+  }
+
+  /** 창이 보여 줄 "막는 까닭·미리 알림" — 화면·서버가 같은 순수 함수를 봅니다(서버 질의 0) */
+  const bulkView = useMemo(
+    () => bulkEditView(bulkEdit?.items ?? [], bulkValues, bulkMax, dupKeys),
+    [bulkEdit, bulkValues, bulkMax, dupKeys],
+  );
+
+  function submitBulkEdit() {
+    // 막는 까닭은 창 안(problem)에 이미 보이므로 알림 띠를 따로 띄우지 않습니다(띠가 창보다 아래라 안 보임)
+    if (!bulkEdit || bulkView.problem || !bulkView.patch) return;
+    if (!confirm(bulkEditConfirmText(bulkEdit.items, bulkView.patch, dupKeys))) return;
+    const batch = bulkEdit.items;
+    setBulkError('');
+    startTransition(async () => {
+      const result = await bulkEditAssets(batch, bulkValues);
+      if (result.error) {
+        setBulkError(result.error); // 요청째 거절 — 창은 열어 둡니다(값을 고쳐 다시)
+        return;
+      }
+      dropHandled(result.handled); // 끝난 것만 선택에서 빼고 실패·안 한 것은 둠
+      setBulkEdit(null);
+      const m = bulkEditResultText(result);
+      showToast(m.text, m.kind);
+    });
   }
 
   /** 줄의 `같은 업체·출고일 n대` 칩 — 선택에 더하기만(서버 호출 0, 바로 취소하지 않음) + 무엇이 골라졌는지 알림 */
@@ -850,6 +921,15 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
           >
             ✎ 출고일 바꾸기 {selectedReserved.length}대
           </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={pending || selectedItems.length === 0}
+            title={`고른 기기의 위치·제조사를 한 번에 바꾸고, 비고 뒤에 한 줄 덧붙여요(한 번에 ${bulkMax}대)`}
+            onClick={handleBulkEdit}
+          >
+            ✎ 한 번에 바꾸기 {selectedItems.length}대
+          </button>
           <button type="button" className="btn btn-ghost" onClick={() => handlePrint(selectedItems)}>
             🖨 선택 인쇄
           </button>
@@ -895,6 +975,25 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
 
       {reserveDialog && (
         <ReserveDialog state={reserveDialog} onSubmit={submitReserveDialog} onClose={() => setReserveDialog(null)} />
+      )}
+
+      {/* 열 때마다 새로 만들어 체크 상태가 남지 않게 */}
+      {bulkEdit && (
+        <BulkEditDialog
+          open
+          count={bulkEdit.items.length}
+          max={bulkMax}
+          values={bulkValues}
+          problem={bulkError || bulkView.problem}
+          notes={bulkView.notes}
+          busy={pending}
+          onChange={(v) => {
+            setBulkError('');
+            setBulkValues(v);
+          }}
+          onSave={submitBulkEdit}
+          onClose={() => setBulkEdit(null)}
+        />
       )}
 
       {printAssets && <PrintLabelsArea items={printAssets} onDone={() => setPrintAssets(null)} />}

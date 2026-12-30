@@ -1,0 +1,18 @@
+/* IT 재고 리스트 — 한 번에 바꾸기 창 (접두 .bed-) — app/globals.css 는 안 건드림 */
+.modal-overlay.bed-overlay{z-index:80;} /* 열린 서랍(60)·상세 창(50)·설치 안내(70)보다 위 */
+.bed-modal{width:460px; max-width:calc(100vw - 24px);}
+.bed-sub{margin-bottom:12px;}
+.bed-field{display:flex; flex-direction:column; gap:6px; margin-bottom:12px;}
+.bed-check{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:var(--ink-700); min-height:32px; cursor:pointer;}
+.bed-check input{width:18px; height:18px; margin:0;}
+.bed-input{border:1px solid var(--ink-200); border-radius:9px; padding:9px 11px; min-height:40px; font-size:16px; font-family:inherit; width:100%; box-sizing:border-box;} /* 16px — 아이폰 확대 방지 */
+.bed-field small{font-size:11.5px; color:var(--ink-500); line-height:1.5;}
+.bed-note{font-size:12px; color:var(--ink-500); margin:2px 0 6px; line-height:1.5;}
+.bed-warn{margin:8px 0 10px; padding:8px 12px; border-radius:9px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px; line-height:1.5;}
+.bed-problem{margin-bottom:10px; padding:9px 12px; border-radius:9px; background:#fff7ed; border:1px solid #fdba74; color:#9a3412; font-size:12.5px; line-height:1.5;}
+.bed-actions{display:flex; justify-content:flex-end; gap:8px;}
+
+@media (max-width:640px){
+  .bed-modal{width:100%; max-width:100%;}
+  .bed-actions .btn{min-height:44px; flex:1;} /* 손가락 크기 */
+}
