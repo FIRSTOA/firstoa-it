@@ -1,6 +1,8 @@
 import RentalListPage from '@/components/rentals/RentalListPage';
 import SetupGuide from '@/components/SetupGuide';
 import Shell from '@/components/Shell';
+import { readRentalSyncedAt } from '@/lib/rentals/server';
+import { rentalSyncNote } from '@/lib/rentals/syncedView';
 import { WORKS_ASSETS_URL } from '@/lib/rentals/worksSync';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
 
@@ -19,12 +21,11 @@ export default async function Page() {
     );
   }
 
+  // 사본이 **언제 것인지** — 한 줄·한 칸만 읽습니다(실패하면 기본 글)
+  const syncedAt = await readRentalSyncedAt();
+
   return (
-    <Shell
-      activeMenu="임대리스트"
-      title="📋 임대리스트"
-      note="firstoa-works 의 로컬 사본 — firstoa-works 대조로 동기화해요"
-    >
+    <Shell activeMenu="임대리스트" title="📋 임대리스트" note={rentalSyncNote(syncedAt)}>
       <RentalListPage sheetUrl={WORKS_ASSETS_URL} />
     </Shell>
   );

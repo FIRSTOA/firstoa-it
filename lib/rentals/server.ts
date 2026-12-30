@@ -13,6 +13,28 @@ import { rentalRowToHit, type RentalAssetHit } from '@/lib/rentals/spec';
  * it_rental_list가 비어있어 이 조회가 전부 "못 찾음"으로 나옵니다.
  */
 
+/**
+ * 임대리스트 사본이 **마지막으로 바뀐 때**(제목 줄 아래 한 줄용) — 한 줄·한 칸만 읽습니다.
+ * 실패·빈 표면 `null`(화면은 기본 글만 — "모름"을 날짜처럼 보이게 하지 않습니다).
+ */
+export async function readRentalSyncedAt(): Promise<string | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const { data, error } = await createAdminClient()
+      .from(RENTAL_TABLE)
+      .select('synced_at')
+      .order('synced_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const v = (data as { synced_at?: unknown }).synced_at;
+    return typeof v === 'string' && v !== '' ? v : null;
+  } catch (err) {
+    console.error('[rentals] synced_at 읽기 실패:', err);
+    return null;
+  }
+}
+
 const HIT_COLS =
   'asset_code, vendor_name, site_name, status, contract_date, item, manufacturer, model_name, serial_number, option1, option2, option3, option4';
 

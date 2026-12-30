@@ -31,7 +31,7 @@ export const RENTAL_CONTRACT_DOCS: ManualDoc[] = [
           },
           {
             t: 'tip',
-            text: '이 목록은 firstoa-works 에서 **가져와 둔 사본**이에요. works 에서 고친 내용은 `firstoa-works 대조` 로 반영하기 전까지 여기에 안 보여요.',
+            text: '이 목록은 firstoa-works 에서 **가져와 둔 사본**이에요. works 에서 고친 내용은 `firstoa-works 대조` 로 반영하기 전까지 여기에 안 보여요. **언제 것인지는 화면 제목 `📋 임대리스트` 바로 아래**에 `마지막으로 값이 바뀐 때 12-29 14:30(어제)` 처럼 나와요 — 반영이 **바뀐 줄만** 넣으므로, 눌렀는데 바뀐 게 없었으면 그 시각은 안 올라가요.',
           },
         ],
       },

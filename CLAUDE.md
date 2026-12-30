@@ -738,6 +738,9 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
 - **숫자**: 홈 청구 카드·청구리스트 위 숫자는 `summarizeReview`(`lib/billingAllocation.ts` — needs_review 줄을 페이지로 끝까지 읽어 임대 건 수). 청구 명세 목록 자체는 여전히 최근 500줄.
 - 자산 상세·자산 이력은 지정된 임대 건도 포함(`assignedRentalRowsForAsset`).
 - 배포 순서: SQL 실행 → 배포 → 임대리스트 "firstoa-works 대조" → 반영 → 다시 대조(청구 "변경"이 0에 가까운지).
+- **사본이 언제 것인지 화면에 보임**(2026-12-30 사용자 "임대리스트는 마지막으로 업데이트된 날짜가 언제야?" — 두 번 물음): `/rentals` 제목 줄 아래 `note` 한 줄. 읽기 `server.readRentalSyncedAt`(`synced_at` **한 줄·한 칸**, 실패·빈 표면 `null`), 글은 순수 `lib/rentals/syncedView.ts rentalSyncNote`(import 0 — Node 로 바로 시험). **화면 컴포넌트(`RentalListPage`)는 변경 0** — `app/rentals/page.tsx` 가 `Shell note` 에만 넘김.
+  ★ `max(synced_at)` 은 **"마지막으로 값이 바뀐 때"** — `buildSyncPlan` 이 **바뀐 줄만** upsert 하므로 "마지막으로 반영을 누른 때"가 아님(글에도 그렇게 적음). 못 읽으면 **기본 글만**(모름을 날짜처럼 보이게 하지 않음).
+  시각 글자는 `Intl.formatToParts` 로 조립 — `ko-KR` 의 `format` 은 `12. 29. 14:30` 꼴이라 점을 바꿔 치면 날짜와 시각이 붙음(`12-29-14:30`).
 - **임대리스트 사본 `it_rental_list` 은 그대로 둠**(2026-12-15 사용자 "그대로 두자"): works 와 같은 내용이 두 곳에 있지만 글자뿐이라 용량은 작고, 청구(임대 건 번호·자산번호 지정)가 사본에 묶여 있음.
   사본의 진짜 약점은 대조를 안 누르면 옛 정보라는 것 — 문제가 생기면 자산 상세(`lookupRentalByAssetId`)처럼 사본이 꼭 필요 없는 곳부터 works 실시간 읽기로 바꿀 것. **새 화면은 사본을 새로 만들지 말고 works 를 바로 읽을 것**(계약관리·반출·외부AS 업체 없는 지역·PC 세대 화면처럼).
 
