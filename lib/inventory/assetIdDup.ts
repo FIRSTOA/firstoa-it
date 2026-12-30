@@ -74,3 +74,23 @@ export function dupAssetKeySet(rows: readonly { assetId?: unknown; asset_id?: un
   for (const [k, n] of seen) if (n > 1) out.add(k);
   return out;
 }
+
+/**
+ * 번호 대신 **글자가 적힌 줄**(`없음`·`미확인`·`미부착`…)끼리 두 줄 이상 묶인 열쇠 집합 — `dupAssetKeySet` 의 거울.
+ * `skipAssetIdCheck` 가 **참인** 줄만 모읍니다(그래서 `dupAssetKeySet` 과 결과가 겹치지 않음).
+ * 겹침 숫자(점검·띠 제목)에는 안 들어가고, 띠의 넷째 덩이·표 배지에만 씁니다(2026-12-30).
+ * 서버(`readRowUpdateRow`)는 이런 줄도 같은 글자가 둘 이상이면 수정을 거절합니다.
+ */
+export function noIdDupKeySet(rows: readonly { assetId?: unknown; asset_id?: unknown }[]): Set<string> {
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const raw = r.assetId ?? r.asset_id;
+    if (!skipAssetIdCheck(raw)) continue;
+    const key = dupAssetKey(raw);
+    if (key === '') continue;
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  const out = new Set<string>();
+  for (const [k, n] of seen) if (n >= DUP_MIN_ROWS) out.add(k);
+  return out;
+}

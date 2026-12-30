@@ -44,7 +44,7 @@ import {
   toggleInternalStock,
   toggleMultiValue,
 } from '@/lib/filters';
-import { dupAssetKeySet } from '@/lib/inventory/assetIdDup';
+import { dupAssetKeySet, noIdDupKeySet } from '@/lib/inventory/assetIdDup';
 import { countStaleRepair, RENTED_STATUS, REPAIR_STALE_DAYS } from '@/lib/inventory/repairPendingRules';
 import type { InquiryResult } from '@/lib/inventoryInquiry';
 import type { StocktakeConfirmation } from '@/lib/stocktake';
@@ -188,7 +188,8 @@ export default function InventoryPage({ items: serverItems, dataSource, spreadsh
   }, []);
 
   // 자산번호가 겹친 줄 — 전체 목록으로 한 번만 셈(서버 질의 0). 규칙은 lib/inventory/assetIdDup 한 곳.
-  const dupKeys = useMemo(() => dupAssetKeySet(items), [items]);
+  // 번호 대신 글자가 적힌 줄(미확인·없음)도 합침 — 그 기기들은 서버가 수정을 거절함(2026-12-30)
+  const dupKeys = useMemo(() => new Set([...dupAssetKeySet(items), ...noIdDupKeySet(items)]), [items]);
   // 같은 업체·출고일로 예약된 대수 — **전체 items** 로 셈(거른 목록 아님 — 거르기를 걸어도 숫자가 안 바뀌게). 서버 질의 0.
   const reserveBatchSizes = useMemo(() => countReserveBatches(items), [items]);
 

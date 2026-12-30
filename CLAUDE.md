@@ -1346,6 +1346,16 @@ CS 로 되돌려 쓰기(②)는 CS 쪽 IT 창구(설계 §8 R1~R5)가 생긴 뒤
   - **번호가 원래 없는 기기는 겹침·빈칸 어느 쪽으로도 안 셈**(`없음`·`미부착`·`위탁`·`-` 처럼 **영문·숫자가 하나도 없는** 글자 — 2026-12-19 사용자 "604는 공유기야 자산번호 원래없어"). **진짜 빈칸(`''`)은 그대로 `blank_asset_id`** 로 셈.
   - 화면 = `components/inventory/DupAssetWarn.tsx`(목록 맨 위 빨간 띠 — 세부 구분 패널 **앞**, 펼치면 번호마다 `이 번호만 보기`) + `InventoryTable` 자산번호 옆 `번호 겹침` 배지(`dupKeys` prop — `InventoryPage` 가 `useMemo` 로 전체 목록에서 한 번만 만듦, **서버 질의 0**). CSS 따로 파일 `components/inventory/dupAsset.css`(접두 `.dup-` — `app/globals.css` 안 건드림).
   - 고치는 길 = 실물 라벨을 보고 `🔢 자산번호 바꾸기`, 또는 잘못 등록된 줄 지우기.
+  - **임대리스트 임대중 · 번호 대신 글자가 적힌 줄**(2026-12-30 사용자 "이부분도 임대리스트에 임대중인거 표시해줘 자산번호 겹치는거 미확인 , 0 포함해서", 설계 `docs/tasks/2026-12-30-dup-asset-rental.md`):
+    - **★ 조사하다 찾은 것** — `미확인`·`없음` 이 적힌 기기는 **이미 앱에서 위치·비고·사양을 못 고치고 있었음**. `assetStore.readRowUpdateRow`(줄 수정·사양·지우기가 전부 지나는 길)는 `skipAssetIdCheck` 를 **안 보고** `assetIdKey` 가 같은 살아 있는 줄이 2개↑ 면 `duplicate` 로 거절함 → **경고는 안 뜨는데 수정은 막히는** 상태였음(12-19 에 뺀 전제 "고칠 게 없다"가 틀렸던 것).
+    - 넷째 덩이 `④ 번호 대신 글자가 적힌 값`(접힘) + 제목 옆 흐린 칩 — 세는 규칙은 `assetIdDup.noIdDupKeySet`(= `dupAssetKeySet` 의 거울, `skipAssetIdCheck` **참인** 줄만. 기존 함수 본문 diff 0). **맨 위 숫자·`/inventory-migration` 점검 숫자는 안 바뀜**(사용자 답 — 두 화면 숫자가 계속 같아야 함).
+    - **표의 `번호 겹침` 배지는 ④ 에도 붙음**(사용자 답) — `InventoryPage.dupKeys = dupAssetKeySet ∪ noIdDupKeySet` 2줄. **`한 번에 바꾸기` 창 안내는 안 바뀜**(품질실 2026-12-30 — `bulkEdit.bulkEditCounts` 가 `!skipAssetIdCheck(...) && dupKeys.has(...)` 라 글자 줄은 셈에서 빠짐. 개발자가 "창에 안내가 뜬다"고 보고했으나 사실이 아니었음). 그래서 `미확인` 겹침 기기를 한 번에 바꾸기에 넣으면 **창에는 미리 안내가 안 뜨고 서버가 그 줄만 거절함** — 이번 변경 전부터 그랬던 것이라 안 고침.
+    - **임대리스트는 `어느 기기인가요` 를 펼칠 때만 1번**(사용자 답 — 화면 열 때 호출 0 증가 · 폴링 0 · 접었다 펴도 안 다시 부름). 읽는 길 = **기존 `lib/withdrawal/rentalLookup.ts lookupRentalMany` 를 부르기만**(그 파일 diff 0 — works→사본 되돌리기·스위치·판정을 이미 다 함). 임대중 판정은 `pcLifecycle/rules.isRentingStatus` **import**(정규식 사본이 이미 셋 — 넷째를 만들지 말 것).
+    - **`0`·`1234` 는 works 에 안 물어봄**(팀장 결정 — 그 번호로 뒤지면 수천 줄이 오고 같은 기기인지 가릴 수 없음). `IT재고에서 임대중 n대` 로만.
+    - 브라우저로 가는 칸은 **순번·거래처명·임대중 여부 셋뿐**(`dupRentalTypes.ts` — 펼치기 금지, 번호 10개·줄 5개 상한). 로그 `[dup-rental]` code·source·건수·ms 만. **못 읽음을 "임대중 0"으로 보지 않음**(주황 + `🔄 다시 확인`), 사본이면 `readRentalSyncedAt`+`rentalSyncWhen` 으로 "12-29 14:30 반영".
+    - 파일 = `lib/inventory/dupRentalTypes.ts`·`dupRentalSource.ts`(server-only)·`app/inventoryDupRentalActions.ts`(첫 줄 `requireUser`). **비상 끄기 = `DupAssetWarn.tsx` 의 `DUP_RENTAL_LOOKUP_ENABLED = false` 한 줄**(예전과 글자까지 같아짐). SQL 0 · 새 환경값 0 · 바깥 쓰기 0. integration-rules 통과(2026-12-30).
+    - **이 띠에 안 뜨는 것**: IT재고엔 한 줄인데 **works 에 임대중 2줄**인 번호(그건 `/pc-lifecycle` 이 잡음 — 띠 아래 한 줄로 안내만).
+  - **로그인 붙일 때 같이 막을 곳**: `app/inventoryDupRentalActions.ts`(거래처명이 나감 — 이미 `requireUser`).
   - **2026-12-19 사용자 "p1024는 둘다 임대중이라 수정안되 반출되거나 방문할떄 고치고 다시 수정할테니까 넘어가"** — 설계 W13("③ 첫 쓰기 전에 겹침 0")을 **P1024 하나만 예외**로 두고 ③ 진행. 둘 다 임대 중이라 실물 라벨을 못 봄.
     W-C(예약)는 예약 칸만 건드리고 임대 중 기기는 예약 대상이 아니라 위험 0. **W-E(줄 수정)·W-F(새 줄·지우기) 때 이 번호가 아직 남아 있으면 그때 다시 볼 것**(앱이 두 줄 중 하나를 골라야 함). 그때까지 목록 맨 위 빨간 띠가 계속 알림.
 
