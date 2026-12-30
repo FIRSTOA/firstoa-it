@@ -22,7 +22,8 @@ import 'server-only';
  *    (못 읽음을 "없음"으로 보면 시트에 멀쩡한 기기의 중복 줄이 생김). 섞여 있으면(일부 품목만 앱 DB) 시트 길 기기는 예전 그대로입니다.
  *  - ③ W-F0 — **앱 DB 에 그 번호가 있는지** 묶음 앞에서 한 번에 봄(`createGuard.checkNewAssetIds`).
  *    스위치가 꺼져 있으면 앱 DB 를 안 읽고, 못 살펴봤으면(표·연결) **한 대도 만들지 않습니다**.
- *  - 비고는 `임대리스트 등록` 여섯 글자만(`새기기`·날짜·업체명·'/' 금지), 자산 이력 메모만 거래처·순번·납품일(YYYY-MM-DD).
+ *  - 비고는 `임대리스트 등록 · <업체명>`(registerRemarkFor 한 곳 — `새기기`·날짜로 시작 금지, 업체명의 '/'·'*' 는 공백으로),
+ *    자산 이력 메모만 거래처·순번·납품일(YYYY-MM-DD).
  *  - 자산 이력 `to_location`·`to_status` 는 **null**(위치가 '임대중' 이면 "오늘 나간 기기"로 세어짐 — 설계 §6-3).
  *  - append 에서 던진 기기는 "안 만들어짐"이 아니라 **"모름(시트 확인)"** — 다시 하기는 works·IT재고를 처음부터 다시 읽습니다.
  *
@@ -55,7 +56,7 @@ import {
   REGISTER_CONFIRM_TEXT,
   REGISTER_INPUT_MAX,
   REGISTER_MEMO_HEAD,
-  REGISTER_REMARK,
+  registerRemarkFor,
   type GapCategory,
   type GapRegisterRow,
   type GapRegisterStatus,
@@ -181,7 +182,7 @@ function assetOf(key: string, line: GapRentalLine, category: GapCategory): Asset
     screen: '-',
     location: '임대중',
     status: '임대중',
-    history: REGISTER_REMARK,
+    history: registerRemarkFor(line.name),
     isNew: false,
     malicious: false,
     serialNo: line.serial.slice(0, 60),

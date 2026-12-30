@@ -354,10 +354,31 @@ export function registerCooldownSec(): number {
 export const REGISTER_CONFIRM_TEXT = '등록';
 
 /**
- * 새 줄 비고(시트) — **이 여섯 글자만**.
- * `새기기`(구매입고 표시 — deriveIsNew) · `yy.mm.dd` 꼴 날짜(반출 '다시 나감' 판정 SEG_DATE_RE) · 업체명 · '/' 를 넣지 말 것(설계 §8 ②③).
+ * 새 줄 비고 머리 — 늘 이 여섯 글자로 시작합니다.
+ * `새기기`(구매입고 표시 — deriveIsNew) · `yy.mm.dd` 꼴 날짜(반출 '다시 나감' 판정 SEG_DATE_RE) 로 시작하지 말 것(설계 §8 ②③).
  */
 export const REGISTER_REMARK = '임대리스트 등록';
+
+/**
+ * 새 줄 비고 전체 — `임대리스트 등록 · <업체명>`(2026-12-30 사용자 "임대 나간 업체도 비고란에 적으면 되").
+ *
+ * ★ 비고는 **글자로 잘라 읽는 칸**이라(출고·회수 판정) 업체명을 그대로 붙이지 않습니다:
+ *   - `/` 는 토막 구분자(historySegments) → 공백
+ *   - `*` 는 악성 표시(deriveMalicious) → 공백
+ *   - 제어문자·줄바꿈 → 공백, 겹친 공백은 한 칸, 30자까지
+ * 머리가 늘 `임대리스트 등록` 이라 SEG_DATE_RE(yy.mm.dd)·`새기기` 판정에는 걸리지 않습니다.
+ * 업체명이 비면 **예전과 글자까지 같은** `임대리스트 등록`.
+ */
+export function registerRemarkFor(clientName: string): string {
+  const name = String(clientName ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[/*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 30)
+    .trim();
+  return name ? `${REGISTER_REMARK} · ${name}` : REGISTER_REMARK;
+}
 
 /** 자산 이력(asset_movements) 메모 머리 — `신규 등록`·`구매입고`·`렌탈입고`·`출고 준비 완료 보고 — ` 와 안 겹침(설계 §6-3) */
 export const REGISTER_MEMO_HEAD = '임대리스트 등록 — 임대중';

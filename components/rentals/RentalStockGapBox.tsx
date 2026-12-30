@@ -563,12 +563,12 @@ export default function RentalStockGapBox() {
 
               {result.elsewhere.length > 0 && (
                 <details className="rg-details">
-                  <summary>IT재고에는 있는데 위치가 임대중이 아닌 기기 {n(result.elsewhere.length)}대</summary>
+                  <summary>임대리스트는 임대중이라는데 IT재고는 창고에 있다고 된 기기 {n(result.elsewhere.length)}대</summary>
                   <div className="rg-note">
                     {result.elsewhereByLocation.map((g) => `${g.location} ${n(g.n)}`).join(' · ')}
                   </div>
                   <div className="rg-note">
-                    <strong>이번에는 바꾸지 않아요</strong> — 진짜 창고에 있는 기기일 수 있어서 한 대씩 사람이 봐야 해요.
+                    <strong>이번에는 바꾸지 않아요</strong> — 회수해 왔는데 임대리스트를 안 고쳤거나, 나갔는데 IT재고 위치를 안 바꿨거나 둘 중 하나예요. 한 대씩 사람이 봐야 해요.
                   </div>
                   <ElsewhereTable rows={result.elsewhere} filter={filter} />
                 </details>
@@ -634,8 +634,9 @@ export default function RentalStockGapBox() {
                 <strong>되돌리기가 없어요.</strong>
               </p>
               <p>
-                {n(confirmKeys.length)}대에 IT재고 새 줄을 만들고 위치를 <code>임대중</code> 으로 적어요. 비고에는{' '}
-                <code>{REGISTER_REMARK}</code> 만 적어요.
+                {n(confirmKeys.length)}대에 IT재고 새 줄을 만들고 위치를 <code>임대중</code> 으로 적어요(임대 중 그대로예요).
+                비고에는 <code>{REGISTER_REMARK} · 업체명</code> 을 적어요 — 어느 업체에 나가 있는지 알 수 있게요(업체명이
+                없으면 <code>{REGISTER_REMARK}</code> 만).
               </p>
               <p>잘못 만든 줄은 IT 재고 리스트에서 한 줄씩 지워야 해요.</p>
               <label className="rg-confirm-label">
