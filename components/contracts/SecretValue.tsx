@@ -151,13 +151,16 @@ type FieldsProps = {
   owner: SecretOwner;
   secrets: Partial<Record<SecretField, string>>;
   onChanged: () => void;
+  /** 여기서 안 보일 칸 — 계정(account)은 AccountBox 가 따로 보여 줌(2026-12-31) */
+  exclude?: readonly SecretField[];
 };
 
 /** 한 주인(계약 상품 또는 좌석)의 비밀 칸들 — 값이 있는 칸은 그대로 보여 주고, 빈 칸은 선택해서 새로 넣음 */
-export function SecretFields({ owner, secrets, onChanged }: FieldsProps) {
+export function SecretFields({ owner, secrets, onChanged, exclude }: FieldsProps) {
   const [adding, setAdding] = useState<SecretField[]>([]);
-  const filled = SECRET_FIELDS.filter((f) => (secrets[f] ?? '') !== '');
-  const missing = SECRET_FIELDS.filter((f) => !filled.includes(f) && !adding.includes(f));
+  const fields = SECRET_FIELDS.filter((f) => !exclude?.includes(f));
+  const filled = fields.filter((f) => (secrets[f] ?? '') !== '');
+  const missing = fields.filter((f) => !filled.includes(f) && !adding.includes(f));
 
   return (
     <div className="ct-secrets">

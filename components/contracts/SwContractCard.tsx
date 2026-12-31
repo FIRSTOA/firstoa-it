@@ -11,7 +11,14 @@ import {
   linkSwSeatToWork,
   setSwSeatStatus,
 } from '@/app/contracts/actions';
-import { deleteSwSeat, deleteSwSeats } from '@/app/contracts/secretActions';
+import { deleteSwSeat, deleteSwSeats, saveSecret } from '@/app/contracts/secretActions';
+import {
+  buildAccountValue,
+  checkAccountParts,
+  guessAccountParts,
+  parseAccountValue,
+  type AccountParts,
+} from '@/lib/contracts/accountValue';
 import { SEAT_LINK_LABEL, isLiveSeat, sortLinePicker } from '@/lib/contracts/seatLink';
 import {
   SW_CONTRACT_STATUSES,
@@ -26,6 +33,7 @@ import {
   type SwSeatInput,
   type WorksLine,
 } from '@/lib/contracts/types';
+import AccountBox, { AccountInputs, AccountView, LegacyNote } from './AccountBox';
 import { SecretFields } from './SecretValue';
 import { requireActor, useContractsCtx } from './UnlockDialog';
 import './swSeats.css';
@@ -94,9 +102,18 @@ type SeatForm = {
   endsOn: string;
   status: SwSeatInput['status'];
   memo: string;
+  /** 사용자 계정(비밀 칸 'account') — 좌석 저장 뒤 saveSecret 로 따로 씀(2026-12-31) */
+  acc: AccountParts;
+  /** 칸으로 나눠 적는 중(예전 글이면 [칸에 나눠 적기]를 눌러야 true — 안 누르면 예전 글을 안 건드림) */
+  accSplit: boolean;
+  /** 예전 한 칸 글(없으면 '') */
+  accLegacy: string;
+  /** 열 때 저장돼 있던 값(바뀌었는지 비교용) */
+  accBefore: string;
 };
 
 function seatFormOf(s: SwSeat): SeatForm {
+  const acc = parseAccountValue(s.secrets.account);
   return {
     userName: s.userName,
     dept: s.dept,
@@ -108,6 +125,10 @@ function seatFormOf(s: SwSeat): SeatForm {
     endsOn: s.endsOn ?? '',
     status: (SW_SEAT_STATUSES as readonly string[]).includes(s.status) ? (s.status as SwSeatInput['status']) : '사용중',
     memo: s.memo,
+    acc: acc.kind === 'parts' ? { ...acc.parts } : acc.kind === 'legacy' ? guessAccountParts(acc.raw) : { id: '', pw: '', holder: '' },
+    accSplit: acc.kind !== 'legacy',
+    accLegacy: acc.kind === 'legacy' ? acc.raw : '',
+    accBefore: acc.kind === 'parts' ? buildAccountValue(acc.parts) : acc.kind === 'legacy' ? acc.raw : '',
   };
 }
 
@@ -420,11 +441,39 @@ export default function SwContractCard({
       status: seatForm.status,
       memo: seatForm.memo,
     };
+    // 사용자 계정 — 칸으로 적었고 값이 바뀐 때만 씀(예전 글은 [칸에 나눠 적기]를 안 누르면 안 건드림)
+    let accNext: string | null = null;
+    if (seatForm.accSplit) {
+      const problem = checkAccountParts(seatForm.acc);
+      if (problem) {
+        toast(problem);
+        return;
+      }
+      const built = buildAccountValue(seatForm.acc);
+      if (built !== seatForm.accBefore) accNext = built;
+    }
+    if (accNext === '' && !window.confirm(`${seat.userName || '이 좌석'}의 계정(아이디·비밀번호)을 지울까요? 되돌릴 수 없어요.`)) return;
+    if (accNext && seatForm.accLegacy && !window.confirm('예전에 한 칸에 적은 계정 글이 지금 칸 내용으로 바뀌어요. 칸에 옮기지 않은 내용은 사라져요. 저장할까요?')) return;
     await run(async () => {
       const r = await saveSwSeat(input, actor);
       if (!r.ok) {
         fail(r);
         return;
+      }
+      if (accNext !== null) {
+        let accErr = '';
+        try {
+          const r2 = await saveSecret({ seatId: seat.id }, 'account', accNext, actor);
+          if (!r2.ok) accErr = r2.error;
+        } catch {
+          accErr = '잠시 뒤 다시 해 주세요.';
+        }
+        if (accErr) {
+          // 좌석은 저장됨 — 창은 열어 두고 계정만 다시 저장할 수 있게
+          toast(`좌석은 저장했지만 계정은 저장하지 못했어요. ${accErr}`);
+          onChanged();
+          return;
+        }
       }
       toast('좌석을 저장했어요.');
       setSeatEditId(null);
@@ -675,11 +724,14 @@ export default function SwContractCard({
         </>
       )}
 
-      {/* 계약 단위 비밀 칸(관리 콘솔 계정·결제 카드 등) */}
+      {/* 마스터 계정(아이디·비밀번호·관리하는 사람) — 2026-12-31, 비밀 칸 'account' */}
+      <AccountBox owner={{ contractId: c.id }} value={c.secrets.account} onChanged={() => onChanged()} />
+
+      {/* 그 밖의 계약 단위 비밀 칸(라이선스 키·관리자 계정·결제 카드 등) */}
       <div className="ct-section-title">
-        <span>🔑 상품 비밀 칸 (관리 콘솔 계정·결제 카드 등)</span>
+        <span>🔑 그 밖의 비밀 칸 (라이선스 키·결제 카드 등)</span>
       </div>
-      <SecretFields owner={{ contractId: c.id }} secrets={c.secrets} onChanged={() => onChanged()} />
+      <SecretFields owner={{ contractId: c.id }} secrets={c.secrets} exclude={['account']} onChanged={() => onChanged()} />
 
       <div className="ct-section-title">
         <span>사용자(좌석) {seats.length}개</span>
@@ -713,7 +765,7 @@ export default function SwContractCard({
             <th data-m="title" data-label="사용자">사용자</th>
             <th data-m="badge" data-label="상태">상태</th>
             <th data-m="inline" data-label="부서">부서</th>
-            <th data-label="계정">계정(아이디)</th>
+            <th data-m="full" data-label="계정">계정 (아이디 · 비밀번호)</th>
             <th data-m="inline" data-label="PC">PC 자산번호</th>
             <th data-m="sub" data-label="날짜">날짜</th>
             <th data-m="full" data-label="WORK">WORK 순번</th>
@@ -745,7 +797,9 @@ export default function SwContractCard({
                 <span className={`badge ${s.status === '사용중' ? 'badge-상품화완료' : s.status === '미배정' ? 'badge-상품화준비중' : 'badge-미정'}`}>{s.status}</span>
               </td>
               <td>{s.dept || '-'}</td>
-              <td>{s.accountId ? <span className="sws-account">{s.accountId}</span> : '-'}</td>
+              <td>
+                <AccountView value={s.secrets.account} compact />
+              </td>
               <td>
                 {s.pcAssetCode ? (
                   <a className="asset-id" href={`/?asset=${encodeURIComponent(s.pcAssetCode)}`} target="_blank" rel="noreferrer">
@@ -772,7 +826,7 @@ export default function SwContractCard({
               </td>
               <td style={{ whiteSpace: 'pre-wrap' }}>{s.mfaNote || '-'}</td>
               <td>
-                <SecretFields owner={{ seatId: s.id }} secrets={s.secrets} onChanged={() => onChanged()} />
+                <SecretFields owner={{ seatId: s.id }} secrets={s.secrets} exclude={['account']} onChanged={() => onChanged()} />
               </td>
               <td>
                 <div className="row-actions">
@@ -816,6 +870,34 @@ export default function SwContractCard({
             <div className="form-field">
               <label>부서</label>
               <input value={seatForm.dept} onChange={(e) => setSeat('dept', e.target.value)} />
+            </div>
+            <div className="form-field full acc-seat-field">
+              <label>사용자 계정 (이 사용자가 쓰는 아이디 · 비밀번호)</label>
+              {seatForm.accLegacy && !seatForm.accSplit ? (
+                <>
+                  <LegacyNote raw={seatForm.accLegacy} where="좌석 메모" />
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost ct-small"
+                      onClick={() => setSeatForm((f) => (f ? { ...f, accSplit: true } : f))}
+                    >
+                      칸에 나눠 적기
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {seatForm.accLegacy && <LegacyNote raw={seatForm.accLegacy} where="좌석 메모" />}
+                  <AccountInputs
+                    parts={seatForm.acc}
+                    onChange={(acc) => setSeatForm((f) => (f ? { ...f, acc } : f))}
+                    withHolder={false}
+                    disabled={busy}
+                    idPrefix={`acc-seat-${editingSeat.id}`}
+                  />
+                </>
+              )}
             </div>
             <div className="form-field">
               <label>설치 PC 자산번호</label>

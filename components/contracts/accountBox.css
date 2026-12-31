@@ -1,0 +1,53 @@
+/*
+ * 소프트웨어 계약 — 계정 칸(아이디·비밀번호·관리하는 사람) · 2026-12-31 (접두 .acc- — app/globals.css 는 안 건드림)
+ * 쓰는 곳: AccountBox.tsx (SwContractCard 의 마스터 계정 상자 · 좌석 표 계정 칸 · 좌석 수정 창).
+ * 색은 기존 변수만. 값 글자 모양은 globals.css .ct-secret-val 과 같게(노란 바탕 고정폭).
+ */
+
+/* ── 상품의 마스터 계정 상자 ── */
+.acc-box{
+  border:1px solid var(--ink-200); border-left:4px solid var(--indigo-600); border-radius:12px;
+  background:#fff; padding:10px 14px; margin:12px 0 4px;
+}
+.acc-head{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;}
+.acc-title{font-size:14px; font-weight:800; color:var(--ink-900);}
+.acc-edit-btn{margin-left:auto;}
+.acc-edit{display:flex; flex-direction:column; gap:8px;}
+
+/* ── 보기: 한 줄 = 이름표 · 값 · 복사 ── */
+.acc-view{display:flex; flex-direction:column; gap:6px; min-width:0;}
+.acc-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; max-width:100%;}
+.acc-label{font-size:12px; font-weight:700; color:var(--ink-700); white-space:nowrap; min-width:84px;}
+.acc-row.compact .acc-label{min-width:0;}
+.acc-val{
+  font-family:'Cascadia Mono','Consolas',monospace; font-size:13px; background:var(--amber-50); border:1px solid var(--amber-100);
+  border-radius:8px; padding:4px 9px; white-space:pre-wrap; word-break:break-all; max-width:100%; color:var(--ink-900);
+}
+.acc-row.compact .acc-val{font-size:12.5px; padding:3px 7px;}
+.acc-holder{font-size:13px; font-weight:600; color:var(--ink-900);}
+.acc-copy{padding:4px 10px; font-size:12px;}
+
+/* ── 입력칸 셋 ── */
+.acc-inputs{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px 12px;}
+.acc-inputs .form-field{margin:0;}
+.acc-mono{font-family:'Cascadia Mono','Consolas',monospace;}
+
+/* ── 예전 글 안내 ── */
+.acc-legacy{
+  display:flex; flex-direction:column; gap:6px; align-items:flex-start;
+  background:var(--slate-50); border:1px dashed var(--ink-200); border-radius:10px; padding:8px 10px;
+}
+.acc-legacy-title{font-size:12px; font-weight:800; color:var(--ink-700);}
+
+/* 좌석 수정 창 안 — 계정 줄은 한 줄 통째 */
+.acc-seat-field{display:flex; flex-direction:column; gap:8px;}
+.acc-seat-field .acc-inputs{grid-template-columns:repeat(2, minmax(0, 1fr));}
+
+/* ── 핸드폰 ── */
+@media (max-width: 640px){
+  .acc-box{padding:10px 12px;}
+  .acc-inputs, .acc-seat-field .acc-inputs{grid-template-columns:1fr;}
+  .acc-label{min-width:0;}
+  .acc-copy{min-height:40px; padding:6px 14px; font-size:13px;}
+  .acc-edit-btn{margin-left:0;}
+}

@@ -128,3 +128,6 @@ tbody tr.sws-text-row > td{background:var(--slate-50); padding-top:10px; padding
   table.m-cards tr.sws-text-row > td::before{display:none !important;}
   .sws-text{font-size:14px;}
 }
+
+/* ── 거래처 목록 — 검색 결과가 없을 때 [그 이름으로 거래처 추가] (2026-12-31) ── */
+.ct-empty-add{margin-top:10px;}

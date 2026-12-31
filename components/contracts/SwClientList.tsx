@@ -97,6 +97,13 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
     { key: 'notInWorks', label: 'works에 없음' },
   ];
 
+  /** 거래처 추가 창 열기 — 검색창에 적은 글이 있으면 이름 칸에 미리 넣음 */
+  function openAdd(prefill: string) {
+    setMenuOpen(false);
+    setAddName(prefill.trim());
+    setAddOpen(true);
+  }
+
   async function addManual() {
     const name = addName.trim();
     if (!name) {
@@ -161,6 +168,10 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
             onChange={(e) => setSearch(e.target.value)}
             placeholder="거래처 · 상품 · 사용자 · PC 자산번호 검색"
           />
+          {/* 2026-12-31 사용자 "추가도 해줘야할꺼 같아 … 없어" — ⋯ 메뉴 안에 숨어 있던 거래처 추가를 밖으로 */}
+          <button type="button" className="btn btn-primary" onClick={() => openAdd(search)}>
+            ＋ 거래처 추가
+          </button>
           <div className="ct-menu-wrap">
             <button type="button" className="btn btn-ghost" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
               ⋯ 관리
@@ -188,16 +199,6 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
                     }}
                   >
                     🕘 열람 기록
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setAddOpen(true);
-                    }}
-                  >
-                    ＋ works에 없는 거래처 추가
                   </button>
                 </div>
               </>
@@ -270,6 +271,16 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
                       ? '거래처 목록을 못 읽었어요. 위의 [다시 읽기]를 눌러 보세요. 저장해 둔 거래처도 아직 없어요.'
                       : '아직 거래처가 없어요. works에서 소프트웨어 임대 건을 찾지 못했어요(품목 이름을 확인해 주세요).'}
                   </>
+                ) : search.trim() ? (
+                  <>
+                    <div>🔍</div>
+                    &lsquo;{search.trim()}&rsquo; 거래처가 목록에 없어요. works 임대 목록에 소프트웨어로 안 올라간 곳이면 직접 추가해 주세요.
+                    <div className="ct-empty-add">
+                      <button type="button" className="btn btn-primary" onClick={() => openAdd(search)}>
+                        ＋ &lsquo;{search.trim()}&rsquo; 거래처로 추가
+                      </button>
+                    </div>
+                  </>
                 ) : (
                   <>
                     <div>🔍</div>조건에 맞는 거래처가 없어요.
@@ -293,8 +304,10 @@ export default function SwClientList({ overview, refreshing, onOpen, onOpenImpor
               void addManual();
             }}
           >
-            <h2>works에 없는 거래처 추가</h2>
-            <div className="sub">판매 건이나 직접 계약처럼 works 임대 목록에 없는 곳을 직접 적어 둘 때 써요.</div>
+            <h2>거래처 추가</h2>
+            <div className="sub">
+              works 임대 목록에 소프트웨어로 안 올라간 곳(판매 건·직접 계약 등)을 직접 적어 둘 때 써요. 이미 있는 이름이면 그 거래처가 열려요.
+            </div>
             <div className="form-field">
               <label htmlFor="ct-add-name">거래처 이름</label>
               <input id="ct-add-name" value={addName} onChange={(e) => setAddName(e.target.value)} autoFocus />

@@ -7,6 +7,7 @@
  *   계정 아이디는 서버 액션이 비밀 칸을 읽어 accountIdOf 로 자른 값만 넘겨받음.
  * ★ 우리는 고객에게 직접 보내지 않음(문자·알림톡·메일·봇 1:1 없음 — 3단계, 사용자 결정 뒤 따로).
  */
+import { parseAccountValue } from './accountValue';
 import { addDaysYmd, contractRenewal } from './renewal';
 import type { LicenseType, RenewalNotice, RenewalNoticeSeat } from './types';
 
@@ -120,7 +121,8 @@ export const NO_CONTACT: NoticeContact = { ourName: '', ourPhone: '', workName: 
 export const noticeHorizon = (today: string): string => addDaysYmd(today, NOTICE_LEAD_DAYS);
 
 /**
- * 비밀 칸 '마스터 아이디·비번' 글자에서 **아이디만**. 비번이 나갈 위험이 있으면 '' 로.
+ * 비밀 칸 '계정'(account) 글자에서 **아이디만**. 비번이 나갈 위험이 있으면 '' 로.
+ *  - 2026-12-31 부터 화면이 `아이디: …` 줄로 나눠 저장 → 그 줄 값(공백 없음·100자 이하일 때만) — accountValue.ts
  *  - 구분자('/' 또는 '|' 또는 줄바꿈)가 있으면 그 앞 덩어리(공백 없음·100자 이하일 때만)
  *  - 구분자가 없으면 글 전체가 메일 꼴(공백 없음, @ 있음)일 때만
  *  - 그 밖(비번만 적혔을 수 있음)은 ''
@@ -128,6 +130,14 @@ export const noticeHorizon = (today: string): string => addDaysYmd(today, NOTICE
 export function accountIdOf(value: string | null | undefined): string {
   const s = String(value ?? '').trim();
   if (!s) return '';
+  const parsed = parseAccountValue(value);
+  if (parsed.kind === 'parts') {
+    // ★ 고객에게 복사해 보내는 글에 실림 — 아이디가 영문·숫자·메일 글자뿐이고, 메일 꼴이거나 비밀번호 줄이
+    //   따로 있을 때만("아이디: abc1234"처럼 비밀번호가 붙었을 수 있는 글은 '')
+    const id = parsed.parts.id.trim();
+    if (!id || id.length > 100 || !/^[A-Za-z0-9._%+@-]+$/.test(id)) return '';
+    return /^[^@]+@[^@]+\.[^@]+$/.test(id) || parsed.parts.pw !== '' ? id : '';
+  }
   const m = /^(.*?)\s*(?:\/|\||\r?\n)/.exec(s);
   const head = (m ? m[1] : s).trim().replace(/^(?:id|아이디|계정)\s*[:：]\s*/i, '');
   if (!head || head.length > 100 || /\s/.test(head)) return '';

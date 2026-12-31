@@ -164,6 +164,12 @@
   - **WORK 고객 담당자(`contact_person`·`contact_phone`)는 서버 전용 `ContractAssetLine` 에만** — 브라우저로 가는 `WorksLine` 에 넣지 말 것. 화면으로는 상세 `workContact`·갱신 알림의 보낼 사람으로만(보낼 사람 = 우리 키맨 → 비면 WORK 담당자). 사본은 `manager`·`phone` 칸(= 같은 값).
   - 알고 감: 배포 직후 `좌석 모자람`(목록 칩·홈 계약 카드)이 **수백**으로 보임(아직 이은 좌석이 없음 — 정상) · 두 사람이 동시에 같은 줄에 잇거나 `좌석 만들기` 를 두 번 누르면 둘 다 통과할 수 있음(줄 잠금 없음 — 화면엔 '좌석 둘 이상' 띠) · 잇기는 `addMatchedKeys` 를 안 부름(WORK 를 한 번 더 안 읽으려고).
   - 화면 `components/contracts/RenewalNoticeBox.tsx`(새) + `SwClientList`·`SwClientModal`(거래처 창 PC 폭 1180px)·`SwContractCard` · CSS 따로 파일 `swSeats.css`(접두 `.sws-` — `app/globals.css` 안 건드림). 좌석 만들기·잇기·회수로 바꾸기는 **PC 만**(핸드폰은 "PC 에서 해 주세요").
+- **마스터 계정 · 사용자 계정 칸**(2026-12-31 사용자 "마스터아이디 비밀번호 쓰는란과 사용자 아이디 비밀번호가 있어야하고 그걸 누가 쓰는지까지" → 답 "응"). **SQL 0** — 이미 있는 비밀 칸 `account` 한 줄에 `아이디: …` / `비밀번호: …` / `관리: …` 줄로 나눠 저장(빈 칸은 줄을 안 씀).
+  - 꼴 읽기·만들기·검사·짐작은 순수 `lib/contracts/accountValue.ts` **한 곳**(import 0). **머리말 글자(아이디·비밀번호·관리)를 바꾸지 말 것** — 이미 저장된 값이 전부 '예전 글'로 보임. 그 꼴이 아닌 값(시트에서 옮긴 글)은 `legacy` 로 **지우지 않고 그대로** 보여 주고, 사람이 `칸에 나눠 적기` 를 눌러 저장할 때만 바뀜(좌석 수정 창도 안 누르면 안 건드림).
+  - **★ 아이디에 띄어쓰기·`/`·`|` 가 있으면 우리 꼴로 안 봄**(`ID_BAD_RE`) — 빼면 예전 글 `아이디:abc/비번` 이 우리 꼴로 읽혀 `renewalNotice.accountIdOf` 를 거쳐 **갱신 안내 글에 비밀번호가 섞여 나감**. 저장 검사(`checkAccountParts`)도 같은 글자를 막음.
+  - 화면 `components/contracts/AccountBox.tsx`(+ CSS 따로 파일 `accountBox.css`, 접두 `.acc-`): 상품 = `AccountBox`(👤 마스터 계정, 늘 보임, 자기 [저장] — 관리하는 사람 칸 있음) · 좌석 표 = `AccountView compact` · 좌석 수정 창 = `AccountInputs`(관리하는 사람 칸 없음 — 쓰는 사람은 좌석 사용자 칸, 숨은 holder 값은 보존) → `좌석 저장` 이 `saveSwSeat` 뒤 **값이 바뀌었을 때만** `saveSecret(seat,'account')`. 저장 길은 예전과 같은 `saveSecret` 하나(열람 기록 그대로).
+  - `SecretFields` 는 `exclude={['account']}` 로 계정을 빼고 그 밖의 비밀 칸만 보여 줌. `SECRET_FIELD_LABEL.account` = `계정 아이디·비번`(열람 기록·시트 옮기기 미리보기용 — 상품 쪽에선 '마스터 계정', 좌석 쪽에선 '사용자 계정'으로 보임).
+  - 거래처 목록 `＋ 거래처 추가`(= 예전 `⋯ 관리` 안 `works에 없는 거래처 추가` — 2026-12-31 사용자 "추가도 해줘야할꺼 같아 … 없어")를 검색창 옆으로 꺼냄 + 검색 결과 0 이면 `＋ '이름' 거래처로 추가`(검색 글을 이름 칸에 미리 넣음). 서버 `createManualClient` 그대로(같은 이름 열쇠면 그 거래처를 엶).
 - 표 SQL `supabase/contracts_schema.sql`(6개 표, RLS·revoke — 예전 판(sealed 암호문)을 실행한 DB 는 다시 실행하면 value_text 로 바뀜). 화면 `components/contracts/*`, 액션 `app/contracts/{actions,secretActions,importActions}.ts`.
 
 ## 반출(회수) 기기 보고 (/withdrawal) — 2026-11-30, ①단계(시험 모드)

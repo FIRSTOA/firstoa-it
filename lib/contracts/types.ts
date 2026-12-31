@@ -20,7 +20,8 @@ export type SecretField = 'license_key' | 'account' | 'admin_account' | 'card' |
 export const SECRET_FIELDS: readonly SecretField[] = ['license_key', 'account', 'admin_account', 'card', 'other'];
 export const SECRET_FIELD_LABEL: Record<SecretField, string> = {
   license_key: '라이선스 키/ID',
-  account: '마스터 아이디·비번',
+  // 2026-12-31 — 상품 쪽은 '마스터 계정', 좌석 쪽은 그 사용자의 계정으로 보임(화면 AccountBox). 값 꼴은 accountValue.ts
+  account: '계정 아이디·비번',
   admin_account: '관리자 계정',
   card: '결제 카드',
   other: '기타 비밀',
@@ -164,7 +165,7 @@ export type SeatLinkSummary = {
 export type RenewalNoticeSeat = {
   seatId: string;
   userName: string;
-  /** 비밀 칸 '마스터 아이디·비번'에서 아이디만(서버가 잘라 줌 — 비번은 절대 안 실음). 모르면 '' */
+  /** 비밀 칸 '계정'(account)에서 아이디만(서버가 잘라 줌 — 비번은 절대 안 실음). 모르면 '' */
   accountId: string;
   status: string; // 사용중 · 미배정
 };
@@ -286,7 +287,7 @@ export type SwSeat = {
   secrets: Partial<Record<SecretField, string>>; // 잠금 해제 상태에서 서버가 채운 값(빈 칸은 키 없음)
   sourceRaw: Record<string, string> | null;
   updatedAt: string;
-  /** 비밀 칸 '마스터 아이디·비번'에서 아이디만(서버가 잘라 줌 — lib/contracts/renewalNotice.ts accountIdOf). 모르면 '' */
+  /** 비밀 칸 '계정'(account)에서 아이디만(서버가 잘라 줌 — lib/contracts/renewalNotice.ts accountIdOf). 모르면 '' */
   accountId: string;
   /** 이 좌석이 가리키는 WORK 줄과의 비교(계산값) */
   link: SwSeatLink;
