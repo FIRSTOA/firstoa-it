@@ -1721,6 +1721,26 @@ M1·M2 와 **같은 입구**(`readInventoryAssets`)를 넓혔습니다. 이번�
 
 - **로그인 붙일 때 같이 막을 곳**: `app/model-catalog/actions.ts`(이미 `requireUser`) · `/model-catalog` 화면.
 
+### 모델명 통일 (`품목 목록` 탭 `✏️ 모델명 통일`) — 2026-12-31
+
+설계 `docs/tasks/2026-12-31-model-name-unify.md`(**§0 결정 표가 본문보다 우선**). 사용자 "IT 재고에 모델명 풀네임으로 안되있는것들 다 수정해서 통일 시켜줘" → 답 둘: **A1 다르게 적힌 것만 하나로**(점·띄어쓰기·대소문자 — 공식 전체 이름으로 늘리기는 **범위 밖**) · **A2 옛 이름 → 새 이름 목록 붙여넣기**(그 이름을 쓰는 기기를 **전부**, 저장 전 미리 보기).
+**SQL 0 · 새 표·새 칸 0 · 새 환경값 0 · 새 스위치 0 · 구글시트·네이버·카톡·works·영업웹 쓰기 0**(앱 DB 만).
+- **★ 열쇠 둘의 뜻이 다름 — 섞지 말 것**(`lib/inventory/modelRename.ts` 머리 주석): ① 바꿀 기기를 찾는 열쇠 = `itemCatalog.catalogModelKey`(점·하이픈 **그대로** — 품목 목록 표가 이미 이 열쇠로 묶어 화면 묶음과 범위가 같음) · ② 비슷한 이름 **제안** 열쇠 = `unifyModelKey`(공백·점만 더 뗌) — **보여 주기 전용**. `receivingDetail.modelKey`(기호 전부 뗌)를 쓰지 말 것(`840 G7` = `840-G7` 까지 묶임).
+- **★ `same` 은 글자 완전 일치로만 볼 것**(열쇠 비교 금지) — `catalogModelKey` 는 소문자로 접어서, 열쇠로 보면 `24mk430h-b → 24MK430H-B` 가 `same` 이 되어 **대소문자 통일 길이 통째로 막힘**(A1 이 그 경우를 포함). 열쇠가 같은 짝 = "그 묶음 기기를 전부 이 철자로", 이미 그 철자인 기기는 서버가 `already`·`unchanged` 로 건너뜀.
+- **★ `chain`(A→B, B→C) 거절을 빼지 말 것** — 돌리는 차례에 따라 결과가 달라져 두 번 누르면 값이 달라짐.
+- **★ 인치가 빌 수 있음** — `rowUpdate.ts` 가 모델명을 쓰면 `deriveScreenInch` 로 `screen` 을 **다시 계산**(노트북·모니터). 새 이름이 모델 사전에 없으면 인치가 비고 **모니터는 사양(B)도 제조사만** 남음 → 미리 보기가 미리 재서 빨강 + **`ack` 없으면 요청째 거절**(`need_ack`), 같은 창 `① 사전에 먼저 넣기` 는 기존 `saveModelDictBatch` 그대로(새 쓰기 길 0). 사전을 못 읽으면 미리 보기를 **멈춤**(`dict`).
+- **쓰기는 `rowUpdate.updateInventoryAsset(옛번호, { ...before, model }, before, { noMove: true, noSheet: true })` 한 길뿐** — `assetStore`·`sheets`·`writeThrough` 의 쓰기 함수·`listAllAssets` 를 import 하지 말 것. **`noSheet:true` 를 빼면 `not_found` 줄이 구글시트로 넘어감.** `next` 에 `model` 말고 아무 칸도 건드리지 말 것(비고·위치·제조사·사양 0).
+- **자산 이력 한 줄**(`logAssetMovement` 직접 호출 — 지금까지 모델명만 바꾸면 이력이 **한 줄도 안 남았음**): `fromLocation`·`toLocation`·`fromStatus`·`toStatus` **넷 다 null**(`assetIdChange.ts` 와 같은 모양 — `moveCategory.ts` 모양을 따르지 말 것), `what` 없음, memo `모델명 통일 — 옛 → 새 · 이름`(`renameMemo` 한 곳, **날짜로 시작 금지**). 실패해도 이름 바꾸기는 성공 그대로(경고만). **비고(`history`)에는 안 적음**(모델명의 `/` 가 토막을 가름).
+- `done > 0` 일 때만 `forgetAssetBriefs()`(`BRIEF_ROLES` 에 `model` — 안 부르면 확인서 빈 칸 채우기가 최대 5분 옛 이름), `revalidatePath` **0**.
+- **추천 대상 `pickRenameTarget` 의 "사전에 인치 있음" = `app`·`app_moved`·`sheet` 셋뿐** — `app_off` 는 앱 사전에 **인치 없음**으로 정해 둔 것이라 인치가 빔(`none`·`unknown` 도 없음·모름, `na` 는 인치를 안 쓰는 품목).
+- **★ 창 `close()` 는 `onSaved()` 를 먼저, `onClose()` 를 나중에** — 부모가 `onClose` 안에서 "저장됐나" 표시를 보고 목록을 다시 읽음. 뒤집으면 저장하고 닫아도 **옛 모델명이 그대로** 보임(바깥 클릭 경로도 같은 함수를 거치게 할 것).
+- 한 요청 **짝 30 · 기기 60 · 시간 벽 45초 · 순차**(상수는 `modelRename.ts` — 액션과 같이 고칠 것). 겹친 자산번호·빈 자산번호는 `readRowUpdateRow` 가 거절 → 미리 보기가 `dupAssetKeySet`+`noIdDupKeySet`(화면 띠와 같은 함수)으로 **미리** 알림. `isSheetWriteRefused` 는 그 줄만 `failed`, 그 밖 오류는 루프 **멈춤**(`stopped`).
+- 파일: 순수 `lib/inventory/modelRename.ts` · 액션 `app/model-catalog/renameActions.ts`(첫 줄 `requireUser` + 같은 사이트, throw 대신 `{ok:false,code}`) · 창 `components/modelCatalog/ModelRenameDialog.tsx` + **CSS 따로 파일** `modelRename.css`(`.mrn-` — `app/globals.css` 0줄) · 단추 `StockModelList.tsx`(`mc-pc-only` — **핸드폰 숨김**) · 설명서 `inventory` 꼭지 `model-rename`.
+- **같이 고친 것**: `app/model-catalog/page.tsx` 에 **`maxDuration = 60`**(없어서 기존 `saveModelDictBatch` 50초 벽이 끊길 수 있었음) + 거짓이 된 안내 글(`지금은 보기만 돼요` → 12-24부터 고칠 수 있음).
+- **되돌리기 단추 없음**(사용자 답) — 자산 이력 한 줄 + `📋 결과 복사` + **바꾸기 전 `⬇ 엑셀 다운로드`**. 이름 단위 되돌리기를 만들지 말 것(원래부터 새 이름이던 기기까지 돌아감).
+- 알고 감: 바꾼 값은 영업웹에 **최대 1분 뒤**(창구 60초 재사용 — 칸·`schema` 는 안 바뀜) · 입고 대장 `it_receiving_log.model` 은 **안 바뀜**(다른 표 — 중복 판정 `receivingDetail.modelKey` 가 기호를 전부 떼어 이미 같은 모델로 봄) · 오버홀·실재고·반출 기록의 모델 글자도 그때 그 기록 그대로 · 이력 memo 에는 옛·새 모델명이 들어감(사내 표 — 로그·영업웹엔 안 나감).
+- **로그인 붙일 때 같이 막을 곳**: `app/model-catalog/renameActions.ts` 전부(이미 `requireUser`).
+
 ## 자산번호 바꾸기 (자산 상세 창 `🔢 자산번호 바꾸기`) — 2026-12-17, ①②③ 한 번에
 
 설계 `docs/tasks/2026-12-17-asset-id-change.md`(맨 위 §0 사용자 답 표 → **결정 표 A1~A18** → §3 영향 범위 → §8 작업 분해 순으로 우선). 사용자 요청 "자산번호도 중복이나 옛날 자산번호면 수정할필요가 있어 수정하면 이전 자산번호 이력은 남게 하고 수정가능하게 해줘" → 2026-12-17 "시작해"(= §0 추천안 Q1·Q2·Q3·Q4·Q6·Q7 그대로).
