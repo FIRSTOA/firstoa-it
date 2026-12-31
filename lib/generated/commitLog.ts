@@ -3,6 +3,26 @@
 export type CommitEntry = { hash: string; date: string; time: string; subject: string; crew: string[] };
 export const COMMIT_LOG: CommitEntry[] = [
   {
+    "hash": "422f078fb1",
+    "date": "2026-12-31",
+    "time": "13:49",
+    "subject": "CLAUDE.md — 모델명 통일 절 추가",
+    "crew": []
+  },
+  {
+    "hash": "99cc118707",
+    "date": "2026-12-31",
+    "time": "13:47",
+    "subject": "품목항목 — 다르게 적힌 같은 모델명을 한 번에 통일",
+    "crew": [
+      "feature-planner",
+      "developer",
+      "ui-designer",
+      "integration-rules",
+      "qa-checker"
+    ]
+  },
+  {
     "hash": "b6820d5e56",
     "date": "2026-12-30",
     "time": "21:00",
