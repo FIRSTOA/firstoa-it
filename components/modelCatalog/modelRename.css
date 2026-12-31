@@ -1,0 +1,40 @@
+/* 모델명 통일 창 (접두 .mrn- · app/globals.css 는 안 건드림)
+   폭 가정: PC 창 760px(1920·1280 둘 다 들어감) · 핸드폰은 여는 단추가 숨겨져 안 열림(그래도 100% 폭) */
+.mrn-overlay { z-index: 80; }
+.mrn-modal { width: 760px; max-width: 100%; max-height: calc(100% - 32px); overflow-y: auto; }
+.mrn-lead { font-size: 12.5px; color: #4b5563; line-height: 1.6; margin-bottom: 8px; word-break: keep-all; }
+.mrn-sec { margin-top: 12px; padding-top: 10px; border-top: 1px solid #f1f5f9; }
+.mrn-sec-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mrn-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #374151; }
+.mrn-dim { color: #6b7280; font-size: 12px; }
+.mrn-hint { margin-top: 6px; font-size: 12px; color: #6b7280; line-height: 1.5; }
+.mrn-empty { margin-top: 6px; font-size: 12.5px; color: #6b7280; }
+.mrn-groups { list-style: none; margin: 8px 0 0; padding: 0; max-height: 180px; overflow: auto; border: 1px solid #e5e7eb; border-radius: 9px; }
+.mrn-groups li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid #f1f5f9; font-size: 12.5px; }
+.mrn-g-text { overflow-wrap: anywhere; min-width: 0; }
+.mrn-mini { min-height: 32px; padding: 4px 10px; font-size: 12.5px; flex: none; }
+.mrn-allrow { margin-top: 8px; text-align: right; }
+.mrn-text { width: 100%; box-sizing: border-box; min-height: 110px; margin-top: 6px; border: 1px solid #d1d5db; border-radius: 9px; padding: 8px 10px; font-size: 13px; font-family: ui-monospace, Consolas, monospace; resize: vertical; }
+.mrn-text:disabled { background: #f3f4f6; color: #9ca3af; }
+.mrn-summary { margin-top: 6px; font-size: 13px; color: #374151; }
+.mrn-pairs { list-style: none; margin: 8px 0 0; padding: 0; max-height: 280px; overflow: auto; border: 1px solid #e5e7eb; border-radius: 9px; }
+.mrn-pairs li { padding: 7px 10px; border-bottom: 1px solid #f1f5f9; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.mrn-pairs li.mrn-bad { background: #fef2f2; color: #991b1b; }
+.mrn-pairs li.mrn-yellow { background: #fffbeb; color: #92400e; }
+.mrn-p-main { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mrn-p-names { font-weight: 700; }
+.mrn-sample { margin-top: 8px; font-size: 12.5px; }
+.mrn-sample summary { cursor: pointer; color: #4338ca; }
+.mrn-tablewrap { margin-top: 6px; max-height: 220px; overflow: auto; border: 1px solid #e5e7eb; border-radius: 9px; }
+.mrn-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mrn-table th, .mrn-table td { padding: 5px 8px; text-align: left; border-bottom: 1px solid #f1f5f9; overflow-wrap: anywhere; }
+.mrn-table th { position: sticky; top: 0; background: #f8fafc; font-size: 12px; }
+.mrn-lossbox { margin-top: 10px; padding: 10px 12px; border-radius: 9px; background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; font-size: 12.5px; line-height: 1.55; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.mrn-ack { font-weight: 700; color: #991b1b; }
+.mrn-note { margin-top: 10px; padding: 9px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.55; background: #f3f4f6; color: #374151; overflow-wrap: anywhere; }
+.mrn-note.mrn-warn { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
+.mrn-note.mrn-report { background: #ecfdf5; color: #166534; border: 1px solid #86efac; }
+.mrn-label { display: block; margin: 12px 0 5px; font-size: 12px; font-weight: 700; color: #374151; }
+.mrn-input { width: 100%; box-sizing: border-box; border: 1px solid #d1d5db; border-radius: 9px; padding: 8px 10px; min-height: 40px; font-size: 16px; font-family: inherit; background: #fff; }
+.mrn-why { margin-top: 10px; font-size: 12.5px; color: #92400e; text-align: right; }
+@media (max-width: 640px) { .mrn-pc-only { display: none !important; } .mrn-modal { width: 100%; } }

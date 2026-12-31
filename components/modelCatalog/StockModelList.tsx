@@ -6,10 +6,14 @@ import { loadStockModelList, type StockModelListView } from '@/app/model-catalog
 import type { ModelDictRow } from '@/lib/inventory/assetStore';
 import { catalogModelKey, isItemCatalogCategory } from '@/lib/inventory/itemCatalog';
 import { searchText } from '@/lib/inventory/modelCatalogView';
+import { findRenameGroups } from '@/lib/inventory/modelRename';
 import type { DictOnlyLine, InchFrom, StockModelLine } from '@/lib/inventory/modelStockList';
 import { CATEGORIES } from '@/lib/types';
+import { saveModelDictBatch } from '@/app/model-catalog/dictActions';
+import { previewModelRename, renameModels } from '@/app/model-catalog/renameActions';
 import ModelDictDialog, { type ModelDictSeed } from './ModelDictDialog';
 import ModelDictPasteDialog from './ModelDictPasteDialog';
+import ModelRenameDialog from './ModelRenameDialog';
 
 /**
  * 품목항목 '품목 목록' 탭 — IT 재고에 있는 모델을 모아 인치(어디서 왔나)·대수·구분을 보여 줌.
@@ -72,6 +76,9 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
   /** 📋 여러 줄 붙여넣기 창 — 저장이 하나라도 됐으면 닫을 때 목록을 1번 다시 읽음 */
   const [pasteOpen, setPasteOpen] = useState(false);
   const pasteSavedRef = useRef(false);
+  /** ✏️ 모델명 통일 창 — 하나라도 바뀌었으면 닫을 때 목록을 1번 다시 읽음(붙여넣기 창과 같은 결) */
+  const [renameOpen, setRenameOpen] = useState(false);
+  const renameSavedRef = useRef(false);
   /** 창에서 한 번이라도 저장했나 — 창을 닫을 때 목록을 1번만 다시 읽음 */
   const savedRef = useRef(false);
 
@@ -302,6 +309,9 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
             <button type="button" className="mc-btn mc-pc-only" onClick={() => setPasteOpen(true)}>
               📋 여러 줄 붙여넣기
             </button>
+            <button type="button" className="mc-btn mc-pc-only" onClick={() => setRenameOpen(true)}>
+              ✏️ 모델명 통일
+            </button>
             </>
           ) : (
             <span className="mc-nosql mc-pc-only">
@@ -462,6 +472,42 @@ export default function StockModelList({ refreshToken = 0, onDictSaved }: Props)
               pasteSavedRef.current = false;
               void load();
             }
+          }}
+        />
+      ) : null}
+      {renameOpen ? (
+        <ModelRenameDialog
+          onSaved={() => {
+            renameSavedRef.current = true;
+          }}
+          onClose={() => {
+            setRenameOpen(false);
+            if (renameSavedRef.current) {
+              renameSavedRef.current = false;
+              void load();
+            }
+          }}
+          // 비슷한 이름 후보는 화면이 이미 가진 목록으로 — 서버 호출 0
+          findGroups={(wide) => findRenameGroups(lines, { wide })}
+          onPreview={async (pairsText) => {
+            const r = await previewModelRename({ pairs: pairsText });
+            return r.ok ? { ok: true as const, preview: r.preview } : { ok: false as const, error: r.message };
+          }}
+          onSave={async ({ pairsText, ack, by }) => {
+            const r = await renameModels({ pairs: pairsText, ack, by });
+            return r.ok ? { ok: true as const, result: r.result } : { ok: false as const, error: r.message };
+          }}
+          // 사전에 먼저 넣기 = 기존 여러 줄 붙여넣기 액션 그대로(새 쓰기 길 0)
+          onAddToDict={async ({ lines: dictLines, by }) => {
+            const r = await saveModelDictBatch({ lines: dictLines, by });
+            if (!r.ok) return { ok: false, message: r.message };
+            const n = (s: string) => r.outcomes.filter((o) => o.status === s).length;
+            const [okN, exN, failN, leftN] = [n('ok'), n('exists'), n('failed'), n('left')];
+            const parts = [`사전에 ${okN}종 넣었어요`];
+            if (exN > 0) parts.push(`${exN}종은 이미 있어요`);
+            if (failN > 0) parts.push(`${failN}종 실패`);
+            if (leftN > 0) parts.push(`${leftN}종 남음`);
+            return { ok: failN === 0 && leftN === 0, message: parts.join(' · ') };
           }}
         />
       ) : null}
